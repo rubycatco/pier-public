@@ -1,0 +1,591 @@
+import { describe, expect, it } from "vitest";
+
+import type { RunnerPauseDto, RunnerSelfResponse } from "@pier/shared/protocol";
+
+import type { DrainStatus } from "./drainStatus.ts";
+import { upgrade, UPGRADE_LIMITS, type OfferedPackage, type PauseAnswer, type SelfReport, type UpgradePorts } from "./upgrade.ts";
+
+const OLD = "0.1.0+aaaaaaaaaaaa";
+const NEW = "0.2.0+bbbbbbbbbbbb";
+const OLD_SHA = "a".repeat(40);
+const NEW_SHA = "b".repeat(40);
+const MINUTE = 60_000;
+const T0 = Date.parse("2026-12-07T12:00:00.000Z");
+
+interface LiveRun {
+  readonly id: string;
+  readonly agent: string;
+  atWork: boolean;
+}
+
+/**
+ * A machine and its server, on a clock the upgrade moves: the old daemon, launchd, and what the server sees.
+ * What the daemon does is scripted by time: `busyUntil` (its turn ends then), how long it takes to go, and
+ * whether the new version ever connects.
+ */
+function world(
+  script: {
+    /** The old daemon's turn runs until this time. */
+    busyUntil?: number;
+    /** The old daemon writes a drain record (a daemon from before drains does not). */
+    drains?: boolean;
+    service?: "ours" | "script" | "none";
+    /** After it went, when the server has ended its Runs (a daemon that was killed: never). */
+    runsEndAfterMs?: number;
+    /** After a daemon that drains came to rest and stopped its Runs, when the server has their `run:stopped`. */
+    stopsReachServerAfterMs?: number;
+    /** When the old daemon dies, killed, saying nothing. */
+    diesAt?: number;
+    /** Whether the old version, started again, connects. */
+    oldComesBack?: boolean;
+    /** The old daemon's connection drops at `from`, and it connects again at `to`, its process there all along. */
+    drop?: { from: number; to: number };
+    /** The server cannot be reached once, right after the service is stopped. */
+    failsOnceAfterStop?: boolean;
+    /** A daemon not run by launchd runs from `current` all the same (install --no-service). */
+    handFromCurrent?: boolean;
+    /** A daemon from before drains stops a Run that has sat quiet this long, as its idle timer does. */
+    idleStopsAfterMs?: number;
+    /** A daemon not run by launchd is stopped by hand this long after it was asked to be. */
+    stoppedByHandAfterMs?: number;
+    /** The new version connects this long after it was started; never when undefined. */
+    newConnectsAfterMs?: number | undefined;
+    /** What the server says to a pause. */
+    pauseAnswer?: "ok" | "unsupported" | RunnerPauseDto;
+    /** When an owner lifts the pause; never when undefined. */
+    ownerResumesAt?: number;
+    report?: Partial<SelfReport>;
+    offered?: OfferedPackage;
+    serverProtocols?: number[];
+    /** The runner already runs the new version. */
+    alreadyNew?: boolean;
+  } = {},
+) {
+  let now = T0;
+  const events: string[] = [];
+  const runs: LiveRun[] = [{ id: "run-1", agent: "scout", atWork: true }];
+  let current: string | undefined = (script.service === "none" && script.handFromCurrent !== true) || script.service === "script" ? undefined : OLD;
+  let pause: RunnerPauseDto | null = null;
+  let connection: { version: string; sha: string; at: number } | null = script.alreadyNew === true ? { version: NEW, sha: NEW_SHA, at: T0 - MINUTE } : { version: OLD, sha: OLD_SHA, at: T0 - MINUTE };
+  let goesAt: number | undefined;
+  let wentAt: number | undefined;
+  let startedAt: number | undefined;
+  let startedVersion: string | undefined;
+  let askedToStopByHand = false;
+  let releasedAt: number | undefined;
+  /** Whether the daemon's process runs, connected or not. */
+  let alive = true;
+  let failedAfterStop = false;
+  let stoppedAt: number | undefined;
+  let firmAt: number | undefined;
+  const runsAtSwitch: number[] = [];
+  const aliveAtSwitch: boolean[] = [];
+
+  /** What happens by the time the clock reaches `now`. */
+  const advance = (): void => {
+    const busyUntil = script.busyUntil ?? T0;
+    if (now >= busyUntil) for (const run of runs) run.atWork = false;
+    if (askedToStopByHand && goesAt === undefined) goesAt = now + (script.stoppedByHandAfterMs ?? MINUTE);
+    if (script.diesAt !== undefined && now >= script.diesAt && wentAt === undefined) {
+      connection = null;
+      alive = false;
+      wentAt = now;
+    }
+    if (script.drop !== undefined && wentAt === undefined && startedAt === undefined) {
+      const dropped = now >= script.drop.from && now < script.drop.to;
+      if (dropped && connection !== null) connection = null;
+      else if (!dropped && connection === null && now >= script.drop.to) connection = { version: OLD, sha: OLD_SHA, at: script.drop.to };
+    }
+    if (releasedAt !== undefined && now >= releasedAt + (script.stopsReachServerAfterMs ?? 2_000)) runs.length = 0;
+    if (script.idleStopsAfterMs !== undefined && connection !== null && now >= (script.busyUntil ?? T0) + script.idleStopsAfterMs) runs.length = 0;
+    if (goesAt !== undefined && now >= goesAt && alive && startedAt === undefined) {
+      connection = null;
+      alive = false;
+      wentAt = now;
+    }
+    if (wentAt !== undefined && now >= wentAt + (script.runsEndAfterMs ?? 0)) runs.length = 0;
+    if (startedAt !== undefined && startedVersion !== undefined && connection === null) {
+      const after = startedVersion === NEW ? script.newConnectsAfterMs : script.oldComesBack === false ? undefined : 5_000;
+      if (after !== undefined && now >= startedAt + after) {
+        connection = { version: startedVersion, sha: startedVersion === NEW ? NEW_SHA : OLD_SHA, at: now };
+        // Its `runner:ready` ends what the server still held of the daemon before it.
+        runs.length = 0;
+      }
+    }
+    if (script.ownerResumesAt !== undefined && now >= script.ownerResumesAt && pause?.by === "upgrade") {
+      pause = null;
+      events.push("owner resumed");
+    }
+  };
+
+  const self = (): RunnerSelfResponse => {
+    advance();
+    return {
+      runner: {
+        id: "runner-1",
+        name: "air",
+        online: connection !== null,
+        connected_at: connection === null ? new Date(T0 - MINUTE).toISOString() : new Date(connection.at).toISOString(),
+        created_at: new Date(T0 - 60 * MINUTE).toISOString(),
+        agents: ["scout"],
+        runtimes: null,
+        version: connection?.version ?? OLD,
+        build_sha: connection?.sha ?? OLD_SHA,
+        speaks: true,
+        pause,
+        accepts_work: connection !== null && pause === null,
+        task_slots: 4,
+      },
+      server_protocols: script.serverProtocols ?? [1],
+      runs: runs.map((run) => ({ id: run.id, agent: run.agent, at_work: run.atWork, task: null, conversation_id: "c-1" })),
+      in_flight: { side_questions: 0, limit_resets: 0 },
+    };
+  };
+
+  const ports: UpgradePorts = {
+    async describe() {
+      if (script.failsOnceAfterStop === true && stoppedAt !== undefined && !failedAfterStop) {
+        failedAfterStop = true;
+        throw new Error("fetch failed");
+      }
+      return self();
+    },
+    async pause(id, reason): Promise<PauseAnswer> {
+      events.push("pause");
+      if (script.pauseAnswer === "unsupported") return { kind: "unsupported" };
+      if (script.pauseAnswer !== undefined && script.pauseAnswer !== "ok") return { kind: "paused_by_another", pause: script.pauseAnswer };
+      pause = { id, by: "upgrade", reason, since: new Date(now).toISOString() };
+      return { kind: "paused", pause };
+    },
+    async resume(id) {
+      events.push("resume");
+      if (pause?.id === id) pause = null;
+    },
+    prepare: async () => ({
+      versionDirectory: `/home/runner/versions/${script.report?.version ?? NEW}`,
+      report: { version: NEW, sha: NEW_SHA, protocols: [1], ...script.report },
+      offered: script.offered,
+    }),
+    async readDrainStatus(): Promise<DrainStatus | undefined> {
+      advance();
+      if (script.drains === false || pause === null || !alive) return undefined;
+      const busy = runs.filter((run) => run.atWork).map((run) => ({ run_id: run.id, agent: run.agent, task: null, why: "a turn is running" }));
+      // At rest under an upgrade's pause, it stops its Runs while still connected.
+      if (busy.length === 0 && pause.by === "upgrade") releasedAt ??= now;
+      return {
+        pause_id: pause.id,
+        pid: 42,
+        start_mark: "Mon Dec  7 12:00:00 2026",
+        written_at: now,
+        quiet: busy.length === 0,
+        released: releasedAt !== undefined,
+        busy,
+        in_flight: { frames: 0, side_questions: 0, limit_resets: 0, settles: 0 },
+      };
+    },
+    isAlive: async () => alive,
+    currentVersion: async () => current,
+    versionDirectory: (version) => `/home/runner/versions/${version}`,
+    async pointCurrent(directory) {
+      advance();
+      current = directory.split("/").at(-1);
+      runsAtSwitch.push(runs.length);
+      aliveAtSwitch.push(alive);
+      events.push(`current ${current}`);
+    },
+    service: async () => script.service ?? "ours",
+    // As `launchctl bootout`, which returns once the process has gone.
+    async stopService() {
+      advance();
+      events.push("stop service");
+      stoppedAt ??= now;
+      if (alive && startedAt === undefined) wentAt ??= now;
+      startedAt = undefined;
+      alive = false;
+      connection = null;
+    },
+    async startService() {
+      events.push(`start ${current}`);
+      alive = true;
+      startedAt = now;
+      startedVersion = current;
+    },
+    async restoreScriptService() {
+      events.push("restore script");
+      alive = true;
+      startedAt = now;
+      startedVersion = OLD;
+    },
+    async removeService() {
+      events.push("remove service");
+    },
+    beyondCallingOff() {
+      firmAt ??= now;
+    },
+    clock: {
+      now: () => now,
+      async sleep(ms) {
+        now += ms;
+      },
+    },
+    print(line) {
+      if (line.includes("Stop it where it runs")) askedToStopByHand = true;
+      if (line.includes("Start the daemon you stopped again")) {
+        events.push("asked to start it again");
+        alive = true;
+        startedAt = now;
+        startedVersion = OLD;
+      }
+    },
+  };
+  return {
+    ports,
+    events,
+    runsAtSwitch,
+    aliveAtSwitch,
+    get current() {
+      return current;
+    },
+    get pause() {
+      return pause;
+    },
+    get now() {
+      return now;
+    },
+    get stoppedAt() {
+      return stoppedAt;
+    },
+    /** When the upgrade could no longer be called off. */
+    get firmAt() {
+      return firmAt;
+    },
+    /** A new message for this computer: the version that takes it, or undefined while none does. */
+    message(): string | undefined {
+      advance();
+      return connection !== null && pause === null ? connection.version : undefined;
+    },
+  };
+}
+
+describe("pier daemon upgrade", () => {
+  it("waits for the turn to end, stops the old version, and lifts its pause once the new one has said what it is", async () => {
+    const machine = world({ busyUntil: T0 + 5 * MINUTE, runsEndAfterMs: 4_000, newConnectsAfterMs: 10_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    expect(machine.now).toBeGreaterThan(T0 + 5 * MINUTE);
+    // `current` moved only once the server had ended the old daemon's Runs.
+    expect(machine.runsAtSwitch).toEqual([0]);
+    expect(machine.pause).toBeNull();
+  });
+
+  it("changes nothing when the old version is still at work after the time it is given, and says what keeps it", async () => {
+    const machine = world({ busyUntil: T0 + 60 * MINUTE });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "timed_out", busy: ["@scout (Run run-1): a turn is running"] });
+
+    expect(machine.events).toEqual(["pause", "resume"]);
+    expect(machine.now - T0).toBeGreaterThanOrEqual(UPGRADE_LIMITS.waitMs);
+    expect(machine.now - T0).toBeLessThan(UPGRADE_LIMITS.waitMs + 10_000);
+    expect(machine.current).toBe(OLD);
+    expect(machine.pause).toBeNull();
+  });
+
+  it("changes nothing when the server has not ended the old daemon's Runs a minute after it stopped them, and the old version takes the next message", async () => {
+    const machine = world({ busyUntil: T0 + 2 * MINUTE, stopsReachServerAfterMs: 90_000, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "not_ended", open: ["@scout (Run run-1): not ended on the server"] });
+
+    // The candidate never started, and the old daemon was never stopped.
+    expect(machine.events).toEqual(["pause", "resume"]);
+    expect(machine.firmAt).toBeUndefined();
+    expect(machine.current).toBe(OLD);
+    expect(machine.now - T0).toBeLessThan(2 * MINUTE + UPGRADE_LIMITS.stopMs + 10_000);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("does not take a connection that drops in a turn for the daemon going, and stops it only once the turn has ended", async () => {
+    const turnEnds = T0 + 5 * MINUTE;
+    const machine = world({ busyUntil: turnEnds, drop: { from: T0 + MINUTE, to: T0 + MINUTE + 20_000 }, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    expect(machine.stoppedAt).toBeGreaterThan(turnEnds);
+  });
+
+  it("waits through a connection outage of a daemon from before drains, which says nothing of its process, and stops nothing in its turn", async () => {
+    const turnEnds = T0 + 3 * MINUTE;
+    const machine = world({ drains: false, busyUntil: turnEnds, drop: { from: T0 + 2_000, to: T0 + MINUTE }, idleStopsAfterMs: 10 * MINUTE, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.stoppedAt).toBeGreaterThan(turnEnds + 10 * MINUTE);
+  });
+
+  it("gives up waiting for a daemon from before drains that stays away, and changes nothing", async () => {
+    const machine = world({ drains: false, diesAt: T0 + MINUTE, runsEndAfterMs: Number.POSITIVE_INFINITY });
+
+    const outcome = await upgrade(machine.ports);
+
+    expect(outcome).toMatchObject({ kind: "timed_out", busy: [expect.stringContaining("has not been connected since"), "@scout (Run run-1): not ended on the server"] });
+    expect(machine.stoppedAt).toBeUndefined();
+    expect(machine.current).toBe(OLD);
+  });
+
+  it("does not say the old version takes work when its pause could not be lifted after going back", async () => {
+    const machine = world({ newConnectsAfterMs: undefined });
+    machine.ports.resume = async () => {
+      throw new Error("server unavailable");
+    };
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", reconnected: true, restored: false });
+
+    expect(machine.current).toBe(OLD);
+    expect(machine.message()).toBeUndefined();
+  });
+
+  it("lifts its pause when the server paused the computer but the answer was lost, and changes nothing", async () => {
+    const machine = world();
+    const pause = machine.ports.pause;
+    machine.ports.pause = async (id, reason) => {
+      await pause(id, reason);
+      throw new Error("response lost");
+    };
+
+    await expect(upgrade(machine.ports)).rejects.toThrow("response lost");
+
+    expect(machine.pause).toBeNull();
+    expect(machine.current).toBe(OLD);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("asks how the daemon runs before it pauses the computer", async () => {
+    const machine = world();
+    machine.ports.service = async () => {
+      throw new Error("launchctl failed");
+    };
+
+    await expect(upgrade(machine.ports)).rejects.toThrow("launchctl failed");
+
+    expect(machine.events).toEqual([]);
+    expect(machine.pause).toBeNull();
+  });
+
+  it("waits for a daemon started by hand to end, not only to drop its connection, before starting the new one", async () => {
+    const machine = world({ service: "none", drop: { from: T0 + 10_000, to: T0 + 10 * MINUTE }, stoppedByHandAfterMs: 3 * MINUTE, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.aliveAtSwitch).toEqual([false]);
+    expect(machine.now).toBeGreaterThan(T0 + 3 * MINUTE);
+  });
+
+  it("asks again when a request fails after the new version connected, and keeps it", async () => {
+    const machine = world({ newConnectsAfterMs: 1_000 });
+    const asked = machine.ports.describe;
+    let failed = false;
+    machine.ports.describe = async () => {
+      const seen = await asked();
+      if (!failed && seen.runner.version === NEW) {
+        failed = true;
+        throw new Error("response lost");
+      }
+      return seen;
+    };
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(failed).toBe(true);
+    expect(machine.current).toBe(NEW);
+  });
+
+  it("keeps the new version when the server lifted the pause but its answer was lost", async () => {
+    const machine = world({ newConnectsAfterMs: 1_000 });
+    const resume = machine.ports.resume;
+    let first = true;
+    machine.ports.resume = async (id) => {
+      await resume(id);
+      if (first) {
+        first = false;
+        throw new Error("response lost");
+      }
+    };
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.current).toBe(NEW);
+    expect(machine.message()).toBe(NEW);
+  });
+
+  it("leaves the computer paused when what connects after going back is not the old build", async () => {
+    const machine = world();
+    const asked = machine.ports.describe;
+    machine.ports.describe = async () => {
+      const seen = await asked();
+      return machine.events.includes(`start ${OLD}`) && seen.runner.online ? { ...seen, runner: { ...seen.runner, build_sha: NEW_SHA } } : seen;
+    };
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", restored: false });
+
+    expect(machine.pause).toMatchObject({ by: "upgrade" });
+  });
+
+  it("keeps the new version when an owner resumes the computer after the switch, as it connects", async () => {
+    const machine = world({ newConnectsAfterMs: MINUTE, ownerResumesAt: T0 + 30_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "owner resumed"]);
+    expect(machine.message()).toBe(NEW);
+  });
+
+  it("goes back when the pause was lifted after the switch and the new version never connects", async () => {
+    const machine = world({ newConnectsAfterMs: undefined, ownerResumesAt: T0 + 30_000 });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", reconnected: true, restored: true });
+
+    expect(machine.current).toBe(OLD);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("starts the old version again when the server cannot be reached once it was stopped, and cannot be called off from then on", async () => {
+    const machine = world({ failsOnceAfterStop: true });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", restored: true, reason: "fetch failed" });
+
+    expect(machine.events).toEqual(["pause", "stop service", `start ${OLD}`, "resume"]);
+    expect(machine.firmAt).toBeLessThanOrEqual(machine.stoppedAt ?? Number.NaN);
+    expect(machine.current).toBe(OLD);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("switches when the server ends the old daemon's Runs within the minute", async () => {
+    const machine = world({ busyUntil: T0 + 2 * MINUTE, stopsReachServerAfterMs: 50_000, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    expect(machine.runsAtSwitch).toEqual([0]);
+    expect(machine.message()).toBe(NEW);
+  });
+
+  it("does not start the new version when the old daemon was killed with a Run open, and starts the old one again", async () => {
+    const machine = world({ busyUntil: T0 + 10 * MINUTE, diesAt: T0 + 2 * MINUTE, runsEndAfterMs: Number.POSITIVE_INFINITY });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "held_back", open: ["@scout (Run run-1): in a turn on the server"], reconnected: true, restored: true });
+
+    expect(machine.events).toEqual(["pause", "stop service", `start ${OLD}`, "resume"]);
+    expect(machine.current).toBe(OLD);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("leaves the computer paused when the old version, started again, does not connect either", async () => {
+    const machine = world({ busyUntil: T0 + 10 * MINUTE, diesAt: T0 + 2 * MINUTE, runsEndAfterMs: Number.POSITIVE_INFINITY, oldComesBack: false });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "held_back", restored: false });
+
+    expect(machine.events).toEqual(["pause", "stop service", `start ${OLD}`]);
+    expect(machine.pause).toMatchObject({ by: "upgrade" });
+  });
+
+  it("goes back to the old version when the new one does not connect, and lifts the pause once the old one has", async () => {
+    const machine = world({ newConnectsAfterMs: undefined });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", restored: true });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "stop service", `current ${OLD}`, `start ${OLD}`, "resume"]);
+    expect(machine.current).toBe(OLD);
+    expect(machine.pause).toBeNull();
+    expect(machine.message()).toBe(OLD);
+
+    // When the old one does not connect again either, the computer stays paused for a person to look at.
+    const neither = world({ newConnectsAfterMs: undefined, oldComesBack: false });
+    expect(await upgrade(neither.ports)).toMatchObject({ kind: "rolled_back", restored: false });
+    expect(neither.events.at(-1)).toBe(`start ${OLD}`);
+    expect(neither.pause).toMatchObject({ by: "upgrade" });
+  });
+
+  it("stops when someone else lifts its pause meanwhile, and changes nothing", async () => {
+    const machine = world({ busyUntil: T0 + 10 * MINUTE, ownerResumesAt: T0 + 2 * MINUTE });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "pause_lifted" });
+
+    expect(machine.events).toEqual(["pause", "owner resumed"]);
+    expect(machine.current).toBe(OLD);
+  });
+
+  it("refuses on a server that cannot pause the computer, or while another pause holds it, and changes nothing", async () => {
+    const older = world({ pauseAnswer: "unsupported" });
+    expect(await upgrade(older.ports)).toMatchObject({ kind: "refused", reason: expect.stringContaining("upgrade the server first") });
+    expect(older.events).toEqual(["pause"]);
+
+    const held = world({ pauseAnswer: { id: "owner-1", by: "owner", reason: "", since: new Date(T0).toISOString() } });
+    expect(await upgrade(held.ports)).toMatchObject({ kind: "refused", reason: expect.stringContaining("paused by an owner") });
+    expect(held.events).toEqual(["pause"]);
+    expect(held.current).toBe(OLD);
+  });
+
+  it("does nothing when the version is the one that runs, and refuses one the server would give no work", async () => {
+    const same = world({ alreadyNew: true });
+    expect(await upgrade(same.ports)).toEqual({ kind: "already", version: NEW });
+    expect(same.events).toEqual([]);
+
+    const foreign = world({ report: { protocols: [2] } });
+    expect(await upgrade(foreign.ports)).toMatchObject({ kind: "refused", reason: expect.stringContaining("given no work") });
+    expect(foreign.events).toEqual([]);
+  });
+
+  it("refuses a package that is not what the server offers", async () => {
+    const machine = world({ offered: { version: "0.2.0", gitSha: "c".repeat(40), sha256: "d".repeat(64), url: "/api/runner/package/x.tgz", protocols: [1] } });
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "refused", reason: expect.stringContaining("as the server offers it") });
+    expect(machine.events).toEqual([]);
+  });
+
+  it("moves a daemon started by hand from a checkout once its sessions closed on their own, stopped by whoever started it", async () => {
+    const machine = world({ drains: false, service: "none", busyUntil: T0 + MINUTE, idleStopsAfterMs: 10 * MINUTE, stoppedByHandAfterMs: 3 * MINUTE, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    // Nothing open on the server for half a minute after its idle timer stopped the Run, then a person stopped it.
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    expect(machine.now).toBeGreaterThan(T0 + 10 * MINUTE + UPGRADE_LIMITS.quietFromServerMs + 3 * MINUTE);
+  });
+
+  it("keeps a daemon from before drains running while a session of it is open, though quiet, and says which", async () => {
+    const machine = world({ drains: false, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "timed_out", busy: ["@scout (Run run-1): not ended on the server"] });
+
+    expect(machine.stoppedAt).toBeUndefined();
+    expect(machine.events).toEqual(["pause", "resume"]);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("asks for a daemon started by hand to be started again when it went with a Run still open", async () => {
+    const machine = world({ service: "none", busyUntil: T0 + 10 * MINUTE, diesAt: T0 + 2 * MINUTE, runsEndAfterMs: Number.POSITIVE_INFINITY, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "held_back", restored: true });
+
+    expect(machine.events).toEqual(["pause", "asked to start it again", "resume"]);
+    expect(machine.message()).toBe(OLD);
+  });
+
+  it("points current back for a daemon started by hand from it, before asking for it to be started again", async () => {
+    const machine = world({ service: "none", handFromCurrent: true, newConnectsAfterMs: undefined });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", reconnected: true, restored: true });
+
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`, "stop service", `current ${OLD}`, "remove service", "asked to start it again", "resume"]);
+    expect(machine.current).toBe(OLD);
+  });
+
+  it("puts the checkout's service back when the first packaged version does not connect", async () => {
+    const machine = world({ service: "script", newConnectsAfterMs: undefined });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", restored: true });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "stop service", "restore script", "resume"]);
+  });
+});

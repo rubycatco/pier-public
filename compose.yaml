@@ -1,0 +1,58 @@
+# Pier on one machine: Postgres and the Pier server, the server on
+# http://127.0.0.1:3000 and reachable from this machine only. The daemon runs
+# outside Docker, on this machine, because it starts the agents with your logins.
+#
+#   docker compose up -d --build --wait
+#   docker compose run --rm pier bootstrap --owner <your-handle> --agent <agent-handle>   # once; prints the tokens
+#   docker compose run --rm pier password <your-handle>                                  # to sign in to the web page
+#
+# For development, deploy/docker-compose.yml starts Postgres alone.
+name: pier
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: pier
+      POSTGRES_PASSWORD: ${PIER_DB_PASSWORD:-pier}
+      POSTGRES_DB: pier
+    # No port is published: only the server reaches it.
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pier -d pier"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
+  # Applies pending migrations, then exits; the server starts after it.
+  migrate:
+    image: pier:local
+    pull_policy: never
+    command: migrate
+    environment:
+      DATABASE_URL: postgres://pier:${PIER_DB_PASSWORD:-pier}@postgres:5432/pier
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  pier:
+    build: .
+    image: pier:local
+    environment:
+      DATABASE_URL: postgres://pier:${PIER_DB_PASSWORD:-pier}@postgres:5432/pier
+    ports:
+      - "127.0.0.1:${PIER_PORT:-3000}:3000"
+    volumes:
+      - data:/data
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    # SIGTERM lets the server finish what it is doing; it gives up after 25 seconds.
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  data:

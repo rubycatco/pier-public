@@ -1,0 +1,517 @@
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useMemo, useRef, useState } from "react";
+
+import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
+
+import { ApiError } from "../api/client.ts";
+import { resolveThreadAddresses } from "../channels/channelAddress.ts";
+import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
+import { mentionedActorsForMessage } from "../messages/pierRefs.ts";
+import { ownMessageReceipts } from "../messages/receipts.ts";
+import {
+  describeThreadRepliesHeading,
+  formatThreadComposerPlaceholder,
+  resolveEffectiveThreadCounts,
+  type ThreadReplyCounts,
+} from "../messages/threadSignals.ts";
+import {
+  addSent,
+  catchUp,
+  loadEarlier,
+  loadEarlierToUnread,
+  openThreadRoot,
+  openTimeline,
+  threadRootKey,
+  timelineKey,
+} from "../messages/timelineStore.ts";
+import { threadTarget } from "../routes.ts";
+import { channelBareName } from "../sidebar.ts";
+import {
+  AgentTag,
+  Avatar,
+  ChannelIcon,
+  CHIP,
+  type ChannelVisibilityKind,
+  formatTime,
+  ICON_BUTTON,
+  LINK,
+  TONE,
+  Working,
+} from "./bits.tsx";
+import { ArchivedComposerNotice, Composer } from "./Composer.tsx";
+import { Tip } from "./kit.tsx";
+import { copySelfMentionHandle, MessageList, MessageMoreMenu, MessageReceiptsDialog, OriginTaskChips } from "./MessageList.tsx";
+import { messageOf, useActors, useChannels, useRuns, useSession, useTimelineTasks } from "./session.ts";
+import { SidePane } from "./SidePane.tsx";
+import { Wakes } from "./Wakes.tsx";
+
+const report = (error: unknown): void => console.error("Updating the thread failed:", error);
+
+function LocateInChannelIcon() {
+  return (
+    <svg
+      aria-hidden="true"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={1.75}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className="size-4 shrink-0"
+    >
+      <path d="M4 6h16M4 18h16M10 12h10M7 9l-3 3 3 3" />
+    </svg>
+  );
+}
+
+function ThreadChannelSubtitle({
+  channel,
+  kind,
+  backHref,
+  onLocate,
+}: {
+  readonly channel: string;
+  readonly kind: ChannelVisibilityKind;
+  readonly backHref: string;
+  readonly onLocate?: (() => void) | undefined;
+}) {
+  return (
+    <a
+      href={backHref}
+      onClick={
+        onLocate === undefined
+          ? undefined
+          : (event) => {
+              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+                return;
+              }
+              // On wide screens where the channel is already open on the left, jumping to the root message is more useful than closing the thread.
+              if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
+                event.preventDefault();
+                onLocate();
+              }
+            }
+      }
+      className={`inline-flex min-w-0 items-center gap-1 text-sm ${LINK}`}
+    >
+      <ChannelIcon kind={kind} className="size-3.5 text-ink-400 dark:text-ink-500" />
+      <span className="truncate">{channelBareName(channel)}</span>
+      {kind === "private" && <span className="sr-only"> (private channel)</span>}
+    </a>
+  );
+}
+
+/** Where the page keeps how many replies the threads under a channel's messages have. */
+export const threadsKey = (channel: string) => ["threads", channel] as const;
+
+export interface ThreadProps {
+  /** Display channel name the thread is in, such as `#general`. */
+  readonly channel: string;
+  /** Immutable parent channel id once loaded, used to pin reads, sends, attachments, and drafts to the original channel. */
+  readonly channelId?: string | undefined;
+  readonly channelKind?: ChannelVisibilityKind | undefined;
+  readonly channelArchived?: boolean | undefined;
+  readonly channelArchivedAt?: string | null | undefined;
+  readonly channelError?: unknown;
+  /** Immutable target returned by `/threads` for this thread, if already created. */
+  readonly listedThreadTarget?: string | undefined;
+  /** The `conv_seq` of the message the thread is under. */
+  readonly seq: number;
+  /** Known reply counts from the channel's `/threads` summary, if loaded. */
+  readonly counts?: ThreadReplyCounts | undefined;
+  /** Expanded across 90% of the main workspace width. */
+  readonly maximized: boolean;
+  /** Hidden while another floating pane (such as a message debug trace) temporarily takes its place. */
+  readonly hidden?: boolean;
+  readonly onLocateRoot?: (() => void) | undefined;
+  readonly onDebug?: ((message: MessageDto, conversationTarget: string, opener?: HTMLElement | null) => void) | undefined;
+  readonly debugMessageId?: string | undefined;
+  onToggleMaximize(): void;
+  onClose(): void;
+}
+
+/**
+ * The replies under one message of a channel, and the box to reply in, opened
+ * as a floating overlay above the channel (and covering it on narrow windows).
+ * The thread exists from its first reply. Mount it with the thread's target as its key.
+ */
+export function Thread({
+  channel,
+  channelId,
+  channelKind = "channel",
+  channelArchived = false,
+  channelArchivedAt = null,
+  channelError = null,
+  listedThreadTarget,
+  seq,
+  counts,
+  maximized,
+  hidden = false,
+  onLocateRoot,
+  onDebug,
+  debugMessageId,
+  onToggleMaximize,
+  onClose,
+}: ThreadProps) {
+  const { api, me } = useSession();
+  const queries = useQueryClient();
+  const actorList = useActors().data?.actors;
+  const actors = useMemo(() => new Map(actorList?.map((actor) => [actor.id, actor])), [actorList]);
+  const runs = useRuns().data?.runs ?? [];
+  const openChannels = useChannels().data?.channels;
+  const canShowArchivedLegacyDraft =
+    openChannels !== undefined && !openChannels.some((entry) => entry.target === channel);
+  const legacyThreadDraftKey = channel.startsWith("#") ? threadTarget(channel, seq) : undefined;
+  const queryTarget = channelId !== undefined ? `${channelId}:${seq}` : `${channel}:${seq}`;
+
+  const rootChannelTarget = channelId ?? channel;
+  const root = useQuery({
+    queryKey: threadRootKey(rootChannelTarget, seq),
+    queryFn: () => openThreadRoot(api, queries, rootChannelTarget, seq),
+    enabled: channelId !== undefined,
+  });
+  const timeline = useQuery({
+    queryKey: timelineKey(queryTarget),
+    queryFn: () => openTimeline(api, queryTarget),
+    enabled: channelId !== undefined,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+
+  const threadId = timeline.data?.conversation?.id;
+  const effectiveArchivedAt = timeline.data?.conversation?.archived_at ?? channelArchivedAt;
+  const isArchived = channelArchived || effectiveArchivedAt !== null;
+  const addresses = useMemo(
+    () =>
+      resolveThreadAddresses({
+        channel,
+        seq,
+        channelId,
+        threadId,
+        listedThreadTarget,
+        isArchived,
+      }),
+    [channel, seq, channelId, threadId, listedThreadTarget, isArchived],
+  );
+  const working = runs.filter((run) => run.status !== "idle" && threadId !== undefined && run.conversation?.id === threadId);
+
+  const readAtOpen = timeline.data?.readSeqAtOpen ?? 0;
+  const markedSeq = useRef(0);
+  const onSeen = useCallback(
+    (seen: number): Promise<void> => {
+      if (isArchived) return Promise.resolve();
+      const before = Math.max(markedSeq.current, readAtOpen);
+      if (seen <= before) return Promise.resolve();
+      markedSeq.current = seen;
+      return api.markRead(addresses.actionTarget, seen).then(
+        () => {
+          void queries.invalidateQueries({ queryKey: ["inbox"] });
+        },
+        (error: unknown) => {
+          if (markedSeq.current === seen) markedSeq.current = before;
+          report(error);
+          throw error;
+        },
+      );
+    },
+    [api, queries, addresses.actionTarget, isArchived, readAtOpen],
+  );
+
+  const onLoadEarlier = useCallback(() => loadEarlier(api, queries, queryTarget), [api, queries, queryTarget]);
+  const onLoadToUnread = useCallback(() => loadEarlierToUnread(api, queries, queryTarget), [api, queries, queryTarget]);
+  const onSend = async (content: string, idempotencyKey: string): Promise<void> => {
+    try {
+      const { message, joined } = await api.send(addresses.actionTarget, content, idempotencyKey);
+      void addSent(api, queries, queryTarget, message, joined).catch(report);
+      void queries.invalidateQueries({ queryKey: ["inbox"] });
+      void queries.invalidateQueries({ queryKey: threadsKey(addresses.channelAddress) });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "CONVERSATION_ARCHIVED") {
+        void catchUp(api, queries, queryTarget).catch(report);
+      }
+      throw error;
+    }
+  };
+
+  const missing = root.data === null;
+  const failure = root.error ?? timeline.error ?? (channelId === undefined ? channelError : null);
+  const onDebugRoot = useMemo(
+    () =>
+      onDebug === undefined
+        ? undefined
+        : (message: MessageDto, opener?: HTMLElement | null): void => onDebug(message, channel, opener),
+    [onDebug, channel],
+  );
+  const onDebugReply = useMemo(
+    () =>
+      onDebug === undefined
+        ? undefined
+        : (message: MessageDto, opener?: HTMLElement | null): void => onDebug(message, addresses.actionTarget, opener),
+    [onDebug, addresses.actionTarget],
+  );
+  const rootMessages = useMemo(
+    () => (root.data === undefined || root.data === null ? [] : [root.data]),
+    [root.data],
+  );
+  const { tasksByOrigin: rootTasksByOrigin } = useTimelineTasks(rootMessages);
+
+  const effectiveCounts = useMemo<ThreadReplyCounts>(
+    () =>
+      resolveEffectiveThreadCounts({
+        channelCounts: counts,
+        rootMessage: root.data,
+        loadedReplies: timeline.data?.messages ?? [],
+      }),
+    [counts, root.data, timeline.data?.messages],
+  );
+
+  const repliesHeading = useMemo(() => describeThreadRepliesHeading(effectiveCounts), [effectiveCounts]);
+
+  const rootReceiptsOpenerRef = useRef<HTMLElement | null>(null);
+  const [rootReceiptsOpen, setRootReceiptsOpen] = useState(false);
+  const liveRootMessage = root.data ?? undefined;
+  const rootHasOwnReceipts = liveRootMessage !== undefined && ownMessageReceipts(liveRootMessage, me.id) !== undefined;
+  const onOpenRootReceipts = useCallback((_message: MessageDto, opener?: HTMLElement | null): void => {
+    rootReceiptsOpenerRef.current = opener ?? null;
+    setRootReceiptsOpen(true);
+  }, []);
+  const onCloseRootReceipts = useCallback((): void => {
+    setRootReceiptsOpen(false);
+  }, []);
+
+  const head =
+    liveRootMessage === undefined ? undefined : (
+      <div>
+        <RootMessage
+          message={liveRootMessage}
+          sender={actors.get(liveRootMessage.sender_id)}
+          actors={actors}
+          me={me}
+          channel={channel}
+          threadHash={addresses.threadHash}
+          originTasks={rootTasksByOrigin.get(liveRootMessage.id)}
+          debugOpen={debugMessageId === liveRootMessage.id}
+          receiptsOpen={rootReceiptsOpen}
+          onLocateRoot={onLocateRoot}
+          onDebug={onDebugRoot}
+          onReceipts={rootHasOwnReceipts ? onOpenRootReceipts : undefined}
+        />
+        {repliesHeading.kind === "divider" ? (
+          <div
+            data-thread-replies-divider
+            className="flex items-center gap-3 px-4 pt-2.5 pb-1 text-[11px] font-medium text-ink-500 select-none dark:text-ink-400"
+          >
+            <span className="tabular-nums">{repliesHeading.text}</span>
+            <span aria-hidden="true" className="h-px flex-1 bg-ink-200/80 dark:bg-ink-800" />
+          </div>
+        ) : (
+          <p
+            data-thread-empty-note
+            className="px-4 pt-4 pb-2 text-center text-xs text-ink-400 dark:text-ink-500"
+          >
+            {repliesHeading.text}
+          </p>
+        )}
+      </div>
+    );
+
+  const composerPlaceholder = formatThreadComposerPlaceholder(
+    seq,
+    root.data?.by_server === true ? undefined : root.data?.sender_handle,
+  );
+
+  return (
+    <SidePane
+      ariaLabel={`Thread under message ${seq} of ${channel}`}
+      title="Thread"
+      subtitle={
+        <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
+          <ThreadChannelSubtitle channel={channel} kind={channelKind} backHref={addresses.backHash} onLocate={onLocateRoot} />
+          <span aria-hidden="true" className="shrink-0 text-xs text-ink-300 dark:text-ink-600">
+            ·
+          </span>
+          <span className="shrink-0 font-mono text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">
+            #{seq}
+          </span>
+          {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
+        </span>
+      }
+      headerExtra={
+        <>
+          {working.length > 0 && (
+            <p className="mr-1 flex items-center gap-1.5 text-xs text-ink-500">
+              <Working label="An agent is working in this thread" />
+              <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
+            </p>
+          )}
+          {onLocateRoot !== undefined && (
+            <Tip label={`Show #${seq} in ${channel}`}>
+              <button
+                type="button"
+                data-thread-locate-root={seq}
+                aria-label={`Show #${seq} in ${channel}`}
+                onClick={onLocateRoot}
+                className={ICON_BUTTON}
+              >
+                <LocateInChannelIcon />
+              </button>
+            </Tip>
+          )}
+        </>
+      }
+      backHref={addresses.backHash}
+      backLabel={`Back to ${channel}`}
+      maximized={maximized}
+      maximizeLabel="Maximize thread"
+      restoreLabel="Restore thread width"
+      closeLabel="Close the thread"
+      hidden={hidden}
+      onToggleMaximize={onToggleMaximize}
+      onClose={onClose}
+    >
+      {missing ? (
+        <p className="m-auto p-4 text-sm break-words text-ink-500">{channel} has no message {seq}.</p>
+      ) : failure !== null ? (
+        <p role="alert" className="m-auto p-4 text-sm break-words text-red-700 dark:text-red-400">
+          {messageOf(failure)}
+        </p>
+      ) : timeline.data === undefined || head === undefined ? (
+        <p className="m-auto text-sm text-ink-500">Loading…</p>
+      ) : (
+        <>
+          <MessageList
+            timeline={timeline.data}
+            title={addresses.actionTarget}
+            myId={me.id}
+            actors={actors}
+            onLoadEarlier={onLoadEarlier}
+            onLoadToUnread={onLoadToUnread}
+            onSeen={onSeen}
+            enclosingThreadHash={addresses.threadHash}
+            head={head}
+            onDebug={onDebugReply}
+            debugMessageId={debugMessageId}
+          />
+          {timeline.data.conversation !== undefined && !isArchived && <Wakes target={addresses.actionTarget} />}
+          {isArchived ? (
+            <ArchivedComposerNotice
+              draftKey={addresses.draftKey}
+              legacyDraftKey={canShowArchivedLegacyDraft ? legacyThreadDraftKey : undefined}
+              archivedAt={effectiveArchivedAt}
+              isThread
+            />
+          ) : (
+            /* Files go to the channel: a thread is seen by exactly those who see it, and may not exist before this reply. */
+            <Composer
+              placeholder={composerPlaceholder}
+              ariaLabel="Reply…"
+              target={addresses.channelAddress}
+              draftKey={addresses.draftKey}
+              draftLabel={threadTarget(channel, seq)}
+              legacyDraftKey={legacyThreadDraftKey}
+              onSend={onSend}
+            />
+          )}
+          <MessageReceiptsDialog
+            message={rootReceiptsOpen ? liveRootMessage : undefined}
+            myId={me.id}
+            actors={actors}
+            openerRef={rootReceiptsOpenerRef}
+            onClose={onCloseRootReceipts}
+          />
+        </>
+      )}
+    </SidePane>
+  );
+}
+
+/** The message a thread is under, elevated as a topic card at its top. */
+function RootMessage({
+  message,
+  sender,
+  actors,
+  me,
+  channel,
+  threadHash,
+  originTasks,
+  debugOpen,
+  receiptsOpen,
+  onLocateRoot,
+  onDebug,
+  onReceipts,
+}: {
+  readonly message: MessageDto;
+  readonly sender: ActorDto | undefined;
+  readonly actors: ReadonlyMap<string, ActorDto>;
+  readonly me: Pick<ActorDto, "id" | "handle">;
+  readonly channel: string;
+  readonly threadHash: string;
+  readonly originTasks: readonly TaskDto[] | undefined;
+  readonly debugOpen: boolean;
+  readonly receiptsOpen: boolean;
+  readonly onLocateRoot: (() => void) | undefined;
+  readonly onDebug: ((message: MessageDto, opener?: HTMLElement | null) => void) | undefined;
+  readonly onReceipts: ((message: MessageDto, opener?: HTMLElement | null) => void) | undefined;
+}) {
+  const agent = sender?.kind === "agent";
+  const mentionedActors = useMemo(
+    () => mentionedActorsForMessage(message.mentions, actors, me),
+    [message.mentions, actors, me],
+  );
+  const markdownMentions = useMemo<MarkdownMentionOptions | undefined>(
+    () =>
+      mentionedActors === undefined
+        ? undefined
+        : { actors: mentionedActors, myHandle: me.handle, onCopySelf: copySelfMentionHandle },
+    [mentionedActors, me.handle],
+  );
+  return (
+    <div
+      data-thread-root-card={message.conv_seq}
+      className={`group flex gap-3 border-b border-ink-200/90 px-4 pt-3.5 pb-3 dark:border-ink-800 ${
+        debugOpen ? "bg-signal-50/85 dark:bg-signal-950/35" : "bg-white/75 dark:bg-ink-950/45"
+      }`}
+    >
+      <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
+      <div className="min-w-0 flex-1">
+        <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <span className="min-w-0 text-sm font-semibold break-words">{sender?.display_name ?? message.sender_handle}</span>
+          {agent && <AgentTag />}
+          <time dateTime={message.created_at} className="text-xs text-ink-500">
+            {formatTime(message.created_at)}
+          </time>
+          {onLocateRoot !== undefined ? (
+            <button
+              type="button"
+              onClick={onLocateRoot}
+              title={`Show #${message.conv_seq} in ${channel}`}
+              className="font-mono text-xs text-ink-400 tabular-nums transition-colors hover:text-ink-700 hover:underline dark:text-ink-500 dark:hover:text-ink-300"
+            >
+              #{message.conv_seq} in {channel}
+            </button>
+          ) : (
+            <span className="font-mono text-xs break-words text-ink-400 tabular-nums">
+              #{message.conv_seq} in {channel}
+            </span>
+          )}
+        </p>
+        <div className="mt-1 text-sm">
+          <Markdown text={message.content} mentions={markdownMentions} />
+        </div>
+        {originTasks !== undefined && originTasks.length > 0 && (
+          <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <OriginTaskChips tasks={originTasks} myHandle={me.handle} />
+          </div>
+        )}
+      </div>
+      <MessageMoreMenu
+        message={message}
+        selected={debugOpen || receiptsOpen}
+        onDebug={onDebug}
+        onReceipts={onReceipts}
+        copyText={message.content}
+        copyLink={{ hash: threadHash, label: "Copy thread link" }}
+      />
+    </div>
+  );
+}

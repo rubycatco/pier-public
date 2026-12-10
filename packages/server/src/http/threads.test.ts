@@ -1,0 +1,252 @@
+import { randomUUID } from "node:crypto";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import type { Database, DbTx } from "../db/client.ts";
+import { conversations, messages } from "../db/schema.ts";
+import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type TestActor } from "../db/testing.ts";
+import { createApp } from "./app.ts";
+import { apiClient, type ApiClient } from "./testing.ts";
+
+let database: Database;
+let api: ApiClient;
+beforeAll(async () => {
+  database = await createPgliteDatabase();
+  api = apiClient(createApp({ db: database.db, isDraining: () => false }));
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const inTx = <T>(work: (tx: DbTx) => Promise<T>): Promise<T> => database.db.transaction(work);
+const seed = () => inTx(seedWorkspace);
+const human = () => inTx((tx) => createActor(tx, "human"));
+
+async function say(actor: TestActor, target: string, text: string) {
+  const sent = await api.send(actor, target, text);
+  expect([sent.status, sent.error?.message], `sending "${text}" to ${target}`).toEqual([201, undefined]);
+  return sent.body.message;
+}
+
+describe("replying in a thread", () => {
+  it("starts the thread under a channel's message with the first reply, and reuses it after", async () => {
+    const { owner, channelName } = await seed();
+    const other = await human();
+    const channel = `#${channelName}`;
+    const topic = await say(owner, channel, "topic");
+    const thread = `${channel}:${topic.conv_seq}`;
+
+    const first = await say(other, thread, "first reply");
+    const second = await say(owner, thread, "second reply");
+
+    expect(first.conversation_id).not.toBe(topic.conversation_id);
+    expect([second.conversation_id, first.conv_seq, second.conv_seq]).toEqual([first.conversation_id, 1, 2]);
+    const read = await api.read(other, thread);
+    expect(read.body.conversation).toMatchObject({ id: first.conversation_id, kind: "thread", target: thread });
+    expect(read.body.messages.map((message) => message.content)).toEqual(["first reply", "second reply"]);
+    // The channel itself is unchanged: one message, which now has a thread of two replies.
+    const inChannel = await api.read(other, channel);
+    expect(inChannel.body.messages.map((message) => [message.content, message.thread_replies, message.thread_chat_replies])).toEqual([
+      ["topic", 2, 2],
+    ]);
+    expect((await api.threads(other, channel)).body).toEqual({
+      threads: [{ seq: topic.conv_seq, target: thread, replies: 2, chat_replies: 2 }],
+    });
+  });
+
+  it("lists the latest 500 threads in order, including threads with only events", async () => {
+    const { owner, channelId, channelName } = await seed();
+    const topics = Array.from({ length: 502 }, (_, i) => ({
+      id: randomUUID(),
+      conversationId: channelId,
+      convSeq: i + 1,
+      senderId: owner.id,
+      kind: "chat" as const,
+      content: "Topic",
+    }));
+    // The newest channel message has no thread. The oldest thread falls outside the requested page.
+    const threads = topics.slice(0, -1).map((topic) => ({
+      id: randomUUID(),
+      kind: "thread" as const,
+      parentConversationId: channelId,
+      parentMessageId: topic.id,
+      lastSeq: 1,
+    }));
+    await inTx(async (tx) => {
+      await tx.insert(messages).values(topics);
+      await tx.insert(conversations).values(threads);
+      await tx.insert(messages).values(threads.map((thread, i): typeof messages.$inferInsert => ({
+        conversationId: thread.id,
+        convSeq: 1,
+        senderId: owner.id,
+        kind: i % 2 === 0 ? "event" : "chat",
+        content: "Reply",
+      })));
+    });
+
+    const listed = await api.threads(owner, `#${channelName}`);
+    expect(listed.body.threads).toEqual(topics.slice(1, -1).toReversed().map(({ convSeq }) => ({
+      seq: convSeq, target: `#${channelName}:${convSeq}`, replies: 1, chat_replies: convSeq % 2 === 0 ? 1 : 0,
+    })));
+  });
+
+  it("also takes the conversation id of the thread", async () => {
+    const { owner, channelName } = await seed();
+    const topic = await say(owner, `#${channelName}`, "topic");
+    const reply = await say(owner, `#${channelName}:${topic.conv_seq}`, "reply");
+
+    const again = await say(owner, reply.conversation_id, "again, by id");
+    expect([again.conversation_id, again.conv_seq]).toEqual([reply.conversation_id, 2]);
+  });
+
+  it("makes one thread when two replies to the same message race", async () => {
+    const { owner, channelName } = await seed();
+    const topic = await say(owner, `#${channelName}`, "topic");
+    const thread = `#${channelName}:${topic.conv_seq}`;
+
+    const replies = await Promise.all([1, 2, 3].map((n) => api.send(owner, thread, `reply ${n}`)));
+
+    expect(replies.map((reply) => reply.status)).toEqual([201, 201, 201]);
+    expect(new Set(replies.map((reply) => reply.body.message.conversation_id)).size).toBe(1);
+    expect(replies.map((reply) => reply.body.message.conv_seq).toSorted()).toEqual([1, 2, 3]);
+  });
+
+  it("puts the thread in the inbox of whoever wrote the message, without a mention, including a plain-text topic summary", async () => {
+    const { owner, agent, channelName } = await seed();
+    const topic = await say(agent, `#${channelName}`, "## **API 约定** (`v1`)\n> 讨论 [OpenAPI](/docs/API.md) 兼容策略");
+    await say(owner, `#${channelName}:${topic.conv_seq}`, "a reply that names nobody");
+
+    const inboxEntries = (await api.inbox(agent)).body.entries;
+    const threads = inboxEntries.filter((entry) => entry.conversation.kind === "thread");
+    expect(threads.map((entry) => [entry.conversation.target, entry.unread, entry.topic])).toEqual([
+      [`#${channelName}:${topic.conv_seq}`, 1, "API 约定 (v1) 讨论 OpenAPI 兼容策略"],
+    ]);
+    // Non-thread inbox entries do not carry `topic`.
+    await say(owner, `@${agent.handle}`, "direct ping");
+    const dmEntry = (await api.inbox(agent)).body.entries.find((entry) => entry.conversation.kind === "dm");
+    expect(dmEntry).toBeDefined();
+    expect(dmEntry).not.toHaveProperty("topic");
+  });
+
+  it("distinguishes projection-only threads (`chat_replies: 0`) from threads with chat replies while keeping `replies` additive-compatible", async () => {
+    const { owner, agent, channelName } = await seed();
+    const channel = `#${channelName}`;
+    const projectionOnlyRoot = await say(owner, channel, "Spawn two Tasks with no chat replies");
+    const mixedRoot = await say(owner, channel, "Spawn a Task and also discuss in thread");
+    const untouchedRoot = await say(owner, channel, "No thread at all");
+
+    const taskA = (
+      await api.createTask(owner, {
+        title: "First Task",
+        home: channel,
+        assignee: agent.handle,
+        from_message: { target: channel, seq: projectionOnlyRoot.conv_seq },
+      })
+    ).body.task;
+    const taskB = (
+      await api.createTask(owner, {
+        title: "Second Task",
+        home: channel,
+        assignee: agent.handle,
+        from_message: { target: channel, seq: projectionOnlyRoot.conv_seq },
+      })
+    ).body.task;
+    expect((await api.updateTask(agent, taskA.ref, { status: "in_progress" })).status).toBe(200);
+    expect((await api.updateTask(agent, taskA.ref, { status: "done", result: "Done A." })).status).toBe(200);
+    expect((await api.updateTask(agent, taskB.ref, { status: "in_progress" })).status).toBe(200);
+    expect((await api.updateTask(agent, taskB.ref, { status: "done", result: "Done B." })).status).toBe(200);
+
+    const mixedTask = (
+      await api.createTask(owner, {
+        title: "Mixed Task",
+        home: channel,
+        assignee: agent.handle,
+        from_message: { target: channel, seq: mixedRoot.conv_seq },
+      })
+    ).body.task;
+    expect((await api.updateTask(agent, mixedTask.ref, { status: "in_progress" })).status).toBe(200);
+    expect((await api.updateTask(agent, mixedTask.ref, { status: "done", result: "Done mixed." })).status).toBe(200);
+    await say(owner, `${channel}:${mixedRoot.conv_seq}`, "Follow-up chat reply in the thread");
+
+    expect((await api.threads(owner, channel)).body).toEqual({
+      threads: [
+        // Each Task said in the thread when it was made, and again when it was done.
+        { seq: mixedRoot.conv_seq, target: `${channel}:${mixedRoot.conv_seq}`, replies: 3, chat_replies: 1 },
+        {
+          seq: projectionOnlyRoot.conv_seq,
+          target: `${channel}:${projectionOnlyRoot.conv_seq}`,
+          replies: 4,
+          chat_replies: 0,
+        },
+      ],
+    });
+
+    const page = (await api.read(owner, channel)).body.messages;
+    expect(page.map((message) => [message.conv_seq, message.thread_replies, message.thread_chat_replies])).toEqual([
+      [projectionOnlyRoot.conv_seq, 4, 0],
+      [mixedRoot.conv_seq, 3, 1],
+      [untouchedRoot.conv_seq, undefined, undefined],
+    ]);
+  });
+
+  it("refuses a thread under a message that does not exist, and a thread target that is not a channel's", async () => {
+    const { owner, agent, channelName } = await seed();
+    await say(owner, `@${agent.handle}`, "hello");
+
+    const missing = await api.send(owner, `#${channelName}:7`, "anyone?");
+    expect([missing.status, missing.error?.message]).toEqual([400, `#${channelName} has no message 7.`]);
+    expect((await api.send(owner, `@${agent.handle}:1`, "a thread in a DM?")).error?.code).toBe("INVALID_REQUEST");
+    expect((await api.send(owner, `#no-such-channel:1`, "?")).status).toBe(404);
+    // Reading a thread nobody has replied in yet finds no conversation: it exists from its first reply.
+    const topic = await say(owner, `#${channelName}`, "topic");
+    const thread = `#${channelName}:${topic.conv_seq}`;
+    const unanswered = await api.read(owner, thread);
+    expect([unanswered.status, unanswered.error?.code, unanswered.error?.message]).toEqual([
+      404,
+      "CONVERSATION_NOT_FOUND",
+      `Message ${topic.conv_seq} of #${channelName} has no replies yet, so ${thread} has nothing to read. Send to ${thread} to start its thread.`,
+    ]);
+    const nothing = await api.read(owner, `#${channelName}:7`);
+    expect([nothing.status, nothing.error?.message]).toEqual([404, `Conversation #${channelName}:7 was not found`]);
+  });
+
+  it("says a thread has no replies yet only to one who can see its message", async () => {
+    const { owner } = await seed();
+    const outsider = await human();
+    const name = `quiet-${randomUUID().slice(0, 8)}`;
+    await inTx((tx) => createConversation(tx, { kind: "private", name }, [owner.id]));
+    const topic = await say(owner, `#${name}`, "members only, no replies");
+    const thread = `#${name}:${topic.conv_seq}`;
+
+    expect((await api.read(owner, thread)).error?.message).toContain("has no replies yet");
+    // To an outsider, the message that exists reads exactly as one that does not, and as a channel that does not.
+    for (const target of [thread, `#${name}:${topic.conv_seq + 1}`, `#no-such-${name}:1`]) {
+      const read = await api.read(outsider, target);
+      expect([read.status, read.error?.code, read.error?.message]).toEqual([404, "CONVERSATION_NOT_FOUND", `Conversation ${target} was not found`]);
+    }
+  });
+
+  it("answers for a thread in a private channel to an outsider as for one that does not exist", async () => {
+    const { owner } = await seed();
+    const outsider = await human();
+    const name = `secret-${randomUUID().slice(0, 8)}`;
+    await inTx((tx) => createConversation(tx, { kind: "private", name }, [owner.id]));
+    const topic = await say(owner, `#${name}`, "members only");
+    await say(owner, `#${name}:${topic.conv_seq}`, "a reply");
+
+    expect((await api.read(outsider, `#${name}:${topic.conv_seq}`)).status).toBe(404);
+    expect((await api.send(outsider, `#${name}:${topic.conv_seq}`, "let me in")).status).toBe(404);
+    expect((await api.send(outsider, `#${name}:${topic.conv_seq + 1}`, "or here")).status).toBe(404);
+    expect((await api.threads(outsider, `#${name}`)).status).toBe(404);
+  });
+
+  it("refuses to start a thread in an archived channel", async () => {
+    const { owner } = await seed();
+    const name = `old-${randomUUID().slice(0, 8)}`;
+    const channel = await inTx((tx) => createConversation(tx, { kind: "channel", name }, [owner.id]));
+    const topic = await say(owner, `#${name}`, "before it was archived");
+    await inTx((tx) => tx.execute(`UPDATE conversations SET archived_at = now() WHERE id = '${channel.id}'`));
+
+    expect((await api.send(owner, `#${name}:${topic.conv_seq}`, "too late")).status).toBe(404);
+  });
+});

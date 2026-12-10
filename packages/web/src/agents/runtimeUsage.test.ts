@@ -1,0 +1,62 @@
+import { describe, expect, it } from "vitest";
+
+import { balanceText, heldResets, percentUsed, randomUuid, readAgo, resetCount, resetNote, span, upcoming, usageLevel, usageRuntimes } from "./runtimeUsage.ts";
+
+const NOW = new Date("2026-12-07T10:00:00.000Z");
+const at = (iso: string): string => `at ${iso.slice(11, 16)}`;
+
+describe("a computer's runtime usage", () => {
+  it("is asked of the runtimes its daemon found installed and signed in", () => {
+    expect(usageRuntimes({ runtimes: { claude: { status: "ok", models: [] }, antigravity: { status: "unavailable", reason: "not installed" }, codex: { status: "ok", models: [] } } })).toEqual([
+      "claude",
+      "codex",
+    ]);
+    expect(usageRuntimes({ runtimes: null })).toEqual([]);
+  });
+
+  it("shows how much is used as a percentage, a little as a little and a full window as full", () => {
+    expect([0, 0.004, 0.0778, 0.76, 1, 1.4].map(percentUsed)).toEqual(["0%", "<1%", "8%", "76%", "100%", "100%"]);
+    expect([0.5, 0.8, 1].map(usageLevel)).toEqual(["normal", "high", "full"]);
+  });
+
+  it("says when a window resets only for a time still to come, as some runtimes report 1970 for none", () => {
+    expect(resetNote({ resets_at: "2026-12-07T13:20:00.000Z" }, NOW, at)).toBe("Resets in 3 h 20 min, at 13:20");
+    expect(resetNote({ resets_at: "1970-01-01T00:00:00.000Z" }, NOW, at)).toBeUndefined();
+    expect(resetNote({}, NOW, at)).toBeUndefined();
+    expect(upcoming("not a time", NOW)).toBeUndefined();
+    expect([30_000, 12 * 60_000, 2 * 3_600_000, 5 * 86_400_000 + 3_600_000].map(span)).toEqual(["under a minute", "12 min", "2 h", "5 d 1 h"]);
+    expect(readAgo("2026-12-07T09:58:00.000Z", NOW)).toBe("2 min ago");
+    expect(readAgo("2026-12-07T09:59:40.000Z", NOW)).toBe("just now");
+  });
+
+  it("shows a credits balance without a unit, and a long number shortened", () => {
+    expect(balanceText("1234.5678900000")).toBe("1,234.57");
+    expect(balanceText("$12")).toBe("$12");
+  });
+
+  it("lists the limit resets that can be spent now", () => {
+    const usage = {
+      status: "available",
+      rate_limited: false,
+      windows: [],
+      limit_resets: {
+        available: 1,
+        resets: [
+          { id: "a", status: "available" },
+          { id: "b", status: "redeemed" },
+        ],
+      },
+    } as const;
+
+    expect(heldResets(usage).map((reset) => reset.id)).toEqual(["a"]);
+    expect(heldResets({ status: "unsupported", reason: "no" })).toEqual([]);
+    expect([resetCount(1), resetCount(2)]).toEqual(["1 limit reset", "2 limit resets"]);
+  });
+
+  it("names each attempt to spend one with a fresh UUID the server takes", () => {
+    const keys = new Set(Array.from({ length: 50 }, randomUuid));
+
+    expect(keys.size).toBe(50);
+    for (const key of keys) expect(key).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  });
+});

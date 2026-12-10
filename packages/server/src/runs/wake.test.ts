@@ -1,0 +1,714 @@
+import { eq, sql } from "drizzle-orm";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import type { Database, DbPool } from "../db/client.ts";
+import {
+  conversationMembers,
+  conversations,
+  docs,
+  messages,
+  readStates,
+  taskDependencies,
+  tasks,
+} from "../db/schema.ts";
+import {
+  createActor,
+  createConversation,
+  createPgliteDatabase,
+  emptyDatabase,
+  insertTask,
+  seedWorkspace,
+} from "../db/testing.ts";
+import { appendMessage } from "../messages/appendMessage.ts";
+import {
+  DEFAULT_WAKE_DEPTH_LIMIT,
+  findNeeds,
+  handledSeq,
+  needsAgent,
+  readStateOf,
+  SELF_WAKE,
+  WAKES_ASSIGNEE,
+  type Need,
+  type NeedCause,
+} from "./wake.ts";
+
+let database: Database;
+
+beforeAll(async () => {
+  database = await createPgliteDatabase();
+});
+
+afterAll(async () => {
+  await database.close();
+});
+
+beforeEach(async () => {
+  await emptyDatabase(database.db);
+});
+
+interface ReferenceNeedRow {
+  readonly agent_id: string;
+  readonly conversation_id: string;
+  readonly task_id: string | null;
+  readonly since: Date | string;
+  readonly causes: readonly NeedCause[] | string;
+}
+
+/**
+ * Frozen verbatim pre-optimization `findUnreadNeeds` SQL (actors CROSS JOIN conversations +
+ * correlated subqueries), independent of `wake.ts`'s `needsAgent` implementation so differential
+ * tests catch any semantic drift in either `findUnreadNeeds` or `needsAgent`.
+ */
+async function referenceFindUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
+  const taskLimit = wakeDepthLimit * 4;
+  const needed = `
+    "messages"."conversation_id" = "conversations"."id"
+    AND "messages"."conv_seq" > GREATEST(coalesce("read_states"."last_read_seq", 0), coalesce("read_states"."last_delivered_seq", 0))
+    AND (
+      ("messages"."wake_depth" < ${wakeDepthLimit} AND (
+        ("messages"."kind" = 'chat'
+          AND "messages"."sender_id" <> "actors"."id"
+          AND NOT ("messages"."metadata" @> '{"wakes_assignee":true}'::jsonb
+            AND ("conversations"."kind" = 'task' AND EXISTS (
+              SELECT 1 FROM "tasks" WHERE "tasks"."workroom_conversation_id" = "conversations"."id" AND "tasks"."assignee_id" = "actors"."id"
+            )))
+          AND ("conversations"."kind" = 'dm'
+            OR "actors"."id" = ANY("messages"."mentions")
+            OR ("conversations"."kind" = 'thread' AND coalesce("read_states"."following", false)
+              AND "messages"."conv_seq" > coalesce("read_states"."replies_wake_after_seq", 0))
+            OR ("conversations"."kind" = 'task' AND EXISTS (
+              SELECT 1 FROM "tasks" WHERE "tasks"."workroom_conversation_id" = "conversations"."id" AND "tasks"."assignee_id" = "actors"."id"
+            ))
+            OR ("conversations"."kind" = 'task' AND EXISTS (
+              SELECT 1 FROM "tasks" WHERE "tasks"."workroom_conversation_id" = "conversations"."id"
+                AND "tasks"."status" = 'waiting' AND "tasks"."waiting_for_id" = "actors"."id"
+            ))))
+        OR ("messages"."kind" = 'chat' AND "conversations"."kind" IN ('channel', 'private')
+          AND EXISTS (SELECT 1 FROM "conversation_members"
+            WHERE "conversation_members"."conversation_id" = "conversations"."id"
+              AND "conversation_members"."actor_id" = "actors"."id"
+              AND "messages"."conv_seq" > "conversation_members"."watch_from_seq")
+          AND EXISTS (SELECT 1 FROM "actors" "topic_sender"
+            WHERE "topic_sender"."id" = "messages"."sender_id" AND "topic_sender"."kind" = 'human'))
+        OR (
+          ("messages"."kind" IN ('event', 'chat')
+            AND "messages"."metadata" @> '{"wakes_assignee":true}'::jsonb
+            AND "conversations"."kind" = 'task'
+            AND EXISTS (SELECT 1 FROM "tasks"
+              WHERE "tasks"."workroom_conversation_id" = "conversations"."id"
+                AND "tasks"."assignee_id" = "actors"."id"
+                AND ("tasks"."status" = 'in_progress' OR ("tasks"."status" = 'todo' AND NOT EXISTS (
+                  SELECT 1 FROM "task_dependencies"
+                  JOIN "tasks" AS "unfinished_dependency" ON "unfinished_dependency"."id" = "task_dependencies"."depends_on_task_id"
+                  WHERE "task_dependencies"."task_id" = "tasks"."id" AND "unfinished_dependency"."status" <> 'done'
+                )))))
+          OR ("messages"."kind" = 'event'
+            AND "conversations"."kind" = 'task'
+            AND EXISTS (SELECT 1 FROM "tasks"
+              WHERE "tasks"."workroom_conversation_id" = "conversations"."id"
+                AND "tasks"."status" = 'waiting'
+                AND "tasks"."waiting_for_id" = "actors"."id"
+                AND "tasks"."waiting_event_id" = "messages"."id")))
+      ))
+      OR ("messages"."wake_depth" < ${taskLimit} AND (
+        ("messages"."kind" IN ('event', 'chat')
+          AND "messages"."metadata" @> '{"wakes_assignee":true}'::jsonb
+          AND "conversations"."kind" = 'task'
+          AND EXISTS (SELECT 1 FROM "tasks"
+            WHERE "tasks"."workroom_conversation_id" = "conversations"."id"
+              AND "tasks"."assignee_id" = "actors"."id"
+              AND ("tasks"."status" = 'in_progress' OR ("tasks"."status" = 'todo' AND NOT EXISTS (
+                SELECT 1 FROM "task_dependencies"
+                JOIN "tasks" AS "unfinished_dependency" ON "unfinished_dependency"."id" = "task_dependencies"."depends_on_task_id"
+                WHERE "task_dependencies"."task_id" = "tasks"."id" AND "unfinished_dependency"."status" <> 'done'
+              )))))
+        OR ("messages"."kind" = 'event'
+          AND "conversations"."kind" = 'task'
+          AND EXISTS (SELECT 1 FROM "tasks"
+            WHERE "tasks"."workroom_conversation_id" = "conversations"."id"
+              AND "tasks"."status" = 'waiting'
+              AND "tasks"."waiting_for_id" = "actors"."id"
+              AND "tasks"."waiting_event_id" = "messages"."id"))))
+      OR ("messages"."kind" = 'event' AND "messages"."sender_id" = "actors"."id" AND "messages"."metadata" @> '{"self_wake":true}'::jsonb)
+    )
+  `;
+
+  const result = (await db.execute(
+    sql.raw(`
+      SELECT
+        "actors"."id" AS "agent_id",
+        "conversations"."id" AS "conversation_id",
+        (SELECT "tasks"."id" FROM "tasks"
+          WHERE "tasks"."workroom_conversation_id" = "conversations"."id" AND "tasks"."assignee_id" = "actors"."id") AS "task_id",
+        (SELECT min("messages"."created_at") FROM "messages" WHERE ${needed}) AS "since",
+        (SELECT coalesce(json_agg(json_build_object('id', "cause"."id", 'convSeq', "cause"."conv_seq") ORDER BY "cause"."conv_seq"), '[]'::json)
+          FROM (SELECT "messages"."id" AS "id", "messages"."conv_seq" AS "conv_seq" FROM "messages" WHERE ${needed}
+            ORDER BY "messages"."conv_seq") AS "cause") AS "causes"
+      FROM "actors"
+      INNER JOIN "conversations" ON true
+      INNER JOIN "conversations" AS "root"
+        ON "root"."id" = CASE WHEN "conversations"."kind" IN ('thread', 'task', 'doc')
+          THEN coalesce("conversations"."parent_conversation_id", "conversations"."id")
+          ELSE "conversations"."id" END
+      LEFT JOIN "read_states"
+        ON "read_states"."actor_id" = "actors"."id" AND "read_states"."target_kind" = 'conv' AND "read_states"."target_id" = "conversations"."id"
+      WHERE "actors"."kind" = 'agent'
+        AND "conversations"."archived_at" IS NULL
+        AND ("conversations"."kind" <> 'thread' OR "root"."archived_at" IS NULL)
+        AND "conversations"."last_seq" > GREATEST(coalesce("read_states"."last_read_seq", 0), coalesce("read_states"."last_delivered_seq", 0))
+        AND ("root"."kind" = 'channel'
+          OR ("root"."kind" IN ('task', 'doc') AND "root"."parent_conversation_id" IS NULL)
+          OR ("root"."kind" IN ('private', 'dm') AND EXISTS (
+            SELECT 1 FROM "conversation_members"
+            WHERE "conversation_members"."conversation_id" = "root"."id" AND "conversation_members"."actor_id" = "actors"."id"
+          )))
+        AND EXISTS (SELECT 1 FROM "messages" WHERE ${needed})
+      ORDER BY "since" ASC, "conversations"."id" ASC, "actors"."id" ASC
+    `),
+  )) as { readonly rows: readonly ReferenceNeedRow[] };
+
+  return result.rows.map((row) => ({
+    agentId: row.agent_id,
+    conversationId: row.conversation_id,
+    taskId: row.task_id,
+    since: row.since instanceof Date ? row.since : new Date(row.since),
+    causes: typeof row.causes === "string" ? (JSON.parse(row.causes) as readonly NeedCause[]) : row.causes,
+  }));
+}
+
+/** Verifies `findNeeds` agrees with both the frozen reference query and the exported `needsAgent` predicate. */
+async function expectMatchesReferenceAndNeedsAgent(wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT): Promise<Need[]> {
+  const actual = await findNeeds(database.db, wakeDepthLimit);
+  const expected = await referenceFindUnreadNeeds(database.db, wakeDepthLimit);
+  expect(actual).toEqual(expected);
+
+  for (const need of actual) {
+    const deliveredCauses = await database.db
+      .select({ id: messages.id, convSeq: messages.convSeq })
+      .from(messages)
+      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+      .leftJoin(readStates, readStateOf(need.agentId))
+      .where(
+        sql`${messages.conversationId} = ${need.conversationId}
+          AND ${messages.convSeq} > ${handledSeq}
+          AND ${needsAgent(need.agentId, wakeDepthLimit)}`,
+      )
+      .orderBy(messages.convSeq);
+    expect(deliveredCauses).toEqual(need.causes);
+  }
+  return actual;
+}
+
+describe("findNeeds optimization equivalence and edge cases", () => {
+  it("deduplicates a message that both matches a watched channel and mentions the watching agent", async () => {
+    const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+    await database.db.transaction(async (tx) => {
+      await appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "before watching",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await tx
+        .update(conversationMembers)
+        .set({ watchFromSeq: 1 })
+        .where(
+          sql`${conversationMembers.conversationId} = ${workspace.channelId} AND ${conversationMembers.actorId} = ${workspace.agentId}`,
+        );
+      await appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "watched topic that also mentions the watcher",
+        mentions: [workspace.agentId, workspace.agentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+    });
+
+    const needs = await expectMatchesReferenceAndNeedsAgent();
+    expect(needs).toHaveLength(1);
+    expect(needs[0]?.causes).toHaveLength(1);
+    expect(needs[0]?.causes[0]?.convSeq).toBe(2);
+  });
+
+  it("stops waking direct threads of an archived channel while keeping its Home Tasks and Docs waking", async () => {
+    const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+    let threadId = "";
+    let taskWorkroomId = "";
+    let taskId = "";
+    let docConvId = "";
+
+    await database.db.transaction(async (tx) => {
+      const rootMessage = await appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "topic before archive",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      const thread = await createConversation(tx, {
+        kind: "thread",
+        parentConversationId: workspace.channelId,
+        parentMessageId: rootMessage.id,
+      });
+      threadId = thread.id;
+      await tx.insert(readStates).values({
+        actorId: workspace.agentId,
+        targetKind: "conv",
+        targetId: thread.id,
+        following: true,
+      });
+      await appendMessage(tx, {
+        conversationId: thread.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "reply and mention inside thread of archived channel",
+        mentions: [workspace.agentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: thread.id,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "self wake in thread of archived channel",
+        metadata: SELF_WAKE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      const task = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: workspace.agentId,
+        status: "in_progress",
+      });
+      taskWorkroomId = task.workroomId;
+      taskId = task.id;
+      await appendMessage(tx, {
+        conversationId: task.workroomId,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content: "assigned to agent",
+        metadata: WAKES_ASSIGNEE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      const docConv = await createConversation(tx, {
+        kind: "doc",
+        parentConversationId: workspace.channelId,
+      });
+      docConvId = docConv.id;
+      await tx.insert(docs).values({
+        conversationId: docConv.id,
+        title: "Spec",
+        createdBy: workspace.ownerId,
+      });
+      await appendMessage(tx, {
+        conversationId: docConv.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "mention in doc under archived home",
+        mentions: [workspace.agentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      await tx
+        .update(conversations)
+        .set({ archivedAt: new Date("2026-12-09T10:00:00Z") })
+        .where(eq(conversations.id, workspace.channelId));
+    });
+
+    const needs = await expectMatchesReferenceAndNeedsAgent();
+    expect(needs.map((n) => n.conversationId).toSorted()).toEqual([taskWorkroomId, docConvId].toSorted());
+    expect(needs.some((n) => n.conversationId === threadId)).toBe(false);
+    expect(needs.find((n) => n.conversationId === taskWorkroomId)?.taskId).toBe(taskId);
+  });
+
+  it("wakes a newly assigned Task with no read_states row and only an assignment event, and wakes a done Task on another actor's chat", async () => {
+    const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+    let freshTaskWorkroomId = "";
+    let freshTaskId = "";
+    let doneWithChatWorkroomId = "";
+    let doneWithChatTaskId = "";
+    let doneWithOnlyEventWorkroomId = "";
+
+    await database.db.transaction(async (tx) => {
+      // Newly assigned Task: no read_states row at all, only a wakes_assignee event.
+      const freshTask = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: workspace.agentId,
+        status: "todo",
+      });
+      freshTaskWorkroomId = freshTask.workroomId;
+      freshTaskId = freshTask.id;
+      await appendMessage(tx, {
+        conversationId: freshTask.workroomId,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content: "assigned to agent",
+        metadata: WAKES_ASSIGNEE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      // Completed Task that receives a plain chat message from someone else after the assignee's cursor.
+      const doneWithChat = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: workspace.agentId,
+        status: "done",
+      });
+      doneWithChatWorkroomId = doneWithChat.workroomId;
+      doneWithChatTaskId = doneWithChat.id;
+      await appendMessage(tx, {
+        conversationId: doneWithChat.workroomId,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "done",
+        countsUnread: true,
+        breaksFreshness: false,
+      });
+      await tx.insert(readStates).values({
+        actorId: workspace.agentId,
+        targetKind: "conv",
+        targetId: doneWithChat.workroomId,
+        lastDeliveredSeq: 1,
+      });
+      await appendMessage(tx, {
+        conversationId: doneWithChat.workroomId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "follow-up question on closed task",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // Completed Task whose only unhandled messages are non-waking events (should NOT wake).
+      const doneOnlyEvent = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: workspace.agentId,
+        status: "done",
+      });
+      doneWithOnlyEventWorkroomId = doneOnlyEvent.workroomId;
+      await appendMessage(tx, {
+        conversationId: doneOnlyEvent.workroomId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "initial work",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await tx.insert(readStates).values({
+        actorId: workspace.agentId,
+        targetKind: "conv",
+        targetId: doneOnlyEvent.workroomId,
+        lastDeliveredSeq: 1,
+      });
+      await appendMessage(tx, {
+        conversationId: doneOnlyEvent.workroomId,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "done",
+        countsUnread: true,
+        breaksFreshness: false,
+      });
+      await appendMessage(tx, {
+        conversationId: doneOnlyEvent.workroomId,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content: "is live at abcdef0",
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+    });
+
+    const needs = await expectMatchesReferenceAndNeedsAgent();
+    expect(needs.map((n) => ({ conv: n.conversationId, taskId: n.taskId }))).toEqual(
+      expect.arrayContaining([
+        { conv: freshTaskWorkroomId, taskId: freshTaskId },
+        { conv: doneWithChatWorkroomId, taskId: doneWithChatTaskId },
+      ]),
+    );
+    expect(needs).toHaveLength(2);
+    expect(needs.some((n) => n.conversationId === doneWithOnlyEventWorkroomId)).toBe(false);
+  });
+
+  it("wakes an agent mentioned in an unassigned Task's brief (wakes_assignee chat with NULL assignee_id)", async () => {
+    const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+    let unassignedWorkroomId = "";
+
+    await database.db.transaction(async (tx) => {
+      const unassigned = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: null,
+        status: "backlog",
+      });
+      unassignedWorkroomId = unassigned.workroomId;
+      await appendMessage(tx, {
+        conversationId: unassigned.workroomId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "unassigned brief mentioning an agent",
+        mentions: [workspace.agentId],
+        metadata: WAKES_ASSIGNEE,
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+    });
+
+    const needs = await expectMatchesReferenceAndNeedsAgent();
+    expect(needs).toHaveLength(1);
+    expect(needs[0]).toMatchObject({
+      agentId: workspace.agentId,
+      conversationId: unassignedWorkroomId,
+      taskId: null,
+    });
+    expect(needs[0]?.causes).toHaveLength(1);
+  });
+
+  it("matches the reference query across all wake rules, depths, visibility boundaries, and multi-cause ordering", async () => {
+    const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+    await database.db.transaction(async (tx) => {
+      const otherAgent = await createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" });
+      const outsiderAgent = await createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "claude" });
+
+      // 1. DM between owner and agent (unread chat + agent's own chat + depth-capped chat).
+      const dmKey = [workspace.ownerId, workspace.agentId].toSorted().join(":");
+      const dm = await createConversation(tx, { kind: "dm", dmKey }, [workspace.ownerId, workspace.agentId]);
+      await appendMessage(tx, {
+        conversationId: dm.id,
+        senderId: workspace.agentId,
+        kind: "chat",
+        content: "own dm message",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: dm.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "human dm 1",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: dm.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "human dm 2",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: dm.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "too deep dm",
+        wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT,
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 2. Private channel: member vs non-member visibility + watching + agent top-level message (no wake).
+      const priv = await createConversation(tx, { kind: "private" }, [workspace.ownerId, workspace.agentId]);
+      await tx
+        .update(conversationMembers)
+        .set({ watchFromSeq: 1 })
+        .where(sql`${conversationMembers.conversationId} = ${priv.id} AND ${conversationMembers.actorId} = ${workspace.agentId}`);
+      await appendMessage(tx, {
+        conversationId: priv.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "at watch_from_seq (does not wake)",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: priv.id,
+        senderId: otherAgent.id,
+        kind: "chat",
+        content: "agent top-level in watched channel mentioning outsider (invisible to outsider)",
+        mentions: [outsiderAgent.id],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: priv.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "human topic after watch_from_seq",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 3. Followed thread with replies_wake_after_seq watermark vs unfollowed thread.
+      const chanRoot = await appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "thread root",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      const thread = await createConversation(tx, {
+        kind: "thread",
+        parentConversationId: workspace.channelId,
+        parentMessageId: chanRoot.id,
+      });
+      await tx.insert(readStates).values([
+        {
+          actorId: workspace.agentId,
+          targetKind: "conv",
+          targetId: thread.id,
+          following: true,
+          repliesWakeAfterSeq: 1,
+        },
+        {
+          actorId: otherAgent.id,
+          targetKind: "conv",
+          targetId: thread.id,
+          following: false,
+        },
+      ]);
+      await appendMessage(tx, {
+        conversationId: thread.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "spared reply at replies_wake_after_seq",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: thread.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "reply after watermark mentioning unfollowed agent",
+        mentions: [otherAgent.id],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 4. Blocked todo Task with brief mentioning both assignee (must NOT wake via mention) and third agent (MUST wake).
+      const blocker = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: otherAgent.id,
+        status: "in_progress",
+      });
+      const blocked = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: workspace.agentId,
+        status: "todo",
+      });
+      await tx.insert(taskDependencies).values({ taskId: blocked.id, dependsOnTaskId: blocker.id });
+      await appendMessage(tx, {
+        conversationId: blocked.workroomId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "brief mentioning assignee and third agent",
+        mentions: [workspace.agentId, outsiderAgent.id],
+        metadata: WAKES_ASSIGNEE,
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 5. In-progress Task receiving wakes_assignee at hop L (wakes assignee up to 4L, does NOT wake mentioned third agent).
+      await appendMessage(tx, {
+        conversationId: blocker.workroomId,
+        senderId: workspace.agentId,
+        kind: "chat",
+        content: "reopen/brief at hop L",
+        mentions: [outsiderAgent.id],
+        metadata: WAKES_ASSIGNEE,
+        wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT,
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: blocker.workroomId,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "task change at hop 4L (capped)",
+        metadata: WAKES_ASSIGNEE,
+        wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT * 4,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      // 6. Task waiting on an agent: stale waiting event vs current waiting_event_id at hop L + plain chat.
+      const waitingTask = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: workspace.agentId,
+        status: "waiting",
+        waitingOn: "answer",
+        waitingForId: otherAgent.id,
+      });
+      await appendMessage(tx, {
+        conversationId: waitingTask.workroomId,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "stale waiting question",
+        wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+      const activeAsk = await appendMessage(tx, {
+        conversationId: waitingTask.workroomId,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "current waiting question",
+        wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+      await tx.update(tasks).set({ waitingEventId: activeAsk.id }).where(eq(tasks.id, waitingTask.id));
+      await appendMessage(tx, {
+        conversationId: waitingTask.workroomId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "human comment in waiting task workroom",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 7. Self-wake at very high depth in a Task reassigned to someone else (still wakes original setter).
+      const handedOff = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: otherAgent.id,
+        status: "done",
+      });
+      await appendMessage(tx, {
+        conversationId: handedOff.workroomId,
+        senderId: workspace.agentId,
+        kind: "event",
+        content: "is back (wake 1)",
+        metadata: SELF_WAKE,
+        wakeDepth: 99,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      // 8. Standalone Task without Home (visible to everyone).
+      const noHome = await insertTask(tx, workspace.ownerId, {
+        assigneeId: outsiderAgent.id,
+        status: "todo",
+      });
+      await appendMessage(tx, {
+        conversationId: noHome.workroomId,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content: "assigned standalone task",
+        metadata: WAKES_ASSIGNEE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+    });
+
+    const needs = await expectMatchesReferenceAndNeedsAgent();
+    expect(needs.length).toBeGreaterThanOrEqual(8);
+  });
+});

@@ -1,0 +1,294 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  ACTIVITY_HASH,
+  BOARD_HASH,
+  CHANNELS_HASH,
+  DEBUG_HASH,
+  debugHashFromLocation,
+  hashForActivity,
+  hashForAgentDetails,
+  hashForBoard,
+  hashForChannelDetails,
+  hashForChannelTask,
+  hashForDebug,
+  hashForDoc,
+  hashForManageUsage,
+  hashForTarget,
+  INBOX_HASH,
+  internalHashFromHref,
+  isImplicitRootHash,
+  isPlainLeftClick,
+  MANAGE_HASH,
+  MANAGE_USAGE_HASH,
+  placeFromHash,
+  RUNS_HASH,
+  streamOf,
+  targetFromHash,
+  taskRefFromHref,
+  threadOf,
+  threadTarget,
+} from "./routes.ts";
+
+describe("the place in the URL", () => {
+  it.each([
+    ["#general", "#/c/general"],
+    ["@keel", "#/dm/keel"],
+    ["1b4e28ba-2fa1-41d2-883f-0016d3cca427", "#/t/1b4e28ba-2fa1-41d2-883f-0016d3cca427"],
+    // Channel names are free text, including question marks encoded before any query string.
+    ["#notes.md", "#/c/notes.md"],
+    ["#a/b c#d", "#/c/a%2Fb%20c%23d"],
+    ["#why?", "#/c/why%3F"],
+    ["#发布", "#/c/%E5%8F%91%E5%B8%83"],
+    ["#general:12", "#/c/general%3A12"],
+  ])("names %s as %s, and reads it back", (target, hash) => {
+    expect(hashForTarget(target)).toBe(hash);
+    expect(targetFromHash(hash)).toBe(target);
+  });
+
+  it.each(["", "#", "#/", "#/c/", "#/c/?task=T-12", "#/x/general", "#general", "#/c/%E0%A4%A"])("names no conversation as %j", (hash) => {
+    expect(targetFromHash(hash)).toBeUndefined();
+    expect(placeFromHash(hash)).toBeUndefined();
+  });
+
+  it("distinguishes an implicit root entry (/ or /#) from the explicit mobile conversation list (#/)", () => {
+    expect(CHANNELS_HASH).toBe("#/");
+    expect(isImplicitRootHash("")).toBe(true);
+    expect(isImplicitRootHash("#")).toBe(true);
+    expect(isImplicitRootHash(CHANNELS_HASH)).toBe(false);
+    expect(isImplicitRootHash(ACTIVITY_HASH)).toBe(false);
+    expect(isImplicitRootHash("#/c/general")).toBe(false);
+  });
+
+  it("names the board, Activity (with #/inbox alias), a Task's conversation by the Task's reference, and a conversation as a place", () => {
+    expect(placeFromHash(ACTIVITY_HASH)).toEqual({ kind: "activity" });
+    expect(placeFromHash(INBOX_HASH)).toEqual({ kind: "activity" });
+    expect(hashForActivity()).toBe("#/activity");
+    expect(hashForActivity("t-112")).toBe("#/activity?task=T-112");
+    expect(hashForActivity("t-112", INBOX_HASH)).toBe("#/inbox?task=T-112");
+    expect(hashForActivity("invalid")).toBe("#/activity");
+    expect(placeFromHash("#/activity?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
+    expect(placeFromHash("#/inbox?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
+    expect(placeFromHash("#/activity?task=T-0")).toEqual({ kind: "activity" });
+    expect(placeFromHash(BOARD_HASH)).toEqual({ kind: "board" });
+    expect(placeFromHash(RUNS_HASH)).toEqual({ kind: "runs" });
+    expect(placeFromHash("#/c/runs")).toEqual({ kind: "conversation", target: "#runs" });
+    expect(targetFromHash(BOARD_HASH)).toBeUndefined();
+    expect(placeFromHash(hashForTarget("T-42"))).toEqual({ kind: "conversation", target: "T-42" });
+    expect(placeFromHash("#/c/board")).toEqual({ kind: "conversation", target: "#board" });
+    expect(placeFromHash("#/board/x")).toBeUndefined();
+  });
+
+  it("opens a Task sidebar on the board or a channel via ?task=T-n while preserving encoded channel names and thread URLs", () => {
+    expect(hashForBoard()).toBe("#/board");
+    expect(hashForBoard("t-12")).toBe("#/board?task=T-12");
+    expect(hashForBoard("not-a-task")).toBe("#/board");
+    expect(placeFromHash("#/board?task=t-12")).toEqual({ kind: "board", taskRef: "T-12" });
+    expect(placeFromHash("#/board?task=T-0")).toEqual({ kind: "board" });
+    expect(placeFromHash("#/board?other=1")).toEqual({ kind: "board" });
+
+    expect(hashForChannelTask("#dev", "t-40")).toBe("#/c/dev?task=T-40");
+    expect(hashForChannelTask("#dev:86", "T-40")).toBe("#/c/dev?task=T-40");
+    expect(hashForChannelTask("#a/b c#d", "T-7")).toBe("#/c/a%2Fb%20c%23d?task=T-7");
+    expect(hashForChannelTask("#why?", "T-9")).toBe("#/c/why%3F?task=T-9");
+    expect(hashForChannelTask("#发布", "T-3")).toBe("#/c/%E5%8F%91%E5%B8%83?task=T-3");
+
+    expect(placeFromHash("#/c/dev?task=t-40")).toEqual({ kind: "conversation", target: "#dev", taskRef: "T-40" });
+    expect(placeFromHash("#/c/a%2Fb%20c%23d?task=T-7")).toEqual({ kind: "conversation", target: "#a/b c#d", taskRef: "T-7" });
+    expect(placeFromHash("#/c/why%3F?task=T-9")).toEqual({ kind: "conversation", target: "#why?", taskRef: "T-9" });
+    expect(placeFromHash("#/c/%E5%8F%91%E5%B8%83?task=T-3")).toEqual({ kind: "conversation", target: "#发布", taskRef: "T-3" });
+    // A single right sidebar slot: if ?task=T-n is attached to a thread URL, the parent channel stays on the left and the Task opens on the right.
+    expect(placeFromHash("#/c/dev:86?task=T-40")).toEqual({ kind: "conversation", target: "#dev", taskRef: "T-40" });
+    expect(placeFromHash("#/c/dev%3A86?task=T-40")).toEqual({ kind: "conversation", target: "#dev", taskRef: "T-40" });
+    // Non-channel targets do not carry a channel Task sidebar.
+    expect(placeFromHash("#/dm/keel?task=T-40")).toEqual({ kind: "conversation", target: "@keel" });
+    expect(placeFromHash("#/t/T-12?task=T-40")).toEqual({ kind: "conversation", target: "T-12" });
+  });
+
+  it("opens channel or direct-message Details via ?details=1 in the single right sidebar slot while yielding to ?task=T-n and ignoring standalone Tasks", () => {
+    expect(hashForChannelDetails("#dev")).toBe("#/c/dev?details=1");
+    expect(hashForChannelDetails("#dev:86")).toBe("#/c/dev?details=1");
+    expect(hashForChannelDetails("#a/b c#d")).toBe("#/c/a%2Fb%20c%23d?details=1");
+    expect(hashForChannelDetails("#why?")).toBe("#/c/why%3F?details=1");
+    expect(hashForChannelDetails("#发布")).toBe("#/c/%E5%8F%91%E5%B8%83?details=1");
+
+    expect(hashForAgentDetails("keel")).toBe("#/dm/keel?details=1");
+    expect(hashForAgentDetails("@keel")).toBe("#/dm/keel?details=1");
+
+    expect(placeFromHash("#/c/dev?details=1")).toEqual({ kind: "conversation", target: "#dev", details: true });
+    expect(placeFromHash("#/c/a%2Fb%20c%23d?details=1")).toEqual({
+      kind: "conversation",
+      target: "#a/b c#d",
+      details: true,
+    });
+    expect(placeFromHash("#/c/why%3F?details=1")).toEqual({ kind: "conversation", target: "#why?", details: true });
+    expect(placeFromHash("#/c/%E5%8F%91%E5%B8%83?details=1")).toEqual({
+      kind: "conversation",
+      target: "#发布",
+      details: true,
+    });
+    expect(placeFromHash("#/dm/keel?details=1")).toEqual({ kind: "conversation", target: "@keel", details: true });
+    // Thread target yields to Details in the single right sidebar slot.
+    expect(placeFromHash("#/c/dev:86?details=1")).toEqual({ kind: "conversation", target: "#dev", details: true });
+    expect(placeFromHash("#/c/dev%3A86?details=1")).toEqual({ kind: "conversation", target: "#dev", details: true });
+    // ?task=T-n wins on channels if both query parameters appear together; DMs ignore ?task=T-n and honor ?details=1.
+    expect(placeFromHash("#/c/dev?task=T-40&details=1")).toEqual({
+      kind: "conversation",
+      target: "#dev",
+      taskRef: "T-40",
+    });
+    expect(placeFromHash("#/dm/keel?task=T-40&details=1")).toEqual({
+      kind: "conversation",
+      target: "@keel",
+      details: true,
+    });
+    // Only details=1 opens the panel; standalone Tasks ignore it.
+    expect(placeFromHash("#/c/dev?details=0")).toEqual({ kind: "conversation", target: "#dev" });
+    expect(placeFromHash("#/c/dev?details=")).toEqual({ kind: "conversation", target: "#dev" });
+    expect(placeFromHash("#/dm/keel?details=0")).toEqual({ kind: "conversation", target: "@keel" });
+    expect(placeFromHash("#/t/T-12?details=1")).toEqual({ kind: "conversation", target: "T-12" });
+  });
+
+  it("recognizes standalone Task links and unmodified primary clicks for sidebar interception", () => {
+    expect(taskRefFromHref("#/t/T-12")).toBe("T-12");
+    expect(taskRefFromHref("#/t/t-12")).toBe("T-12");
+    expect(taskRefFromHref("#/t/1b4e28ba-2fa1-41d2-883f-0016d3cca427")).toBeUndefined();
+    expect(taskRefFromHref("#/c/dev?task=T-12")).toBeUndefined();
+    expect(taskRefFromHref("#/board?task=T-12")).toBeUndefined();
+    expect(taskRefFromHref("https://example.com/#/t/T-12")).toBeUndefined();
+    expect(taskRefFromHref(undefined)).toBeUndefined();
+
+    const base = { button: 0, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, defaultPrevented: false };
+    expect(isPlainLeftClick(base)).toBe(true);
+    expect(isPlainLeftClick({ ...base, button: 1 })).toBe(false);
+    expect(isPlainLeftClick({ ...base, metaKey: true })).toBe(false);
+    expect(isPlainLeftClick({ ...base, ctrlKey: true })).toBe(false);
+    expect(isPlainLeftClick({ ...base, shiftKey: true })).toBe(false);
+    expect(isPlainLeftClick({ ...base, altKey: true })).toBe(false);
+    expect(isPlainLeftClick({ ...base, defaultPrevented: true })).toBe(false);
+  });
+
+  it("names the owner's settings, its token usage child page, and a computer's code when pier daemon login links there", () => {
+    expect(placeFromHash(MANAGE_HASH)).toEqual({ kind: "manage" });
+    expect(placeFromHash(MANAGE_USAGE_HASH)).toEqual({ kind: "manage_usage", filters: {} });
+    expect(hashForManageUsage()).toBe("#/manage/usage");
+    expect(hashForManageUsage({ period: "14d", by: "model", metric: "all" })).toBe("#/manage/usage");
+    expect(hashForManageUsage({ period: "30d", by: "agent", metric: "uncached" })).toBe(
+      "#/manage/usage?period=30d&by=agent&metric=uncached",
+    );
+    expect(placeFromHash("#/manage/usage?period=30d&by=agent&metric=uncached")).toEqual({
+      kind: "manage_usage",
+      filters: { period: "30d", by: "agent", metric: "uncached" },
+    });
+    expect(placeFromHash("#/manage/usage?period=bogus&by=bogus&metric=bogus")).toEqual({
+      kind: "manage_usage",
+      filters: {},
+    });
+    expect(placeFromHash("#/pair/abcd-efgh")).toEqual({ kind: "manage", pairCode: "ABCD-EFGH" });
+    expect(placeFromHash("#/pair/")).toBeUndefined();
+    expect(placeFromHash("#/pair/<script>")).toBeUndefined();
+  });
+
+  it("names the owner's wake trace page, with optional agent, conversation and Run filters, and maps /debug paths to it", () => {
+    const convId = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+    const runId = "2c5f39cb-3fb2-42e3-994f-1127e4ddb538";
+    expect(placeFromHash(DEBUG_HASH)).toEqual({ kind: "debug", filters: {} });
+    expect(hashForDebug()).toBe("#/debug");
+    expect(hashForDebug({ agent: "@max", conversationId: convId, runId })).toBe(
+      `#/debug?agent=max&conversation_id=${convId}&run_id=${runId}`,
+    );
+    expect(placeFromHash(`#/debug?agent=%40max&conversation_id=${convId}&run_id=${runId}`)).toEqual({
+      kind: "debug",
+      filters: { agent: "max", conversationId: convId, runId },
+    });
+    expect(placeFromHash(`#/debug?conversation=${convId}&run=not-a-uuid`)).toEqual({
+      kind: "debug",
+      filters: { conversationId: convId },
+    });
+    expect(placeFromHash("#/c/debug")).toEqual({ kind: "conversation", target: "#debug" });
+    expect(debugHashFromLocation("/debug", `?agent=@scout&run=${runId}`)).toBe(`#/debug?agent=scout&run_id=${runId}`);
+    expect(debugHashFromLocation("/debug/", "")).toBe("#/debug");
+    expect(debugHashFromLocation("/", "")).toBeUndefined();
+  });
+});
+
+describe("threads", () => {
+  it("are named by the channel and the message they are under", () => {
+    const channelId = "c0000000-0000-4000-8000-000000000012";
+    expect(threadOf("#general:12")).toEqual({ channel: "#general", seq: 12 });
+    expect(threadOf(`${channelId}:12`)).toEqual({ channel: channelId, seq: 12 });
+    expect(streamOf(`${channelId}:12`)).toBe(channelId);
+    expect(threadTarget("#general", 12)).toBe("#general:12");
+    expect(placeFromHash("#/c/general:12")).toEqual({ kind: "conversation", target: "#general:12" });
+    expect(placeFromHash("#/c/general%3A12")).toEqual({ kind: "conversation", target: "#general:12" });
+    expect(placeFromHash("#/c/%E5%8F%91%E5%B8%83:3")).toEqual({ kind: "conversation", target: "#发布:3" });
+  });
+
+  it.each(["#general", "@keel:3", "#general:0", "#general:x", "T-4:2", "#:3"])("are not what %s names", (target) => {
+    expect(threadOf(target)).toBeUndefined();
+  });
+
+  it("keep their parent channel as the stream on the left, while other targets name themselves", () => {
+    expect(streamOf("#general:12")).toBe("#general");
+    expect(streamOf("#发布:3")).toBe("#发布");
+    expect(streamOf("#general")).toBe("#general");
+    expect(streamOf("@keel")).toBe("@keel");
+    expect(streamOf("T-42")).toBe("T-42");
+  });
+});
+
+describe("hashForConversation", () => {
+  it("opens Docs on the Doc page and channels, DMs, threads and Tasks on their conversation fragment", async () => {
+    const { hashForConversation } = await import("./routes.ts");
+    expect(hashForConversation({ kind: "doc", target: "D-12" })).toBe("#/d/D-12");
+    expect(hashForConversation({ kind: "task", target: "T-76" })).toBe("#/t/T-76");
+    expect(hashForConversation({ kind: "channel", target: "#dev" })).toBe("#/c/dev");
+    expect(hashForConversation({ kind: "thread", target: "#dev:133" })).toBe("#/c/dev%3A133");
+    expect(hashForConversation({ kind: "dm", target: "@max" })).toBe("#/dm/max");
+  });
+});
+
+describe("Doc section links and same-origin hash normalization", () => {
+  it("encodes and parses ?section= on Doc routes while preserving plain Doc URLs", () => {
+    expect(hashForDoc("d-7")).toBe("#/d/D-7");
+    expect(hashForDoc("D-7", "  ")).toBe("#/d/D-7");
+    expect(hashForDoc("d-7", "需要-marlow-拍板")).toBe(
+      "#/d/D-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF",
+    );
+
+    expect(placeFromHash("#/d/D-7")).toEqual({ kind: "doc", ref: "D-7" });
+    expect(placeFromHash("#/d/d-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF")).toEqual({
+      kind: "doc",
+      ref: "D-7",
+      section: "需要-marlow-拍板",
+    });
+    expect(placeFromHash("#/d/D-7?section=需要-marlow-拍板")).toEqual({
+      kind: "doc",
+      ref: "D-7",
+      section: "需要-marlow-拍板",
+    });
+    expect(placeFromHash("#/d/D-7?section=")).toEqual({ kind: "doc", ref: "D-7" });
+    expect(placeFromHash("#/d/D-7?other=1")).toEqual({ kind: "doc", ref: "D-7" });
+  });
+
+  it("normalizes same-origin workspace URLs to internal fragments without intercepting /p/ or external origins", () => {
+    const origin = "https://pier.example.com";
+    expect(internalHashFromHref("#/d/D-7?section=共识", origin)).toBe("#/d/D-7?section=共识");
+    expect(internalHashFromHref("/#/d/D-7?section=%E5%85%B1%E8%AF%86", origin)).toBe(
+      "#/d/D-7?section=%E5%85%B1%E8%AF%86",
+    );
+    expect(
+      internalHashFromHref(
+        "https://pier.example.com/#/d/D-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF",
+        origin,
+      ),
+    ).toBe("#/d/D-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF");
+
+    // Must not intercept public previews, API links, query-bearing server paths, or external sites.
+    expect(internalHashFromHref("https://pier.example.com/p/abc123token456789012345678901234", origin)).toBeUndefined();
+    expect(internalHashFromHref("https://pier.example.com/?code=1#/d/D-7", origin)).toBeUndefined();
+    expect(internalHashFromHref("https://github.com/rubycatco/pier/#/d/D-7", origin)).toBeUndefined();
+    expect(internalHashFromHref("#not-a-place", origin)).toBeUndefined();
+    expect(internalHashFromHref(undefined, origin)).toBeUndefined();
+  });
+});

@@ -1,0 +1,136 @@
+/**
+ * What wakes an agent in a channel, and in a thread (docs/DESIGN.md §4.5).
+ *
+ * An agent in a channel is on standby there unless it watches it: then a person's new message there wakes it,
+ * whoever the message names. On standby, a mention, a Task, or a reply in a thread it follows wakes it. Following a
+ * thread is the same switch for a thread: an agent follows one it wrote in or was named in, until it stops.
+ */
+
+import { and, asc, eq, isNull, sql } from "drizzle-orm";
+
+import type { MessageDto, WatchResponse } from "@pier/shared/protocol";
+
+import { isAdminAgent, isOwnerOrAdminAgent } from "../auth/permissions.ts";
+import type { Actor } from "../auth/tokens.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
+import { lockConversationsInOrder } from "../db/locks.ts";
+import { actors, conversationMembers, conversations, readStates } from "../db/schema.ts";
+import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, InvalidRequestError } from "../errors.ts";
+import { assertNotArchived, ensureThread, findConversation, parseTarget } from "./access.ts";
+import { holdCaller, recordChannelChange } from "./channelAdmin.ts";
+import { follow, unfollow } from "./readState.ts";
+
+/** The handles of the agents in the channel that are on standby there, by handle. */
+export async function standingBy(db: DbPool | DbTx, channelId: string): Promise<string[]> {
+  const rows = await db
+    .select({ handle: actors.handle })
+    .from(conversationMembers)
+    .innerJoin(actors, eq(actors.id, conversationMembers.actorId))
+    .where(
+      and(eq(conversationMembers.conversationId, channelId), eq(actors.kind, "agent"), isNull(conversationMembers.watchFromSeq)),
+    )
+    .orderBy(asc(actors.handle));
+  return rows.map((row) => row.handle);
+}
+
+async function actorByHandle(tx: DbTx, handle: string): Promise<{ readonly id: string; readonly handle: string; readonly kind: "human" | "agent" }> {
+  const bare = handle.replace(/^@/, "");
+  const [actor] = await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind }).from(actors).where(eq(actors.handle, bare));
+  if (actor === undefined) throw new InvalidRequestError(`No one is called @${bare}.`);
+  return actor;
+}
+
+const adminInChannelsOnly = (): ForbiddenError =>
+  new ForbiddenError("An admin agent changes what another agent watches in a channel, not in a thread: the agent follows a thread itself.");
+
+/** The answer to it, and its record in the channel when it was done for another agent and changed something. */
+export type WatchChange = WatchResponse & { readonly event?: MessageDto | undefined };
+
+/**
+ * Starts or stops an agent watching a channel, or an actor following a thread. Of a channel, only an agent that is in
+ * it: watching is about what wakes it, and joining is done by adding it. Anyone does it for themselves; an owner also
+ * for any agent; an admin agent for another agent in a channel both of them see (not in a thread). Done for another,
+ * a change to a channel is recorded there. Doing what is already so changes nothing, so watching again keeps where it
+ * began.
+ */
+export async function setWatching(
+  tx: DbTx,
+  caller: Pick<Actor, "id" | "kind" | "handle" | "role" | "run">,
+  options: { readonly target: string; readonly handle?: string | undefined; readonly on: boolean },
+): Promise<WatchChange> {
+  const wakeDepth = await holdCaller(tx, caller);
+  const target = parseTarget(options.target);
+  const subject = options.handle === undefined ? caller : await actorByHandle(tx, options.handle);
+  const forAnother = subject.id !== caller.id;
+  const asAdmin = forAnother && isAdminAgent(caller);
+  if (forAnother && !(isOwnerOrAdminAgent(caller) && subject.kind === "agent")) {
+    throw new ForbiddenError("Each one watches for itself; an owner may also do it for any agent, and an admin agent for another agent in a channel.");
+  }
+  if (asAdmin && target.type === "thread") throw adminInChannelsOnly();
+  // As the one it is for sees it: an owner manages an agent's channels, private ones it is not in among them, and
+  // stops it following only where it can follow. An admin agent, only where it sees too: elsewhere, as if the channel
+  // did not exist.
+  if (target.type === "thread") await ensureThread(tx, subject.id, target);
+  const conversation = await findConversation(tx, subject.id, target);
+  if (conversation === undefined) throw new ConversationNotFoundError(options.target);
+  if (asAdmin && (await findConversation(tx, caller.id, target))?.id !== conversation.id) throw new ConversationNotFoundError(options.target);
+  // Named by its id, a thread passes the check on the target above: the conversation it resolved to decides.
+  if (asAdmin && conversation.kind !== "channel" && conversation.kind !== "private") throw adminInChannelsOnly();
+
+  if (conversation.kind === "channel" || conversation.kind === "private") {
+    if (subject.kind !== "agent") {
+      throw new InvalidRequestError(
+        `@${subject.handle} is a person. Only an agent watches a channel: watching is about what wakes it. A person's channels are those they are in.`,
+      );
+    }
+    // The channel's conversation lock, then its row, as renaming takes them; `last_seq` is then where the next message
+    // comes after.
+    await lockConversationsInOrder(tx, [conversation.id]);
+    const [channel] = await tx
+      .select({ lastSeq: conversations.lastSeq, archivedAt: conversations.archivedAt })
+      .from(conversations)
+      .where(eq(conversations.id, conversation.id))
+      .for("no key update");
+    if (channel === undefined || channel.archivedAt !== null) {
+      throw new ConversationArchivedError(conversation.target);
+    }
+    const [before] = await tx
+      .select({ watchFromSeq: conversationMembers.watchFromSeq })
+      .from(conversationMembers)
+      .where(and(eq(conversationMembers.conversationId, conversation.id), eq(conversationMembers.actorId, subject.id)));
+    const changed = await tx
+      .update(conversationMembers)
+      .set({ watchFromSeq: options.on ? sql`coalesce(${conversationMembers.watchFromSeq}, ${channel?.lastSeq ?? 0})` : null })
+      .where(and(eq(conversationMembers.conversationId, conversation.id), eq(conversationMembers.actorId, subject.id)))
+      .returning({ watchFromSeq: conversationMembers.watchFromSeq });
+    if (changed.length === 0) {
+      throw new InvalidRequestError(
+        `@${subject.handle} is not in ${conversation.target}. Only an agent in a channel watches it: an owner or an admin agent adds it first (pier channels add).`,
+      );
+    }
+    const nowWatching = changed[0]?.watchFromSeq !== null;
+    const wasWatching = before !== undefined && before.watchFromSeq !== null;
+    const name = conversation.target;
+    const event =
+      forAnother && nowWatching !== wasWatching
+        ? await recordChannelChange(tx, caller, conversation.id, nowWatching ? `set @${subject.handle} to watch ${name}` : `set @${subject.handle} to standby in ${name}`, wakeDepth)
+        : undefined;
+    return { target: conversation.target, handle: subject.handle, watching: nowWatching, event };
+  }
+
+  if (conversation.kind !== "thread") {
+    throw new InvalidRequestError(
+      `${conversation.target} is not a channel or a thread. A direct message always wakes an agent, and a Task's workroom wakes whoever has the Task.`,
+    );
+  }
+  if (conversation.archivedAt !== null) throw new ConversationArchivedError(conversation.target);
+  await lockConversationsInOrder(tx, [conversation.id, conversation.rootId]);
+  await assertNotArchived(tx, conversation, conversation.target);
+  if (options.on) await follow(tx, [subject.id], conversation.id);
+  else await unfollow(tx, subject.id, conversation.id);
+  const [state] = await tx
+    .select({ following: readStates.following })
+    .from(readStates)
+    .where(and(eq(readStates.actorId, subject.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversation.id)));
+  return { target: conversation.target, handle: subject.handle, watching: state?.following ?? false };
+}

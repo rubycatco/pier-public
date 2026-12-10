@@ -1,0 +1,1057 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { ConversationDto, MessageDto, ReadMessagesResponse, ReceiptDto, ReceiptsResponse, TaskDto } from "@pier/shared/protocol";
+
+import { ApiError, type Api, type PageQuery } from "../api/client.ts";
+import { buildTimelineItems } from "./activity.ts";
+import { NOT_STARTED, type Timeline } from "./timeline.ts";
+import {
+  addSent,
+  applyChange,
+  catchUp,
+  loadEarlier,
+  loadEarlierToSeq,
+  loadEarlierToUnread,
+  openThreadRoot,
+  openTimeline,
+  PAGE_SIZE,
+  refreshEverything,
+  threadRootKey,
+  timelineKey,
+} from "./timelineStore.ts";
+
+const general: ConversationDto = { id: "c0000000-0000-4000-8000-000000000001", kind: "channel", name: "general", target: "#general" };
+const direct: ConversationDto = { id: "c0000000-0000-4000-8000-000000000002", kind: "dm", name: null, target: "@keel" };
+
+const message = (conversation: ConversationDto, seq: number): MessageDto => ({
+  id: `m-${conversation.target}-${seq}`,
+  conversation_id: conversation.id,
+  conv_seq: seq,
+  sender_id: "a0000000-0000-4000-8000-000000000002",
+  sender_handle: "keel",
+  kind: "chat",
+  content: `message ${seq}`,
+  mentions: [],
+  created_at: "2026-12-05T00:00:00.000Z",
+});
+
+/** A server that holds messages 1..count of each conversation it knows, and answers pages as the real one does. */
+function serverWith(counts: Record<string, number>, receipts: Record<string, Record<number, ReceiptDto[]>> = {}) {
+  const conversations: Record<string, ConversationDto> = {
+    "#general": general,
+    [general.id]: general,
+    "@keel": direct,
+    [direct.id]: direct,
+  };
+  const asked: { target: string; page: PageQuery }[] = [];
+  const withReceipts = (canonicalTarget: string, each: MessageDto): MessageDto => {
+    const own = receipts[canonicalTarget]?.[each.conv_seq];
+    return own === undefined ? each : { ...each, receipts: own };
+  };
+  const receiptsAsked: { target: string; from: number; to: number }[] = [];
+  const receiptsOf = vi.fn(async (target: string, from: number, to: number): Promise<ReceiptsResponse> => {
+    receiptsAsked.push({ target, from, to });
+    const conversation = conversations[target];
+    const canonical = conversation?.target ?? target;
+    const found: Record<string, ReceiptDto[]> = {};
+    for (const [seq, own] of Object.entries(receipts[canonical] ?? {})) {
+      if (conversation !== undefined && Number(seq) >= from && Number(seq) <= to) found[message(conversation, Number(seq)).id] = own;
+    }
+    return { receipts: found };
+  });
+  const messages = vi.fn(async (target: string, page: PageQuery): Promise<ReadMessagesResponse> => {
+    asked.push({ target, page });
+    const conversation = conversations[target];
+    const canonical = conversation?.target ?? target;
+    const count = counts[canonical];
+    if (conversation === undefined || count === undefined) {
+      throw new ApiError(404, "CONVERSATION_NOT_FOUND", `No conversation ${target}.`);
+    }
+    const all = Array.from({ length: count }, (_, index) => message(conversation, index + 1));
+    const selected =
+      page.after !== undefined
+        ? all.filter((each) => each.conv_seq > page.after!).slice(0, page.limit)
+        : all.filter((each) => each.conv_seq < (page.before ?? Infinity)).slice(-page.limit);
+    return { conversation, messages: selected.map((each) => withReceipts(canonical, each)), last_seq: count, last_read_seq: 0 };
+  });
+  const api = { messages, receipts: receiptsOf } as unknown as Api;
+  return { api, asked, counts, receipts, receiptsAsked };
+}
+
+const seqsOf = (queries: QueryClient, target: string) =>
+  queries.getQueryData<Timeline>(timelineKey(target))?.messages.map((each) => each.conv_seq);
+
+/** Conversations open on a page: each timeline has someone watching it, as a mounted conversation does. */
+const watching: (() => void)[] = [];
+afterEach(() => {
+  for (const stop of watching.splice(0)) stop();
+});
+async function opened(api: Api, ...targets: string[]): Promise<QueryClient> {
+  const queries = new QueryClient();
+  for (const target of targets) {
+    const observer = new QueryObserver(queries, {
+      queryKey: timelineKey(target),
+      queryFn: () => openTimeline(api, target),
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(observer.subscribe(() => {}));
+    await observer.refetch();
+  }
+  return queries;
+}
+
+/** The request that opens a conversation: its newest page. */
+const newestPage = (target: string) => ({ target, page: { limit: PAGE_SIZE } });
+
+/** Marks which query keys were invalidated since. */
+function invalidated(queries: QueryClient, ...keys: string[]): () => string[] {
+  for (const key of keys) queries.setQueryData([key], "fresh");
+  return () => keys.filter((key) => queries.getQueryState([key])?.isInvalidated === true);
+}
+
+describe("opening a conversation", () => {
+  it("fetches its newest page", async () => {
+    const { api, asked } = serverWith({ "#general": 120 });
+
+    const timeline = await openTimeline(api, "#general");
+
+    expect([timeline.messages.at(0)?.conv_seq, timeline.messages.at(-1)?.conv_seq, timeline.hasEarlier]).toEqual([71, 120, true]);
+    expect(asked).toEqual([{ target: "#general", page: { limit: PAGE_SIZE } }]);
+  });
+
+  it("shows a direct conversation nobody wrote in yet, or a thread nobody replied in, as empty, and any other missing one as an error", async () => {
+    const { api } = serverWith({});
+
+    expect(await openTimeline(api, "@keel")).toBe(NOT_STARTED);
+    expect(await openTimeline(api, "#general:12")).toBe(NOT_STARTED);
+    await expect(openTimeline(api, "#nowhere")).rejects.toMatchObject({ code: "CONVERSATION_NOT_FOUND" });
+  });
+
+  it("does not hide other failures of a direct conversation", async () => {
+    const api = { messages: vi.fn().mockRejectedValue(new ApiError(0, "SERVER_UNREACHABLE", "down")) } as unknown as Api;
+
+    await expect(openTimeline(api, "@keel")).rejects.toMatchObject({ code: "SERVER_UNREACHABLE" });
+  });
+});
+
+describe("catching up", () => {
+  it("fetches only what came after the last message held", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 3 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 5;
+    asked.length = 0;
+
+    await catchUp(api, queries, "#general");
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4, 5]);
+    expect(asked).toEqual([{ target: general.id, page: { after: 3, limit: PAGE_SIZE } }]);
+  });
+
+  it("walks page by page until it reaches the end", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 3 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 3 + 2 * PAGE_SIZE + 1;
+    asked.length = 0;
+
+    await catchUp(api, queries, "#general");
+
+    expect(seqsOf(queries, "#general")?.length).toBe(3 + 2 * PAGE_SIZE + 1);
+    expect(asked.map(({ page }) => page.after)).toEqual([3, 3 + PAGE_SIZE, 3 + 2 * PAGE_SIZE]);
+  });
+
+  it("asks once more after a page that was exactly full, and stops on the empty answer", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 0 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = PAGE_SIZE;
+    asked.length = 0;
+
+    await catchUp(api, queries, "#general");
+
+    expect(asked.map(({ page }) => page.after)).toEqual([0, PAGE_SIZE]);
+    expect(seqsOf(queries, "#general")?.length).toBe(PAGE_SIZE);
+  });
+
+  it("starts over instead of walking when it is very far behind", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 1 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 1 + 11 * PAGE_SIZE;
+    asked.length = 0;
+
+    await catchUp(api, queries, "#general");
+
+    expect([asked.length, asked.at(-1)]).toEqual([11, newestPage(general.id)]);
+    expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.at(-1)]).toEqual([
+      2 + 10 * PAGE_SIZE,
+      1 + 11 * PAGE_SIZE,
+    ]);
+  });
+
+  it("adds a message once when two catch-ups overlap", async () => {
+    const { api, counts } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 4;
+
+    await Promise.all([catchUp(api, queries, "#general"), catchUp(api, queries, "#general")]);
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("fetches a direct conversation whole once it exists, and nothing for a conversation that is not open", async () => {
+    const { api, asked, counts } = serverWith({});
+    const queries = await opened(api, "@keel");
+    counts["@keel"] = 1;
+    asked.length = 0;
+
+    await catchUp(api, queries, "@keel");
+    await catchUp(api, queries, "#general");
+
+    expect(queries.getQueryData<Timeline>(timelineKey("@keel"))).toMatchObject({ conversation: direct });
+    expect([seqsOf(queries, "@keel"), asked]).toEqual([[1], [newestPage("@keel")]]);
+  });
+
+  it("preserves newer cached messages when an earlier overlapping initialization of an empty timeline is in flight", async () => {
+    const { api, asked, counts } = serverWith({});
+    const queries = await opened(api, "@keel");
+    asked.length = 0;
+
+    const realMessages = vi.mocked(api.messages).getMockImplementation()!;
+    const delayedOlderOpen = Promise.withResolvers<void>();
+    let holdFirst = true;
+    vi.mocked(api.messages).mockImplementation(async (target, page) => {
+      const snapshot = await realMessages(target, page);
+      if (target === "@keel" && holdFirst) {
+        holdFirst = false;
+        await delayedOlderOpen.promise;
+      }
+      return snapshot;
+    });
+
+    // Event 1 (for another conversation) starts opening `@keel` when it only holds message [1].
+    counts["@keel"] = 1;
+    const olderEvent = applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+
+    // Message [2] arrives before that first response lands; Event 2 waits for initialization and catches up `[2]`.
+    counts["@keel"] = 2;
+    const newerEvent = applyChange(api, queries, { type: "conv:updated", conversation_id: direct.id });
+    delayedOlderOpen.resolve();
+    await Promise.all([olderEvent, newerEvent]);
+
+    expect(seqsOf(queries, "@keel")).toEqual([1, 2]);
+  });
+});
+
+describe("loading earlier messages", () => {
+  it("fetches the page that ends where the timeline begins", async () => {
+    const { api, asked } = serverWith({ "#general": 120 });
+    const queries = await opened(api, "#general");
+    asked.length = 0;
+
+    await loadEarlier(api, queries, "#general");
+
+    expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.length]).toEqual([21, 100]);
+    expect(asked).toEqual([{ target: general.id, page: { before: 71, limit: PAGE_SIZE } }]);
+
+    await loadEarlier(api, queries, "#general");
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))).toMatchObject({ hasEarlier: false });
+    expect(seqsOf(queries, "#general")?.length).toBe(120);
+  });
+
+  it("asks for nothing when the timeline already starts at the first message", async () => {
+    const { api, asked } = serverWith({ "#general": 3 });
+    const queries = await opened(api, "#general");
+    asked.length = 0;
+
+    await loadEarlier(api, queries, "#general");
+
+    expect(asked).toEqual([]);
+  });
+
+  it("surfaces a failed earlier-page fetch without dropping hasEarlier so clicking again loads the page", async () => {
+    const { api, asked } = serverWith({ "#general": 120 });
+    const queries = await opened(api, "#general");
+    asked.length = 0;
+
+    const realMessages = vi.mocked(api.messages).getMockImplementation()!;
+    vi.mocked(api.messages).mockImplementationOnce(async (target, page) => {
+      asked.push({ target, page });
+      throw new ApiError(502, "INTERNAL", "The server answered with HTTP 502.");
+    });
+
+    await expect(loadEarlier(api, queries, "#general")).rejects.toMatchObject({
+      status: 502,
+      message: "The server answered with HTTP 502.",
+    });
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))).toMatchObject({ hasEarlier: true });
+    expect(seqsOf(queries, "#general")?.at(0)).toBe(71);
+
+    vi.mocked(api.messages).mockImplementation(realMessages);
+    await loadEarlier(api, queries, "#general");
+    expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.length]).toEqual([21, 100]);
+  });
+
+  it("walks backward across multiple pages until reaching readSeqAtOpen + 1 and stops", async () => {
+    const { api, asked } = serverWith({ "#general": 200 });
+    const queries = await opened(api, "#general");
+    // Simulate having opened at `readSeqAtOpen = 65` with newest page `151..200` (135 unreads across 2 earlier pages).
+    queries.setQueryData<Timeline>(timelineKey("#general"), (now) =>
+      now === undefined ? now : { ...now, readSeqAtOpen: 65 },
+    );
+    asked.length = 0;
+
+    await loadEarlierToUnread(api, queries, "#general");
+
+    // Fetches `101..150` then `51..100` (`51 <= 65 + 1`) and stops without fetching `1..50`.
+    expect(asked).toEqual([
+      { target: general.id, page: { before: 151, limit: PAGE_SIZE } },
+      { target: general.id, page: { before: 101, limit: PAGE_SIZE } },
+    ]);
+    expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.at(-1)]).toEqual([51, 200]);
+  });
+
+  it("walks backward until reaching a requested parent message seq and reports whether it is loaded", async () => {
+    const { api, asked } = serverWith({ "#general": 200 });
+    const queries = await opened(api, "#general");
+    asked.length = 0;
+
+    // Already loaded (`151..200`): zero network requests.
+    expect(await loadEarlierToSeq(api, queries, "#general", 175)).toBe(true);
+    expect(asked).toEqual([]);
+
+    // Older message `#72`: fetches `101..150` then `51..100` and stops.
+    expect(await loadEarlierToSeq(api, queries, "#general", 72)).toBe(true);
+    expect(asked).toEqual([
+      { target: general.id, page: { before: 151, limit: PAGE_SIZE } },
+      { target: general.id, page: { before: 101, limit: PAGE_SIZE } },
+    ]);
+    expect(seqsOf(queries, "#general")?.at(0)).toBe(51);
+
+    // Beyond `maxPages = 0`: returns `false` without fetching further.
+    asked.length = 0;
+    expect(await loadEarlierToSeq(api, queries, "#general", 10, 0)).toBe(false);
+    expect(asked).toEqual([]);
+  });
+});
+
+describe("a message the user just sent", () => {
+  it("is shown at once, without asking the server", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    asked.length = 0;
+
+    await addSent(api, queries, "#general", message(general, 3));
+
+    expect([seqsOf(queries, "#general"), asked]).toEqual([[1, 2, 3], []]);
+  });
+
+  it("brings along what others wrote just before it", async () => {
+    const { api, counts } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 4;
+
+    await addSent(api, queries, "#general", message(general, 4));
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+  });
+
+  it("brings along what others wrote just before it in a conversation that was empty when it was opened", async () => {
+    const { api, counts } = serverWith({ "#general": 0 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 2;
+
+    await addSent(api, queries, "#general", message(general, 2));
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))?.hasEarlier).toBe(false);
+  });
+
+  it("makes a direct conversation that did not exist fetch itself", async () => {
+    const { api, counts } = serverWith({});
+    const queries = await opened(api, "@keel");
+    counts["@keel"] = 1;
+
+    await addSent(api, queries, "@keel", message(direct, 1));
+
+    expect(queries.getQueryData<Timeline>(timelineKey("@keel"))).toMatchObject({ conversation: direct });
+    expect(seqsOf(queries, "@keel")).toEqual([1]);
+  });
+});
+
+const receipt = (state: ReceiptDto["state"]): ReceiptDto[] => [
+  { actor_id: "a0000000-0000-4000-8000-000000000003", handle: "pick", kind: "agent", state },
+];
+const receiptsHeld = (queries: QueryClient, target: string) =>
+  queries.getQueryData<Timeline>(timelineKey(target))?.messages.map((each) => each.receipts?.[0]?.state);
+
+describe("receipts", () => {
+  it("change on the messages held, without fetching the messages again, when the server says they did", async () => {
+    const { api, asked, receipts, receiptsAsked } = serverWith(
+      { "#general": 4, "@keel": 1 },
+      { "#general": { 2: receipt("pending"), 3: receipt("pending") }, "@keel": { 1: receipt("pending") } },
+    );
+    const queries = await opened(api, "#general", "@keel");
+    asked.length = 0;
+    receipts["#general"] = { 2: receipt("read"), 3: receipt("received") };
+    receipts["@keel"] = { 1: receipt("read") };
+
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+
+    expect(receiptsHeld(queries, "#general")).toEqual([undefined, "read", "received", undefined]);
+    expect(receiptsHeld(queries, "@keel")).toEqual(["pending"]);
+    // Only the stretch that holds receipts is asked about, and no message is fetched again.
+    expect(receiptsAsked).toEqual([{ target: general.id, from: 2, to: 3 }]);
+    expect(asked).toEqual([]);
+  });
+
+  it("are fetched again on a (re)connection, as they may have changed while nobody listened", async () => {
+    const { api, receipts } = serverWith({ "#general": 2 }, { "#general": { 1: receipt("pending") } });
+    const queries = await opened(api, "#general");
+    receipts["#general"] = { 1: receipt("read") };
+
+    await refreshEverything(api, queries);
+
+    expect(receiptsHeld(queries, "#general")).toEqual(["read", undefined]);
+  });
+
+  it("keeps the newer read receipt when two refreshes complete in reverse order", async () => {
+    const target = "#general";
+    const { api } = serverWith({ [target]: 1 }, { [target]: { 1: receipt("pending") } });
+    const queries = await opened(api, target);
+    const oldReply = Promise.withResolvers<ReceiptsResponse>();
+    const id = message(general, 1).id;
+    vi.mocked(api.receipts)
+      .mockImplementationOnce(() => oldReply.promise)
+      .mockResolvedValueOnce({ receipts: { [id]: receipt("read") } });
+    const event = { type: "conv:receipts", conversation_id: general.id } as const;
+    const earlier = applyChange(api, queries, event);
+    await applyChange(api, queries, event);
+    expect(receiptsHeld(queries, target)).toEqual(["read"]);
+    oldReply.resolve({ receipts: { [id]: receipt("received") } });
+    await earlier;
+    expect(receiptsHeld(queries, target)).toEqual(["read"]);
+  });
+
+  it("refreshes an older held receipt when two held receipts span 1001 messages", async () => {
+    const target = "#general";
+    const { api, receipts } = serverWith({ [target]: 1001 }, { [target]: { 1: receipt("pending"), 1001: receipt("pending") } });
+    const queries = await opened(api, target);
+    while (queries.getQueryData<Timeline>(timelineKey(target))?.hasEarlier) {
+      await loadEarlier(api, queries, target);
+    }
+    receipts[target] = { 1: receipt("read"), 1001: receipt("pending") };
+    await refreshEverything(api, queries);
+    expect(receiptsHeld(queries, target)?.[0]).toBe("read");
+  });
+
+  it("keeps a receipt update that arrives while the message page is in flight", async () => {
+    const target = "#general";
+    const { api, receipts, counts } = serverWith({ [target]: 1 });
+    const queries = await opened(api, target);
+    counts[target] = 2;
+    receipts[target] = { 2: receipt("pending") };
+    const snapshot = await api.messages(target, { after: 1, limit: PAGE_SIZE });
+    const page = Promise.withResolvers<ReadMessagesResponse>();
+    vi.mocked(api.messages).mockImplementationOnce(() => page.promise);
+    const more = applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+    receipts[target] = { 2: receipt("read") };
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+    page.resolve(snapshot);
+    await more;
+    expect(receiptsHeld(queries, target)).toEqual([undefined, "read"]);
+  });
+
+  it("keeps a receipt update that arrives while an earlier page is in flight", async () => {
+    const target = "#general";
+    const { api, receipts } = serverWith({ [target]: PAGE_SIZE + 1 }, { [target]: { 1: receipt("pending") } });
+    const queries = await opened(api, target);
+    const snapshot = await api.messages(target, { before: 2, limit: PAGE_SIZE });
+    const page = Promise.withResolvers<ReadMessagesResponse>();
+    vi.mocked(api.messages).mockImplementationOnce(() => page.promise);
+    const earlier = loadEarlier(api, queries, target);
+    receipts[target] = { 1: receipt("read") };
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+    page.resolve(snapshot);
+    await earlier;
+    expect(receiptsHeld(queries, target)?.[0]).toBe("read");
+  });
+
+  it("keeps a receipt update that arrives while an empty timeline is fetching its first message", async () => {
+    const target = "@keel";
+    const { api, asked, counts, receipts } = serverWith({});
+    const queries = await opened(api, target);
+    asked.length = 0;
+
+    counts[target] = 1;
+    receipts[target] = { 1: receipt("pending") };
+    const snapshot = await api.messages(target, { limit: PAGE_SIZE });
+    asked.length = 0;
+
+    const firstOpen = Promise.withResolvers<ReadMessagesResponse>();
+    vi.mocked(api.messages).mockImplementationOnce(() => firstOpen.promise);
+
+    const catchingUp = applyChange(api, queries, { type: "conv:updated", conversation_id: direct.id });
+    receipts[target] = { 1: receipt("read") };
+    const updatingReceipts = applyChange(api, queries, { type: "conv:receipts", conversation_id: direct.id });
+
+    firstOpen.resolve(snapshot);
+    await Promise.all([catchingUp, updatingReceipts]);
+
+    expect(receiptsHeld(queries, target)).toEqual(["read"]);
+  });
+
+  it("are not asked for by a timeline that holds none", async () => {
+    const { api, receiptsAsked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+
+    expect(receiptsAsked).toEqual([]);
+  });
+
+  it("refreshes a thread root message outside the channel's loaded page when conv:receipts arrives", async () => {
+    const target = "#general";
+    const { api, receipts, receiptsAsked } = serverWith(
+      { [target]: PAGE_SIZE + 5 },
+      { [target]: { 1: receipt("pending") } },
+    );
+    // Open #general on its newest page (6..55), leaving message 1 outside the loaded timeline.
+    const queries = await opened(api, target);
+    const rootKey = threadRootKey(general.id, 1);
+    await queries.fetchQuery({
+      queryKey: rootKey,
+      queryFn: () => openThreadRoot(api, queries, general.id, 1),
+      staleTime: Infinity,
+    });
+    expect(queries.getQueryData<MessageDto | null>(rootKey)?.receipts?.[0]?.state).toBe("pending");
+    receiptsAsked.length = 0;
+
+    receipts[target] = { 1: receipt("read") };
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+
+    expect(receiptsAsked).toEqual([{ target: general.id, from: 1, to: 1 }]);
+    expect(queries.getQueryData<MessageDto | null>(rootKey)?.receipts?.[0]?.state).toBe("read");
+
+    // Once read is final, subsequent conv:receipts events do not ask for message 1 again.
+    receiptsAsked.length = 0;
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+    expect(receiptsAsked).toEqual([]);
+  });
+});
+
+describe("what the server announces", () => {
+  it("a new message: the open timeline of that conversation catches up, and unread counts are fetched again", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 2, "@keel": 2 });
+    const queries = await opened(api, "#general", "@keel");
+    const stale = invalidated(queries, "inbox", "runs", "channels");
+    counts["#general"] = 3;
+    counts["@keel"] = 3;
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    expect(seqsOf(queries, "@keel")).toEqual([1, 2]);
+    expect(asked.map(({ target }) => target)).toEqual([general.id]);
+    expect(stale()).toEqual(["inbox"]);
+  });
+
+  it("a renamed channel: everything but the timelines is fetched again, and its open timeline catches up", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 2, "@keel": 2 });
+    const queries = await opened(api, "#general", "@keel");
+    const stale = invalidated(queries, "inbox", "channels", "tasks", "docs");
+    counts["#general"] = 3;
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "channel:renamed", conversation_id: general.id });
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    expect(asked.map(({ target }) => target)).toEqual([general.id]);
+    expect(stale()).toEqual(["inbox", "channels", "tasks", "docs"]);
+  });
+
+  it("a new message in a conversation that is not open: only unread counts", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const stale = invalidated(queries, "inbox", "runs");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: direct.id });
+
+    expect([asked, stale()]).toEqual([[], ["inbox"]]);
+  });
+
+  it("a first message in a direct conversation that is open and did not exist", async () => {
+    const { api, counts } = serverWith({});
+    const queries = await opened(api, "@keel");
+    counts["@keel"] = 1;
+
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: direct.id });
+
+    expect(queries.getQueryData<Timeline>(timelineKey("@keel"))).toMatchObject({ conversation: direct });
+    expect(seqsOf(queries, "@keel")).toEqual([1]);
+  });
+
+  it.each([
+    ["a new message", (api: Api, queries: QueryClient) => applyChange(api, queries, { type: "conv:updated", conversation_id: general.id })],
+    ["a (re)connection", (api: Api, queries: QueryClient) => refreshEverything(api, queries)],
+  ])("%s while a conversation's first page is on its way: the timeline catches up once the page is here, since it may lack what changed", async (_case, announce) => {
+    const { api, asked, counts } = serverWith({ "#general": 3 });
+    // The first request has read the conversation and is slow to answer.
+    const answered = Promise.withResolvers<void>();
+    const answer = api.messages;
+    let held = false;
+    api.messages = async (target, page) => {
+      const response = await answer(target, page);
+      if (!held) {
+        held = true;
+        await answered.promise;
+      }
+      return response;
+    };
+    const queries = new QueryClient();
+    const observer = new QueryObserver(queries, {
+      queryKey: timelineKey("#general"),
+      queryFn: () => openTimeline(api, "#general"),
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(observer.subscribe(() => {}));
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+
+    counts["#general"] = 4;
+    const announced = announce(api, queries);
+    answered.resolve();
+    await announced;
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+    expect(asked).toEqual([newestPage("#general"), { target: general.id, page: { after: 3, limit: PAGE_SIZE } }]);
+  });
+
+  it("a new message while a timeline starts over from its newest page: the timeline catches up once that page is here", async () => {
+    const { api, counts } = serverWith({ "#general": 1 });
+    const queries = await opened(api, "#general");
+    counts["#general"] = 1 + 11 * PAGE_SIZE;
+    // The newest page is read before the new message is stored, and is slow to answer.
+    const answered = Promise.withResolvers<void>();
+    const asked = Promise.withResolvers<void>();
+    const answer = api.messages;
+    api.messages = async (target, page) => {
+      const response = await answer(target, page);
+      if (page.after === undefined && page.before === undefined) {
+        asked.resolve();
+        await answered.promise;
+      }
+      return response;
+    };
+    const startingOver = catchUp(api, queries, "#general");
+    await asked.promise;
+
+    counts["#general"] += 1;
+    const announced = applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+    // The announcement has its chance to be done with before the page is here.
+    await Promise.race([announced, new Promise((resolve) => setTimeout(resolve, 50))]);
+    answered.resolve();
+    await Promise.all([startingOver, announced]);
+
+    expect(seqsOf(queries, "#general")?.at(-1)).toBe(2 + 11 * PAGE_SIZE);
+  });
+
+  it("a new message while a conversation that failed to open shows its error: it is not asked for again", async () => {
+    const { api, asked } = serverWith({});
+    const queries = await opened(api, "#general");
+    expect(queries.getQueryState(timelineKey("#general"))?.status).toBe("error");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: direct.id });
+
+    expect(asked).toEqual([]);
+  });
+
+  it("a new message: the wakes the page holds are fetched again, since an agent's wake is set, called off and comes due with a line", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const held = [["wakes", "#general"], ["wakes", "@keel"]];
+    for (const key of held) queries.setQueryData(key, "fresh");
+
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+  });
+
+  it("a change of Runs: only the Runs, and the computers and agents on the Manage page, which a computer's rename changes", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const stale = invalidated(queries, "inbox", "runs", "wakes");
+    const held = [["manage", "runners"], ["manage", "agents"], ["manage", "channels"]];
+    for (const key of held) queries.setQueryData(key, "fresh");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "run:status" });
+
+    expect([asked, stale()]).toEqual([[], ["runs"]]);
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, false]);
+  });
+
+  it("a change to a Task: every list of Tasks, every single Task held, and the inbox summary, and nothing else", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const stale = invalidated(queries, "inbox", "runs");
+    const held = [["tasks", "open"], ["tasks", "closed"], ["tasks", "one", "T-7"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7"]];
+    for (const key of held) queries.setQueryData(key, "fresh");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "task:updated" });
+
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true, true]);
+    expect([asked, stale()]).toEqual([[], ["inbox"]]);
+  });
+
+  it("a change to a Doc: every Doc held, listed or open, and nothing else", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const stale = invalidated(queries, "inbox", "runs", "tasks");
+    const held = [["docs", "list"], ["docs", "one", "D-3"], ["docs", "comments", "D-3"]];
+    for (const key of held) queries.setQueryData(key, "fresh");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "doc:updated" });
+
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true]);
+    expect([asked, stale()]).toEqual([[], []]);
+  });
+
+  it("a new wake trace: every debug stream or message trace held, and nothing else", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const stale = invalidated(queries, "inbox", "runs", "tasks");
+    const held = [["debug", "traces"], ["debug", "message", "m-1"]];
+    for (const key of held) queries.setQueryData(key, "fresh");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "trace:new" });
+
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true]);
+    expect([asked, stale()]).toEqual([[], []]);
+  });
+
+  it("a personal inbox or channel membership change: invalidates inbox (and channels on channels:updated) without touching timelines", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const staleAfterInbox = invalidated(queries, "inbox", "channels", "docs", "tasks");
+    asked.length = 0;
+
+    await applyChange(api, queries, { type: "inbox:updated" });
+    expect([asked, staleAfterInbox()]).toEqual([[], ["inbox"]]);
+
+    const staleAfterChannels = invalidated(queries, "inbox", "channels", "docs", "tasks");
+    await applyChange(api, queries, { type: "channels:updated" });
+    expect([asked, staleAfterChannels()]).toEqual([[], ["inbox", "channels"]]);
+  });
+
+  it("a (re)connection: everything is fetched again, and open timelines keep what they hold and catch up", async () => {
+    const { api, asked, counts } = serverWith({ "#general": 120 });
+    const queries = await opened(api, "#general");
+    await loadEarlier(api, queries, "#general");
+    const stale = invalidated(queries, "inbox", "runs", "channels", "actors", "me");
+    counts["#general"] = 122;
+    asked.length = 0;
+
+    await refreshEverything(api, queries);
+
+    expect(stale()).toEqual(["inbox", "runs", "channels", "actors", "me"]);
+    expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.at(-1)]).toEqual([21, 122]);
+    // Not fetched afresh: that would drop the earlier messages the user loaded.
+    expect(asked).toEqual([{ target: general.id, page: { after: 120, limit: PAGE_SIZE } }]);
+  });
+
+  it("across a disconnect from waiting to done: catches up the thread's second projection and supersedes the waiting one", async () => {
+    const threadConv: ConversationDto = {
+      id: "c0000000-0000-4000-8000-000000000099",
+      kind: "thread",
+      name: null,
+      target: "#general:1",
+    };
+    const stored: MessageDto[] = [
+      {
+        id: "p-1",
+        conversation_id: threadConv.id,
+        conv_seq: 1,
+        sender_id: "a-max",
+        sender_handle: "max",
+        kind: "projection",
+        content: "T-41 waits for a person's approval: Compact cards\nPR #62 is ready.\nIts conversation is T-41.",
+        mentions: [],
+        task_ref: "T-41",
+        created_at: "2026-12-07T09:00:00.000Z",
+      },
+    ];
+    const api = {
+      messages: vi.fn(async (_target: string, page: PageQuery): Promise<ReadMessagesResponse> => ({
+        conversation: threadConv,
+        messages: stored.filter((each) => each.conv_seq > (page.after ?? 0)).slice(0, page.limit),
+        last_seq: stored.length,
+        last_read_seq: 0,
+      })),
+      receipts: vi.fn(async (): Promise<ReceiptsResponse> => ({ receipts: {} })),
+    } as unknown as Api;
+
+    const queries = await opened(api, "#general:1");
+    queries.setQueryData(["tasks", "origin", 0, "root-1"], "stale");
+
+    // While disconnected, the Task finishes and appends its done projection.
+    stored.push({
+      id: "p-2",
+      conversation_id: threadConv.id,
+      conv_seq: 2,
+      sender_id: "a-max",
+      sender_handle: "max",
+      kind: "projection",
+      content: "T-41 is done: Compact cards\nMerged PR #62.",
+      mentions: [],
+      task_ref: "T-41",
+      created_at: "2026-12-07T09:10:00.000Z",
+    });
+
+    await refreshEverything(api, queries);
+
+    expect(queries.getQueryState(["tasks", "origin", 0, "root-1"])?.isInvalidated).toBe(true);
+    const held = queries.getQueryData<Timeline>(timelineKey("#general:1"))!;
+    expect(held.messages.map((each) => each.conv_seq)).toEqual([1, 2]);
+    const doneTask = { ref: "T-41", status: "done", waiting_for: null, waiting_for_kind: null } as unknown as TaskDto;
+    const items = buildTimelineItems(held.messages, {
+      newFrom: undefined,
+      myHandle: "marlow",
+      tasksByRef: new Map([["T-41", doneTask]]),
+    });
+    expect(items).toHaveLength(1);
+    expect(items[0]).toMatchObject({ kind: "activity_group", summary: "2 Task updates · T-41 · Done" });
+    if (items[0]?.kind === "activity_group") {
+      expect(
+        items[0].entries.map((entry) =>
+          entry.kind === "projection" ? [entry.parsed.action, entry.superseded, entry.waitingOnMe] : [],
+        ),
+      ).toEqual([
+        ["waits for approval", true, false],
+        ["is done", false, false],
+      ]);
+    }
+  });
+
+  it("refreshes channel membership caches and catches up the parent channel when a mention joins someone", async () => {
+    const threadConv: ConversationDto = {
+      id: "c0000000-0000-4000-8000-000000000099",
+      kind: "thread",
+      name: null,
+      target: "#general:1",
+    };
+    const channelMessages: MessageDto[] = [message(general, 1)];
+    const threadMessages: MessageDto[] = [message(threadConv, 1)];
+
+    const api = {
+      messages: vi.fn(async (target: string, page: PageQuery): Promise<ReadMessagesResponse> => {
+        const isGeneral = target === "#general" || target === general.id;
+        const conv = isGeneral ? general : threadConv;
+        const list = isGeneral ? channelMessages : threadMessages;
+        return {
+          conversation: conv,
+          messages: list.filter((each) => each.conv_seq > (page.after ?? 0)).slice(0, page.limit),
+          last_seq: list.length,
+          last_read_seq: 0,
+        };
+      }),
+      receipts: vi.fn(async (): Promise<ReceiptsResponse> => ({ receipts: {} })),
+    } as unknown as Api;
+
+    const queries = await opened(api, "#general", "#general:1");
+    queries.setQueryData(["actors", "in", "#general"], "fresh");
+    queries.setQueryData(["manage", "members", "general"], "fresh");
+    queries.setQueryData(["channels"], "fresh");
+
+    const reply = message(threadConv, 2);
+    threadMessages.push(reply);
+    channelMessages.push({
+      id: "e-join-2",
+      conversation_id: general.id,
+      conv_seq: 2,
+      sender_id: "u-marlow",
+      sender_handle: "marlow",
+      kind: "event",
+      content: "added @v50 to #general",
+      mentions: [],
+      created_at: "2026-12-07T12:00:00.000Z",
+    });
+
+    await addSent(api, queries, "#general:1", reply, { channel: "general", handles: ["v50"] });
+
+    expect(queries.getQueryState(["actors", "in", "#general"])?.isInvalidated).toBe(true);
+    expect(queries.getQueryState(["manage", "members", "general"])?.isInvalidated).toBe(true);
+    expect(queries.getQueryState(["channels"])?.isInvalidated).toBe(true);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+
+    // A second tab watching `#general` that catches up on the join event also invalidates its membership caches.
+    const otherTab = await opened(api, "#general");
+    // Reset to seq 1 so `catchUp` fetches seq 2 (`added @v50 to #general`).
+    otherTab.setQueryData<Timeline>(timelineKey("#general"), (now) =>
+      now === undefined ? now : { ...now, messages: now.messages.slice(0, 1) },
+    );
+    otherTab.setQueryData(["actors", "in", "#general"], "fresh");
+    otherTab.setQueryData(["manage", "members", "general"], "fresh");
+    otherTab.setQueryData(["channels"], "fresh");
+
+    await catchUp(api, otherTab, "#general");
+
+    expect(otherTab.getQueryState(["actors", "in", "#general"])?.isInvalidated).toBe(true);
+    expect(otherTab.getQueryState(["manage", "members", "general"])?.isInvalidated).toBe(true);
+    expect(otherTab.getQueryState(["channels"])?.isInvalidated).toBe(true);
+  });
+
+  it("keeps an open old private #ops tab bound to its immutable UUID after archiving and creating a new public #ops", async () => {
+    const oldOpsId = "c0000000-0000-4000-8000-000000000111";
+    const newOpsId = "c0000000-0000-4000-8000-000000000222";
+    let oldOps: ConversationDto = { id: oldOpsId, kind: "private", name: "ops", target: "#ops" };
+    const newOps: ConversationDto = { id: newOpsId, kind: "channel", name: "ops", target: "#ops" };
+    const oldMessages: MessageDto[] = Array.from({ length: 120 }, (_, idx) => ({
+      ...message(oldOps, idx + 1),
+      content: `old private msg ${idx + 1}`,
+      receipts: idx === 119 ? receipt("pending") : undefined,
+    }));
+    const newMessages: MessageDto[] = [
+      { ...message(newOps, 1), content: "new public msg 1" },
+    ];
+    let namePointsToNew = false;
+    const askedTargets: string[] = [];
+    const receiptTargets: string[] = [];
+
+    const api = {
+      messages: vi.fn(async (target: string, page: PageQuery): Promise<ReadMessagesResponse> => {
+        askedTargets.push(target);
+        const conv =
+          target === oldOpsId
+            ? oldOps
+            : target === newOpsId
+              ? newOps
+              : target === "#ops"
+                ? (namePointsToNew ? newOps : oldOps)
+                : undefined;
+        if (conv === undefined) throw new ApiError(404, "CONVERSATION_NOT_FOUND", `No conversation ${target}.`);
+        const list = conv.id === oldOpsId ? oldMessages : newMessages;
+        const selected =
+          page.after !== undefined
+            ? list.filter((each) => each.conv_seq > page.after!).slice(0, page.limit)
+            : list.filter((each) => each.conv_seq < (page.before ?? Infinity)).slice(-page.limit);
+        return { conversation: conv, messages: selected, last_seq: list.length, last_read_seq: 65 };
+      }),
+      receipts: vi.fn(async (target: string): Promise<ReceiptsResponse> => {
+        receiptTargets.push(target);
+        return { receipts: { [oldMessages[119]!.id]: receipt("read") } };
+      }),
+    } as unknown as Api;
+
+    // Tab opens old private `#ops` (newest page 71..120).
+    const queries = await opened(api, "#ops");
+    expect(queries.getQueryData<Timeline>(timelineKey("#ops"))?.conversation).toEqual(oldOps);
+    askedTargets.length = 0;
+
+    // Now archive old private `#ops` and create a brand-new public `#ops`.
+    const archivedAt = "2026-12-09T06:00:00.000Z";
+    oldOps = { id: oldOpsId, kind: "private", name: "ops", target: oldOpsId, archived_at: archivedAt };
+    oldMessages.push({
+      id: "e-archive",
+      conversation_id: oldOpsId,
+      conv_seq: 121,
+      sender_id: "u-owner",
+      sender_handle: "marlow",
+      kind: "event",
+      content: "archived #ops",
+      mentions: [],
+      created_at: archivedAt,
+    });
+    namePointsToNew = true;
+
+    // 1. Live catch-up via conv:updated fetches oldOpsId and updates `archived_at` + `target` without touching newOps.
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: oldOpsId });
+    const afterArchive = queries.getQueryData<Timeline>(timelineKey("#ops"))!;
+    expect(afterArchive.conversation).toEqual(oldOps);
+    expect(afterArchive.messages.at(-1)?.content).toBe("archived #ops");
+    expect(askedTargets).toEqual([oldOpsId]);
+
+    // 2. Paginating earlier (`loadEarlier`, `loadEarlierToSeq`, `loadEarlierToUnread`) stays pinned to oldOpsId.
+    askedTargets.length = 0;
+    await loadEarlier(api, queries, "#ops");
+    expect(await loadEarlierToSeq(api, queries, "#ops", 10)).toBe(true);
+    expect(askedTargets.every((t) => t === oldOpsId)).toBe(true);
+    expect(queries.getQueryData<Timeline>(timelineKey("#ops"))?.messages[0]?.content).toBe("old private msg 1");
+
+    // 3. Reconnect (`refreshEverything`) refreshes catch-up and receipts on oldOpsId, never jumping to newOpsId.
+    askedTargets.length = 0;
+    receiptTargets.length = 0;
+    await refreshEverything(api, queries);
+    expect(askedTargets).toEqual([oldOpsId]);
+    expect(receiptTargets).toEqual([oldOpsId]);
+    expect(queries.getQueryData<Timeline>(timelineKey("#ops"))?.conversation?.id).toBe(oldOpsId);
+    expect(queries.getQueryData<Timeline>(timelineKey("#ops"))?.conversation?.archived_at).toBe(archivedAt);
+  });
+
+  it("refreshes open thread timelines on channels:updated when their parent channel is unarchived or archived", async () => {
+    const threadId = "c0000000-0000-4000-8000-000000000777";
+    const archivedAt = "2026-12-09T06:00:00.000Z";
+    let threadConv: ConversationDto = {
+      id: threadId,
+      kind: "thread",
+      name: null,
+      target: threadId,
+      archived_at: archivedAt,
+    };
+    const reply: MessageDto = {
+      id: "m-reply-1",
+      conversation_id: threadId,
+      conv_seq: 1,
+      sender_id: "u-owner",
+      sender_handle: "marlow",
+      kind: "chat",
+      content: "thread reply",
+      mentions: [],
+      created_at: "2026-12-09T05:00:00.000Z",
+    };
+    let lostAccess = false;
+    const askedTargets: string[] = [];
+    const api = {
+      messages: vi.fn(async (target: string, page?: PageQuery): Promise<ReadMessagesResponse> => {
+        askedTargets.push(target);
+        if (lostAccess) throw new ApiError(404, "CONVERSATION_NOT_FOUND", "Not found");
+        const messages = page?.after !== undefined && page.after >= 1 ? [] : [reply];
+        return { conversation: threadConv, messages, last_seq: 1, last_read_seq: 1 };
+      }),
+      receipts: vi.fn(async () => ({ receipts: {} })),
+    } as unknown as Api;
+
+    const queries = new QueryClient();
+    queries.setQueryData(timelineKey(threadId), await openTimeline(api, threadId));
+    expect(queries.getQueryData<Timeline>(timelineKey(threadId))?.conversation?.archived_at).toBe(archivedAt);
+    askedTargets.length = 0;
+
+    // 1. Parent channel unarchived: `channels:updated` refreshes the open thread and clears `archived_at`.
+    threadConv = { id: threadId, kind: "thread", name: null, target: "#ops:5" };
+    await applyChange(api, queries, { type: "channels:updated" });
+    expect(askedTargets).toEqual([threadId]);
+    expect(queries.getQueryData<Timeline>(timelineKey(threadId))?.conversation).toEqual({
+      id: threadId,
+      kind: "thread",
+      name: null,
+      target: "#ops:5",
+    });
+
+    // 2. Parent channel archived again: `channels:updated` sets `archived_at` back on the open thread.
+    askedTargets.length = 0;
+    threadConv = { id: threadId, kind: "thread", name: null, target: threadId, archived_at: archivedAt };
+    await applyChange(api, queries, { type: "channels:updated" });
+    expect(askedTargets).toEqual([threadId]);
+    expect(queries.getQueryData<Timeline>(timelineKey(threadId))?.conversation?.archived_at).toBe(archivedAt);
+
+    // 3. Losing visibility to a private thread during `channels:updated` does not fail the live-sync handler.
+    lostAccess = true;
+    await expect(applyChange(api, queries, { type: "channels:updated" })).resolves.toBeUndefined();
+  });
+});

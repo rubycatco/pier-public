@@ -1,0 +1,1545 @@
+/**
+ * Decides which Runs exist and what they are given (docs/DESIGN.md §4.2, §4.5).
+ *
+ * One loop, whose every round is `pass`, asks the database what needs each agent and compares
+ * it with the Runs that are live: it starts a Run, hands a live one its next
+ * messages, ends an idle one that another conversation needs, and ends Runs
+ * whose lease ran out. A message being sent or a Task changing only makes the
+ * next pass come sooner.
+ *
+ * An agent has one Run for everything that is not a Task, and one more for each
+ * Task it has that needs it: what is said and done in the Task's workroom goes
+ * to that Run alone, so Tasks are worked on side by side. Nothing here is remembered between passes except which daemons are
+ * connected, so a restart loses nothing. Each pass leaves word of what it could not start and why (waitingWakes.ts),
+ * for people to see, and a record of what it did and what waits (wakeTraces.ts); no pass reads either.
+ *
+ * Passes and daemon frames are handled one at a time, in arrival order. That
+ * is enough because one server process owns all Runs (Phase 1).
+ */
+
+import { and, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+
+import {
+  ACTIVE_RUN_STATUSES,
+  AT_WORK_RUN_STATUSES,
+  DEFAULT_TASK_SLOTS,
+  isRunAtWork,
+  type ActiveRunStatus,
+  type MessageDto,
+  type RunEventFrame,
+  type RunnerDrainingFrame,
+  type RunnerPauseDto,
+  type RunnerReadyFrame,
+  type RunReceivedFrame,
+  type RunStoppedFrame,
+  type RunTurnEndFrame,
+  type RunTurnStartFrame,
+  type ServerFrame,
+  type WorkspaceSettledFrame,
+  taskRef,
+} from "@pier/shared/protocol";
+
+import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
+import { isFollowedByChoice } from "../conversations/readState.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
+import { lockChannelArchiveShared } from "../db/locks.ts";
+import { actors, conversations, messages, readStates, runners, runs, tasks } from "../db/schema.ts";
+import { appendMessage } from "../messages/appendMessage.ts";
+import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
+import { composeDelivery, type Delivery } from "./composeDelivery.ts";
+import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
+import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
+import { createWaitingWakesRegistry, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
+import { createTraceRecorder, forgetOldTraces, sourcesHandedTo, type TraceEntry, type Wait } from "./wakeTraces.ts";
+import {
+  clearLimit,
+  credentialKeyOf,
+  credentialOfRun,
+  isLimitFailure,
+  limitedCredentials,
+  limitNotice,
+  recordLimit,
+  type LimitPolicy,
+  type ReachedLimit,
+} from "./credentialLimits.ts";
+import {
+  acknowledgeDeliveries,
+  addPending,
+  advancesDeliveries,
+  deliverySeqOf,
+  DEFAULT_FRESH_SESSION_POLICY,
+  endRun,
+  findSessionToResume,
+  keepForRetry,
+  lastDeliverySeq,
+  recordContext,
+  pendingOf,
+  recordFailure,
+  recordSuccess,
+  recordUsage,
+  shownIn,
+  splitPending,
+  type EndedRun,
+  type FailurePolicy,
+  type FreshSessionPolicy,
+  type PendingDeliveries,
+} from "./runLifecycle.ts";
+import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
+import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
+import { fireDueWakes } from "../wakes/wakes.ts";
+import {
+  DEFAULT_WAKE_DEPTH_LIMIT,
+  dropRetriesOfTasksNoLongerTheirs,
+  findNeeds,
+  isWorkroomOfTaskOf,
+  readStateOf,
+  wouldWake,
+  type Need,
+} from "./wake.ts";
+import { agentsWokenBy } from "./notWoken.ts";
+
+export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
+  /** A Run whose daemon reports nothing for this long is ended as failed. */
+  readonly leaseMs: number;
+  /** How often a pass runs when nothing asks for one sooner. */
+  readonly reconcileIntervalMs: number;
+  /** A message this many hops into a chain of agents waking agents wakes nobody. */
+  readonly wakeDepthLimit: number;
+  /**
+   * Runs at work at once per runtime on a machine: one, plus `task_slots` from the runner's config or this.
+   * Runs for Tasks never take the last one, so an agent can always be reached outside its Tasks.
+   */
+  readonly defaultTaskSlots: number;
+  /** When a session left cold with a large context is not resumed, and a new one starts instead. */
+  readonly freshSession: FreshSessionPolicy;
+  readonly now: () => Date;
+}
+
+export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
+  leaseMs: 10 * 60_000,
+  reconcileIntervalMs: 5_000,
+  wakeDepthLimit: DEFAULT_WAKE_DEPTH_LIMIT,
+  defaultTaskSlots: DEFAULT_TASK_SLOTS,
+  freshSession: DEFAULT_FRESH_SESSION_POLICY,
+  backoffBaseMs: 15_000,
+  backoffMaxMs: 10 * 60_000,
+  giveUpAfterFailures: 5,
+  limitBackoffBaseMs: 60_000,
+  limitBackoffMaxMs: 60 * 60_000,
+  now: () => new Date(),
+};
+
+export interface OrchestratorOptions {
+  readonly db: DbPool;
+  /** Sends a frame to the runner's daemon. False when it has no connection. */
+  readonly send: (runnerId: string, frame: ServerFrame) => boolean;
+  readonly config?: Partial<OrchestratorConfig>;
+  /** A Run started, ended, or changed between working and waiting. */
+  readonly onRunsChanged?: () => void;
+  /** The orchestrator itself posted into a conversation: the notice of a failed Run, an agent's wake that came due. */
+  readonly onConversationUpdated?: (conversationId: string) => void;
+  /** The orchestrator itself changed a Task: a daemon said what became of one of its worktrees. */
+  readonly onTasksChanged?: () => void;
+  /** Ephemeral per-Run activity summaries reported by connected daemons. */
+  readonly runActivity?: RunActivityRegistry;
+  /** What needs an agent but got no Run in the last pass, and why. */
+  readonly waitingWakes?: WaitingWakesRegistry;
+  /** An agent received or read messages meant for it: their receipts in the conversation changed. */
+  readonly onReceiptsChanged?: (conversationId: string) => void;
+  /** Something new was recorded of what messages led to (wakeTraces.ts). */
+  readonly onTraced?: () => void;
+}
+
+type OrchestratorFrame =
+  | RunnerReadyFrame
+  | RunnerDrainingFrame
+  | RunEventFrame
+  | RunReceivedFrame
+  | RunTurnStartFrame
+  | RunTurnEndFrame
+  | RunStoppedFrame
+  | WorkspaceSettledFrame;
+
+export interface Orchestrator {
+  handleFrame(runnerId: string, frame: OrchestratorFrame): Promise<void>;
+  runnerDisconnected(runnerId: string): void;
+  /**
+   * Pauses the runner (runnerPause.ts). Its daemon, if connected, is told after every frame already sent it,
+   * and is sent no work from then on.
+   */
+  pauseRunner(runnerId: string, pause: { readonly id: string; readonly by: RunnerPauseDto["by"]; readonly reason: string }): Promise<PauseOutcome>;
+  /** Lifts the runner's pause if it is the one asked for. A pass follows. */
+  resumeRunner(runnerId: string, which: PauseToLift): Promise<LiftOutcome>;
+  /**
+   * Runs `work` in the queue where pauses change: it pauses a runner or lifts a pause in a transaction of its own,
+   * which has committed when it resolves, and says which (an owner's approval of an admin agent's request, T-129).
+   * The daemon hears of it then, as with `pauseRunner` and `resumeRunner`; when the work fails, nothing changed.
+   */
+  changePauseInOrder<T>(work: () => Promise<{ readonly value: T; readonly pause?: PauseChange | undefined }>): Promise<T>;
+  /** Whether the runner is given work now: its daemon is connected and ready, speaks a protocol of the server's, and is neither shutting down nor paused. */
+  acceptsWork(runnerId: string): boolean;
+  /** A message was stored. Running agents that should know are told; a pass follows. */
+  messageSent(message: MessageDto): void;
+  /** A Task was created or changed: whoever has it may need a Run. A pass follows. */
+  taskChanged(): void;
+  /** A Run was ended by someone else's transaction. Its daemon is told to stop its processes. */
+  runEnded(run: Pick<EndedRun, "id" | "runnerId">): void;
+  /** Runs one pass now and resolves when it is done. */
+  reconcile(): Promise<void>;
+  /** Starts the periodic passes. */
+  start(): void;
+  /** Resolves when the work in hand is done. Until `start` is called again, frames and requests for a pass are ignored. */
+  stop(): Promise<void>;
+}
+
+interface LiveRun {
+  readonly id: string;
+  readonly agentId: string;
+  readonly taskId: string | null;
+  readonly runnerId: string;
+  readonly targetConversationId: string;
+  readonly status: ActiveRunStatus;
+  readonly pending: PendingDeliveries;
+}
+
+interface Agent {
+  readonly id: string;
+  readonly handle: string;
+  readonly runtime: string | null;
+  readonly model: string | null;
+  readonly effort: string | null;
+  readonly defaultRunnerId: string | null;
+  readonly wakeBackoffUntil: Date | null;
+}
+
+/** Reads `task_slots` from `runners.config`, falling back when unset or invalid. */
+export function taskSlotsOfConfig(
+  runnerConfig: Readonly<Record<string, unknown>> | null | undefined,
+  fallback = DEFAULT_TASK_SLOTS,
+): number {
+  const configured = runnerConfig?.task_slots;
+  return typeof configured === "number" && Number.isInteger(configured) && configured >= 0 ? configured : fallback;
+}
+
+/** What tells apart the Runs that serve needs: the Task, or else the agent. */
+const servedBy = (need: Need): string => need.taskId ?? need.agentId;
+const slotKey = (runnerId: string, runtime: string): string => `${runnerId} ${runtime}`;
+
+/**
+ * What `serve` came to, besides what it did and recorded: something keeps the agent waiting, as people are shown
+ * (waitingWakes.ts), or its Run here is at work and what agents said waits for the turn to end, which is only recorded.
+ */
+type Served =
+  | { readonly kind: "wait"; readonly cause: WaitCause }
+  | { readonly kind: "turn_in_flight"; readonly runId: string }
+  | undefined;
+
+const wait = (cause: WaitCause): Served => ({ kind: "wait", cause });
+
+/**
+ * The messages a need answers: those that need the agent in its conversation and that its Run there was not given
+ * yet (each conversation numbers its own messages, so only the Run's delivery there counts), and for a turn to be
+ * done again, what the failed turn's Run was handed (`handed`, by Run).
+ */
+function sourcesOf(need: Need, run: LiveRun | undefined, handed: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
+  const given = run?.targetConversationId === need.conversationId ? (run.pending[need.conversationId]?.delivered ?? 0) : 0;
+  const unread = need.causes.filter((cause) => cause.convSeq > given).map((cause) => cause.id);
+  const failedRun = need.retry?.runId;
+  return failedRun === undefined ? unread : [...new Set([...(handed.get(failedRun) ?? []), ...unread])];
+}
+
+/** The messages a delivery answers: what caused it, and for a turn done again, what the failed turn was handed. */
+function answeredBy(need: Need, delivery: Delivery, handed: ReadonlyMap<string, readonly string[]>): string[] {
+  const failedRun = need.retry?.runId;
+  return [...new Set([...(failedRun === undefined ? [] : (handed.get(failedRun) ?? [])), ...delivery.causes])];
+}
+
+/** What a wait cause says besides its reason, for the record: `runner_id`, `runtime`, `until`, `run_id`. */
+function detailOf(cause: WaitCause): Record<string, unknown> {
+  const { reason: _reason, ...rest } = cause;
+  return Object.fromEntries(
+    Object.entries(rest).map(([key, value]) => [key.replaceAll(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`), value instanceof Date ? value.toISOString() : value]),
+  );
+}
+
+/**
+ * What waits, for the record: one entry per need, with the messages it waits with. A Run named in `detail.run_id`
+ * is the one that holds the need up, and the record names it.
+ */
+function waitsFor(
+  wanted: readonly Need[],
+  run: LiveRun | undefined,
+  handed: ReadonlyMap<string, readonly string[]>,
+  reason: string,
+  detail: Record<string, unknown> = {},
+): Wait[] {
+  return wanted.map((need) => ({
+    agentId: need.agentId,
+    conversationId: need.conversationId,
+    reason,
+    detail: need.retry === undefined ? detail : { ...detail, retry: need.retry.reason },
+    sources: sourcesOf(need, run, handed),
+    ...(typeof detail.run_id === "string" ? { runId: detail.run_id } : {}),
+  }));
+}
+
+/** What waits, one entry per conversation, each since its own oldest message. */
+function waitingFor(wanted: readonly Need[], cause: WaitCause): WaitingWake[] {
+  const byConversation = Map.groupBy(wanted, (need) => need.conversationId);
+  return [...byConversation.values()].flatMap(([need]) =>
+    need === undefined ? [] : [{ agentId: need.agentId, conversationId: need.conversationId, taskId: need.taskId, since: need.since, cause }],
+  );
+}
+
+/**
+ * Returns the governing channel id when `conversationId` is a channel, private channel, or thread under one.
+ * Docs and Task workrooms stay operational when their Home channel is archived, so they are intentionally excluded.
+ */
+async function channelRootOf(executor: DbPool | DbTx, conversationId: string): Promise<string | undefined> {
+  const [row] = await executor
+    .select({ id: root.id, kind: conversations.kind, rootKind: root.kind })
+    .from(conversations)
+    .innerJoin(root, isRootOfConversation)
+    .where(eq(conversations.id, conversationId));
+  return row !== undefined &&
+    (row.kind === "channel" || row.kind === "private" || row.kind === "thread") &&
+    (row.rootKind === "channel" || row.rootKind === "private")
+    ? row.id
+    : undefined;
+}
+
+export function createOrchestrator({
+  db,
+  send,
+  config: overrides,
+  onRunsChanged,
+  onConversationUpdated,
+  onTasksChanged,
+  runActivity = createRunActivityRegistry(),
+  waitingWakes = createWaitingWakesRegistry(),
+  onReceiptsChanged,
+  onTraced,
+}: OrchestratorOptions): Orchestrator {
+  const config: OrchestratorConfig = { ...DEFAULT_ORCHESTRATOR_CONFIG, ...overrides };
+  const traces = createTraceRecorder({ db, now: () => config.now(), onRecorded: onTraced });
+  /** When records older than a week were last forgotten. */
+  let tracesForgottenAt = 0;
+  /** For this pass's turns to be done again: what each failed Run was handed, by Run. */
+  let handed: ReadonlyMap<string, readonly string[]> = new Map();
+  /**
+   * Runners whose daemon has said `runner:ready` on its current connection: whether it said it is shutting down
+   * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
+   */
+  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean }>();
+  let queue: Promise<unknown> = Promise.resolve();
+  let timer: NodeJS.Timeout | undefined;
+  let passWaiting = false;
+  /** Set by `stop`: from then on nothing new is begun, because the database may be about to go away. */
+  let stopped = false;
+
+  const inOrder = <T>(work: () => Promise<T>): Promise<T> => {
+    const result = queue.then(work);
+    queue = result.catch(() => {});
+    return result;
+  };
+
+  /**
+   * A pause set or lifted has committed: the runner is given work, or not, accordingly, and its daemon is told. Called
+   * in the queue, after whatever earlier passes and frames sent: what the daemon has when this arrives is all it gets.
+   */
+  const pauseChanged = (change: PauseChange): void => {
+    const runner = readyRunners.get(change.runnerId);
+    if (change.kind === "paused") {
+      if (runner !== undefined) runner.pause = change.pause;
+      send(change.runnerId, { type: "runner:paused", pause: change.pause });
+      onRunsChanged?.();
+      return;
+    }
+    if (runner !== undefined) runner.pause = undefined;
+    send(change.runnerId, { type: "runner:resumed" });
+    onRunsChanged?.();
+    requestPassInBackground();
+  };
+
+  /** Asks for a pass. Any number of requests made while one waits are served by that one. */
+  const requestPass = (): Promise<void> => {
+    if (stopped) return Promise.resolve();
+    if (passWaiting) return queue.then(() => {});
+    passWaiting = true;
+    return inOrder(async () => {
+      passWaiting = false;
+      await pass();
+    });
+  };
+  const requestPassInBackground = (): void => {
+    requestPass().catch((error: unknown) => console.error("A reconcile pass failed:", error));
+  };
+
+  const leaseFrom = (now: Date): Date => new Date(now.getTime() + config.leaseMs);
+  const acceptsRuns = (runnerId: string): boolean => {
+    const runner = readyRunners.get(runnerId);
+    return runner !== undefined && !runner.draining && runner.speaks && runner.pauseKnown && runner.pause === undefined;
+  };
+
+  // --- One pass ---
+
+  /**
+   * Runs that another transaction ended while `startRun` may still have been finishing its commit:
+   * prevents sending `run:start` after `runEnded` already sent `run:stop`.
+   */
+  const recentlyEnded = new Set<string>();
+
+  async function pass(): Promise<void> {
+    await endExpiredRuns();
+    await endRunsTheirTaskNoLongerNeeds();
+    await endRunsInArchivedConversations();
+    await dropRetriesOfTasksNoLongerTheirs(db);
+    await settleWorkspacesOfClosedTasks();
+    await fireWakesThatAreDue();
+    await forgetTracesOnceAnHour();
+
+    const needs = await findNeeds(db, config.wakeDepthLimit);
+    if (needs.length === 0) {
+      showWaiting([]);
+      return;
+    }
+    const agentIds = [...new Set(needs.map((need) => need.agentId))];
+    handed = await handedToFailedRuns(needs);
+
+    const agents: Agent[] = await db
+      .select({
+        id: actors.id,
+        handle: actors.handle,
+        runtime: actors.runtime,
+        model: actors.model,
+        effort: actors.effort,
+        defaultRunnerId: actors.defaultRunnerId,
+        wakeBackoffUntil: actors.wakeBackoffUntil,
+      })
+      .from(actors)
+      .where(inArray(actors.id, agentIds));
+    const liveRuns = await selectLiveRuns(inArray(runs.agentId, agentIds));
+    const slots = slotCounter();
+    const limited = await limitedCredentials(db, config.now());
+    const waiting: WaitingWake[] = [];
+    const waits: Wait[] = [];
+
+    // One Run serves all that an agent is needed for outside its Tasks, and one each serves a Task.
+    // In the order their oldest message has been waiting, so a full machine serves the longest wait first.
+    for (const [, wanted] of Map.groupBy(needs, servedBy)) {
+      const oldest = wanted[0];
+      const agent = agents.find((candidate) => candidate.id === oldest?.agentId);
+      if (agent === undefined || oldest === undefined) continue;
+      const run = liveRuns.find((candidate) => candidate.agentId === agent.id && candidate.taskId === oldest.taskId);
+      // An account waiting for a limit begins no turn: what its agents have to do stays here until it may be used.
+      const runnerId = run?.runnerId ?? agent.defaultRunnerId;
+      if (agent.runtime !== null && runnerId !== null && limited.has(credentialKeyOf(runnerId, agent.runtime))) {
+        const cause: WaitCause = { reason: "usage_limit", runnerId, runtime: agent.runtime };
+        waiting.push(...waitingFor(wanted, cause));
+        waits.push(...waitsFor(wanted, run, handed, cause.reason, detailOf(cause)));
+        continue;
+      }
+      try {
+        const served = await serve(agent, wanted, run, slots);
+        if (served?.kind === "wait") {
+          waiting.push(...waitingFor(wanted, served.cause));
+          waits.push(...waitsFor(wanted, run, handed, served.cause.reason, detailOf(served.cause)));
+        }
+        // At work in one conversation: the others wait for its turn to end.
+        else if (run !== undefined && isRunAtWork(run.status)) {
+          const elsewhere = wanted.filter((need) => need.conversationId !== run.targetConversationId);
+          waiting.push(...waitingFor(elsewhere, { reason: "busy", runId: run.id }));
+          waits.push(...waitsFor(elsewhere, run, handed, "busy", { run_id: run.id }));
+          if (served?.kind === "turn_in_flight") {
+            const here = wanted.filter((need) => need.conversationId === run.targetConversationId);
+            waits.push(...waitsFor(here, run, handed, "turn_in_flight", { run_id: run.id }));
+          }
+        }
+      } catch (error) {
+        // One agent's trouble must not keep the others waiting.
+        console.error(`Reconciling @${agent.handle} failed:`, error);
+      }
+    }
+    showWaiting(waiting);
+    await traces.recordWaits(waits);
+  }
+
+  /** Only for the record: a failure to read it leaves a turn done again answering what is unread alone. */
+  async function handedToFailedRuns(needs: readonly Need[]): Promise<ReadonlyMap<string, readonly string[]>> {
+    const failedTurns = needs.flatMap(({ retry }) =>
+      retry?.runId === undefined ? [] : [{ runId: retry.runId, from: retry.from, through: retry.through }],
+    );
+    try {
+      return await sourcesHandedTo(db, failedTurns);
+    } catch (error) {
+      console.error("Reading what failed Runs were handed failed:", error);
+      return new Map();
+    }
+  }
+
+  async function forgetTracesOnceAnHour(): Promise<void> {
+    const now = config.now().getTime();
+    if (now - tracesForgottenAt < 60 * 60_000) return;
+    tracesForgottenAt = now;
+    try {
+      await forgetOldTraces(db, config.now());
+    } catch (error) {
+      console.error("Forgetting old records of what messages led to failed:", error);
+    }
+  }
+
+  function showWaiting(waiting: readonly WaitingWake[]): void {
+    if (waitingWakes.replace(waiting)) {
+      onRunsChanged?.();
+      onTasksChanged?.();
+    }
+  }
+
+  /**
+   * Serves what an agent is wanted for; says why not when it has to wait for something other than the next pass.
+   * What it does is recorded as it takes effect, in order: an idle Run stopped, then a new one started or not.
+   */
+  async function serve(
+    agent: Agent,
+    wanted: readonly Need[],
+    run: LiveRun | undefined,
+    slots: ReturnType<typeof slotCounter>,
+  ): Promise<Served> {
+    const oldest = wanted[0] as Need;
+    if (run === undefined) return startRun(agent, oldest, slots);
+
+    const here = wanted.find((need) => need.conversationId === run.targetConversationId);
+    if (run.status === "idle") {
+      if (here !== undefined) return deliverInto(run, agent, here, slots);
+      // Its process is waiting in another conversation. That session ends; this one gets its own.
+      await stopRun(run.id, "stopped", { reason: "other_conversation", for: oldest });
+      return startRun(agent, oldest, slots);
+    }
+    // At work. What a person says in its conversation reaches the turn in flight;
+    // what agents say waits for the turn to end. Other conversations wait for their own Run.
+    // A machine that is gone holds up all of it, this conversation too.
+    if (here !== undefined) return deliverInto(run, agent, here, slots, { onlyFromHuman: true });
+    return acceptsRuns(run.runnerId) ? undefined : wait({ reason: "runner_offline", runnerId: run.runnerId });
+  }
+
+  async function startRun(agent: Agent, need: Need, slots: ReturnType<typeof slotCounter>): Promise<Served> {
+    const { runtime, defaultRunnerId: runnerId } = agent;
+    if (runtime === null || runnerId === null) return wait({ reason: "no_runner" });
+    if (!acceptsRuns(runnerId)) return wait({ reason: "runner_offline", runnerId });
+    const now = config.now();
+    if (agent.wakeBackoffUntil !== null && agent.wakeBackoffUntil > now) return wait({ reason: "backoff", until: agent.wakeBackoffUntil });
+    const forTask = need.taskId !== null;
+    const full = await slots.full(runnerId, runtime, forTask);
+    if (full !== undefined) return wait({ reason: full, runnerId, runtime });
+
+    // The Task as the delivery shows it. The Run is created only if the Task still stands so.
+    const task = need.taskId === null ? undefined : await taskAsItStands(db, need.taskId);
+    if (need.taskId !== null && task === undefined) return;
+    // Weighed once, before the delivery: a session that starts afresh is shown what it cannot remember.
+    const { resume, sessionStart, why } = await findSessionToResume(db, agent.id, need, runnerId, now, config.freshSession);
+    const delivery = await composeDelivery(db, agent, need.conversationId, {
+      wakeDepthLimit: config.wakeDepthLimit,
+      firstOfRun: true,
+      sessionStart,
+      retry: need.retry,
+    });
+    if (delivery === undefined) return;
+    const channelRootId = need.taskId === null ? await channelRootOf(db, need.conversationId) : undefined;
+    const run = await db.transaction(async (tx) => {
+      // L0 shared with `archiveChannel` (exclusive): if the channel or thread's parent channel was archived
+      // concurrently, wait for its commit and decline to start a Run; otherwise `archiveChannel` waits and fences it.
+      if (channelRootId !== undefined) {
+        await lockChannelArchiveShared(tx, channelRootId);
+        const [open] = await tx
+          .select({ archivedAt: conversations.archivedAt })
+          .from(conversations)
+          .where(eq(conversations.id, channelRootId));
+        if (open === undefined || open.archivedAt !== null) return null;
+      }
+      // Shared with any other Run starting for this agent, exclusive of `agent move` (admin.ts): a move made since the
+      // agent was read sends this Run to the next pass, on the new runner; one made later waits and finds this Run.
+      const [stillHere] = await tx
+        .select({ runnerId: actors.defaultRunnerId })
+        .from(actors)
+        .where(eq(actors.id, agent.id))
+        .for("share");
+      if (stillHere?.runnerId !== runnerId) return null;
+      if (task !== undefined) {
+        // Locked as a change to the Task locks it: one made since it was read moves this Run to the next pass, with a
+        // delivery put together anew; one made later waits for this Run, finds it, and ends it if it has to.
+        const current = await taskAsItStands(tx, task.id, { lock: true });
+        if (
+          current?.status !== task.status ||
+          current.assigneeId !== task.assigneeId ||
+          current.updatedAt.getTime() !== task.updatedAt.getTime()
+        ) {
+          return null;
+        }
+        // The need was found before the Task was read: it may have gone to someone else in between.
+        if (current.assigneeId !== agent.id) return null;
+      }
+      // A turn to be done again may have been settled or dropped since the need was found, as when its Task was
+      // set waiting: dropped with the Task locked above, so what is read here stands until this Run is created.
+      if (need.retry !== undefined) {
+        const [stillToDo] = await tx
+          .select({ id: runs.id })
+          .from(runs)
+          .where(
+            and(
+              eq(runs.agentId, agent.id),
+              eq(runs.targetConversationId, need.conversationId),
+              need.taskId === null ? isNull(runs.taskId) : eq(runs.taskId, need.taskId),
+              gte(runs.retryThrough, need.retry.through),
+            ),
+          )
+          .limit(1);
+        if (stillToDo === undefined) return null;
+      }
+      const [created] = await tx
+        .insert(runs)
+        .values({
+          agentId: agent.id,
+          taskId: need.taskId,
+          targetConversationId: need.conversationId,
+          runnerId,
+          credentialKey: credentialKeyOf(runnerId, runtime),
+          // What its cost is worked out with, whatever the agent is set to later (usage/prices.ts).
+          runtime,
+          priceVersion: CURRENT_PRICE_VERSION,
+          status: "starting",
+          leaseExpiresAt: leaseFrom(now),
+          lastEventAt: now,
+          startedAt: now,
+          pendingDeliveries: { [need.conversationId]: pendingOf(delivery) },
+          turnFrom: delivery.from,
+          wakeDepth: delivery.wakeDepth,
+          sessionStart,
+          // The session it continues, until its runtime names its own: should this Run end before its first turn
+          // does, the next one weighs this session, unknown as of now, and not an older Run's account of it.
+          ...(resume === undefined ? {} : { runtimeSessionId: resume }),
+        })
+        .returning({ id: runs.id });
+      if (created === undefined) throw new Error("Creating a Run returned no row");
+      return created;
+    });
+    if (run === null || recentlyEnded.has(run.id)) return;
+    if (why !== undefined) console.info(`@${agent.handle}${task === undefined ? "" : ` ${taskRef(task.taskNumber)}`}: ${why}`);
+    slots.take(runnerId, runtime, forTask);
+    onRunsChanged?.();
+
+    send(runnerId, {
+      type: "run:start",
+      run_id: run.id,
+      agent_handle: agent.handle,
+      runtime,
+      ...(agent.model === null ? {} : { model: agent.model }),
+      ...(agent.effort === null ? {} : { effort: agent.effort }),
+      ...(resume === undefined ? {} : { resume }),
+      ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
+    });
+    sendDelivery(runnerId, run.id, delivery);
+    await traces.record([
+      {
+        step: "run_started",
+        agentId: agent.id,
+        conversationId: need.conversationId,
+        runId: run.id,
+        deliverySeq: deliverySeqOf(delivery.pending),
+        sources: answeredBy(need, delivery, handed),
+        detail: {
+          runner_id: runnerId,
+          resumed: resume !== undefined,
+          from_human: delivery.fromHuman,
+          wake_depth: delivery.wakeDepth,
+          ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
+          ...(need.retry === undefined ? {} : { retry: need.retry.reason }),
+        },
+      },
+    ]);
+    return undefined;
+  }
+
+  async function deliverInto(
+    run: LiveRun,
+    agent: Agent,
+    need: Need,
+    slots: ReturnType<typeof slotCounter>,
+    options: { readonly onlyFromHuman?: boolean } = {},
+  ): Promise<Served> {
+    if (!acceptsRuns(run.runnerId)) return wait({ reason: "runner_offline", runnerId: run.runnerId });
+    const conversationId = run.targetConversationId;
+    const delivery = await composeDelivery(db, agent, conversationId, {
+      wakeDepthLimit: config.wakeDepthLimit,
+      alreadyPending: run.pending[conversationId]?.delivered,
+      firstOfRun: false,
+      retry: need.retry,
+    });
+    if (delivery === undefined) return;
+    if (options.onlyFromHuman === true && !delivery.fromHuman) return { kind: "turn_in_flight", runId: run.id };
+
+    const startsTurn = run.status === "idle";
+    const forTask = run.taskId !== null;
+    if (startsTurn) {
+      if (agent.runtime === null) return undefined;
+      const full = await slots.full(run.runnerId, agent.runtime, forTask);
+      if (full !== undefined) return wait({ reason: full, runnerId: run.runnerId, runtime: agent.runtime });
+    }
+
+    const now = config.now();
+    const channelRootId = run.taskId === null ? await channelRootOf(db, conversationId) : undefined;
+    const updated = await db.transaction(async (tx) => {
+      if (channelRootId !== undefined) {
+        await lockChannelArchiveShared(tx, channelRootId);
+        const [open] = await tx
+          .select({ archivedAt: conversations.archivedAt })
+          .from(conversations)
+          .where(eq(conversations.id, channelRootId));
+        if (open === undefined || open.archivedAt !== null) return [];
+      }
+      return tx
+        .update(runs)
+        .set({
+          pendingDeliveries: { ...run.pending, [conversationId]: addPending(run.pending[conversationId], pendingOf(delivery)) },
+          wakeDepth: delivery.wakeDepth,
+          leaseExpiresAt: leaseFrom(now),
+          ...(startsTurn ? { status: "running" as const } : {}),
+          ...(run.pending[conversationId] === undefined ? { turnFrom: delivery.from } : {}),
+        })
+        .where(and(eq(runs.id, run.id), eq(runs.status, run.status)))
+        .returning({ id: runs.id });
+    });
+    if (updated.length === 0) return;
+    if (startsTurn && agent.runtime !== null) slots.take(run.runnerId, agent.runtime, forTask);
+    if (startsTurn) onRunsChanged?.();
+
+    sendDelivery(run.runnerId, run.id, delivery);
+    await traces.record([
+      {
+        step: "delivered",
+        agentId: agent.id,
+        conversationId,
+        runId: run.id,
+        deliverySeq: deliverySeqOf(delivery.pending),
+        sources: answeredBy(need, delivery, handed),
+        detail: {
+          starts_turn: startsTurn,
+          from_human: delivery.fromHuman,
+          wake_depth: delivery.wakeDepth,
+          ...(need.retry === undefined ? {} : { retry: need.retry.reason }),
+        },
+      },
+    ]);
+    return undefined;
+  }
+
+  function sendDelivery(runnerId: string, runId: string, delivery: Delivery): void {
+    send(runnerId, {
+      type: "run:deliver",
+      run_id: runId,
+      mode: "inline",
+      // The messages themselves: never to be dropped in favour of an earlier notice.
+      urgent: true,
+      text: delivery.text,
+      seen: delivery.seen,
+      delivery_seq: deliverySeqOf(delivery.pending),
+      guide: delivery.guide,
+    });
+  }
+
+  /**
+   * Ends a Run that is still wanted by nobody, and has its daemon stop the processes. `why` is for the record: what
+   * the Run was ended for, and the need it made way for.
+   */
+  async function stopRun(
+    runId: string,
+    status: "stopped" | "fenced",
+    why: { readonly reason: string; readonly for?: Need },
+  ): Promise<void> {
+    const ended = await db.transaction((tx) => endRun(tx, runId, status, config.now()));
+    runActivity.clear(runId);
+    if (ended === undefined) return;
+    send(ended.runnerId, { type: "run:stop", run_id: runId, reason: "requested" });
+    onRunsChanged?.();
+    await traces.record([
+      {
+        step: "run_stopped",
+        reason: why.reason,
+        agentId: ended.agentId,
+        conversationId: ended.targetConversationId,
+        runId,
+        sources: why.for === undefined ? [] : sourcesOf(why.for, undefined),
+        detail: { by: "server", ...(why.for === undefined ? {} : { for_conversation_id: why.for.conversationId }) },
+      },
+    ]);
+  }
+
+  /**
+   * Ends a Run as failed. A turn in flight is done again by a new Run; when the failure counts against the
+   * agent, only after a wait, and it delays its next wake. Without a turn in flight there was nothing to fail at.
+   * A Run that reached a limit of its account's does not count against the agent: the account waits instead.
+   */
+  async function failRun(
+    runId: string,
+    reason: string,
+    how: {
+      readonly countsAgainstAgent: boolean;
+      readonly limit?: ReachedLimit;
+      /** For the record: a short name for the failure, and who decided it was one. */
+      readonly code: string;
+      readonly by: "server" | "daemon" | "runtime";
+    },
+  ): Promise<void> {
+    const now = config.now();
+    const { ended, toldConversation } = await db.transaction(async (tx) => {
+      const run = await endRun(tx, runId, "failed", now);
+      if (run === undefined) return { ended: run, toldConversation: false };
+      const inFlight = Object.keys(run.pending).length > 0;
+      if (inFlight) await keepForRetry(tx, run, reason);
+      if (how.limit !== undefined) return { ended: run, toldConversation: await accountLimited(tx, run, how.limit, now) };
+      const counts = how.countsAgainstAgent && inFlight;
+      return { ended: run, toldConversation: counts && (await recordFailure(tx, run, reason, config, now)) };
+    });
+    runActivity.clear(runId);
+    if (ended === undefined) return;
+    send(ended.runnerId, { type: "run:stop", run_id: runId, reason: "ended" });
+    onRunsChanged?.();
+    if (toldConversation) onConversationUpdated?.(ended.targetConversationId);
+    await traces.record([
+      {
+        step: "failed",
+        reason: how.code,
+        agentId: ended.agentId,
+        conversationId: ended.targetConversationId,
+        runId,
+        detail: {
+          by: how.by,
+          why: reason,
+          turn_in_flight: Object.keys(ended.pending).length > 0,
+          ...(how.limit === undefined ? {} : { limit: how.limit.failure }),
+        },
+      },
+    ]);
+  }
+
+  /**
+   * The account of the Run reached a limit. The Run's conversation is told the first time in a row, and again when
+   * it is reached anew with a reset the runtime reported, as that says how long it now waits; not when other turns
+   * reach it while the account waits, nor when Pier's own wait runs out into the same limit. Resolves to whether
+   * it was told.
+   */
+  async function accountLimited(tx: DbTx, run: EndedRun, limit: ReachedLimit, now: Date): Promise<boolean> {
+    const credential = await credentialOfRun(tx, run.id);
+    if (credential === undefined) return false;
+    const recorded = await recordLimit(tx, credential, limit, config, now);
+    if (!recorded.fresh || (recorded.strikes > 1 && !recorded.resetReported)) return false;
+    await appendMessage(tx, {
+      conversationId: run.targetConversationId,
+      senderId: run.agentId,
+      kind: "event",
+      content: await limitNotice(tx, credential, limit, recorded),
+      // As the notice of a failed Run: the owner should see it, and no agent must have read it before posting.
+      countsUnread: true,
+      breaksFreshness: false,
+    });
+    return true;
+  }
+
+  async function endExpiredRuns(): Promise<void> {
+    const expired = await db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), lt(runs.leaseExpiresAt, config.now())));
+    for (const run of expired) {
+      await failRun(run.id, "its daemon stopped reporting", { countsAgainstAgent: true, code: "lease_expired", by: "server" });
+    }
+  }
+
+  /**
+   * A Run for a Task serves the agent that has the Task. One whose Task has gone to someone else is ended
+   * at once: changing a Task ends its Run in the same transaction, and this catches a Run that was being
+   * started at that moment. One that is waiting between turns is ended once its Task is closed.
+   */
+  async function endRunsTheirTaskNoLongerNeeds(): Promise<void> {
+    const takenAway = sql`${tasks.assigneeId} IS DISTINCT FROM ${runs.agentId}`;
+    const stale = await db
+      .select({ id: runs.id, takenAway: sql<boolean>`${takenAway}` })
+      .from(runs)
+      .innerJoin(tasks, eq(tasks.id, runs.taskId))
+      .where(
+        and(
+          inArray(runs.status, ACTIVE_RUN_STATUSES),
+          or(takenAway, and(eq(runs.status, "idle"), inArray(tasks.status, ["done", "canceled"]))),
+        ),
+      );
+    for (const run of stale) {
+      await stopRun(run.id, run.takenAway ? "fenced" : "stopped", { reason: run.takenAway ? "task_reassigned" : "task_closed" });
+    }
+  }
+
+  /** Defense in depth: ends any active Run whose conversation (or a thread's parent channel) is archived. */
+  async function endRunsInArchivedConversations(): Promise<void> {
+    const stale = await db
+      .select({ id: runs.id })
+      .from(runs)
+      .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
+      .innerJoin(root, isRootOfConversation)
+      .where(
+        and(
+          inArray(runs.status, ACTIVE_RUN_STATUSES),
+          or(isNotNull(conversations.archivedAt), and(eq(conversations.kind, "thread"), isNotNull(root.archivedAt))),
+        ),
+      );
+    for (const run of stale) {
+      await stopRun(run.id, "fenced", { reason: "channel_archived" });
+    }
+  }
+
+  /**
+   * Posts the event of each wake whose time has come, where the agent set it. The rest of this pass then finds
+   * it like any message that needs an agent. A time that came while the server was down is found by the next
+   * pass that runs; whether a daemon is connected or a slot is free plays no part here.
+   */
+  async function fireWakesThatAreDue(): Promise<void> {
+    for (const conversationId of await fireDueWakes(db, config.now())) onConversationUpdated?.(conversationId);
+  }
+
+  /**
+   * Has each daemon that takes work look at the worktrees of Tasks that are closed and at rest. Asked again each
+   * pass until it answers; a paused one is asked once it is resumed, since settling changes its files.
+   */
+  async function settleWorkspacesOfClosedTasks(): Promise<void> {
+    for (const runnerId of [...readyRunners.keys()].filter(acceptsRuns)) {
+      for (const frame of await workspacesToSettle(db, runnerId)) send(runnerId, frame);
+    }
+  }
+
+  async function settled(runnerId: string, frame: WorkspaceSettledFrame): Promise<void> {
+    const workroomId = await db.transaction((tx) => workspaceSettled(tx, runnerId, frame));
+    if (workroomId === undefined) return;
+    onConversationUpdated?.(workroomId);
+    onTasksChanged?.();
+  }
+
+  function selectLiveRuns(where: ReturnType<typeof and>): Promise<LiveRun[]> {
+    return db
+      .select({
+        id: runs.id,
+        agentId: runs.agentId,
+        taskId: runs.taskId,
+        runnerId: runs.runnerId,
+        targetConversationId: runs.targetConversationId,
+        status: sql<ActiveRunStatus>`${runs.status}`,
+        pending: runs.pendingDeliveries,
+      })
+      .from(runs)
+      .where(and(where, inArray(runs.status, ACTIVE_RUN_STATUSES)));
+  }
+
+  /**
+   * How many Runs may be at work at once, per runtime on a machine: they share
+   * one login and its rate limits. A Run waiting between turns uses none of it.
+   */
+  function slotCounter() {
+    /** What is left per runtime on a machine: for any Run, and of that for Runs of Tasks. */
+    const left = new Map<string, { any: number; forTasks: number }>();
+    const freeOn = async (runnerId: string, runtime: string): Promise<{ any: number; forTasks: number }> => {
+      const known = left.get(slotKey(runnerId, runtime));
+      if (known !== undefined) return known;
+
+      const [runner] = await db.select({ config: runners.config }).from(runners).where(eq(runners.id, runnerId));
+      const taskSlots = taskSlotsOfConfig(runner?.config, config.defaultTaskSlots);
+      const [atWork] = await db
+        .select({
+          all: sql<number>`count(*)::int`,
+          forTasks: sql<number>`count(${runs.taskId})::int`,
+        })
+        .from(runs)
+        .innerJoin(actors, eq(actors.id, runs.agentId))
+        .where(and(eq(runs.runnerId, runnerId), eq(actors.runtime, runtime), inArray(runs.status, AT_WORK_RUN_STATUSES)));
+      const free = { any: 1 + taskSlots - (atWork?.all ?? 0), forTasks: taskSlots - (atWork?.forTasks ?? 0) };
+      left.set(slotKey(runnerId, runtime), free);
+      return free;
+    };
+    return {
+      /** Which share is used up, if one is: all the machine has for the runtime, or what it has for Tasks. */
+      async full(runnerId: string, runtime: string, forTask: boolean): Promise<"no_slot" | "no_task_slot" | undefined> {
+        const free = await freeOn(runnerId, runtime);
+        if (free.any <= 0) return "no_slot";
+        if (forTask && free.forTasks <= 0) return "no_task_slot";
+        return undefined;
+      },
+      /** Call after `full` said nothing is. */
+      take(runnerId: string, runtime: string, forTask: boolean): void {
+        const free = left.get(slotKey(runnerId, runtime));
+        if (free === undefined) return;
+        free.any -= 1;
+        if (forTask) free.forTasks -= 1;
+      },
+    };
+  }
+
+  // --- What daemons report ---
+
+  async function runnerReady(
+    runnerId: string,
+    {
+      active_run_ids: activeRunIds,
+      received_through: receivedThrough,
+      run_activities: runActivities,
+      runner_version: version,
+      build_sha: buildSha,
+      protocols,
+    }: RunnerReadyFrame,
+  ): Promise<void> {
+    // Ready from now on, so that a disconnect while the database is asked removes it for good. A daemon that said it
+    // is shutting down and connects again has thought better of it; a pause stays, and until it is read, the runner
+    // takes nothing, not even what is sent outside the queue.
+    const ready = { draining: false, speaks: speaksWith(protocolsOf(protocols)), pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
+    readyRunners.set(runnerId, ready);
+    const [row] = await db
+      .update(runners)
+      .set({ lastSeenAt: config.now(), version, buildSha: buildSha ?? null, protocols: protocols === undefined ? null : [...protocols] })
+      .where(eq(runners.id, runnerId))
+      .returning(pauseColumns);
+    const pause = row === undefined ? undefined : pauseOf(row);
+    ready.pause = pause;
+    ready.pauseKnown = true;
+
+    // Runs the server thinks are live here and the daemon does not have: lost with a daemon that died.
+    const lost = await selectLiveRuns(
+      and(eq(runs.runnerId, runnerId), activeRunIds.length === 0 ? undefined : notInArray(runs.id, [...activeRunIds])),
+    );
+    for (const run of lost) await failRun(run.id, "its daemon restarted", { countsAgainstAgent: false, code: "daemon_restarted", by: "server" });
+
+    // Runs the daemon has, but not everything they were sent: a delivery was recorded as given to a turn and
+    // went out as the connection was lost. No turn will end for it, so the Run would wait for good, and the
+    // messages count as handed over. The Run is ended; the next pass gives them to a new one.
+    if (receivedThrough !== undefined) {
+      for (const run of await selectLiveRuns(eq(runs.runnerId, runnerId))) {
+        if (lastDeliverySeq(run.pending) > (receivedThrough[run.id] ?? 0)) {
+          await failRun(run.id, "a delivery to it was lost with the connection", {
+            countsAgainstAgent: false,
+            code: "delivery_lost",
+            by: "server",
+          });
+        }
+      }
+    }
+
+    const live = await selectLiveRuns(eq(runs.runnerId, runnerId));
+    const liveAtWork = new Set(live.filter((run) => isRunAtWork(run.status)).map((run) => run.id));
+    if (runActivity.reconcileRunner(runnerId, liveAtWork, runActivities)) onRunsChanged?.();
+    send(runnerId, { type: "runner:welcome", live_run_ids: live.map((run) => run.id), ...(pause === undefined ? {} : { pause }) });
+  }
+
+  /** The Run is alive: its lease is renewed, and one starting is at work. A Run that has ended is told so. */
+  async function runAlive(runnerId: string, frame: RunEventFrame): Promise<void> {
+    const { run_id: runId } = frame;
+    const now = config.now();
+    const started = await db
+      .update(runs)
+      .set({ status: "running" })
+      .where(and(eq(runs.id, runId), eq(runs.runnerId, runnerId), eq(runs.status, "starting")))
+      .returning({ id: runs.id });
+    const renewed = await db
+      .update(runs)
+      .set({ leaseExpiresAt: leaseFrom(now), lastEventAt: now })
+      .where(and(eq(runs.id, runId), eq(runs.runnerId, runnerId), inArray(runs.status, ACTIVE_RUN_STATUSES)))
+      .returning({ id: runs.id, status: runs.status });
+    if (renewed.length === 0) {
+      runActivity.clear(runId, runnerId);
+      send(runnerId, { type: "run:stop", run_id: runId, reason: "ended" });
+      return;
+    }
+    const activityChanged =
+      renewed[0]?.status === "running"
+        ? runActivity.recordEvent(runnerId, runId, { summary: frame.summary, lastActivityAt: frame.last_activity_at })
+        : runActivity.clear(runId, runnerId);
+    if (started.length > 0 || activityChanged) onRunsChanged?.();
+  }
+
+  /**
+   * The daemon says a turn of the Run began. A Run starting or at rest is at work from now on, until its `run:turn_end`,
+   * and counts among the runtime's slots: the turn may have begun with a notice, of which the server keeps no
+   * account. One the server put to work already is, and one that has ended hears so at its next sign of life.
+   */
+  async function turnStarted(runnerId: string, { run_id: runId, turn_seq: turnSeq }: RunTurnStartFrame): Promise<void> {
+    const now = config.now();
+    const atWork = await db
+      .update(runs)
+      .set({ status: "running", leaseExpiresAt: leaseFrom(now), lastEventAt: now })
+      .where(and(eq(runs.id, runId), eq(runs.runnerId, runnerId), inArray(runs.status, ["idle", "starting"])))
+      .returning({ id: runs.id });
+    if (atWork.length > 0) onRunsChanged?.();
+
+    // Recorded whatever the server had made of the Run's status: one it put to work itself begins its turn here too.
+    // From a daemon that does not number its turns, only a turn that put the Run to work is known to be a new one.
+    if (turnSeq === undefined && atWork.length === 0) return;
+    const [run] = await db
+      .select({ agentId: runs.agentId, conversationId: runs.targetConversationId })
+      .from(runs)
+      .where(and(eq(runs.id, runId), eq(runs.runnerId, runnerId)));
+    if (run === undefined) return;
+    await traces.record([
+      {
+        step: "turn_start",
+        agentId: run.agentId,
+        conversationId: run.conversationId,
+        runId,
+        turnSeq,
+        ...(turnSeq === undefined ? {} : { dedupeKey: `turn_start ${runId} ${turnSeq}` }),
+      },
+    ]);
+  }
+
+  async function turnEnded(runnerId: string, frame: RunTurnEndFrame): Promise<void> {
+    const now = config.now();
+    const ok = frame.outcome === "ok";
+    const receipts: ReceiptChanges = new Set();
+    const { wasLive, known } = await db.transaction(async (tx) => {
+      const [run] = await tx
+        .select({ agentId: runs.agentId, conversationId: runs.targetConversationId, status: runs.status, pending: runs.pendingDeliveries })
+        .from(runs)
+        .where(and(eq(runs.id, frame.run_id), eq(runs.runnerId, runnerId)))
+        .for("update");
+      if (run === undefined) return { wasLive: false, known: undefined };
+      const facts = { agentId: run.agentId, conversationId: run.conversationId, advances: false, through: lastDeliverySeq(run.pending) };
+      const live = (ACTIVE_RUN_STATUSES as readonly string[]).includes(run.status);
+      // Usage is real whatever became of the Run; a turn of its own is kept only while it is alive, so a runner
+      // cannot keep adding turns to a Run long over.
+      await recordUsage(
+        tx,
+        frame.run_id,
+        { usage: frame.usage, byModel: frame.by_model, model: frame.model, turnSeq: live ? frame.turn_seq : undefined, endedAt: frame.ended_at },
+        frame.runtime_session_id,
+        now,
+      );
+      await recordContext(tx, frame.run_id, {
+        runtimeSessionId: frame.runtime_session_id,
+        contextTokens: frame.context_tokens,
+        endedAt: frame.ended_at,
+      });
+      if (!live) return { wasLive: false, known: facts };
+
+      if (ok) {
+        // A delivery sent as the turn was ending reached the daemon after it: the turn was not given it,
+        // and it began a turn of its own. Until that one ends the Run is at work, with the delivery still to settle.
+        const { given, toCome } =
+          frame.delivered_through === undefined ? { given: run.pending, toCome: {} } : splitPending(run.pending, frame.delivered_through);
+        // Asked before they count as given: a report of the turn's end that the daemon repeats moves nothing.
+        const advances = await advancesDeliveries(tx, run.agentId, given);
+        facts.advances = advances;
+        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts });
+        // What this turn was shown in full it has read, wherever the read cursor stands. Not what an earlier turn
+        // that failed was shown: that turn's record went with its Run.
+        await markReadMessages(tx, run.agentId, shownIn(given), receipts);
+        // Only a turn that was given messages shows that waking the agent works again. A daemon also repeats
+        // its report of a turn's end when it cannot know that the report arrived, and then nothing is left to settle.
+        if (Object.keys(given).length > 0) await recordSuccess(tx, run.agentId);
+        // Nor its account: every agent on it may start turns again. Not on a repeated report, which may come after
+        // the account reached a limit anew.
+        if (advances) {
+          const credential = await credentialOfRun(tx, frame.run_id);
+          if (credential !== undefined) await clearLimit(tx, credential.key);
+        }
+        await tx
+          .update(runs)
+          .set({
+            status: Object.keys(toCome).length > 0 ? "running" : "idle",
+            pendingDeliveries: toCome,
+            // The turn that delivery began starts where the one that ended was given up to.
+            ...(Object.keys(toCome).length > 0 && frame.delivered_through !== undefined ? { turnFrom: frame.delivered_through } : {}),
+            leaseExpiresAt: leaseFrom(now),
+            lastEventAt: now,
+          })
+          .where(eq(runs.id, frame.run_id));
+      }
+      return { wasLive: true, known: facts };
+    });
+    if (known !== undefined) await recordTurnEnd(frame, known, wasLive);
+
+    if (wasLive && ok) {
+      runActivity.clear(frame.run_id);
+      onRunsChanged?.();
+    }
+    for (const conversationId of receipts) onReceiptsChanged?.(conversationId);
+    if (wasLive && !ok) {
+      // A turn that did not end well ends its Run: what it was given is tried again by a new one, after a wait.
+      const why = [frame.error_class, frame.reason].filter((part) => part !== undefined && part !== "").join(": ");
+      const limit = isLimitFailure(frame.error_class)
+        ? {
+            failure: frame.error_class,
+            reason: frame.reason === undefined || frame.reason === "" ? frame.error_class : frame.reason,
+            resetsAt: frame.resets_at,
+            limitType: frame.limit_type,
+          }
+        : undefined;
+      await failRun(frame.run_id, why === "" ? `the turn ended ${frame.outcome}` : why, {
+        countsAgainstAgent: true,
+        ...(limit === undefined ? {} : { limit }),
+        code: frame.error_class ?? `turn_${frame.outcome}`,
+        by: "runtime",
+      });
+    }
+  }
+
+  /** The Run's runtime took input holding these messages in full: those meant for its agent are received. */
+  async function runReceived(runnerId: string, frame: RunReceivedFrame): Promise<void> {
+    const receipts: ReceiptChanges = new Set();
+    const run = await db.transaction(async (tx) => {
+      const [live] = await tx
+        .select({ agentId: runs.agentId, conversationId: runs.targetConversationId })
+        .from(runs)
+        .where(and(eq(runs.id, frame.run_id), eq(runs.runnerId, runnerId), inArray(runs.status, ACTIVE_RUN_STATUSES)));
+      if (live !== undefined) await markReceived(tx, live.agentId, frame.message_ids, receipts);
+      return live;
+    });
+    for (const conversationId of receipts) onReceiptsChanged?.(conversationId);
+    if (run === undefined || frame.message_ids.length === 0) return;
+    // Only what the runtime was shown in full: a message left out for its length is not among them.
+    await traces.record([
+      {
+        step: "received",
+        agentId: run.agentId,
+        conversationId: run.conversationId,
+        runId: frame.run_id,
+        deliverySeq: frame.delivery_seq,
+        sources: frame.message_ids,
+        dedupeKey:
+          frame.delivery_seq === undefined
+            ? `received ${frame.run_id} ${frame.message_ids.length} ${frame.message_ids[0]} ${frame.message_ids.at(-1)}`
+            : `received ${frame.run_id} ${frame.delivery_seq}`,
+      },
+    ]);
+  }
+
+  /**
+   * Records the end of a turn once, however often the daemon reports it: by its number, or else by when it ended.
+   * From a daemon that says neither, only an end that settled something or failed the Run is known to be new.
+   */
+  async function recordTurnEnd(
+    frame: RunTurnEndFrame,
+    run: { readonly agentId: string; readonly conversationId: string; readonly advances: boolean; readonly through: number },
+    wasLive: boolean,
+  ): Promise<void> {
+    const dedupeKey =
+      frame.turn_seq !== undefined
+        ? `turn_end ${frame.run_id} ${frame.turn_seq}`
+        : frame.ended_at !== undefined
+          ? `turn_end ${frame.run_id} at ${frame.ended_at}`
+          : undefined;
+    if (dedupeKey === undefined && !(wasLive && (run.advances || frame.outcome !== "ok"))) return;
+    await traces.record([
+      {
+        step: "turn_end",
+        reason: frame.outcome,
+        agentId: run.agentId,
+        conversationId: run.conversationId,
+        runId: frame.run_id,
+        turnSeq: frame.turn_seq,
+        // A daemon that leaves `delivered_through` out gave the turn everything the server sent.
+        deliverySeq: frame.delivered_through ?? run.through,
+        detail: {
+          ...(frame.error_class === undefined ? {} : { error_class: frame.error_class }),
+          ...(frame.delivered_through === undefined ? { delivered_through_assumed: true } : {}),
+          ...(frame.ended_at === undefined ? {} : { ended_at: frame.ended_at }),
+        },
+        ...(dedupeKey === undefined ? {} : { dedupeKey }),
+      },
+    ]);
+  }
+
+  async function runStopped(runnerId: string, frame: RunStoppedFrame): Promise<void> {
+    const [run] = await db
+      .select({ id: runs.id })
+      .from(runs)
+      .where(and(eq(runs.id, frame.run_id), eq(runs.runnerId, runnerId)));
+    if (run === undefined) return;
+    await db.transaction((tx) => recordUsage(tx, frame.run_id, { usage: frame.usage, byModel: frame.by_model, model: frame.model }));
+
+    switch (frame.reason) {
+      case "failed":
+        return failRun(frame.run_id, "the runtime would not go on", { countsAgainstAgent: true, code: "runtime_stopped", by: "runtime" });
+      case "unknown":
+        return failRun(frame.run_id, "its daemon does not have it", { countsAgainstAgent: false, code: "unknown_to_daemon", by: "daemon" });
+      case "fenced":
+      case "requested":
+      case "idle": {
+        const status = frame.reason === "fenced" ? "fenced" : "stopped";
+        const ended = await db.transaction((tx) => endRun(tx, frame.run_id, status, config.now()));
+        runActivity.clear(frame.run_id);
+        if (ended === undefined) return;
+        onRunsChanged?.();
+        await traces.record([
+          {
+            step: "run_stopped",
+            reason: frame.reason,
+            agentId: ended.agentId,
+            conversationId: ended.targetConversationId,
+            runId: frame.run_id,
+            detail: { by: "daemon" },
+          },
+        ]);
+      }
+    }
+  }
+
+  // --- Telling agents at work that something is new ---
+
+  /**
+   * Runs at work whose agent would see this message in its inbox get a short
+   * notice; the daemon passes on one per turn. Nothing is recorded: the message
+   * stays unread, and what needs the agent is delivered in full by a later pass.
+   */
+  async function noticeAgentsAtWork(sent: MessageDto): Promise<void> {
+    const [message] = await db
+      .select({ wakeDepth: messages.wakeDepth, senderKind: actors.kind })
+      .from(messages)
+      .innerJoin(actors, eq(actors.id, messages.senderId))
+      .where(eq(messages.id, sent.id));
+    if (message === undefined || sent.kind !== "chat") return;
+
+    const atWork = await db
+      .select({
+        id: runs.id,
+        agentId: runs.agentId,
+        runnerId: runs.runnerId,
+        targetConversationId: runs.targetConversationId,
+        runtime: actors.runtime,
+      })
+      .from(runs)
+      .innerJoin(actors, eq(actors.id, runs.agentId))
+      // A Run for a Task attends to its Task; what is new elsewhere is for the agent's other Run.
+      .where(and(inArray(runs.status, AT_WORK_RUN_STATUSES), isNull(runs.taskId), sql`${runs.agentId} <> ${sent.sender_id}`));
+    const limited = atWork.length === 0 ? new Set<string>() : await limitedCredentials(db, config.now());
+    const notices: TraceEntry[] = [];
+
+    for (const run of atWork) {
+      if (!acceptsRuns(run.runnerId)) continue;
+      // A notice can begin a turn when the daemon finds the runtime at rest; an account waiting for a limit begins none.
+      if (run.runtime !== null && limited.has(credentialKeyOf(run.runnerId, run.runtime))) continue;
+      // The same rule as for waking the agent, so a notice says "asks for you" exactly when the message would wake it.
+      const [place] = await db
+        .select({
+          kind: conversations.kind,
+          target: targetFor(run.agentId),
+          following: sql<boolean>`coalesce(${readStates.following}, false)`,
+          ownTask: sql<boolean>`${isWorkroomOfTaskOf(run.agentId)}`,
+          wakes: sql<boolean>`${wouldWake(run.agentId)}`,
+        })
+        .from(messages)
+        .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+        .innerJoin(root, isRootOfConversation)
+        .leftJoin(readStates, readStateOf(run.agentId))
+        .where(and(eq(messages.id, sent.id), visibleTo(run.agentId)));
+      // What is said in the workroom of a Task the agent has goes to that Task's Run, in full.
+      if (place === undefined || place.ownTask) continue;
+
+      const mentioned = sent.mentions.includes(run.agentId);
+      // Of what does not need it, only what would but for the hops, and news where it follows by choice: a channel's
+      // chatter waits for it to look.
+      const followed = isFollowedByChoice(place.kind) && place.following;
+      const needsAgent = message.wakeDepth < config.wakeDepthLimit && place.wakes;
+      // What needs the agent in the conversation it is working in arrives in full.
+      if (needsAgent && run.targetConversationId === sent.conversation_id) continue;
+      if (!needsAgent && !place.wakes && !followed) continue;
+
+      // A person asking for this agent is worth interrupting for; anything else can wait for the agent to look.
+      const urgent = needsAgent && message.senderKind === "human";
+      const told = send(run.runnerId, {
+        type: "run:deliver",
+        run_id: run.id,
+        mode: "notice",
+        urgent,
+        text: `[Pier inbox notice] New message from @${sent.sender_handle} in ${place.kind === "thread" ? "thread " : ""}${place.target}${
+          mentioned ? ", mentioning you" : ""
+        }: pier read '${place.target}' --unread`,
+        seen: [],
+      });
+      if (told) {
+        notices.push({
+          step: "inbox_notice",
+          agentId: run.agentId,
+          conversationId: sent.conversation_id,
+          runId: run.id,
+          sources: [sent.id],
+          detail: { urgent, needs_agent: needsAgent, run_conversation_id: run.targetConversationId },
+          dedupeKey: `inbox_notice ${sent.id} ${run.id}`,
+        });
+      }
+    }
+    await traces.record(notices);
+  }
+
+  /**
+   * Records a message said where nobody is woken by it, so that what it led to can be looked up too: it only adds
+   * to unread. The same rule as for waking, without the limit on hops, which says so itself (notWoken.ts).
+   */
+  async function recordIfNobodyIsWoken(sent: MessageDto): Promise<void> {
+    if (sent.kind !== "chat") return;
+    if ((await agentsWokenBy(db, sent.id)).length > 0) return;
+    await traces.record([
+      {
+        step: "broadcast_unread_only",
+        conversationId: sent.conversation_id,
+        sources: [sent.id],
+        dedupeKey: `broadcast_unread_only ${sent.id}`,
+      },
+    ]);
+  }
+
+  /** Records a Run that another transaction ended: a person stopped it, a channel was archived, or a change to its Task did. */
+  async function recordEndedElsewhere(runId: string): Promise<void> {
+    const [run] = await db
+      .select({
+        agentId: runs.agentId,
+        conversationId: runs.targetConversationId,
+        status: runs.status,
+        kind: conversations.kind,
+        archivedAt: conversations.archivedAt,
+        rootArchivedAt: root.archivedAt,
+      })
+      .from(runs)
+      .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
+      .innerJoin(root, isRootOfConversation)
+      .where(eq(runs.id, runId));
+    if (run === undefined) return;
+    const archived = run.archivedAt !== null || (run.kind === "thread" && run.rootArchivedAt !== null);
+    await traces.record([
+      {
+        step: "run_stopped",
+        reason: run.status === "fenced" ? (archived ? "channel_archived" : "task_reassigned") : "requested",
+        agentId: run.agentId,
+        conversationId: run.conversationId,
+        runId,
+        detail: { by: "request", status: run.status },
+        dedupeKey: `run_stopped ${runId}`,
+      },
+    ]);
+  }
+
+  return {
+    handleFrame(runnerId, frame) {
+      if (stopped) return Promise.resolve();
+      return inOrder(async () => {
+        switch (frame.type) {
+          case "runner:ready":
+            await runnerReady(runnerId, frame);
+            requestPassInBackground();
+            break;
+          case "runner:draining": {
+            const runner = readyRunners.get(runnerId);
+            if (runner !== undefined) runner.draining = true;
+            break;
+          }
+          case "run:event":
+            await runAlive(runnerId, frame);
+            break;
+          case "run:received":
+            await runReceived(runnerId, frame);
+            break;
+          case "run:turn_start":
+            await turnStarted(runnerId, frame);
+            break;
+          case "run:turn_end":
+            await turnEnded(runnerId, frame);
+            requestPassInBackground();
+            break;
+          case "run:stopped":
+            await runStopped(runnerId, frame);
+            requestPassInBackground();
+            break;
+          case "workspace:settled":
+            await settled(runnerId, frame);
+            break;
+          default:
+            frame satisfies never;
+        }
+      });
+    },
+
+    runnerDisconnected(runnerId) {
+      readyRunners.delete(runnerId);
+    },
+
+    pauseRunner(runnerId, wanted) {
+      return inOrder(async () => {
+        const outcome = await setPause(db, runnerId, wanted, config.now());
+        if (outcome.kind === "paused") pauseChanged({ runnerId, kind: "paused", pause: outcome.pause });
+        return outcome;
+      });
+    },
+
+    resumeRunner(runnerId, which) {
+      return inOrder(async () => {
+        const outcome = await liftPause(db, runnerId, which);
+        if (outcome.kind === "lifted") pauseChanged({ runnerId, kind: "lifted" });
+        return outcome;
+      });
+    },
+
+    changePauseInOrder(work) {
+      return inOrder(async () => {
+        const { value, pause } = await work();
+        if (pause !== undefined) pauseChanged(pause);
+        return value;
+      });
+    },
+
+    acceptsWork: acceptsRuns,
+
+    messageSent(message) {
+      if (stopped) return;
+      inOrder(() => noticeAgentsAtWork(message)).catch((error: unknown) =>
+        console.error("Telling agents at work about a new message failed:", error),
+      );
+      inOrder(() => recordIfNobodyIsWoken(message)).catch((error: unknown) =>
+        console.error("Recording a message that wakes nobody failed:", error),
+      );
+      requestPassInBackground();
+    },
+
+    taskChanged() {
+      if (!stopped) requestPassInBackground();
+    },
+
+    runEnded(run) {
+      if (stopped) return;
+      recentlyEnded.add(run.id);
+      runActivity.clear(run.id);
+      send(run.runnerId, { type: "run:stop", run_id: run.id, reason: "ended" });
+      onRunsChanged?.();
+      inOrder(() =>
+        recordEndedElsewhere(run.id).finally(() => {
+          recentlyEnded.delete(run.id);
+        }),
+      ).catch((error: unknown) => console.error("Recording a Run that was ended failed:", error));
+    },
+
+    reconcile: requestPass,
+
+    start() {
+      stopped = false;
+      timer ??= setInterval(requestPassInBackground, config.reconcileIntervalMs);
+      timer.unref();
+      requestPassInBackground();
+    },
+
+    async stop() {
+      stopped = true;
+      clearInterval(timer);
+      timer = undefined;
+      await queue;
+    },
+  };
+}
+
+/** What a Run for the Task depends on: whose it is and how far it is. Locked as `updateTask` locks it, when asked to. */
+async function taskAsItStands(executor: DbPool | DbTx, taskId: string, { lock = false } = {}) {
+  const query = executor
+    .select({ id: tasks.id, taskNumber: tasks.taskNumber, status: tasks.status, assigneeId: tasks.assigneeId, updatedAt: tasks.updatedAt })
+    .from(tasks)
+    .where(eq(tasks.id, taskId));
+  const [task] = await (lock ? query.for("no key update") : query);
+  return task;
+}

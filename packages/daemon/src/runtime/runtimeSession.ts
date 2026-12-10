@@ -1,0 +1,241 @@
+/**
+ * What the daemon needs from an agent runtime, in Pier's own terms.
+ *
+ * Everything outside this directory talks to these types. Only `oarAdapter.ts`
+ * knows the library behind them, so replacing or upgrading that library changes
+ * one file.
+ */
+
+import type { LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
+
+export const RUNTIME_KINDS = ["claude", "codex", "antigravity"] as const;
+export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
+export const isRuntimeKind = (runtime: string): runtime is RuntimeKind => (RUNTIME_KINDS as readonly string[]).includes(runtime);
+
+export interface OpenSessionOptions {
+  /** Directory the agent works in. */
+  readonly cwd: string;
+  /** Changes to the daemon's own environment for the runtime's processes. A string sets a variable; null removes it. */
+  readonly env: Readonly<Record<string, string | null>>;
+  /**
+   * Pier's instructions, appended to the runtime's own system prompt. Pass the
+   * same text when resuming: the runtimes drop a prompt that is not repeated
+   * once they compact the conversation.
+   */
+  readonly systemPrompt: string;
+  /** Runtime-native model name; the runtime's default when absent. */
+  readonly model?: string;
+  /** Runtime-native reasoning effort, such as `high`; the runtime's default when absent. */
+  readonly effort?: string;
+  /** Continue the conversation of an earlier session, named by its `id`. */
+  readonly resume?: string;
+  /** Told, in order, what the agent is given and what it does: the Run's transcript. */
+  readonly onLog?: (entry: RunLogEntry) => void;
+  /** Told whenever the root agent's one-line activity summary changes. */
+  readonly onActivityChanged?: () => void;
+  /** `<pierHome>/worktrees/<T-n>` for a Task's session, so paths in its repositories can be shown relative. */
+  readonly worktreesRoot?: string;
+  /** The Run's own non-DM conversation target (such as `#dev` or `T-27`), when known. */
+  readonly visibleTarget?: () => string | undefined;
+  /** `T-42` when the session serves a Task. */
+  readonly taskRef?: string;
+}
+
+/** What a session's root agent is doing right now in an open turn, and when the runtime last reported in it. */
+export interface LiveActivity {
+  readonly summary: string | null;
+  readonly lastEventAt: number | null;
+}
+
+/** Token counts as a runtime reports them. A cache count it did not report is null, never a guessed 0. */
+export interface RunUsage {
+  /** All input, cache reads and writes included. */
+  readonly input: number;
+  /** The part of `input` read from the prompt cache. */
+  readonly cacheRead: number | null;
+  /** The part of `input` written to the prompt cache. */
+  readonly cacheWrite: number | null;
+  readonly output: number;
+}
+
+/** What one model spent, by the runtime's own name for it. */
+export interface ModelUsage {
+  readonly model: string;
+  readonly usage: RunUsage;
+}
+
+export type TurnOutcome =
+  | { readonly kind: "completed" }
+  | { readonly kind: "aborted" }
+  /**
+   * `failure` is a coarse class such as `auth`, `quota` or `runtime_exited`; `reason` is the runtime's own words.
+   * For `quota`, `resetsAt` is when the runtime said the limit resets (an ISO instant, possibly already past) and
+   * `limitType` the runtime's name for the limit, where it said so.
+   */
+  | {
+      readonly kind: "failed";
+      readonly failure: string;
+      readonly reason: string;
+      readonly resetsAt?: string;
+      readonly limitType?: string;
+    };
+
+/** What the root agent is doing, as the runtime last reported it. */
+export type SessionState = "idle" | "running" | "compacting";
+
+/** The moments at which a session's state may have changed to one that takes input again. */
+export type RuntimeEvent =
+  | { readonly kind: "turn_ended"; readonly outcome: TurnOutcome }
+  | { readonly kind: "compaction_ended" }
+  /** The runtime's process ended. A turn that was running ends with it, and no `turn_ended` follows. */
+  | { readonly kind: "exited"; readonly code: number | null };
+
+export type InputResult =
+  /** The runtime took the input. `landed` says where: a new turn, the running turn, or its queue for after that turn. */
+  | { readonly accepted: true; readonly landed: "new_turn" | "running_turn" | "queued" }
+  /**
+   * The runtime did not take the input, and the caller still owns it.
+   * `reopenMayHelp` is false when the same input would be refused by a new
+   * session too, such as input sent while a turn is running.
+   */
+  | { readonly accepted: false; readonly code: string; readonly reason: string; readonly reopenMayHelp: boolean };
+
+export interface RuntimeSession {
+  /** The runtime's name for this conversation; pass it as `resume` to continue it later. */
+  readonly id: string;
+  /** Starts a turn. Refused while another turn is running. */
+  prompt(input: string): Promise<InputResult>;
+  /** Hands over input now: into the running turn, or as a new turn when the session is idle. */
+  deliverNow(input: string): Promise<InputResult>;
+  /** `compacting` while the runtime rewrites its context: input sent then can be lost or can corrupt the rewrite. */
+  state(): SessionState;
+  /**
+   * How many tasks the runtime runs beside its turns have not ended: background commands, subagents,
+   * workflow runs. Work the runtime does for its own operation is not counted. A session with any is not idle,
+   * even between turns: ending its process would end them too.
+   */
+  unfinishedTasks(): number;
+  /** When the runtime last reported anything at all, in epoch milliseconds: the sign that a running turn is not stuck. */
+  lastActivityAt(): number;
+  /** What the root agent is doing right now in an open turn, and when the runtime last reported in it. */
+  currentActivity?(): LiveActivity;
+  /** Totals since this session was opened, or null before the runtime has reported any. */
+  usage(): RunUsage | null;
+  /**
+   * The parts of `usage()` spent by a model the runtime named as its own; empty when it has named none. A driver
+   * without the method names none. What no part covers, such as sub-agents' spending, has no known model.
+   */
+  usageByModel?(): readonly ModelUsage[];
+  /**
+   * How many tokens the session's context holds, as the runtime last reported for its root agent: what its next
+   * request sends again. Null when it cannot say (before any report, right after a compaction, or a runtime that
+   * does not report it); a driver without the method never can.
+   */
+  contextTokens?(): number | null;
+  /** Ends the session and its processes. Safe to call more than once. */
+  dispose(): Promise<void>;
+}
+
+/** A question put to a copy of a conversation, which the runtime discards once it has answered. */
+export interface SideQuestionOptions {
+  /** The conversation to copy: a session's `id`. */
+  readonly sessionId: string;
+  /** The directory the conversation was held in. */
+  readonly cwd: string;
+  readonly question: string;
+  /** Changes to the daemon's own environment, as for a session. */
+  readonly env: Readonly<Record<string, string | null>>;
+  readonly model?: string;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+}
+
+/** The answer, or why there is none. `usage` is what the question spent, or null when the runtime did not say. */
+export type SideAnswer =
+  | { readonly ok: true; readonly answer: string; readonly usage: RunUsage | null }
+  | { readonly ok: false; readonly failure: "unsupported" | "timed_out" | "failed"; readonly reason: string; readonly usage: RunUsage | null };
+
+/** Spend one of the account's limit resets. */
+export interface LimitResetOptions {
+  /** Names the attempt: the same key again spends nothing more. */
+  readonly idempotencyKey: string;
+  /** Which reset; absent lets the runtime choose. */
+  readonly resetId?: string;
+  readonly timeoutMs: number;
+}
+
+/** What became of it; `unknown` also when the runtime failed or took too long, since a reset may have been spent. */
+export interface LimitResetAnswer {
+  readonly outcome: LimitResetOutcome;
+  readonly reason?: string;
+}
+
+export interface RuntimeDriver {
+  /**
+   * Opens a session. Events reach `onEvent` in the order the runtime reported them.
+   *
+   * @throws {RuntimeUnavailableError} when the runtime is not installed or cannot run here.
+   * @throws {ResumeTargetMissingError} when `resume` names a conversation the runtime no longer has.
+   */
+  open(options: OpenSessionOptions, onEvent: (event: RuntimeEvent) => void): Promise<RuntimeSession>;
+  /**
+   * The models the runtime would run now for this machine's login, each with the efforts it takes,
+   * listed as a session in `cwd` would see them. Never throws: a runtime that cannot say is `unavailable`.
+   */
+  listModels?(cwd: string): Promise<RuntimeCatalogDto>;
+  /**
+   * Answers one question from a copy of the conversation `sessionId`, without tools, and leaves the
+   * conversation itself as it was. Never throws. Absent: the runtime cannot.
+   */
+  sideQuestion?(options: SideQuestionOptions): Promise<SideAnswer>;
+  /**
+   * How much of its account's limits the runtime has used, as it reports it now, trimmed to fit
+   * `RUNTIME_USAGE_LIMITS`. Starts a short-lived process of the runtime's. Never throws. Absent: it cannot say.
+   */
+  accountUsage?(options: { readonly timeoutMs: number }): Promise<RuntimeUsageDto>;
+  /**
+   * Spends one of the account's limit resets. Only on its owner's explicit request: it uses up something of
+   * theirs. Never throws. Absent: Pier does not spend this runtime's resets.
+   */
+  redeemLimitReset?(options: LimitResetOptions): Promise<LimitResetAnswer>;
+}
+
+export class RuntimeUnavailableError extends Error {
+  override readonly name = "RuntimeUnavailableError";
+}
+
+/** The runtime refused to open a session for a cause a failed turn would name: `failure` is that class, such as `quota`. */
+export class RuntimeRefusedError extends Error {
+  override readonly name = "RuntimeRefusedError";
+  readonly failure: string;
+  constructor(failure: string, message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.failure = failure;
+  }
+}
+
+export class ResumeTargetMissingError extends Error {
+  override readonly name = "ResumeTargetMissingError";
+}
+
+export const NO_USAGE: RunUsage = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+
+/** A cache count not reported in either is not known in the sum. */
+const sumOf = (a: number | null, b: number | null): number | null => (a === null || b === null ? null : a + b);
+
+export const addUsage = (a: RunUsage, b: RunUsage): RunUsage => ({
+  input: a.input + b.input,
+  cacheRead: sumOf(a.cacheRead, b.cacheRead),
+  cacheWrite: sumOf(a.cacheWrite, b.cacheWrite),
+  output: a.output + b.output,
+});
+
+/** Adds the parts model by model. */
+export function addModelUsage(a: readonly ModelUsage[], b: readonly ModelUsage[]): ModelUsage[] {
+  const byModel = new Map(a.map((part) => [part.model, part.usage]));
+  for (const part of b) {
+    const earlier = byModel.get(part.model);
+    byModel.set(part.model, earlier === undefined ? part.usage : addUsage(earlier, part.usage));
+  }
+  return [...byModel].map(([model, usage]) => ({ model, usage }));
+}

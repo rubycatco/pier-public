@@ -1,0 +1,20 @@
+packages:
+  - packages/*
+
+# pnpm runs a dependency's install scripts only when it is approved here.
+# esbuild (pulled in by drizzle-kit) verifies its platform binary.
+allowBuilds:
+  esbuild: true
+
+# pnpm holds back versions published in the last day. Pier pins this exact
+# version on purpose (docs/SUBSTRATE_AND_STACK.md §1.2).
+minimumReleaseAgeExclude:
+  - '@botiverse/oar@0.147.0'
+
+# @botiverse/oar declares three optional dependencies Pier never loads (the
+# Bottega and Pi runtimes). `ignoredOptionalDependencies` has no effect on
+# pnpm 12.0.0; overriding each to "-" removes it (25 packages instead of ~400).
+overrides:
+  "@botiverse/oar>@botiverse/bottega": "-"
+  "@botiverse/oar>@earendil-works/pi-coding-agent": "-"
+  "@botiverse/oar>@earendil-works/pi-ai": "-"

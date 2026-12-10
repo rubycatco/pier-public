@@ -1,0 +1,789 @@
+@import "tailwindcss";
+
+/*
+ * Pier's look, in one place. A pier is timber over water: the page is paper, the text is ink, and one
+ * colour, signal orange (the orange of buoys and lifebelts), marks what needs the eye: the beacon, the
+ * focus, the selection, the underline under a link. Everything else is ink; states get muted tones.
+ *
+ * Type: IBM Plex Sans for the instruments, IBM Plex Mono for refs and codes (T-2, D-1, run ids), Source
+ * Serif 4 for reading (Docs and the wordmark). All self-hosted: the page loads nothing from elsewhere.
+ */
+@theme {
+  --font-sans:
+    "IBM Plex Sans Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Noto Sans CJK SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-serif: "Source Serif 4 Variable", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+
+  /* Ink: warm paper at the light end, blue-black ink at the dark end. Every neutral in the page. */
+  --color-ink-50: oklch(98.5% 0.004 85);
+  --color-ink-100: oklch(96.3% 0.006 84);
+  --color-ink-200: oklch(91.9% 0.008 80);
+  --color-ink-300: oklch(85.6% 0.01 75);
+  --color-ink-400: oklch(70.6% 0.012 70);
+  --color-ink-500: oklch(55.4% 0.012 60);
+  --color-ink-600: oklch(44.6% 0.012 255);
+  --color-ink-700: oklch(37.2% 0.014 255);
+  --color-ink-800: oklch(27.6% 0.016 255);
+  --color-ink-900: oklch(21.6% 0.017 255);
+  --color-ink-950: oklch(16.4% 0.016 255);
+
+  /* Signal orange: sparingly. */
+  --color-signal-50: oklch(97.2% 0.018 50);
+  --color-signal-100: oklch(94.2% 0.042 48);
+  --color-signal-200: oklch(88.4% 0.08 45);
+  --color-signal-300: oklch(80.4% 0.13 42);
+  --color-signal-400: oklch(71.6% 0.178 39);
+  --color-signal-500: oklch(64.2% 0.2 37);
+  --color-signal-600: oklch(57.6% 0.195 35);
+  --color-signal-700: oklch(49.6% 0.168 34);
+  --color-signal-800: oklch(41.8% 0.138 33);
+  --color-signal-900: oklch(35.4% 0.11 33);
+  --color-signal-950: oklch(25% 0.07 33);
+
+  /* Tighter corners and hairline shadows: built, not inflated. */
+  --radius-sm: 0.1875rem;
+  --radius-md: 0.3125rem;
+  --radius-lg: 0.4375rem;
+  --radius-xl: 0.5625rem;
+  --radius-2xl: 0.75rem;
+  --shadow-xs: 0 1px 0 0 oklch(21.6% 0.017 255 / 0.05);
+  --shadow-sm: 0 1px 2px 0 oklch(21.6% 0.017 255 / 0.06), 0 1px 0 0 oklch(21.6% 0.017 255 / 0.04);
+}
+
+@layer base {
+  :root {
+    color-scheme: light dark;
+    --safe-top: env(safe-area-inset-top, 0px);
+    --safe-right: env(safe-area-inset-right, 0px);
+    --safe-bottom: env(safe-area-inset-bottom, 0px);
+    --safe-left: env(safe-area-inset-left, 0px);
+  }
+  html[data-keyboard-open="true"] {
+    --safe-bottom: 0px;
+  }
+  html[data-keyboard-open="true"] [data-mobile-bottom-nav] {
+    display: none;
+  }
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
+  #root {
+    position: fixed;
+    top: var(--app-offset-top, 0px);
+    left: 0;
+    right: 0;
+    height: var(--app-height, 100dvh);
+    overflow: hidden;
+    padding-left: var(--safe-left);
+    padding-right: var(--safe-right);
+  }
+  body {
+    @apply bg-ink-50 text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
+  }
+  /* Tailwind leaves buttons with the arrow; anything clickable shows it is. */
+  button:not(:disabled),
+  select:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-signal-500);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-ink-300) transparent;
+  }
+  @media (prefers-color-scheme: dark) {
+    * {
+      scrollbar-color: var(--color-ink-700) transparent;
+    }
+  }
+}
+
+/* Message text: Markdown rendered without a typography plugin. */
+.markdown {
+  overflow-wrap: anywhere;
+  line-height: 1.5;
+}
+.markdown > * + * {
+  margin-top: 0.5rem;
+}
+.markdown a:not([data-pier-ref]) {
+  @apply font-medium text-ink-900 underline decoration-signal-400 underline-offset-[3px] hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500;
+}
+.markdown :is(h1, h2, h3, h4, h5, h6) {
+  @apply font-semibold;
+}
+.markdown h1 {
+  @apply text-xl;
+}
+.markdown h2 {
+  @apply text-lg;
+}
+.markdown ul {
+  @apply list-disc pl-6;
+}
+.markdown ol {
+  @apply list-decimal pl-6;
+}
+.markdown li > ul,
+.markdown li > ol {
+  margin-top: 0.125rem;
+}
+.markdown blockquote {
+  @apply border-l-2 border-ink-300 pl-3 text-ink-600 dark:border-ink-600 dark:text-ink-400;
+}
+.markdown code {
+  @apply rounded bg-ink-100 px-1 py-0.5 text-ink-800 dark:text-ink-200 font-mono text-[0.875em] dark:bg-ink-800;
+}
+.markdown pre {
+  @apply max-w-full overflow-x-auto rounded-lg bg-ink-50 p-3 text-[13px] ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800;
+  overflow-wrap: normal;
+}
+.markdown pre code {
+  @apply bg-transparent p-0 text-inherit;
+}
+.markdown table {
+  @apply block max-w-full overflow-x-auto border-collapse text-sm;
+  overflow-wrap: normal;
+}
+.markdown img {
+  max-width: 100%;
+  height: auto;
+}
+.markdown :is(th, td) {
+  @apply border border-ink-300 px-2 py-1 text-left dark:border-ink-600;
+}
+.markdown th {
+  @apply bg-ink-100 font-semibold dark:bg-ink-800;
+}
+.markdown hr {
+  @apply border-ink-300 dark:border-ink-600;
+}
+.markdown input[type="checkbox"] {
+  @apply mr-1.5 align-middle;
+}
+.markdown .contains-task-list {
+  @apply list-none pl-1;
+}
+
+/*
+ * A diagram, drawn by Pele in a frame of its own (messages/diagram.ts, which also colours it). The box
+ * around the frame has a ground of its own: a diagram is also shown on the amber of a Task that waits
+ * and on the tint of a message that mentions the reader.
+ */
+.diagram {
+  @apply max-w-full min-w-0;
+}
+.diagram-frame {
+  @apply max-w-full overflow-x-hidden overflow-y-auto rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800;
+  /* Pele narrows a diagram to the width there is; one taller than most of the window scrolls in its box. */
+  max-height: 80vh;
+}
+/* Until the diagram is drawn the box is as wide as it will be and takes no room: the source is shown under it. */
+.diagram-frame[data-drawn="false"] {
+  @apply invisible h-0 py-0;
+}
+.diagram-frame iframe {
+  @apply block w-full max-w-full border-0;
+}
+.diagram figcaption {
+  @apply mt-1 font-mono text-xs break-words whitespace-pre-wrap text-ink-500 dark:text-ink-400;
+}
+
+/* A Doc is read, not chatted: set it like a page of a logbook. */
+.doc-reader {
+  container: doc-reader / inline-size;
+}
+.doc-toc-top {
+  display: block;
+}
+.doc-toc-side {
+  display: none;
+}
+/*
+ * Switch from the compact top ToC bar to the persistent left ToC rail based on the
+ * actual inline width available to the Doc column (excluding the global sidebar and,
+ * while open, the right-hand Comments pane), so prose is never squeezed at 1280px
+ * and collapsing Comments promotes the side ToC rail and widens the reading column.
+ */
+@container doc-reader (min-width: 56rem) {
+  .doc-toc-top {
+    display: none;
+  }
+  .doc-reader-body {
+    flex-direction: row;
+    overflow: hidden;
+  }
+  .doc-toc-side {
+    display: flex;
+  }
+}
+
+.doc-prose {
+  @apply max-w-[48rem] font-serif text-[1.0625rem] leading-[1.65];
+}
+.doc-prose .markdown {
+  line-height: inherit;
+}
+.doc-prose .markdown > * + * {
+  margin-top: 0.85rem;
+}
+.doc-prose .markdown :is(h1, h2, h3) {
+  @apply mt-8 leading-tight font-semibold tracking-[-0.01em];
+}
+.doc-prose .markdown > :first-child {
+  margin-top: 0;
+}
+.doc-prose .markdown h1 {
+  @apply text-[1.75rem];
+}
+.doc-prose .markdown h2 {
+  @apply text-[1.3rem];
+}
+/*
+ * Opening status / conclusion / next-step summary callouts (either the very first block
+ * or immediately following a leading H1, as in D-1, D-7 and D-18).
+ */
+.doc-prose .markdown > blockquote:first-child,
+.doc-prose .markdown > h1:first-child + blockquote {
+  @apply rounded-r-md border-l-[3px] border-signal-500 bg-signal-50/70 px-3.5 py-2.5 font-sans text-[0.9375rem] leading-[1.6] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:border-signal-400 dark:bg-ink-800/75 dark:text-ink-100 dark:ring-ink-700/80;
+}
+/*
+ * Keep multi-column tables readable on narrow viewports by scrolling horizontally inside
+ * the table box rather than crushing CJK columns into 1-character vertical strips.
+ */
+.doc-prose .markdown table {
+  @apply font-sans text-[0.875rem] leading-normal;
+}
+.doc-prose .markdown :is(th, td) {
+  @apply px-2.5 py-1.5 align-top;
+  min-width: 5.5rem;
+}
+.doc-prose .markdown table:has(th:nth-child(4)) :is(th, td) {
+  min-width: 8.5rem;
+}
+.doc-prose :is(code, pre) {
+  @apply font-mono;
+}
+
+[data-doc-highlighted="true"] {
+  @apply rounded-md bg-signal-50/90 ring-2 ring-signal-400/80 transition-colors dark:bg-signal-950/50 dark:ring-signal-500/70;
+}
+td[data-doc-highlighted="true"],
+th[data-doc-highlighted="true"] {
+  @apply rounded-none ring-inset;
+}
+
+/* The Doc editor fills its pane. */
+.doc-editor .cm-editor {
+  height: 100%;
+  font-size: 0.875rem;
+}
+
+/*
+ * iOS WebKit (Safari and Chrome alike) zooms the viewport whenever a focused
+ * field or editable region computes below 16px, and leaves it zoomed on blur.
+ * Keep every editable control at 16px or above on narrow or touch viewports
+ * while leaving desktop sizing untouched.
+ */
+@media (max-width: 639.98px), (pointer: coarse) {
+  input,
+  textarea,
+  select,
+  [contenteditable="true"],
+  .doc-editor .cm-editor {
+    font-size: max(16px, 1rem);
+  }
+}
+.doc-editor .cm-editor.cm-focused {
+  outline: none;
+}
+@media (prefers-color-scheme: dark) {
+  .doc-editor .cm-editor {
+    @apply bg-ink-900 text-ink-100;
+  }
+  .doc-editor .cm-gutters {
+    @apply border-ink-800 bg-ink-950 text-ink-500;
+  }
+  .doc-editor .cm-activeLine,
+  .doc-editor .cm-activeLineGutter {
+    @apply bg-ink-800/50;
+  }
+  .doc-editor .cm-cursor {
+    @apply border-ink-100;
+  }
+}
+
+/*
+ * Agent pixel avatars ("Harbour Critters", style A-1): warm paper stamp tiles in light mode,
+ * harbour night tiles in dark mode. Kept in lockstep with `AVATAR_PALETTES` in @pier/shared/protocol.
+ */
+[data-avatar-palette] {
+  --avatar-ink: #171c24;
+  --avatar-frame: #1e242e;
+  --avatar-white: #ffffff;
+  --avatar-leaf: #458752;
+}
+[data-avatar-palette="sky"] {
+  --avatar-bg: #e5ecf0;
+  --avatar-primary: #235d7e;
+  --avatar-shade: #163f57;
+  --avatar-cream: #f8f5ec;
+  --avatar-accent: #e3622b;
+  --avatar-blush: #d97a73;
+}
+[data-avatar-palette="orange"] {
+  --avatar-bg: #f3e8e2;
+  --avatar-primary: #b8552a;
+  --avatar-shade: #873b1a;
+  --avatar-cream: #faf6ee;
+  --avatar-accent: #297478;
+  --avatar-blush: #e0897b;
+}
+[data-avatar-palette="emerald"] {
+  --avatar-bg: #e5eee8;
+  --avatar-primary: #277355;
+  --avatar-shade: #194f3a;
+  --avatar-cream: #f8f6ee;
+  --avatar-accent: #d98a2b;
+  --avatar-blush: #d9847c;
+}
+[data-avatar-palette="amber"] {
+  --avatar-bg: #f3ede0;
+  --avatar-primary: #b87822;
+  --avatar-shade: #855413;
+  --avatar-cream: #faf7f0;
+  --avatar-accent: #235d7e;
+  --avatar-blush: #d97c6c;
+}
+[data-avatar-palette="rose"] {
+  --avatar-bg: #f2e6e8;
+  --avatar-primary: #a33e52;
+  --avatar-shade: #732838;
+  --avatar-cream: #faf5f0;
+  --avatar-accent: #d9952b;
+  --avatar-blush: #e88e97;
+}
+[data-avatar-palette="teal"] {
+  --avatar-bg: #e3efef;
+  --avatar-primary: #247a80;
+  --avatar-shade: #165357;
+  --avatar-cream: #f7f6ee;
+  --avatar-accent: #e3622b;
+  --avatar-blush: #d97e75;
+}
+[data-avatar-palette="lime"] {
+  --avatar-bg: #eceee3;
+  --avatar-primary: #5e7d32;
+  --avatar-shade: #415920;
+  --avatar-cream: #f8f6ee;
+  --avatar-accent: #d6613a;
+  --avatar-blush: #d98278;
+}
+[data-avatar-palette="stone"] {
+  --avatar-bg: #eae9e4;
+  --avatar-primary: #535c6b;
+  --avatar-shade: #383f4a;
+  --avatar-cream: #f8f6f0;
+  --avatar-accent: #e3622b;
+  --avatar-blush: #d8827c;
+}
+
+/*
+ * Human pixel avatars ("Porthole Crew", style H-1a): deep signal-flag circular badges in light mode,
+ * lifted mid-deep harbour grounds in dark mode. Kept in lockstep with `HUMAN_AVATAR_PALETTES` in @pier/shared/protocol.
+ */
+[data-human-avatar-palette] {
+  --human-avatar-skin: #f6e5cf;
+  --human-avatar-skin-shade: #dbb794;
+  --human-avatar-hair: #1a202a;
+  --human-avatar-hair-hi: #475264;
+  --human-avatar-glasses-rim: #5c6a7d;
+  --human-avatar-ink: #151a22;
+  --human-avatar-cream: #faf6ee;
+  --human-avatar-coat-trim: rgba(250, 246, 238, 0.45);
+}
+[data-human-avatar-palette="sky"] {
+  --human-avatar-bg: #235d7e;
+  --human-avatar-accent: #e3622b;
+  --human-avatar-blush: #d97a73;
+  --human-avatar-coat: #163f57;
+}
+[data-human-avatar-palette="orange"] {
+  --human-avatar-bg: #b8552a;
+  --human-avatar-accent: #297478;
+  --human-avatar-blush: #e0897b;
+  --human-avatar-coat: #873b1a;
+}
+[data-human-avatar-palette="emerald"] {
+  --human-avatar-bg: #277355;
+  --human-avatar-accent: #d98a2b;
+  --human-avatar-blush: #d9847c;
+  --human-avatar-coat: #194f3a;
+}
+[data-human-avatar-palette="amber"] {
+  --human-avatar-bg: #b87822;
+  --human-avatar-accent: #235d7e;
+  --human-avatar-blush: #d97c6c;
+  --human-avatar-coat: #855413;
+}
+[data-human-avatar-palette="rose"] {
+  --human-avatar-bg: #a33e52;
+  --human-avatar-accent: #d9952b;
+  --human-avatar-blush: #e88e97;
+  --human-avatar-coat: #732838;
+}
+[data-human-avatar-palette="teal"] {
+  --human-avatar-bg: #247a80;
+  --human-avatar-accent: #e3622b;
+  --human-avatar-blush: #d97e75;
+  --human-avatar-coat: #165357;
+}
+[data-human-avatar-palette="lime"] {
+  --human-avatar-bg: #5e7d32;
+  --human-avatar-accent: #d6613a;
+  --human-avatar-blush: #d98278;
+  --human-avatar-coat: #415920;
+}
+[data-human-avatar-palette="stone"] {
+  --human-avatar-bg: #535c6b;
+  --human-avatar-accent: #e3622b;
+  --human-avatar-blush: #d8827c;
+  --human-avatar-coat: #383f4a;
+}
+
+@media (prefers-color-scheme: dark) {
+  [data-avatar-palette] {
+    --avatar-leaf: #5ca86b;
+  }
+  [data-avatar-palette="sky"] {
+    --avatar-bg: #1c2832;
+    --avatar-primary: #4b8fb8;
+    --avatar-shade: #2a5c7c;
+    --avatar-blush: #e28a83;
+  }
+  [data-avatar-palette="orange"] {
+    --avatar-bg: #2f221e;
+    --avatar-primary: #dc7a4e;
+    --avatar-shade: #9e4924;
+    --avatar-accent: #3b969b;
+    --avatar-blush: #e8988b;
+  }
+  [data-avatar-palette="emerald"] {
+    --avatar-bg: #1b2b25;
+    --avatar-primary: #4ca882;
+    --avatar-shade: #276d51;
+    --avatar-accent: #e69c3e;
+    --avatar-blush: #e2918a;
+  }
+  [data-avatar-palette="amber"] {
+    --avatar-bg: #2e261c;
+    --avatar-primary: #dca046;
+    --avatar-shade: #9e671c;
+    --avatar-accent: #4b8fb8;
+    --avatar-blush: #e48c7d;
+  }
+  [data-avatar-palette="rose"] {
+    --avatar-bg: #2e2024;
+    --avatar-primary: #d4697e;
+    --avatar-shade: #913548;
+    --avatar-accent: #e3a33c;
+    --avatar-blush: #f09ea6;
+  }
+  [data-avatar-palette="teal"] {
+    --avatar-bg: #1a2b2d;
+    --avatar-primary: #4ba8ae;
+    --avatar-shade: #246f75;
+    --avatar-blush: #e48d84;
+  }
+  [data-avatar-palette="lime"] {
+    --avatar-bg: #242a1e;
+    --avatar-primary: #8bb056;
+    --avatar-shade: #56732d;
+    --avatar-accent: #e3724b;
+    --avatar-blush: #e49087;
+  }
+  [data-avatar-palette="stone"] {
+    --avatar-bg: #23272f;
+    --avatar-primary: #8893a6;
+    --avatar-shade: #535c6b;
+    --avatar-blush: #e2908a;
+  }
+
+  [data-human-avatar-palette] {
+    --human-avatar-skin: #f2dcc2;
+    --human-avatar-skin-shade: #cba37d;
+  }
+  [data-human-avatar-palette="sky"] {
+    --human-avatar-bg: #2f6b91;
+    --human-avatar-blush: #e28a83;
+    --human-avatar-coat: #1c2832;
+  }
+  [data-human-avatar-palette="orange"] {
+    --human-avatar-bg: #b5562c;
+    --human-avatar-accent: #3b969b;
+    --human-avatar-blush: #e8988b;
+    --human-avatar-coat: #2f221e;
+  }
+  [data-human-avatar-palette="emerald"] {
+    --human-avatar-bg: #2b7a5b;
+    --human-avatar-accent: #e69c3e;
+    --human-avatar-blush: #e2918a;
+    --human-avatar-coat: #1b2b25;
+  }
+  [data-human-avatar-palette="amber"] {
+    --human-avatar-bg: #b57724;
+    --human-avatar-accent: #4b8fb8;
+    --human-avatar-blush: #e48c7d;
+    --human-avatar-coat: #2e261c;
+  }
+  [data-human-avatar-palette="rose"] {
+    --human-avatar-bg: #a84156;
+    --human-avatar-accent: #e3a33c;
+    --human-avatar-blush: #f09ea6;
+    --human-avatar-coat: #2e2024;
+  }
+  [data-human-avatar-palette="teal"] {
+    --human-avatar-bg: #277e85;
+    --human-avatar-blush: #e48d84;
+    --human-avatar-coat: #1a2b2d;
+  }
+  [data-human-avatar-palette="lime"] {
+    --human-avatar-bg: #638534;
+    --human-avatar-accent: #e3724b;
+    --human-avatar-blush: #e49087;
+    --human-avatar-coat: #242a1e;
+  }
+  [data-human-avatar-palette="stone"] {
+    --human-avatar-bg: #5f6a7d;
+    --human-avatar-blush: #e2908a;
+    --human-avatar-coat: #23272f;
+  }
+}
+
+.doc-print-colophon {
+  display: none;
+}
+
+/*
+ * Paper stylesheet for printing or saving a Doc to PDF: strips workspace chrome, sidebars,
+ * toolbars, buttons, and interactive inputs, unlocks the fixed viewport shell so multi-page
+ * documents paginate cleanly, and finishes with an RFC-memo colophon rule.
+ */
+@media print {
+  @page {
+    margin: 18mm 16mm;
+  }
+
+  :root {
+    color-scheme: light;
+  }
+
+  html,
+  body {
+    height: auto !important;
+    min-height: 0 !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    color: #111111 !important;
+  }
+
+  #root {
+    position: static !important;
+    top: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  #root > div,
+  #root > div > div,
+  main,
+  [data-doc-scroll-wrap],
+  .doc-reader,
+  .doc-reader-body,
+  [data-doc-article] {
+    display: block !important;
+    height: auto !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+
+  nav[aria-label="Conversations"],
+  [data-mobile-bottom-nav],
+  main > [role="status"],
+  main > [role="region"],
+  [data-doc-toolbar],
+  .doc-toc-top,
+  .doc-toc-side,
+  #doc-comments,
+  [data-doc-draft-banner],
+  [data-doc-masthead-actions],
+  [aria-label="Selection actions"],
+  .doc-prose button[aria-label^="Jump to comment "],
+  .doc-prose button[aria-label^="Copy link to "],
+  .doc-prose button[aria-label^="Copied link to "],
+  [data-doc-article] textarea,
+  [data-doc-article] input:not([type="checkbox"]) {
+    display: none !important;
+  }
+
+  [data-doc-masthead] {
+    max-width: none !important;
+    margin-bottom: 1.5rem !important;
+    padding-bottom: 0.85rem !important;
+    border-bottom: 1px solid #94a3b8 !important;
+    break-after: avoid;
+    page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  [data-doc-masthead],
+  [data-doc-masthead] a,
+  [data-doc-masthead] span {
+    color: #334155 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  [data-doc-masthead] [data-doc-masthead-title] {
+    color: #111111 !important;
+  }
+
+  .doc-prose {
+    max-width: none !important;
+    font-family: var(--font-serif) !important;
+    font-size: 11.5pt !important;
+    line-height: 1.62 !important;
+    color: #111111 !important;
+  }
+
+  .doc-prose .markdown :is(h1, h2, h3, h4, h5, h6) {
+    color: #111111 !important;
+    break-after: avoid;
+    page-break-after: avoid;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-prose .markdown :is(p, li) {
+    color: #111111 !important;
+    orphans: 3;
+    widows: 3;
+  }
+
+  .doc-prose .markdown a,
+  .doc-prose .markdown [data-pier-ref] {
+    color: #111111 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    text-decoration-color: #64748b !important;
+  }
+
+  .doc-prose .markdown blockquote {
+    background: transparent !important;
+    color: #334155 !important;
+    border-left-color: #64748b !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-prose .markdown code {
+    background: #f1f5f9 !important;
+    color: #111111 !important;
+  }
+
+  .doc-prose .markdown pre {
+    white-space: pre-wrap !important;
+    word-break: break-word !important;
+    overflow: visible !important;
+    background: #f8fafc !important;
+    color: #111111 !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-prose .markdown pre code {
+    background: transparent !important;
+  }
+
+  .doc-prose .markdown table {
+    display: table !important;
+    width: 100% !important;
+    overflow: visible !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-prose .markdown thead {
+    display: table-header-group !important;
+  }
+
+  .doc-prose .markdown tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-prose .markdown :is(th, td) {
+    min-width: 0 !important;
+    border-color: #94a3b8 !important;
+    color: #111111 !important;
+    background: transparent !important;
+  }
+
+  .doc-prose .markdown th {
+    background: #f1f5f9 !important;
+  }
+
+  .doc-prose .diagram,
+  .doc-prose .markdown img {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  .doc-prose .markdown img {
+    max-height: none !important;
+    border-color: #cbd5e1 !important;
+  }
+
+  .doc-prose .diagram-frame:not([data-drawn="false"]) {
+    max-height: none !important;
+    overflow: visible !important;
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
+    box-shadow: none !important;
+  }
+
+  [data-doc-highlighted="true"] {
+    background: transparent !important;
+    box-shadow: none !important;
+  }
+
+  .doc-print-colophon {
+    display: block !important;
+    margin-top: 2.25rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #94a3b8;
+    font-family: var(--font-mono);
+    font-size: 9.5pt;
+    line-height: 1.4;
+    color: #475569 !important;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+}

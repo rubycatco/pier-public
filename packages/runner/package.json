@@ -1,0 +1,32 @@
+{
+  "name": "@rubycatco/pier",
+  "version": "0.1.0",
+  "private": true,
+  "license": "Apache-2.0",
+  "description": "Pier's command, and the daemon that runs a machine's agents for a Pier server",
+  "type": "module",
+  "bin": {
+    "pier": "./dist/pier.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsdown",
+    "verify": "node scripts/verify.ts"
+  },
+  "dependencies": {
+    "diff": "8.0.2",
+    "ws": "^8.23.1"
+  },
+  "devDependencies": {
+    "@pier/cli": "workspace:*",
+    "@pier/daemon": "workspace:*",
+    "@pier/shared": "workspace:*",
+    "tsdown": "^0.23.8"
+  }
+}

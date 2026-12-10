@@ -1,0 +1,836 @@
+/**
+ * The daemon: runs the agents of one machine for the server.
+ *
+ * It does what the server's frames say and reports what happens, and decides
+ * nothing about who should run or what they are told. Everything a Run's
+ * processes do on the server goes through the loopback proxy, never through here.
+ */
+
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import {
+  CACHE_COUNTS,
+  MODEL_USAGE_LIMIT,
+  RUNTIME_CATALOG_LIMITS,
+  RUNTIME_USAGE_TIMING,
+  type ModelUsageDto,
+  type RuntimeLimitResetFrame,
+  type RuntimeUsageDto,
+  type RuntimeUsageRequestFrame,
+  type RunActivityReport,
+  type RunDeliverFrame,
+  type RunEventFrame,
+  type RunLogsRequestFrame,
+  type RunSideQuestionFrame,
+  type RunnerModelsFrame,
+  type RunnerPauseDto,
+  RUNNER_PROTOCOLS,
+  type RunStartFrame,
+  type RuntimeCatalogDto,
+  type ServerFrame,
+  TASK_PRS_FEATURE,
+  type TaskPrsRequestFrame,
+  type TokenUsage,
+  type WorkspaceSettleFrame,
+} from "@pier/shared/protocol";
+
+import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
+import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
+import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
+import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
+import { pierVersions } from "./release/pierVersions.ts";
+import { DebugLog } from "./runs/debugLog.ts";
+import { startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
+import { readTranscript } from "./runs/transcripts.ts";
+import { DRAIN_STATUS_EVERY_MS, removeDrainStatus, writeDrainStatus } from "./service/drainStatus.ts";
+import { readPullRequests } from "./workspaces/taskPrs.ts";
+
+export interface DaemonOptions {
+  /** Base URL of the Pier server. */
+  readonly serverUrl: string;
+  readonly runnerToken: string;
+  /** The daemon's state directory, normally `~/.pier`. */
+  readonly pierHome: string;
+  /** Absolute path of the built CLI, `packages/cli/dist/pier.js`. */
+  readonly cliEntry: string;
+  readonly version: string;
+  /** The full commit it was built from, reported to the server beside the version. */
+  readonly buildSha?: string | undefined;
+  /** How a runtime is loaded. Tests and the smoke check pass a scripted one. */
+  readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
+  /** How an agent's memory is kept. Default: under git, exchanged with the server. */
+  readonly openMemory?: RunSupervisorOptions["openMemory"];
+  /** How long a session rests before it may be asked to tidy its agent's memory or shorten MEMORY.md. Default 10 seconds. */
+  readonly memoryTidyRestMs?: number;
+  /** How often an agent is asked to tidy its memory when it has changed; 0: never. Default one week. */
+  readonly memoryTidyIntervalMs?: number;
+  /** How long a Run may sit quiet after a turn before it is stopped. Default an hour; 0: never. */
+  readonly idleLimitMs?: number;
+  /** How often each Run's sign of life is reported, which renews its lease. Default 20 seconds. */
+  readonly runHeartbeatMs?: number;
+  /** Shortest gap between summary updates for one Run; rapid tool steps coalesce into the latest. Default 5 seconds. */
+  readonly runActivityThrottleMs?: number;
+  readonly killGraceMs?: number;
+  readonly link?: Pick<ServerLinkOptions, "heartbeatMs" | "reconnectBaseMs" | "reconnectMaxMs">;
+  /** Reads a Task's open and merged pull requests; tests give one that does not ask GitHub. */
+  readonly readPrs?: typeof readPullRequests;
+}
+
+export interface Daemon {
+  /** Runs an earlier daemon left behind, whose processes were killed when this one started. */
+  readonly recoveredRunIds: readonly string[];
+  /** Whether the daemon has a connection to the server now. */
+  readonly connected: boolean;
+  /** The pause the server holds the runner in, which the daemon drains for; undefined while it takes work. */
+  readonly pause: RunnerPauseDto | undefined;
+  /** Whether the daemon, paused, has nothing running and nothing on its way (`service/drainStatus.ts`). */
+  quiet(): boolean;
+  /** Stops every Run, tells the server, and disconnects. */
+  close(): Promise<void>;
+}
+
+/**
+ * The four counts every server reads, as daemons always sent them (a cache count not reported as 0, `input_new`
+ * the rest), and the whole input with the counts not reported, for a server that tells the two apart.
+ */
+export function wireUsage(usage: RunUsage): TokenUsage {
+  const unreported = CACHE_COUNTS.filter((count) => (count === "cache_read" ? usage.cacheRead : usage.cacheWrite) === null);
+  const cacheRead = usage.cacheRead ?? 0;
+  const cacheWrite = usage.cacheWrite ?? 0;
+  return {
+    input_new: Math.max(0, usage.input - cacheRead - cacheWrite),
+    cache_read: cacheRead,
+    cache_write: cacheWrite,
+    output: usage.output,
+    input: usage.input,
+    ...(unreported.length === 0 ? {} : { unreported }),
+  };
+}
+
+/** The largest parts first, as many as a frame takes; the rest is reported in the total alone. */
+const wireUsageByModel = (parts: readonly ModelUsage[] | undefined): { by_model?: ModelUsageDto[] } =>
+  parts === undefined || parts.length === 0
+    ? {}
+    : {
+        by_model: parts
+          .toSorted((a, b) => b.usage.input + b.usage.output - (a.usage.input + a.usage.output))
+          .slice(0, MODEL_USAGE_LIMIT)
+          .map((part) => ({ model: part.model.slice(0, 200), usage: wireUsage(part.usage) })),
+      };
+
+const wireModel = (model: string | undefined): { model?: string } => (model === undefined || model === "" ? {} : { model: model.slice(0, 200) });
+
+const RUNTIME_LIST = new Intl.ListFormat("en", { type: "conjunction" }).format(RUNTIME_KINDS);
+
+export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
+  const heartbeatMs = options.runHeartbeatMs ?? 20_000;
+  const activityThrottleMs = options.runActivityThrottleMs ?? 5_000;
+  interface ReportedRun {
+    reportedLeaseAt: number;
+    reportedSummary: string | null | undefined;
+    lastSummarySentAt: number;
+    sentSinceHeartbeat: boolean;
+    throttleTimer?: NodeJS.Timeout | undefined;
+  }
+  /** What was last reported for each Run on the open connection, and any coalesced summary timer. */
+  const reportedRuns = new Map<string, ReportedRun>();
+  const clearThrottle = (state: ReportedRun | undefined): void => {
+    if (state?.throttleTimer !== undefined) {
+      clearTimeout(state.throttleTimer);
+      state.throttleTimer = undefined;
+    }
+  };
+  const stateOf = (runId: string): ReportedRun => {
+    let state = reportedRuns.get(runId);
+    if (state === undefined) {
+      state = { reportedLeaseAt: 0, reportedSummary: undefined, lastSummarySentAt: 0, sentSinceHeartbeat: false };
+      reportedRuns.set(runId, state);
+    }
+    return state;
+  };
+  /** Frames for one Run are handled in the order they came; Runs do not wait for each other. */
+  const workByRun = new Map<string, Promise<void>>();
+  /** For each Run, the number of the last delivery of messages that reached this daemon. */
+  const receivedThrough = new Map<string, number>();
+  /** What the daemon has in hand outside any Run's frames: a paused runner is quiet only once these are done. */
+  const inFlight = { sideQuestions: 0, limitResets: 0, settles: 0 };
+  const counted = async <T>(kind: keyof typeof inFlight, work: () => Promise<T>): Promise<T> => {
+    inFlight[kind] += 1;
+    try {
+      return await work();
+    } finally {
+      inFlight[kind] -= 1;
+    }
+  };
+  /**
+   * Set while the server holds the runner paused: no work comes, and the daemon begins none of its own, such as
+   * tidying memory, so that it comes to rest and `pier daemon upgrade` can stop it. Its standing is written to
+   * `runner/drain.json` for that command (service/drainStatus.ts).
+   *
+   * Under an upgrade's pause, once the whole daemon is quiet, it also stops its Runs while it is still connected
+   * (`released`), so that the server has their last turns and ends them as stopped before the daemon is stopped:
+   * their sessions are resumed by whichever version takes the next message. An owner's pause leaves them be.
+   */
+  let drain: { readonly pause: RunnerPauseDto; readonly timer: NodeJS.Timeout; released: "no" | "releasing" | "yes" } | undefined;
+  let statusWrites: Promise<void> = Promise.resolve();
+  const ownStartMark = startMarkOf(process.pid);
+
+  let linked = false;
+  // A change is sent as it happens; a connection that missed one gets the whole list with runner:ready.
+  const background = await startBackgroundProcesses({
+    pierHome: options.pierHome,
+    // Before the link exists there is nobody to tell; runner:ready carries the list.
+    onChange: (processes) => {
+      if (linked) link.send({ type: "bg:snapshot", processes });
+    },
+    ...(options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs }),
+  });
+
+  const debugLog = new DebugLog();
+  const versions = pierVersions({
+    serverUrl: options.serverUrl,
+    runnerToken: options.runnerToken,
+    daemon: { version: options.version, sha: options.buildSha },
+  });
+  const supervisor = await startRunSupervisor({
+    background,
+    debug: { log: debugLog, version: options.version },
+    versions,
+    serverUrl: options.serverUrl,
+    runnerToken: options.runnerToken,
+    pierHome: options.pierHome,
+    cliEntry: options.cliEntry,
+    onEvent: report,
+    onActivityChanged: scheduleActivityReport,
+    ...(options.loadDriver === undefined ? {} : { loadDriver: options.loadDriver }),
+    ...(options.openMemory === undefined ? {} : { openMemory: options.openMemory }),
+    ...(options.killGraceMs === undefined ? {} : { killGraceMs: options.killGraceMs }),
+    ...(options.memoryTidyRestMs === undefined ? {} : { memoryTidyRestMs: options.memoryTidyRestMs }),
+    ...(options.memoryTidyIntervalMs === undefined ? {} : { memoryTidyIntervalMs: options.memoryTidyIntervalMs }),
+    ...(options.idleLimitMs === undefined ? {} : { idleLimitMs: options.idleLimitMs }),
+  });
+
+  const link = connectToServer({
+    serverUrl: options.serverUrl,
+    runnerToken: options.runnerToken,
+    ready: () => {
+      const activities = supervisor.activity();
+      const runIds = activities.map((run) => run.runId);
+      const now = Date.now();
+      const runActivities: Record<string, RunActivityReport> = {};
+      for (const run of activities) {
+        const state = stateOf(run.runId);
+        clearThrottle(state);
+        state.sentSinceHeartbeat = false;
+        if (run.atWork && (run.summary !== null || run.lastRuntimeEventAt !== null)) {
+          runActivities[run.runId] = {
+            summary: run.summary,
+            last_activity_at: run.lastRuntimeEventAt === null ? null : new Date(run.lastRuntimeEventAt).toISOString(),
+          };
+          state.reportedSummary = run.summary;
+          state.lastSummarySentAt = now;
+        } else {
+          state.reportedSummary = null;
+        }
+      }
+      return {
+        type: "runner:ready",
+        runner_version: options.version,
+        active_run_ids: runIds,
+        // A delivery the server sent as the connection went never arrives. This is how the server learns of it.
+        received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
+        background: background.list(),
+        ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
+        features: [TASK_PRS_FEATURE],
+        protocols: RUNNER_PROTOCOLS,
+        ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
+      };
+    },
+    onFrame: handle,
+    ...options.link,
+  });
+  linked = true;
+
+  function sendRunEvent(
+    run: {
+      readonly runId: string;
+      readonly atWork: boolean;
+      readonly lastActivityAt: number;
+      readonly summary: string | null;
+      readonly lastRuntimeEventAt: number | null;
+    },
+    source: "summary" | "heartbeat",
+    now: number,
+  ): void {
+    if (!linked || !link.connected) return;
+    const state = stateOf(run.runId);
+    clearThrottle(state);
+    state.reportedLeaseAt = run.lastActivityAt;
+    state.sentSinceHeartbeat = source === "summary";
+    if (run.atWork) {
+      state.reportedSummary = run.summary;
+      state.lastSummarySentAt = now;
+      const frame: RunEventFrame = {
+        type: "run:event",
+        run_id: run.runId,
+        summary: run.summary,
+        last_activity_at: run.lastRuntimeEventAt === null ? null : new Date(run.lastRuntimeEventAt).toISOString(),
+      };
+      link.send(frame);
+    } else {
+      state.reportedSummary = null;
+      link.send({ type: "run:event", run_id: run.runId });
+    }
+  }
+
+  function scheduleActivityReport(runId: string): void {
+    if (!linked || !link.connected) return;
+    const current = supervisor.activity().find((run) => run.runId === runId);
+    const state = stateOf(runId);
+    if (current === undefined || !current.atWork) {
+      clearThrottle(state);
+      return;
+    }
+    if (current.summary === state.reportedSummary) {
+      clearThrottle(state);
+      return;
+    }
+    const now = Date.now();
+    const waitMs = activityThrottleMs - (now - state.lastSummarySentAt);
+    if (waitMs <= 0) {
+      sendRunEvent(current, "summary", now);
+      return;
+    }
+    if (state.throttleTimer !== undefined) return;
+    state.throttleTimer = setTimeout(() => {
+      state.throttleTimer = undefined;
+      const latest = supervisor.activity().find((run) => run.runId === runId);
+      if (latest !== undefined && latest.atWork && latest.summary !== state.reportedSummary) {
+        sendRunEvent(latest, "summary", Date.now());
+      }
+    }, waitMs);
+    state.throttleTimer.unref();
+  }
+
+  /**
+   * What each runtime here offers, asked once: listing starts the runtimes, and a login or a new version changes
+   * it only now and then. A later connection is sent the same list; restarting the daemon asks again.
+   */
+  let runtimeModels: Promise<RunnerModelsFrame> | undefined;
+  function sendRuntimeModels(): void {
+    runtimeModels ??= listRuntimeModels(options.loadDriver ?? loadRuntimeDriver, options.pierHome);
+    runtimeModels.then((frame) => link.send(frame)).catch((error: unknown) => console.error("Listing the runtimes' models failed:", error));
+  }
+
+  function report(runId: string, event: RunEvent): void {
+    switch (event.kind) {
+      case "turn_began":
+        // Kept and sent again like the turn's end, so that the server hears of the two in the order they happened.
+        link.send({ type: "run:turn_start", run_id: runId, turn_seq: event.turnSeq }, { keep: true, repeatAs: `turn_start ${runId}` });
+        break;
+      case "turn_ended": {
+        const state = reportedRuns.get(runId);
+        clearThrottle(state);
+        if (state !== undefined) state.reportedSummary = null;
+        const { outcome } = event;
+        if (outcome.kind === "failed") debugLog.record(runId, outcome.failure);
+        link.send(
+          {
+            type: "run:turn_end",
+            run_id: runId,
+            outcome: outcome.kind === "completed" ? "ok" : outcome.kind === "failed" ? "error" : "aborted",
+            ...(outcome.kind === "failed"
+              ? {
+                  error_class: outcome.failure,
+                  reason: outcome.reason.slice(0, 2_000),
+                  ...(outcome.resetsAt === undefined ? {} : { resets_at: outcome.resetsAt }),
+                  ...(outcome.limitType === undefined ? {} : { limit_type: outcome.limitType.slice(0, 100) }),
+                }
+              : {}),
+            runtime_session_id: event.sessionId,
+            usage: wireUsage(event.usage),
+            ...wireUsageByModel(event.usageByModel),
+            ...wireModel(event.model),
+            delivered_through: event.deliveredThrough,
+            ...(event.turnSeq === undefined ? {} : { turn_seq: event.turnSeq }),
+            context_tokens: event.contextTokens,
+            ended_at: new Date(event.endedAt).toISOString(),
+          },
+          { keep: true, repeatAs: `turn_end ${runId}` },
+        );
+        break;
+      }
+      case "start_failed": {
+        debugLog.record(runId, event.code);
+        const state = reportedRuns.get(runId);
+        clearThrottle(state);
+        if (state !== undefined) state.reportedSummary = null;
+        link.send(
+          {
+            type: "run:turn_end",
+            run_id: runId,
+            outcome: "error",
+            error_class: event.code,
+            reason: event.reason.slice(0, 2_000),
+            usage: wireUsage(event.usage),
+            ...wireUsageByModel(event.usageByModel),
+            ...wireModel(event.model),
+          },
+          { keep: true, repeatAs: `turn_end ${runId}` },
+        );
+        break;
+      }
+      case "given":
+        // Only for the receipts people see: lost with a connection, it is made up for when the turn ends.
+        link.send({
+          type: "run:received",
+          run_id: runId,
+          message_ids: event.messageIds,
+          ...(event.deliverySeq === undefined ? {} : { delivery_seq: event.deliverySeq }),
+        });
+        break;
+      case "stopped":
+        clearThrottle(reportedRuns.get(runId));
+        reportedRuns.delete(runId);
+        receivedThrough.delete(runId);
+        link.send(
+          {
+            type: "run:stopped",
+            run_id: runId,
+            reason: event.reason,
+            usage: wireUsage(event.usage),
+            ...wireUsageByModel(event.usageByModel),
+            ...wireModel(event.model),
+          },
+          { keep: true, repeatAs: `stopped ${runId}` },
+        );
+        break;
+    }
+  }
+
+  /** Does `work` after what came before for the Run; `failure` is the code `pier debug report` shows if it fails. */
+  function inRunOrder(runId: string, work: () => Promise<void>, failure: "start_failed" | "delivery_failed" | "stop_failed"): void {
+    const done = (workByRun.get(runId) ?? Promise.resolve()).then(work).catch((error: unknown) => {
+      debugLog.record(runId, failure);
+      console.error(`Run ${runId}: handling a frame from the server failed.`, error);
+    });
+    workByRun.set(runId, done);
+    void done.then(() => {
+      if (workByRun.get(runId) === done) workByRun.delete(runId);
+    });
+  }
+
+  async function start(frame: RunStartFrame): Promise<void> {
+    const refuse = (errorClass: string, reason: string): void =>
+      link.send(
+        {
+          type: "run:turn_end",
+          run_id: frame.run_id,
+          outcome: "error",
+          error_class: errorClass,
+          reason,
+          usage: { input_new: 0, cache_read: 0, cache_write: 0, output: 0 },
+        },
+        { keep: true, repeatAs: `turn_end ${frame.run_id}` },
+      );
+
+    if (!isRuntimeKind(frame.runtime)) {
+      return refuse("unsupported_runtime", `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`);
+    }
+    try {
+      // The agent's own directory: where it works by default and keeps its MEMORY.md.
+      const cwd = join(options.pierHome, "agents", frame.agent_handle);
+      await mkdir(cwd, { recursive: true, mode: 0o700 });
+      await supervisor.start({
+        runId: frame.run_id,
+        runtime: frame.runtime,
+        handle: frame.agent_handle,
+        cwd,
+        ...(frame.model === undefined ? {} : { model: frame.model }),
+        ...(frame.effort === undefined ? {} : { effort: frame.effort }),
+        ...(frame.resume === undefined ? {} : { resume: frame.resume }),
+        ...(frame.task_ref === undefined ? {} : { taskRef: frame.task_ref }),
+      });
+    } catch (error) {
+      refuse("start_failed", error instanceof Error ? error.message : String(error));
+    }
+  }
+
+  async function deliver(frame: RunDeliverFrame): Promise<void> {
+    const result = await supervisor.deliver(
+      frame.run_id,
+      {
+        text: frame.text,
+        urgent: frame.urgent,
+        ...(frame.delivery_seq === undefined ? {} : { deliverySeq: frame.delivery_seq }),
+        ...(frame.guide === undefined ? {} : { guide: frame.guide }),
+      },
+      frame.seen,
+    );
+    if (result === "closed") {
+      receivedThrough.delete(frame.run_id);
+      link.send({ type: "run:stopped", run_id: frame.run_id, reason: "unknown" }, { keep: true, repeatAs: `stopped ${frame.run_id}` });
+    } else if (result === "refused" && frame.mode === "inline") {
+      // The server counts these messages as given to the turn. They were not, so the Run must not go on as if they were.
+      await supervisor.stop(frame.run_id, "failed");
+    }
+  }
+
+  async function settle(frame: WorkspaceSettleFrame): Promise<void> {
+    const settled = await supervisor.settleWorkspace({ taskRef: frame.task_ref, repoPath: frame.repo_path, path: frame.path });
+    // Nothing is said while the Task is at work here: the server asks again once it is closed and at rest.
+    if (settled === undefined) return;
+    link.send({ type: "workspace:settled", task_ref: frame.task_ref, path: frame.path, ...settled }, { keep: true });
+  }
+
+  /** Answers with what this machine kept of the Run; a transcript it cannot read is answered as empty, so no one waits. */
+  async function sendLogs(frame: RunLogsRequestFrame): Promise<void> {
+    const found = await readTranscript(options.pierHome, frame.run_id, frame.after).catch((error: unknown) => {
+      console.error(`Reading the transcript of Run ${frame.run_id} failed:`, error);
+      return { first: 0, entries: [], total: 0 };
+    });
+    link.send({ type: "run:logs", request_id: frame.request_id, ...found });
+  }
+
+  /** Which of a Task's pull requests are still open, and which merged, read from GitHub with this machine's `gh` (T-39, T-108). */
+  async function sendOpenPrs(frame: TaskPrsRequestFrame): Promise<void> {
+    const found = await (options.readPrs ?? readPullRequests)(frame).catch((error: unknown) => ({
+      open_prs: [],
+      error: error instanceof Error ? error.message.slice(0, 2_000) : String(error).slice(0, 2_000),
+    }));
+    link.send({ type: "task:prs", request_id: frame.request_id, ...found });
+  }
+
+  /**
+   * Answers a side question. Sent again on each later connection until the server has it, as a turn's end is:
+   * what the question spent counts even when the connection dropped as it was sent, and nobody waits any more.
+   */
+  async function answerSideQuestion(frame: RunSideQuestionFrame): Promise<void> {
+    const result = await supervisor.askSideQuestion(frame.run_id, frame.question).catch((error: unknown) => ({
+      outcome: "failed" as const,
+      reason: error instanceof Error ? error.message : String(error),
+      usage: null,
+    }));
+    const { usage, ...answer } = result;
+    link.send(
+      {
+        type: "run:side_answer",
+        request_id: frame.request_id,
+        ...(answer.outcome === "answered" ? answer : { outcome: answer.outcome, reason: answer.reason.slice(0, 2_000) }),
+        ...(usage === null ? {} : { usage: wireUsage(usage) }),
+      },
+      { keep: true, repeatAs: `side_answer ${frame.request_id}` },
+    );
+  }
+
+  /**
+   * Reads one runtime's account usage, and answers every request that came while it was being read with the same
+   * read: each starts a process of the runtime's, and the page may ask more than once.
+   */
+  const usageReads = new Map<RuntimeKind, Promise<RuntimeUsageDto>>();
+  function readUsage(kind: RuntimeKind): Promise<RuntimeUsageDto> {
+    let read = usageReads.get(kind);
+    if (read === undefined) {
+      const started: Promise<RuntimeUsageDto> = (async (): Promise<RuntimeUsageDto> => {
+        try {
+          const driver = await (options.loadDriver ?? loadRuntimeDriver)(kind);
+          if (driver.accountUsage === undefined) return { status: "unsupported", reason: "It cannot report its usage." };
+          const timeoutMs = RUNTIME_USAGE_TIMING.readTimeoutMs;
+          // The adapter bounds the read itself; this is for one that hangs regardless.
+          const late = sleep(timeoutMs + 5_000, { status: "unavailable", reason: "It did not report its usage in time." } as const, { ref: false });
+          return await Promise.race([driver.accountUsage({ timeoutMs }), late]);
+        } catch (error) {
+          return { status: "unavailable", reason: (error instanceof Error ? error.message : String(error)).slice(0, 500) };
+        }
+      })().finally(() => {
+        if (usageReads.get(kind) === started) usageReads.delete(kind);
+      });
+      read = started;
+      usageReads.set(kind, read);
+    }
+    return read;
+  }
+
+  async function sendUsage(frame: RuntimeUsageRequestFrame): Promise<void> {
+    const usage: RuntimeUsageDto = isRuntimeKind(frame.runtime)
+      ? await readUsage(frame.runtime)
+      : { status: "unavailable", reason: `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`.slice(0, 500) };
+    link.send({ type: "runtime:usage", request_id: frame.request_id, runtime: frame.runtime, usage });
+  }
+
+  /** Resets of one runtime are spent one at a time. */
+  const resetsByRuntime = new Map<string, Promise<void>>();
+  /**
+   * Spends a limit reset, as the server asked for its owner. The answer is sent again on each later connection
+   * until the server has it, as a turn's end is: a reset may have been spent, and the server must learn so.
+   */
+  function spendReset(frame: RuntimeLimitResetFrame): void {
+    const answer = (outcome: "unsupported" | "unknown", reason: string): void =>
+      link.send(
+        { type: "runtime:limit_reset_result", request_id: frame.request_id, runtime: frame.runtime, outcome, reason: reason.slice(0, 500) },
+        { keep: true, repeatAs: `limit_reset ${frame.request_id}` },
+      );
+    const work = async (): Promise<void> => {
+      if (!isRuntimeKind(frame.runtime)) return answer("unsupported", `This daemon runs ${RUNTIME_LIST}, not "${frame.runtime}".`);
+      const driver = await (options.loadDriver ?? loadRuntimeDriver)(frame.runtime);
+      if (driver.redeemLimitReset === undefined) return answer("unsupported", "Pier does not spend this runtime's limit resets.");
+      const result = await driver.redeemLimitReset({
+        idempotencyKey: frame.idempotency_key,
+        ...(frame.reset_id === undefined ? {} : { resetId: frame.reset_id }),
+        timeoutMs: RUNTIME_USAGE_TIMING.resetTimeoutMs,
+      });
+      // A read under way began before the reset: the next request reads anew.
+      if (isRuntimeKind(frame.runtime)) usageReads.delete(frame.runtime);
+      link.send(
+        {
+          type: "runtime:limit_reset_result",
+          request_id: frame.request_id,
+          runtime: frame.runtime,
+          outcome: result.outcome,
+          ...(result.reason === undefined ? {} : { reason: result.reason.slice(0, 500) }),
+        },
+        { keep: true, repeatAs: `limit_reset ${frame.request_id}` },
+      );
+    };
+    inFlight.limitResets += 1;
+    const done = (resetsByRuntime.get(frame.runtime) ?? Promise.resolve())
+      .then(work)
+      .catch((error: unknown) => answer("unknown", error instanceof Error ? error.message : String(error)))
+      .finally(() => {
+        inFlight.limitResets -= 1;
+      });
+    resetsByRuntime.set(frame.runtime, done);
+    void done.then(() => {
+      if (resetsByRuntime.get(frame.runtime) === done) resetsByRuntime.delete(frame.runtime);
+    });
+  }
+
+  /** What keeps the daemon from being quiet: its Runs' own business, frames still being handled, requests in hand. */
+  function standing() {
+    const busy = supervisor.busy();
+    const quiet = busy.length === 0 && workByRun.size === 0 && inFlight.sideQuestions === 0 && inFlight.limitResets === 0 && inFlight.settles === 0;
+    return { busy, quiet };
+  }
+
+  function writeStanding(): void {
+    const pause = drain?.pause;
+    statusWrites = statusWrites
+      .then(async () => {
+        if (pause === undefined || drain?.pause !== pause) return;
+        const { busy, quiet } = standing();
+        // Connected: what the server sent before the connection dropped is handled first, as it comes again.
+        if (quiet && pause.by === "upgrade" && drain.released === "no" && link.connected) release(drain);
+        await writeDrainStatus(options.pierHome, {
+          pause_id: pause.id,
+          pid: process.pid,
+          start_mark: (await ownStartMark) ?? null,
+          written_at: Date.now(),
+          quiet,
+          released: drain.released === "yes",
+          busy: busy.map((run) => ({ run_id: run.runId, agent: run.handle, task: run.taskRef ?? null, why: run.why })),
+          in_flight: { frames: workByRun.size, side_questions: inFlight.sideQuestions, limit_resets: inFlight.limitResets, settles: inFlight.settles },
+        });
+      })
+      .catch((error: unknown) => console.error("Writing how the daemon stands while it drains failed.", error));
+  }
+
+  /** Stops every Run, quiet as they are, and says so once they are stopped; their `run:stopped` are kept until sent. */
+  function release(held: NonNullable<typeof drain>): void {
+    held.released = "releasing";
+    const runIds = supervisor.activity().map((run) => run.runId);
+    if (runIds.length > 0) console.info(`At rest for an upgrade: stopping ${runIds.length} Run(s), whose sessions the next version resumes.`);
+    void Promise.allSettled(runIds.map((runId) => supervisor.stop(runId, "requested"))).then(() => {
+      if (drain === held) {
+        held.released = "yes";
+        writeStanding();
+      }
+    });
+  }
+
+  /** The server paused the runner: everything it gave was sent before this, and nothing more comes until it is resumed. */
+  function paused(pause: RunnerPauseDto): void {
+    if (drain?.pause.id === pause.id) return;
+    if (drain !== undefined) clearInterval(drain.timer);
+    console.info(`The server paused this runner (${pause.reason || pause.id}): finishing what is running, beginning nothing new.`);
+    supervisor.setDraining(true);
+    const timer = setInterval(writeStanding, DRAIN_STATUS_EVERY_MS);
+    timer.unref();
+    drain = { pause, timer, released: "no" };
+    writeStanding();
+  }
+
+  function resumed(): void {
+    if (drain === undefined) return;
+    console.info("The server resumed this runner: it takes work again.");
+    clearInterval(drain.timer);
+    drain = undefined;
+    supervisor.setDraining(false);
+    statusWrites = statusWrites.then(() => removeDrainStatus(options.pierHome)).catch(() => {});
+  }
+
+  function handle(frame: ServerFrame): void {
+    switch (frame.type) {
+      case "runner:welcome": {
+        // A deployment always drops the connection: what the server runs is asked again on each one.
+        versions.refresh();
+        // Says on each connection whether the runner is paused: a pause lifted while the daemon was away is over.
+        if (frame.pause === undefined) resumed();
+        else paused(frame.pause);
+        sendRuntimeModels();
+        const live = new Set(frame.live_run_ids);
+        // Also a Run with a frame still being handled: one that is being started is not yet among the running ones.
+        const here = new Set([...supervisor.activity().map((run) => run.runId), ...workByRun.keys()]);
+        for (const runId of here) {
+          if (!live.has(runId)) inRunOrder(runId, () => supervisor.stop(runId, "fenced"), "stop_failed");
+        }
+        break;
+      }
+      case "runner:paused":
+        paused(frame.pause);
+        break;
+      case "runner:resumed":
+        resumed();
+        break;
+      case "run:start":
+        debugLog.noteRun(frame.run_id, { handle: frame.agent_handle, runtime: frame.runtime });
+        inRunOrder(frame.run_id, () => start(frame), "start_failed");
+        break;
+      case "run:deliver":
+        if (frame.delivery_seq !== undefined) {
+          receivedThrough.set(frame.run_id, Math.max(receivedThrough.get(frame.run_id) ?? 0, frame.delivery_seq));
+        }
+        inRunOrder(frame.run_id, () => deliver(frame), "delivery_failed");
+        break;
+      case "run:stop":
+        inRunOrder(frame.run_id, () => supervisor.stop(frame.run_id, frame.reason === "ended" ? "fenced" : "requested"), "stop_failed");
+        break;
+      case "workspace:settle":
+        counted("settles", () => settle(frame)).catch((error: unknown) => {
+          console.error(`Settling the worktree of ${frame.task_ref} at ${frame.path} failed.`, error);
+        });
+        break;
+      case "run:logs_request":
+        void sendLogs(frame);
+        break;
+      case "task:prs_request":
+        void sendOpenPrs(frame);
+        break;
+      case "run:side_question":
+        void counted("sideQuestions", () => answerSideQuestion(frame));
+        break;
+      case "runtime:usage_request":
+        void sendUsage(frame);
+        break;
+      case "runtime:limit_reset":
+        spendReset(frame);
+        break;
+      case "bg:stop":
+        background.stop(frame.id).catch((error: unknown) => console.error(`Stopping background process ${frame.id} failed.`, error));
+        break;
+      case "ping":
+      case "pong":
+        break;
+      default:
+        frame satisfies never;
+    }
+  }
+
+  // A Run between turns is alive as long as the daemon is. A Run at work is alive
+  // only while its runtime keeps reporting, so that one stuck in a turn loses its lease;
+  // when a summary update already went out recently, the two merge instead of sending twice.
+  const heartbeat = setInterval(() => {
+    const now = Date.now();
+    for (const run of supervisor.activity()) {
+      const state = stateOf(run.runId);
+      if (run.atWork) {
+        if (state.sentSinceHeartbeat) {
+          state.sentSinceHeartbeat = false;
+          continue;
+        }
+        if (run.lastActivityAt <= state.reportedLeaseAt && run.summary === state.reportedSummary) continue;
+        sendRunEvent(run, "heartbeat", now);
+      } else {
+        state.sentSinceHeartbeat = false;
+        sendRunEvent(run, "heartbeat", now);
+      }
+    }
+  }, heartbeatMs);
+  heartbeat.unref();
+
+  let closing: Promise<void> | undefined;
+  return {
+    recoveredRunIds: supervisor.recoveredRunIds,
+    get connected() {
+      return link.connected;
+    },
+    get pause() {
+      return drain?.pause;
+    },
+    quiet: () => standing().quiet,
+    close() {
+      closing ??= (async () => {
+        clearInterval(heartbeat);
+        if (drain !== undefined) clearInterval(drain.timer);
+        drain = undefined;
+        for (const state of reportedRuns.values()) clearThrottle(state);
+        link.send({ type: "runner:draining" });
+        await Promise.allSettled(workByRun.values());
+        await supervisor.close();
+        // Background processes outlive the daemon on purpose; the next one picks them up.
+        await background.close();
+        await link.close();
+        await statusWrites;
+        await removeDrainStatus(options.pierHome);
+      })();
+      return closing;
+    },
+  };
+}
+
+/** How long one runtime may take to list its models before it is reported as unable to. */
+const LIST_MODELS_TIMEOUT_MS = 60_000;
+
+async function listRuntimeModels(loadDriver: (kind: RuntimeKind) => Promise<RuntimeDriver>, cwd: string): Promise<RunnerModelsFrame> {
+  const listed = await Promise.all(
+    RUNTIME_KINDS.map(async (kind): Promise<[RuntimeKind, RuntimeCatalogDto]> => {
+      try {
+        const driver = await loadDriver(kind);
+        if (driver.listModels === undefined) return [kind, { status: "unavailable", reason: "It cannot list its models." }];
+        const timeout = sleep(LIST_MODELS_TIMEOUT_MS, { status: "unavailable", reason: "It took too long to list its models." } as const, { ref: false });
+        return [kind, fitted(await Promise.race([driver.listModels(cwd), timeout]))];
+      } catch (error) {
+        return [kind, fitted({ status: "unavailable", reason: error instanceof Error ? error.message : String(error) })];
+      }
+    }),
+  );
+  return { type: "runner:models", runtimes: Object.fromEntries(listed) };
+}
+
+/**
+ * The runtime's list as the server takes it: all runtimes share one frame, so one runtime's long error or odd
+ * entry must not get the others' refused. What cannot be shortened, such as an over-long model id, is left out.
+ */
+export function fitted(catalog: RuntimeCatalogDto): RuntimeCatalogDto {
+  const limits = RUNTIME_CATALOG_LIMITS;
+  if (catalog.status === "unavailable") return { status: "unavailable", reason: catalog.reason.slice(0, limits.reason) };
+  const fits = (text: string): boolean => text.length > 0 && text.length <= limits.effort;
+  return {
+    status: "ok",
+    models: catalog.models
+      .filter((model) => model.id.length > 0 && model.id.length <= limits.id)
+      .slice(0, limits.models)
+      .map((model) => {
+        const levels = model.effort_levels?.filter(fits).slice(0, limits.effortLevels);
+        return {
+          id: model.id,
+          ...(model.display_name === undefined ? {} : { display_name: model.display_name.slice(0, limits.id) }),
+          ...(levels === undefined ? {} : { effort_levels: levels }),
+          ...(model.default_effort !== undefined && fits(model.default_effort) ? { default_effort: model.default_effort } : {}),
+          ...(model.default === true ? { default: true } : {}),
+        };
+      }),
+    ...(catalog.side_question === true ? { side_question: true } : {}),
+  };
+}

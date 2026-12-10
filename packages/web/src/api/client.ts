@@ -1,0 +1,563 @@
+/** The Pier HTTP API as the page uses it. Paths are relative: the page is served from the API's own origin. */
+
+import {
+  ATTACHMENTS_PATH,
+  RUNNER_PACKAGE_PATH,
+  type RunnerPackageMetadata,
+  SESSION_KEY_HEADER,
+  type AttachmentResponse,
+  type ActorsResponse,
+  type AgentDetailsResponse,
+  type AgentUsageResponse,
+  type WorkspaceUsagePeriod,
+  type WorkspaceUsageResponse,
+  type AgentMemoryCommitResponse,
+  type AgentMemoryFileResponse,
+  type AgentMemoryLogResponse,
+  type AgentMemoryResponse,
+  agentMemoryPath,
+  type ApprovePairingResponse,
+  type ArchiveChannelResponse,
+  type ChannelGuideResponse,
+  type RenameChannelResponse,
+  type UnarchiveChannelBody,
+  type UnarchiveChannelResponse,
+  type ChannelMembersResponse,
+  type ChannelMembershipResponse,
+  type CreateAgentBody,
+  type CreateChannelBody,
+  type ManagedAgentsResponse,
+  type PairingResponse,
+  type RunnerPauseBody,
+  type RunnerPauseResponse,
+  type RunnerResponse,
+  type RunnerResumeResponse,
+  type RunnersResponse,
+  type SideQuestionDto,
+  type LimitResetBody,
+  type LimitResetResponse,
+  type RuntimeUsageResponse,
+  type UpdateAgentBody,
+  type UpdateRunnerBody,
+  type BackgroundProcessesResponse,
+  type ApiErrorCode,
+  type ApiErrorResponse,
+  type ChangelogResponse,
+  type ChannelsResponse,
+  type CreateDocBody,
+  type CreateDocCommentBody,
+  type CreateTaskBody,
+  type DiscoveryResponse,
+  type DocCommentResponse,
+  type DocCommentsResponse,
+  type DocContentResponse,
+  type DocPublicationStateResponse,
+  type DocResponse,
+  type DocsResponse,
+  type DocStatus,
+  type MarkDocReadBody,
+  type MarkDocReadResponse,
+  SEEN_DOC_STATUS_HEADER,
+  SEEN_DOC_VERSION_HEADER,
+  type PublishDocBody,
+  type PublishDocReviewResponse,
+  type SaveDocPublicationDraftBody,
+  type SubmitDocBody,
+  type TaskAnswerBody,
+  type TaskDecisionBody,
+  type SubmitDocResponse,
+  type InboxReadKind,
+  type InboxResponse,
+  type PushSettings, type PushRegistration,
+  type LoginBody,
+  type LoginResponse,
+  type MarkAllReadResponse,
+  type MarkReadResponse,
+  type MeResponse,
+  type MessageTraceResponse,
+  type PinChannelBody,
+  type PinChannelResponse,
+  type ReadMessagesResponse,
+  type ReceiptsResponse,
+  type RunLogsResponse,
+  type RunsResponse,
+  type SendMessageBody,
+  type SendMessageResponse,
+  type TaskResponse,
+  type TasksResponse,
+  type ThreadsResponse,
+  type UpdateMeBody,
+  type UpdateTaskBody,
+  type UsagePeriod,
+  type WakeResponse,
+  type WakesResponse,
+  type WakeTracesResponse,
+  type WatchBody,
+  type WatchResponse,
+} from "@pier/shared/protocol";
+
+import { forgetPushBinding } from "../pwa/pushSettings.ts";
+import { updateBadge } from "../pwa/pushBinding.ts";
+import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
+
+/** A request the server refused, or could not be asked. */
+export class ApiError extends Error {
+  override readonly name = "ApiError";
+  /** 0 when the server could not be reached. */
+  readonly status: number;
+  readonly code: ApiErrorCode;
+  /** The whole answer, for refusals that carry more than a message, such as a Doc's conflicts. */
+  readonly body: unknown;
+
+  constructor(status: number, code: ApiErrorCode, message: string, body?: unknown) {
+    super(message);
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+}
+
+export const isUnauthenticatedError = (error: unknown): boolean =>
+  error instanceof ApiError && (error.code === "UNAUTHENTICATED" || error.status === 401);
+
+/**
+ * Which page of a conversation to read. With neither bound, the newest messages.
+ * The page never moves its user's read cursor by fetching: it says what was read with `markRead`.
+ */
+export interface PageQuery {
+  readonly after?: number;
+  readonly before?: number;
+  readonly limit: number;
+}
+
+export interface DebugTracesQuery {
+  readonly agent?: string | undefined;
+  readonly conversationId?: string | undefined;
+  readonly runId?: string | undefined;
+  readonly before?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface ActivityQuery {
+  readonly before?: string | undefined;
+  readonly limit?: number | undefined;
+}
+
+export interface Api {
+  /** The server's API versions and, when built from a release manifest, its version, commit and build time. */
+  version(): Promise<DiscoveryResponse>;
+  /** Recent user-visible changes through the running deployment, newest pull requests first. */
+  changelog(options?: { readonly since?: string | undefined; readonly audience?: "agent" | undefined }): Promise<ChangelogResponse>;
+  me(): Promise<MeResponse>;
+  /** Updates the signed-in person's own self-service profile fields (such as `avatar_seed`). */
+  updateMe(body: UpdateMeBody): Promise<MeResponse>;
+  /** With a target, only those who can see that conversation. */
+  actors(target?: string): Promise<ActorsResponse>;
+  /** What runs an agent, what it has spent, and its latest Runs. */
+  agent(handle: string): Promise<AgentDetailsResponse>;
+  /** What an agent's Runs spent by Task, by conversation, Run by Run and turn by turn, with list-price cost estimates. */
+  agentUsage(handle: string, options?: { readonly period?: UsagePeriod; readonly group?: string | null }): Promise<AgentUsageResponse>;
+  /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
+  workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string }): Promise<WorkspaceUsageResponse>;
+  /** An agent's memory: the files `main` holds. For the agent and the workspace's owner and admins. */
+  agentMemory(handle: string): Promise<AgentMemoryResponse>;
+  agentMemoryFile(handle: string, rev: string, path: string): Promise<AgentMemoryFileResponse>;
+  /** The commits up to `rev`, newest first. */
+  agentMemoryLog(handle: string, rev: string): Promise<AgentMemoryLogResponse>;
+  agentMemoryCommit(handle: string, sha: string): Promise<AgentMemoryCommitResponse>;
+  channels(options?: { readonly archived?: "include" | undefined }): Promise<ChannelsResponse>;
+  // An owner's settings (protocol/manage.ts).
+  runners(): Promise<RunnersResponse>;
+  updateRunner(runnerId: string, body: UpdateRunnerBody): Promise<RunnerResponse>;
+  runnerPackage(): Promise<RunnerPackageMetadata | null>;
+  downloadRunnerPackage(target: RunnerPackageMetadata): Promise<Blob>;
+  /** Pauses new work on the computer while turns already in flight finish. */
+  pauseRunner(runnerId: string, body?: RunnerPauseBody): Promise<RunnerPauseResponse>;
+  /** Lifts whatever pause holds the computer, such as one a daemon's upgrade left behind. */
+  resumeRunner(runnerId: string): Promise<RunnerResumeResponse>;
+  /** A runtime's account usage on a computer; `refresh` reads it again unless the last read is very recent. */
+  runtimeUsage(runnerId: string, runtime: string, refresh: boolean): Promise<RuntimeUsageResponse>;
+  spendLimitReset(runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
+  pairing(code: string): Promise<PairingResponse>;
+  approvePairing(code: string, name: string): Promise<ApprovePairingResponse>;
+  managedAgents(): Promise<ManagedAgentsResponse>;
+  createAgent(body: CreateAgentBody): Promise<unknown>;
+  updateAgent(handle: string, body: UpdateAgentBody): Promise<ManagedAgentsResponse>;
+  createChannel(body: CreateChannelBody): Promise<unknown>;
+  /** Renames a channel. Owners only. Its old name still names it while it is open. */
+  renameChannel(name: string, to: string): Promise<RenameChannelResponse>;
+  /** Archives a channel by immutable id. Owners only. */
+  archiveChannel(id: string): Promise<ArchiveChannelResponse>;
+  /** Restores an archived channel by immutable id, optionally under a new name. Owners only. */
+  unarchiveChannel(id: string, body?: UnarchiveChannelBody): Promise<UnarchiveChannelResponse>;
+  channelMembers(name: string): Promise<ChannelMembersResponse>;
+  addChannelMembers(name: string, handles: readonly string[]): Promise<ChannelMembershipResponse>;
+  removeChannelMember(name: string, handle: string): Promise<ChannelMembershipResponse>;
+  /** Binds a Doc, such as `D-2`, to the channel as its guide; null unbinds it. Owners only. */
+  setChannelGuide(name: string, doc: string | null): Promise<ChannelGuideResponse>;
+  /** Sets whether a joined agent watches `target` (`#channel` or `#channel:seq`). */
+  setConversationWatching(target: string, body: WatchBody): Promise<WatchResponse>;
+  /** Pins or unpins a visible channel in the caller's own sidebar (`target` may be immutable `conversation.id` or `#name`). */
+  setChannelPinned(target: string, body: PinChannelBody): Promise<PinChannelResponse>;
+  inbox(): Promise<InboxResponse>;
+  /** All visible unread Docs for the caller (`GET /api/inbox?kind=doc`), independent of non-Doc inbox volume. */
+  inboxDocs(): Promise<InboxResponse>;
+  /** All visible threads, Tasks and Docs the caller participates in, newest activity first. */
+  activity(query?: ActivityQuery): Promise<InboxResponse>;
+  pushSettings(installation: string): Promise<PushSettings>;
+  savePushSubscription(installation: string, body: PushRegistration): Promise<unknown>;
+  removePushSubscription(installation: string): Promise<unknown>;
+  runs(): Promise<RunsResponse>;
+  /** Stops a Run at once. */
+  stopRun(runId: string): Promise<unknown>;
+  /** The newest entries of a Run's transcript, read from the machine it runs on. */
+  runLogs(runId: string): Promise<RunLogsResponse>;
+  /** Puts a question to a Run's agent, answered from a copy of its conversation. Paid from its machine's account. */
+  askSideQuestion(runId: string, question: string): Promise<SideQuestionDto>;
+  /** How the caller's side question stands, the server waiting up to `waitSeconds` (at most 25) while it is pending. */
+  sideQuestion(id: string, waitSeconds: number): Promise<SideQuestionDto>;
+  /** Agents' own wakes still to come in a conversation (`pier wake`). */
+  wakes(target: string): Promise<WakesResponse>;
+  /** Calls one off: the agent does not come back at that time. */
+  cancelWake(number: number): Promise<WakeResponse>;
+  /** Agents' background processes on the machines the caller manages. */
+  background(): Promise<BackgroundProcessesResponse>;
+  /** Asks the process's machine to stop it and everything it started. */
+  stopBackground(id: string): Promise<unknown>;
+  messages(target: string, page: PageQuery): Promise<ReadMessagesResponse>;
+  /** Sending again with the same key stores nothing new, so a send whose answer was lost can be repeated. */
+  send(target: string, content: string, idempotencyKey: string): Promise<SendMessageResponse>;
+  markRead(target: string, upToSeq: number): Promise<MarkReadResponse>;
+  /** Marks all visible, followed conversations of `kind` (`task` or `doc`) read up to a server snapshot. */
+  markAllRead(kind: InboxReadKind): Promise<MarkAllReadResponse>;
+  /** The threads under a channel's messages, with how many replies each has. */
+  threads(target: string): Promise<ThreadsResponse>;
+  /** The receipts of the conversation's messages from `fromSeq` to `toSeq`. */
+  receipts(target: string, fromSeq: number, toSeq: number): Promise<ReceiptsResponse>;
+  /** Tasks the caller may see, newest first: those not closed, or those done and canceled. */
+  tasks(which: "open" | "closed", limit: number): Promise<TasksResponse>;
+  /** Every Task the caller may see that came from any of `messageIds`, open or closed. */
+  tasksByOrigin(messageIds: readonly string[]): Promise<TasksResponse>;
+  /** Every Task the caller may see among `refs` (`T-12`), open or closed. */
+  tasksByRefs(refs: readonly string[]): Promise<TasksResponse>;
+  /** The Tasks that wait for the caller's answer or approval, however old. */
+  tasksWaitingOnMe(): Promise<TasksResponse>;
+  /** Visible `done` Tasks with at least one merged pull request not listed in this server build, however old. */
+  tasksUndeployed(): Promise<TasksResponse>;
+  task(ref: string): Promise<TaskResponse>;
+  createTask(body: CreateTaskBody): Promise<TaskResponse>;
+  updateTask(ref: string, body: UpdateTaskBody): Promise<TaskResponse>;
+  /** Answers what the Task asks the caller; it goes back to work. */
+  answerTask(ref: string, body: TaskAnswerBody): Promise<TaskResponse>;
+  /** Approves, or declines, what the Task waits for; either way it goes back to work. */
+  decideTask(ref: string, verb: "approve" | "decline", body: TaskDecisionBody): Promise<TaskResponse>;
+  docs(): Promise<DocsResponse>;
+  doc(ref: string): Promise<DocContentResponse>;
+  createDoc(body: CreateDocBody): Promise<DocResponse>;
+  /** Writes the whole Doc over `base_version`; refusals carry their details in `ApiError.body`. */
+  submitDoc(ref: string, body: SubmitDocBody): Promise<SubmitDocResponse>;
+  setDocStatus(ref: string, status: "settled" | "working"): Promise<DocResponse>;
+  docComments(
+    ref: string,
+    options?: {
+      readonly peek?: boolean | undefined;
+      readonly seenVersion?: number | undefined;
+      readonly seenStatus?: DocStatus | undefined;
+    },
+  ): Promise<DocCommentsResponse>;
+  markDocRead(ref: string, body: MarkDocReadBody): Promise<MarkDocReadResponse>;
+  comment(ref: string, body: CreateDocCommentBody): Promise<DocCommentResponse>;
+  publishReview(ref: string): Promise<PublishDocReviewResponse>;
+  resolveComment(ref: string, number: number, resolved: boolean): Promise<DocCommentResponse>;
+  /** Public preview draft, preflight findings, exact visitor HTML preview, and active link status. */
+  docPublication(ref: string): Promise<DocPublicationStateResponse>;
+  saveDocPublicationDraft(ref: string, body: SaveDocPublicationDraftBody): Promise<DocPublicationStateResponse>;
+  discardDocPublicationDraft(ref: string): Promise<DocPublicationStateResponse>;
+  publishDocPreview(ref: string, body: PublishDocBody): Promise<DocPublicationStateResponse>;
+  revokeDocPublicLink(ref: string): Promise<DocPublicationStateResponse>;
+  /** What a message led to: waits and why, Runs started and given it, and the turns that followed. Owners only. */
+  messageTrace(messageId: string): Promise<MessageTraceResponse>;
+  /** The latest wake trace records, newest first, filtered and paged by `next_before`. Owners only. */
+  debugTraces(query?: DebugTracesQuery): Promise<WakeTracesResponse>;
+  /** Uploads a file to the conversation `to` names, such as `#general` or `D-12`. */
+  attach(to: string, file: File): Promise<AttachmentResponse>;
+  /** An attachment's bytes, by its path `/api/attachments/<id>/<name>`. */
+  attachment(path: string): Promise<Blob>;
+}
+
+export interface ApiOptions {
+  readonly fetch?: typeof fetch;
+  /** The server no longer accepts the token. */
+  readonly onUnauthenticated?: () => void;
+}
+
+const TASK_STATUS_QUERY = { open: "backlog,todo,in_progress,waiting", closed: "done,canceled" } as const;
+
+const membersPath = (channel: string): string => `/api/channels/${encodeURIComponent(channel)}/members`;
+
+const docPath = (ref: string): string => `/api/docs/${encodeURIComponent(ref)}`;
+
+const conversationPath = (target: string, what: "messages" | "read" | "threads" | "receipts" | "watch" | "pin"): string =>
+  `/api/conversations/${encodeURIComponent(target)}/${what}`;
+
+/** With a token, requests carry it; without one, the page's half of its sign-in, with the browser sending the cookie. */
+export function createApi(token: string | undefined, options: ApiOptions = {}): Api {
+  const request = options.fetch ?? ((input, init) => fetch(input, init));
+  const credential = (): Record<string, string> => {
+    if (token !== undefined) return { authorization: `Bearer ${token}` };
+    const key = loadSessionKey();
+    return key === undefined ? {} : { [SESSION_KEY_HEADER]: key };
+  };
+
+  /** The server's answer when it is a success; otherwise what it said, as an ApiError. */
+  const ask = async (
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    body?: { type: string; content: BodyInit },
+    extraHeaders?: Record<string, string>,
+  ): Promise<Response> => {
+    let response: Response;
+    try {
+      response = await request(path, {
+        method,
+        headers: { ...credential(), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders },
+        ...(body === undefined ? {} : { body: body.content }),
+      });
+    } catch {
+      throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
+    }
+    if (response.ok) return response;
+    const failure = (await response.json().catch(() => undefined)) as Partial<ApiErrorResponse> | undefined;
+    const error = new ApiError(
+      response.status,
+      failure?.error?.code ?? "INTERNAL",
+      failure?.error?.message ?? `The server answered with HTTP ${response.status}.`,
+      failure,
+    );
+    if (error.code === "UNAUTHENTICATED") options.onUnauthenticated?.();
+    throw error;
+  };
+  const call = async <T>(
+    method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE",
+    path: string,
+    body?: unknown,
+    extraHeaders?: Record<string, string>,
+  ): Promise<T> => {
+    const response = await ask(
+      method,
+      path,
+      body === undefined ? undefined : { type: "application/json", content: JSON.stringify(body) },
+      extraHeaders,
+    );
+    return (await response.json()) as T;
+  };
+
+  return {
+    version: () => call("GET", "/api/version"),
+    changelog(filter = {}) {
+      const query = new URLSearchParams();
+      if (filter.since !== undefined && filter.since !== "") query.set("since", filter.since);
+      if (filter.audience !== undefined) query.set("audience", filter.audience);
+      const search = query.toString();
+      return call("GET", search === "" ? "/api/changelog" : `/api/changelog?${search}`);
+    },
+    me: () => call("GET", "/api/me"),
+    updateMe: (body) => call("PATCH", "/api/me", body),
+    actors: (target) => call("GET", target === undefined ? "/api/actors" : `/api/actors?target=${encodeURIComponent(target)}`),
+    agent: (handle) => call("GET", `/api/agents/${encodeURIComponent(handle)}`),
+    agentUsage(handle, filter) {
+      const query = new URLSearchParams();
+      if (filter?.period !== undefined) query.set("period", filter.period);
+      if (filter?.group !== undefined && filter.group !== null && filter.group !== "") query.set("group", filter.group);
+      const suffix = query.size === 0 ? "" : `?${query.toString()}`;
+      return call("GET", `/api/agents/${encodeURIComponent(handle)}/usage${suffix}`);
+    },
+    workspaceUsage(filter) {
+      const query = new URLSearchParams();
+      if (filter?.period !== undefined) query.set("period", filter.period);
+      if (filter?.tz !== undefined && filter.tz !== "") query.set("tz", filter.tz);
+      const suffix = query.size === 0 ? "" : `?${query.toString()}`;
+      return call("GET", `/api/usage${suffix}`);
+    },
+    agentMemory: (handle) => call("GET", agentMemoryPath(handle)),
+    agentMemoryFile: (handle, rev, path) => call("GET", `${agentMemoryPath(handle)}/file?${new URLSearchParams({ rev, path }).toString()}`),
+    agentMemoryLog: (handle, rev) => call("GET", `${agentMemoryPath(handle)}/log?${new URLSearchParams({ rev }).toString()}`),
+    agentMemoryCommit: (handle, sha) => call("GET", `${agentMemoryPath(handle)}/commits/${encodeURIComponent(sha)}`),
+    channels: (query) => call("GET", query?.archived === "include" ? "/api/channels?archived=include" : "/api/channels"),
+    runners: () => call("GET", "/api/runners"),
+    updateRunner: (runnerId, body) => call("PATCH", `/api/runners/${encodeURIComponent(runnerId)}`, body),
+    async runnerPackage() {
+      try {
+        return await call<RunnerPackageMetadata>("GET", RUNNER_PACKAGE_PATH);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404 && (error.body as { error?: unknown } | undefined)?.error === "no_package") return null;
+        throw error;
+      }
+    },
+    async downloadRunnerPackage(target) {
+      // Credentials go only to the digest-addressed route on this origin.
+      if (!/^[0-9a-f]{64}$/.test(target.sha256) || target.url !== `${RUNNER_PACKAGE_PATH}/${target.sha256}.tgz`) {
+        throw new Error("The server returned an invalid package URL.");
+      }
+      const blob = await (await ask("GET", target.url)).blob();
+      const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", await blob.arrayBuffer()));
+      if (Array.from(digest, (n) => n.toString(16).padStart(2, "0")).join("") !== target.sha256) throw new Error("The package checksum does not match.");
+      return blob;
+    },
+    pauseRunner: (runnerId, body = {}) => call("POST", `/api/runners/${encodeURIComponent(runnerId)}/pause`, body),
+    resumeRunner: (runnerId) => call("DELETE", `/api/runners/${encodeURIComponent(runnerId)}/pause`),
+    runtimeUsage: (runnerId, runtime, refresh) =>
+      call("GET", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}${refresh ? "?refresh=true" : ""}`),
+    spendLimitReset: (runnerId, runtime, body) =>
+      call("POST", `/api/runners/${encodeURIComponent(runnerId)}/runtime-usage/${encodeURIComponent(runtime)}/limit-reset`, body),
+    pairing: (code) => call("GET", `/api/pairings/${encodeURIComponent(code)}`),
+    approvePairing: (code, name) => call("POST", `/api/pairings/${encodeURIComponent(code)}/approve`, { name }),
+    managedAgents: () => call("GET", "/api/agents"),
+    createAgent: (body) => call("POST", "/api/agents", body),
+    updateAgent: (handle, body) => call("PATCH", `/api/agents/${encodeURIComponent(handle)}`, body),
+    createChannel: (body) => call("POST", "/api/channels", body),
+    renameChannel: (name, to) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, { name: to }),
+    archiveChannel: (id) => call("POST", `/api/channels/${encodeURIComponent(id)}/archive`, {}),
+    unarchiveChannel: (id, body) => call("POST", `/api/channels/${encodeURIComponent(id)}/unarchive`, body ?? {}),
+    channelMembers: (name) => call("GET", membersPath(name)),
+    addChannelMembers: (name, handles) => call("POST", membersPath(name), { handles }),
+    removeChannelMember: (name, handle) => call("DELETE", `${membersPath(name)}/${encodeURIComponent(handle)}`),
+    setChannelGuide: (name, doc) => call("POST", `/api/channels/${encodeURIComponent(name)}/guide`, { doc }),
+    setConversationWatching: (target, body) => call("POST", conversationPath(target, "watch"), body),
+    setChannelPinned: (target, body) => call("POST", conversationPath(target, "pin"), body),
+    inbox: () => call("GET", "/api/inbox"),
+    inboxDocs: () => call("GET", "/api/inbox?kind=doc"),
+    activity(query = {}) {
+      const params = new URLSearchParams({ include_read: "true" });
+      if (query.before !== undefined) params.set("before", query.before);
+      if (query.limit !== undefined) params.set("limit", String(query.limit));
+      return call("GET", `/api/inbox?${params.toString()}`);
+    },
+    pushSettings: id => call("GET", `/api/push/installations/${encodeURIComponent(id)}`),
+    savePushSubscription: (id, body) => call("PUT", `/api/push/installations/${encodeURIComponent(id)}`, body),
+    removePushSubscription: id => call("DELETE", `/api/push/installations/${encodeURIComponent(id)}`),
+    runs: () => call("GET", "/api/runs"),
+    stopRun: (runId) => call("POST", `/api/runs/${encodeURIComponent(runId)}/stop`, {}),
+    runLogs: (runId) => call("GET", `/api/runs/${encodeURIComponent(runId)}/logs`),
+    askSideQuestion: (runId, question) => call("POST", `/api/runs/${encodeURIComponent(runId)}/side-questions`, { question }),
+    sideQuestion: (id, waitSeconds) => call("GET", `/api/side-questions/${encodeURIComponent(id)}?wait=${waitSeconds}`),
+    wakes: (target) => call("GET", `/api/wakes?${new URLSearchParams({ conversation: target }).toString()}`),
+    cancelWake: (number) => call("POST", `/api/wakes/${number}/cancel`, {}),
+    background: () => call("GET", "/api/background"),
+    stopBackground: (id) => call("POST", `/api/background/${encodeURIComponent(id)}/stop`, {}),
+    messages(target, page) {
+      const query = new URLSearchParams({ peek: "true", limit: String(page.limit) });
+      if (page.after !== undefined) query.set("after", String(page.after));
+      if (page.before !== undefined) query.set("before", String(page.before));
+      return call("GET", `${conversationPath(target, "messages")}?${query.toString()}`);
+    },
+    send(target, content, idempotencyKey) {
+      const body: SendMessageBody = { content, idempotency_key: idempotencyKey };
+      return call("POST", conversationPath(target, "messages"), body);
+    },
+    markRead: (target, upToSeq) => call("POST", conversationPath(target, "read"), { up_to_seq: upToSeq }),
+    markAllRead: (kind) => call("POST", "/api/inbox/read", { kind }),
+    threads: (target) => call("GET", conversationPath(target, "threads")),
+    receipts: (target, fromSeq, toSeq) =>
+      call("GET", `${conversationPath(target, "receipts")}?${new URLSearchParams({ from_seq: String(fromSeq), to_seq: String(toSeq) }).toString()}`),
+    tasks: (which, limit) => call("GET", `/api/tasks?${new URLSearchParams({ status: TASK_STATUS_QUERY[which], limit: String(limit) }).toString()}`),
+    async tasksByOrigin(messageIds) {
+      if (messageIds.length === 0) return { tasks: [], truncated: false };
+      const joined = messageIds.join(",");
+      const all: TasksResponse["tasks"][number][] = [];
+      let before: string | undefined;
+      for (let pageIndex = 0; pageIndex < 25; pageIndex += 1) {
+        const query = new URLSearchParams({ status: "all", origin_message_id: joined, limit: "200" });
+        if (before !== undefined) query.set("before", before);
+        const page = await call<TasksResponse>("GET", `/api/tasks?${query.toString()}`);
+        all.push(...page.tasks);
+        const last = page.tasks.at(-1);
+        if (!page.truncated || last === undefined) return { tasks: all, truncated: false };
+        before = last.ref;
+      }
+      return { tasks: all, truncated: true };
+    },
+    tasksByRefs: (refs) =>
+      refs.length === 0
+        ? Promise.resolve({ tasks: [], truncated: false })
+        : call("GET", `/api/tasks?${new URLSearchParams({ status: "all", ref: refs.join(","), limit: "200" }).toString()}`),
+    tasksWaitingOnMe: () => call("GET", "/api/tasks?waiting_for=me&limit=200"),
+    tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
+    task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
+    createTask: (body) => call("POST", "/api/tasks", body),
+    updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
+    answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
+    decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
+    docs: () => call("GET", "/api/docs"),
+    doc: (ref) => call("GET", docPath(ref)),
+    createDoc: (body) => call("POST", "/api/docs", body),
+    submitDoc: (ref, body) => call("PUT", `${docPath(ref)}/content`, body),
+    setDocStatus: (ref, status) => call("PATCH", docPath(ref), { status }),
+    docComments(ref, query) {
+      if (query?.peek === true) return call("GET", `${docPath(ref)}/comments?peek=true`);
+      const headers =
+        query?.seenVersion === undefined
+          ? undefined
+          : {
+              [SEEN_DOC_VERSION_HEADER]: String(query.seenVersion),
+              ...(query.seenStatus === undefined ? {} : { [SEEN_DOC_STATUS_HEADER]: query.seenStatus }),
+            };
+      return call("GET", `${docPath(ref)}/comments`, undefined, headers);
+    },
+    markDocRead: (ref, body) => call("POST", `${docPath(ref)}/read`, body),
+    comment: (ref, body) => call("POST", `${docPath(ref)}/comments`, body),
+    publishReview: (ref) => call("POST", `${docPath(ref)}/review`, {}),
+    resolveComment: (ref, number, resolved) => call("PATCH", `${docPath(ref)}/comments/${number}`, { resolved }),
+    docPublication: (ref) => call("GET", `${docPath(ref)}/publication`),
+    saveDocPublicationDraft: (ref, body) => call("PUT", `${docPath(ref)}/publication/draft`, body),
+    discardDocPublicationDraft: (ref) => call("DELETE", `${docPath(ref)}/publication/draft`),
+    publishDocPreview: (ref, body) => call("POST", `${docPath(ref)}/publication/publish`, body),
+    revokeDocPublicLink: (ref) => call("POST", `${docPath(ref)}/publication/revoke`, {}),
+    messageTrace: (messageId) => call("GET", `/api/debug/messages/${encodeURIComponent(messageId)}/trace`),
+    debugTraces(filter = {}) {
+      const query = new URLSearchParams();
+      if (filter.agent !== undefined && filter.agent !== "") query.set("agent", filter.agent);
+      if (filter.conversationId !== undefined && filter.conversationId !== "") query.set("conversation_id", filter.conversationId);
+      if (filter.runId !== undefined && filter.runId !== "") query.set("run_id", filter.runId);
+      if (filter.before !== undefined && filter.before !== "") query.set("before", filter.before);
+      if (filter.limit !== undefined) query.set("limit", String(filter.limit));
+      const search = query.toString();
+      return call("GET", search === "" ? "/api/debug/traces" : `/api/debug/traces?${search}`);
+    },
+    async attach(to, file) {
+      const query = new URLSearchParams({ to, name: file.name === "" ? "file" : file.name });
+      const response = await ask("POST", `${ATTACHMENTS_PATH}?${query.toString()}`, { type: file.type === "" ? "application/octet-stream" : file.type, content: file });
+      return (await response.json()) as AttachmentResponse;
+    },
+    attachment: async (path) => (await ask("GET", path)).blob(),
+  };
+}
+
+/** Signs the page in, by password or by API token: the server sets the cookie, and the page keeps the key. */
+export async function signIn(body: LoginBody, request: typeof fetch = (input, init) => fetch(input, init)): Promise<MeResponse> {
+  let response: Response;
+  try {
+    response = await request("/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
+  }
+  const answer = (await response.json().catch(() => undefined)) as (LoginResponse & Partial<ApiErrorResponse>) | undefined;
+  if (response.ok && answer !== undefined) {
+    void forgetPushBinding().catch(() => undefined);
+    saveSessionKey(answer.session_key);
+    saveSessionActor(answer.actor);
+    return { actor: answer.actor };
+  }
+  throw new ApiError(response.status, answer?.error?.code ?? "INTERNAL", answer?.error?.message ?? `The server answered with HTTP ${response.status}.`, answer);
+}
+
+/** Ends the page's session on the server, which also drops the cookie. */
+export async function signOut(): Promise<void> {
+  const key = loadSessionKey();
+  clearSessionKey();
+  await Promise.allSettled([
+    fetch("/auth/logout", { method: "POST", headers: key === undefined ? {} : { [SESSION_KEY_HEADER]: key } }),
+    forgetPushBinding(),
+    updateBadge(navigator, 0),
+  ]);
+}

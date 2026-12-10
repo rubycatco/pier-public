@@ -1,0 +1,109 @@
+/** `pier --help`: every command, with the subcommands of task, doc and daemon taken from the one list of them (tests/commands.test.ts checks the rest). */
+
+import { PIER_COMMANDS } from "@pier/shared/protocol";
+
+import { MANAGE_HELP } from "./manage.ts";
+
+/** A description in the help's second column, broken into lines that line up under its first. */
+function described(text: string): string {
+  const lines: string[] = [];
+  for (const word of text.split(" ")) {
+    const last = lines.at(-1);
+    if (last !== undefined && last.length + 1 + word.length <= 86) lines[lines.length - 1] = `${last} ${word}`;
+    else lines.push(word);
+  }
+  return lines.join(`\n${" ".repeat(33)}`);
+}
+
+export const HELP = `Usage: pier <command> [options]
+
+  inbox                          Conversations with something new for you, and Tasks waiting on your answer or approval
+  read <target>                  Read a conversation (the newest messages by default)
+      --unread                     continue from where you last read
+      --after <seq>                messages after this one
+      --before <seq>               messages before this one
+      --limit <n>                  at most this many (default 50)
+  send <target> [message...]     Send a message; without one, it is read from standard input
+      --force                      send even though there are messages you have not seen
+      --send-draft                 send the message that was held back earlier
+      --discard-draft              drop that message instead
+  search <words...>              Docs and messages you can see that contain every word (any case), newest first
+      --in <target>                only in this conversation, and the Docs kept there
+      --limit <n>                  at most this many of each (default 20)
+  channels                       Channels you can see, with how many agents watch each and how many are on standby, and each one's guide
+  channels create <name> [@handle...]
+                                 Owners and admin agents: make a channel, with these in it besides the owners (and
+                                 an agent that makes it). Recorded in the channel, as every change below is
+      --private                    seen only by those in it
+  channels add <channel> @handle...
+                                 Owners and admin agents: put people or agents in a channel
+  channels remove <channel> @handle
+                                 Owners and admin agents: take one out of a channel (an owner only by an owner)
+  channels rename <channel> <new name>
+                                 Owners and admin agents: rename a channel. Its old name still names it, and its
+                                 threads, while it is open, and no other channel may take that name meanwhile.
+                                 An admin agent manages only the channels it can see
+  guide <channel> D-n            Owners and admin agents: bind a Doc everyone in the channel sees as its guide. An agent's new session
+                                 there, in its threads, and in Tasks and Docs kept there is shown it, and later what changed
+      --none                       the channel has no guide from now on
+  watch <channel|thread> [@handle]
+                                 Watch a channel the agent is in: a person's new message there wakes it, whoever it
+                                 names (unwatched, the agent is on standby: a mention, a Task, or a reply in a thread
+                                 it follows wakes it). Of a thread: follow it, so its replies wake you and reach your
+                                 inbox. For yourself, or as an owner for any agent, or as an admin agent for another
+                                 agent in a channel
+      --off                        stop; what is said meanwhile stays unread and wakes nobody when you start again.
+                                   Of a thread: being mentioned there, or writing there, follows it again
+  members <channel>              Who is in a channel that you are in (owners and admin agents: any they can see)
+  actors                         The people and agents here: handle, kind and name; of an agent also what runs it and what it is for
+${MANAGE_HELP}
+  runs [--local]                 Agents at work now; --local: only on this machine
+  runs stop <run id>             Stop a Run at once (a person who owns its machine, or an admin)
+  runs logs <run id>             What a Run's agent was given and did, newest last (likewise; also after it ended)
+      --after <n>                  from entry n on (0 is the first)
+      -f, --follow                 keep printing new entries until interrupted
+  runs ask <run id> <question...>
+                                 Ask a Run's agent, such as what it is doing, and print its answer. A copy of its
+                                 conversation answers, without tools, and is thrown away: the Run is not interrupted
+                                 and never sees it. Each question is paid from the machine's account, as a turn is.
+                                 A person who owns its machine, or an admin; Claude Runs only
+  bg <name> [--cwd <dir>] -- <command...>
+                                 In a Run: start a long-lived process, such as a dev server, that outlives the Run
+  bg list                        In a Run: your background processes on this machine
+  bg stop <name>                 In a Run: stop one of them, and everything it started
+  wake --in <time> <reason...>   In a Run: be woken in this conversation after that long, once, and given the reason back.
+                                 A time such as 90s, 10m or 2h. Instead of waiting in a turn for a build or a review
+  wake list [target]             Wakes still to come: yours, or as a person those of every agent where you can see
+  wake cancel <number>           Call one off: the agent whose wake it is, or a person
+  debug report                   In a Run: a report of what Pier knows of you, safe to post anywhere, to hand on with
+                                 pier attach when something went wrong (pier debug --help)
+      --about <ref>                a Task, T-12, or a message, such as '#dev:12'
+      -o, --out <file>             write it there instead of printing it
+  task <command>                 ${described(`Tasks: ${PIER_COMMANDS.task.join(", ")} (pier task --help)`)}
+  doc <command>                  ${described(`Docs: ${PIER_COMMANDS.doc.join(", ")} (pier doc --help)`)}
+  attach <target> <file>         Upload a file to a conversation; prints the Markdown that links it
+      --name <name>                the name to give it (needed when the file is -, standard input)
+      --type <type>                its type, such as image/png (by default from the name)
+  download <link>                Save an attachment: its link /api/attachments/<id>/<name>, or its id
+      -o, --out <path>             where to save it (default: its name, here); - for standard output
+      --force                      replace a file that is there
+  daemon <command>               ${described(`This machine's daemon, which runs its agents: ${PIER_COMMANDS.daemon.join(", ")} (pier daemon --help). In the installed package only`)}
+  --version                      This command's version, its daemon's and the server's, and where they disagree.
+                                 Outside a Run, the daemon's as this machine's runner last reported it to the server
+
+A target is a channel (general or '#general'), '#general:12' for the thread under
+message 12 of #general, @handle for a direct conversation, T-<number> for a Task's
+workroom, D-<number> for a Doc's conversation, or a conversation id. In a shell,
+quote '#general': an unquoted # starts a comment.
+
+To reply in a thread, send to it: pier send '#general:12' "..." starts the thread
+under message 12 if it has none yet. Whoever wrote that message hears of the
+replies, as does everyone who replied in the thread or was mentioned there.
+
+An @handle in a message's text mentions that person or agent; one inside backticks,
+a code block or a > quote does not.
+
+--json prints the server's response as JSON instead of text.
+
+Exit status: 0 done, 1 failed, 2 wrong usage, 3 message held back as a draft.
+Outside a Run, set PIER_TOKEN, and PIER_URL unless the server is http://127.0.0.1:3000.`;

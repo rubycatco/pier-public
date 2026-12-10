@@ -1,0 +1,289 @@
+/**
+ * Source boundaries from docs/SUBSTRATE_AND_STACK.md §1.1, §1.2, §3.1 and docs/DESIGN.md §4.5.
+ *
+ * These are checked by scanning source text, not by a lint rule: the OAR adapters are
+ * loaded with dynamic `import()` and computed specifiers, which import lint rules do not see.
+ * The scan fails closed, so a boundary name inside a comment also counts.
+ */
+
+import { readdirSync, readFileSync } from "node:fs";
+import { join, posix, relative, sep } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { describe, expect, it } from "vitest";
+
+interface SourceFile {
+  /** Repository-relative path with forward slashes. */
+  readonly path: string;
+  readonly source: string;
+}
+
+const OAR = "@botiverse/oar";
+const OAR_HOME = "packages/daemon/src/runtime/";
+const PROTOCOL_HOME = "packages/shared/src/protocol/";
+const CLI_HOME = "packages/cli/";
+const WEB_HOME = "packages/web/";
+const WEB_SRC_HOME = "packages/web/src/";
+const WEB_TIME_HOME = WEB_SRC_HOME + "time.ts";
+
+const RAW_WEB_DATE_TIME =
+  /\bIntl\.DateTimeFormat\b|\.(?:toLocaleDateString|toLocaleTimeString|toDateString|toTimeString|getFullYear|getMonth|getDate|getDay|getHours|getMinutes|getSeconds)\s*\(|(?:new\s+Date\s*\([^)]*\)|\b(?:at|date|now|parsed|when|createdAt|updatedAt|startedAt|endedAt)\b)\s*\.toLocaleString\s*\(|\btoLocaleString\s*\(\s*undefined\b|\.toLocaleString\s*\([^)]*\b(?:hour|minute|second|month|day|year|weekday|dateStyle|timeStyle|timeZone)\s*:/;
+
+const OAR_ROOT_ENTRY = /(['"`])@botiverse\/oar\1/;
+const SHARED_ENTRY_OTHER_THAN_PROTOCOL = /@pier\/shared(?!\/protocol['"`])/;
+const MODULE_SPECIFIER = /(?:\bfrom|\bimport|\brequire)\s*\(?\s*(['"`])([^'"`]+)\1/g;
+
+const SERVER_HOME = "packages/server/src/";
+const PERMISSIONS = SERVER_HOME + "auth/permissions.ts";
+// Match role operands in either order, including bracket access and destructured variables.
+// An optional role in an update request may still be checked for presence.
+const roleField = String.raw`(?:\brole\b|\[\s*["']role["']\s*\])`;
+const equality = String.raw`(?:===?|!==?)(?!=)`;
+const inlineRoleComparison = new RegExp([
+  String.raw`${roleField}\s*${equality}\s*(?!(?:undefined|null)\b)\S`,
+  String.raw`(?:["'\`](?:owner|admin|member)["'\`]|\b(?!(?:undefined|null)\b)[\w$]+)\s*${equality}\s*(?:[\w?.]+)?${roleField}`,
+  String.raw`\b(?:eq|ne|inArray|notInArray|switch)\s*\(\s*(?:[\w?.]+)?${roleField}\s*[,)]`,
+  String.raw`\.includes\s*\(\s*(?:[\w?.]+)?${roleField}\s*\)`,
+].join("|"));
+
+function findBoundaryViolations(files: readonly SourceFile[]): string[] {
+  const violations: string[] = [];
+
+  for (const { path, source } of files) {
+    if (path.startsWith(SERVER_HOME) && !path.endsWith(".test.ts") && path !== PERMISSIONS && inlineRoleComparison.test(source)) {
+      violations.push(`${path}: check workspace roles in ${PERMISSIONS}`);
+    }
+
+    if (path.startsWith(SERVER_HOME) && !path.endsWith(".test.ts") &&
+        path !== SERVER_HOME + "admin.ts" && path !== SERVER_HOME + "main.ts" && /\bserverCommand\b/.test(source)) {
+      violations.push(`${path}: only the local pier-server command can act without an authenticated actor`);
+    }
+
+    if (source.includes(OAR)) {
+      if (!path.startsWith(OAR_HOME)) {
+        violations.push(`${path}: ${OAR} may appear only under ${OAR_HOME}`);
+      } else if (OAR_ROOT_ENTRY.test(source)) {
+        violations.push(`${path}: import an OAR adapter subpath, never the root entry`);
+      }
+    }
+
+    if (path.startsWith(PROTOCOL_HOME)) {
+      for (const [, , specifier] of source.matchAll(MODULE_SPECIFIER)) {
+        if (specifier === undefined) continue;
+        const target = posix.join(posix.dirname(path), specifier);
+        if (!specifier.startsWith(".") || !target.startsWith(PROTOCOL_HOME)) {
+          violations.push(`${path}: protocol must stay dependency-free, found "${specifier}"`);
+        }
+      }
+    }
+
+    if (path.startsWith(CLI_HOME) && SHARED_ENTRY_OTHER_THAN_PROTOCOL.test(source)) {
+      violations.push(`${path}: the CLI may import only @pier/shared/protocol`);
+    }
+
+    // The core entry brings Zod along, into every browser that opens the page.
+    if (path.startsWith(WEB_HOME) && SHARED_ENTRY_OTHER_THAN_PROTOCOL.test(source)) {
+      violations.push(`${path}: the web page may import only @pier/shared/protocol`);
+    }
+
+    if (
+      path.startsWith(WEB_SRC_HOME) &&
+      !path.endsWith(".test.ts") &&
+      !path.endsWith(".test.tsx") &&
+      path !== WEB_TIME_HOME &&
+      RAW_WEB_DATE_TIME.test(source)
+    ) {
+      violations.push(`${path}: format calendar dates and clocks through ${WEB_TIME_HOME}`);
+    }
+  }
+
+  return violations;
+}
+
+const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
+const SKIPPED_DIRECTORIES = new Set(["node_modules", "dist", "build", "coverage"]);
+
+function readPackageSources(repositoryRoot: string): SourceFile[] {
+  const files: SourceFile[] = [];
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const fullPath = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (!SKIPPED_DIRECTORIES.has(entry.name)) walk(fullPath);
+      } else if (SOURCE_FILE.test(entry.name)) {
+        files.push({
+          path: relative(repositoryRoot, fullPath).split(sep).join("/"),
+          source: readFileSync(fullPath, "utf8"),
+        });
+      }
+    }
+  };
+  walk(join(repositoryRoot, "packages"));
+  return files;
+}
+
+describe("source boundary detector", () => {
+  const allowed: readonly (readonly [string, SourceFile])[] = [
+    [
+      "an OAR adapter subpath inside the daemon runtime directory",
+      {
+        path: "packages/daemon/src/runtime/oarAdapter.ts",
+        source: 'const claude = await import("@botiverse/oar/runtimes/claude");',
+      },
+    ],
+    [
+      "a relative import that stays inside protocol",
+      { path: "packages/shared/src/protocol/index.ts", source: 'export * from "./frames.ts";' },
+    ],
+    [
+      "the CLI importing the protocol entry",
+      { path: "packages/cli/src/main.ts", source: 'import { RUN_STATUSES } from "@pier/shared/protocol";' },
+    ],
+    [
+      "the web page importing the protocol entry",
+      { path: "packages/web/src/api/client.ts", source: 'import type { MeResponse } from "@pier/shared/protocol";' },
+    ],
+    [
+      "the server importing the core entry",
+      { path: "packages/server/src/app.ts", source: 'import { runStatusSchema } from "@pier/shared/core";' },
+    ],
+    [
+      "number formatting with toLocaleString outside web/src/time.ts",
+      {
+        path: "packages/web/src/agents/runtimeUsage.ts",
+        source: 'return value.toLocaleString("en", { maximumFractionDigits: 2 });',
+      },
+    ],
+    [
+      "Intl.DateTimeFormat inside web/src/time.ts",
+      {
+        path: "packages/web/src/time.ts",
+        source: 'return new Intl.DateTimeFormat(undefined, { timeZone: tz }).format(at);',
+      },
+    ],
+  ];
+
+  it.each([
+    'caller.role === "owner"',
+    'role !== "admin"',
+    '"owner" === caller.role',
+    "wanted === actor.role",
+    'actor["role"] === ADMIN',
+    'eq(actors.role, "owner")',
+    '["owner", "admin"].includes(caller.role)',
+    'switch (caller.role) {}',
+  ])("keeps the role check %s in the permission module", (source) => {
+    expect(findBoundaryViolations([{ path: SERVER_HOME + "admin.ts", source }])).toHaveLength(1);
+    expect(findBoundaryViolations([{ path: PERMISSIONS, source }])).toEqual([]);
+  });
+
+  it("allows checking whether a request supplied a role", () => {
+    expect(findBoundaryViolations([{ path: SERVER_HOME + "http/app.ts", source: "if (role !== undefined) change(role);" }])).toEqual([]);
+  });
+
+  it("keeps the local operator out of production API and Task call sites", () => {
+    const source = "createChannel(tx, serverCommand, body)";
+    for (const path of ["main.ts", "admin.ts", "admin.test.ts"]) {
+      expect(findBoundaryViolations([{ path: SERVER_HOME + path, source }])).toEqual([]);
+    }
+    expect(findBoundaryViolations([{ path: SERVER_HOME + "tasks/waitingAction.ts", source }])).toHaveLength(1);
+  });
+
+  it.each(allowed)("allows %s", (_name, file) => {
+    expect(findBoundaryViolations([file])).toEqual([]);
+  });
+
+  const rejected: readonly (readonly [string, SourceFile])[] = [
+    [
+      "a static OAR import outside the daemon",
+      { path: "packages/server/src/runs.ts", source: 'import type { Session } from "@botiverse/oar/kernel";' },
+    ],
+    [
+      "a dynamic OAR import with a computed specifier elsewhere in the daemon",
+      {
+        path: "packages/daemon/src/scheduler.ts",
+        source: "const adapter = await import(`@botiverse/oar/runtimes/${runtime}`);",
+      },
+    ],
+    [
+      "OAR in a directory whose name only starts like the runtime directory",
+      {
+        path: "packages/daemon/src/runtime-helpers/kill.ts",
+        source: 'import { orient } from "@botiverse/oar/observe";',
+      },
+    ],
+    [
+      "the OAR root entry, even inside the runtime directory",
+      { path: "packages/daemon/src/runtime/oarAdapter.ts", source: 'import { registry } from "@botiverse/oar";' },
+    ],
+    [
+      "a package import in protocol",
+      { path: "packages/shared/src/protocol/frames.ts", source: 'import { z } from "zod";' },
+    ],
+    [
+      "a Node builtin in protocol",
+      { path: "packages/shared/src/protocol/ids.ts", source: 'import { randomUUID } from "node:crypto";' },
+    ],
+    [
+      "a relative import that leaves protocol",
+      { path: "packages/shared/src/protocol/index.ts", source: 'export * from "../core/index.ts";' },
+    ],
+    [
+      "the CLI importing the core entry",
+      { path: "packages/cli/src/main.ts", source: 'import { runStatusSchema } from "@pier/shared/core";' },
+    ],
+    [
+      "the web page importing the core entry",
+      { path: "packages/web/src/ui/Login.tsx", source: 'import { parseFrame } from "@pier/shared/core";' },
+    ],
+    [
+      "the CLI lazily importing the core entry",
+      { path: "packages/cli/src/commands/send.ts", source: "const core = await import('@pier/shared/core');" },
+    ],
+    [
+      "raw Intl.DateTimeFormat in web source outside time.ts",
+      {
+        path: "packages/web/src/ui/Runs.tsx",
+        source: 'const fmt = new Intl.DateTimeFormat("en-US", { hour: "2-digit" });',
+      },
+    ],
+    [
+      "raw toLocaleTimeString in web source outside time.ts",
+      {
+        path: "packages/web/src/ui/Runs.tsx",
+        source: 'const t = new Date(entry.at).toLocaleTimeString(undefined, { hour: "2-digit" });',
+      },
+    ],
+    [
+      "raw Date toLocaleString in web source outside time.ts",
+      {
+        path: "packages/web/src/ui/MessageList.tsx",
+        source: 'const s = at.toLocaleString(undefined, { hour: "2-digit", minute: "2-digit" });',
+      },
+    ],
+    [
+      "raw local Date calendar getter in web source outside time.ts",
+      {
+        path: "packages/web/src/activityFeed.ts",
+        source: "const y = parsed.getFullYear();",
+      },
+    ],
+  ];
+
+  it.each(rejected)("rejects %s", (_name, file) => {
+    expect(findBoundaryViolations([file])).toHaveLength(1);
+  });
+});
+
+describe("repository source boundaries", () => {
+  const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
+  const files = readPackageSources(repositoryRoot);
+
+  it("scans the package sources", () => {
+    expect(files.map((file) => file.path)).toContain("packages/shared/src/protocol/index.ts");
+  });
+
+  it("has no violations", () => {
+    expect(findBoundaryViolations(files)).toEqual([]);
+  });
+});

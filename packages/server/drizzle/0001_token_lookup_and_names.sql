@@ -1,0 +1,3 @@
+CREATE UNIQUE INDEX "uq_open_channel_name" ON "conversations" USING btree ("name") WHERE "conversations"."kind" IN ('channel', 'private') AND "conversations"."archived_at" IS NULL;--> statement-breakpoint
+ALTER TABLE "actors" ADD CONSTRAINT "actors_auth_hash_unique" UNIQUE("auth_hash");--> statement-breakpoint
+ALTER TABLE "actors" ADD CONSTRAINT "actors_handle_check" CHECK ("actors"."handle" ~ '^[a-z0-9][a-z0-9_-]{0,31}$');

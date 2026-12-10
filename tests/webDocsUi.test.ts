@@ -1,0 +1,335 @@
+/**
+ * End-to-end WebKit verification for the polished `Docs` index (`#/docs`) and
+ * `DocPage` (`#/d/D-n`) UI & UX (T-132):
+ *
+ * 1. `Docs` index: empty-workspace inline creation card -> collapses behind `New Doc`
+ *    once Docs exist (`Escape` closes and restores focus), Home channel picker on create,
+ *    default `Active` filter hiding `archived` Docs, instant search (`Escape` clears),
+ *    `Unread` pill, `Pinned` top grouping without duplicate links, `Recently updated` vs
+ *    `Newest` sort, `j`/`k` row focus navigation, and `>= 44px` mobile targets at `375x812`.
+ * 2. `DocPage`: Document Masthead (conditional serif title, Home channel link, contributors
+ *    from `created_by` + `blocks`, `Resume draft` / `Discard draft` banner), live prose
+ *    selection -> `Quote & comment` auto-expanding a collapsed `Comments` sidebar,
+ *    dismissible attached-quote card, `Draft` pill toggle, and `⌘/Ctrl+Enter` submission
+ *    (yielding to `@` mention completion when open).
+ */
+
+import { expect } from "vitest";
+
+import * as schema from "../packages/server/src/db/schema.ts";
+import {
+  createActor,
+  createConversation,
+  setDocStatus,
+  type TestActor,
+} from "../packages/server/src/db/testing.ts";
+import { seedNewerDocs, seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
+
+import { describeWeb, webTest as it } from "./web/harness.ts";
+
+describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", () => {
+  let teammate: TestActor;
+  let reviewerAgent: TestActor;
+  let publicChannel = "";
+  let privateChannelName = "";
+
+  it.beforeAll(async ({ web }) => {
+    const { database, workspace } = web;
+    const extras = await database.db.transaction(async (tx) => {
+      const human = await createActor(tx, "human", { role: "member", displayName: "Keel" });
+      const agent = await createActor(tx, "agent", { displayName: "Tibo" });
+      await tx.insert(schema.conversationMembers).values([
+        { conversationId: workspace.channelId, actorId: human.id },
+        { conversationId: workspace.channelId, actorId: agent.id },
+      ]);
+      const secret = await createConversation(
+        tx,
+        { kind: "private", name: `priv-${workspace.channelName}` },
+        [workspace.ownerId, human.id, agent.id],
+      );
+      return { human, agent, secretName: secret.name! };
+    });
+    teammate = extras.human;
+    reviewerAgent = extras.agent;
+    publicChannel = `#${workspace.channelName}`;
+    privateChannelName = extras.secretName;
+  }, 60_000);
+
+  it("supports empty-state creation with Home channel, search/status/unread filters, pinned grouping, j/k stepping, Masthead draft resume, and Quote & comment with Cmd/Ctrl+Enter", async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+    const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const mobile = await browser.newContext({
+      viewport: { width: 375, height: 812 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+      serviceWorkers: "block",
+    });
+
+    const page = await desktop.newPage();
+    const mPage = await mobile.newPage();
+    try {
+      await signIn(page);
+      await signIn(mPage);
+
+      // 1. Empty workspace on `#/docs`: inline creation form is expanded immediately and can pick a Home channel.
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      const titleInput = page.locator('input[aria-label="Title of a new Doc"]');
+      await titleInput.waitFor();
+      await page.getByRole("combobox", { name: "Home channel of the new Doc" }).click();
+      await page.getByRole("option", { name: `In #${privateChannelName}` }).click();
+      await titleInput.fill("Private Runbook Without Leading H1");
+      await page.getByRole("button", { name: "Create", exact: true }).click();
+
+      await expect.poll(() => page.url()).toContain("#/d/D-1");
+      const d1Ref = "D-1";
+      // Verify D-1 landed in the selected private Home channel and shows its Masthead title (since body is empty).
+      const masthead = page.locator("[data-doc-masthead]");
+      await masthead.waitFor();
+      expect((await masthead.textContent()) ?? "").toContain(privateChannelName);
+      expect(await page.locator("[data-doc-masthead-title]").textContent()).toBe("Private Runbook Without Leading H1");
+
+      // Seed body on D-1 (starting directly with prose), plus D-2 (with leading H1, settled & pinned) and D-3 (archived).
+      await api(
+        "PUT",
+        `/api/docs/${d1Ref}/content`,
+        {
+          base_version: 1,
+          content: "First paragraph by owner.\n\nSecond paragraph to quote during review.",
+        },
+        workspace.owner.token,
+      );
+      await api(
+        "POST",
+        `/api/docs/${d1Ref}/edits`,
+        {
+          edits: [{ old_text: "Second paragraph to quote during review.", new_text: "Second paragraph refined by agent for quoting." }],
+        },
+        reviewerAgent.token,
+      );
+
+      const d2 = (
+        await api<{ doc: { id: string; ref: string } }>(
+          "POST",
+          "/api/docs",
+          {
+            title: "Dogfooding Guide",
+            home: publicChannel,
+            content: "# Dogfooding Guide\n\n> Summary callout.\n\n## Rules\n\nKeep changes reversible.",
+          },
+          teammate.token,
+        )
+      ).doc;
+      await api("PATCH", `/api/docs/${d2.ref}`, { status: "settled" }, teammate.token);
+      await api("POST", `/api/conversations/${encodeURIComponent(d2.ref)}/pin`, { pinned: true });
+
+      const d3 = (
+        await api<{ doc: { id: string; ref: string } }>("POST", "/api/docs", {
+          title: "Archived Prototype Notes",
+          home: publicChannel,
+          content: "Old prototype.",
+        })
+      ).doc;
+      await setDocStatus(database.db, d3.id, "archived");
+
+      // Teammate posts an @owner comment on D-2 so D-2 has unread attention.
+      await api(
+        "POST",
+        `/api/docs/${d2.ref}/comments`,
+        { body: `@${workspace.owner.handle} Please verify this settled guide.` },
+        teammate.token,
+      );
+
+      // 2. Return to `#/docs`: creation form is now collapsed behind `New Doc`, `Escape` dismisses and restores focus,
+      //    archived D-3 is hidden under `Active`, pinned D-2 sits in `Pinned` without duplicate rows, and `j`/`k` steps focus.
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      await page.waitForSelector('input[aria-label="Search Docs"]');
+      expect(await page.locator('input[aria-label="Title of a new Doc"]').count()).toBe(0);
+
+      const newDocBtn = page.getByRole("button", { name: "New Doc" });
+      await newDocBtn.click();
+      await titleInput.waitFor();
+      await page.keyboard.press("Escape");
+      expect(await page.locator('input[aria-label="Title of a new Doc"]').count()).toBe(0);
+      expect(await page.evaluate("document.activeElement?.textContent?.trim()")).toBe("New Doc");
+
+      // Pinned D-2 appears once (under Pinned), active D-1 appears once, archived D-3 is hidden by default.
+      expect(await page.locator(`main a[data-doc-row="${d2.ref}"]`).count()).toBe(1);
+      expect(await page.locator(`section[aria-label="Pinned Docs"] a[data-doc-row="${d2.ref}"]`).count()).toBe(1);
+      expect(await page.locator(`main a[data-doc-row="${d1Ref}"]`).count()).toBe(1);
+      expect(await page.locator(`main a[data-doc-row="${d3.ref}"]`).count()).toBe(0);
+
+      // `j` / `k` moves focus across visible rows (Pinned first, then main list).
+      await page.keyboard.press("j");
+      expect(await page.evaluate('document.activeElement?.getAttribute("data-doc-row")')).toBe(d2.ref);
+      await page.keyboard.press("j");
+      expect(await page.evaluate('document.activeElement?.getAttribute("data-doc-row")')).toBe(d1Ref);
+      await page.keyboard.press("k");
+      expect(await page.evaluate('document.activeElement?.getAttribute("data-doc-row")')).toBe(d2.ref);
+
+      // Search hits archived D-3 and offers one-click switch to `Search archived Docs`; Escape clears search.
+      const searchInput = page.locator('input[aria-label="Search Docs"]');
+      await searchInput.fill("Prototype");
+      await page.getByText(/No active Docs match “Prototype”/).waitFor();
+      await page.getByRole("button", { name: "Search archived Docs" }).click();
+      expect(await page.locator(`main a[data-doc-row="${d3.ref}"]`).count()).toBe(1);
+
+      await searchInput.focus();
+      await page.keyboard.press("Escape");
+      expect(await searchInput.inputValue()).toBe("");
+      await page.getByRole("group", { name: "Filter Docs by status" }).getByRole("button", { name: /^Active\b/ }).click();
+
+      // Unread pill narrows to D-2 and stays aligned with the compact segmented status bar.
+      const dStatusGroup = page.getByRole("group", { name: "Filter Docs by status" });
+      const dActiveBtn = dStatusGroup.getByRole("button", { name: /^Active\b/ });
+      const unreadBtn = page.getByRole("button", { name: /^Unread\b/ });
+      const dNewDocBox = await page.getByRole("button", { name: "New Doc" }).boundingBox();
+      const dStatusGroupBox = await dStatusGroup.boundingBox();
+      const dActiveBtnBox = await dActiveBtn.boundingBox();
+      const dUnreadBtnBox = await unreadBtn.boundingBox();
+      expect(dNewDocBox?.height).toBeGreaterThanOrEqual(24);
+      expect(dNewDocBox?.height).toBeLessThanOrEqual(30);
+      expect(dActiveBtnBox?.height).toBeLessThanOrEqual(24);
+      expect(dStatusGroupBox?.height).toBeLessThanOrEqual(28);
+      expect(Math.abs((dStatusGroupBox?.height ?? 0) - (dUnreadBtnBox?.height ?? 99))).toBeLessThanOrEqual(1);
+      await unreadBtn.click();
+      expect(await page.locator(`main a[data-doc-row="${d2.ref}"]`).count()).toBe(1);
+      expect(await page.locator(`main a[data-doc-row="${d1Ref}"]`).count()).toBe(0);
+      await unreadBtn.click();
+
+      // 3. Mobile 375x812 `#/docs`: compact header/filter controls, >= 44px Doc rows, and zero horizontal overflow.
+      await mPage.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      await mPage.waitForSelector('input[aria-label="Search Docs"]');
+      const mNewDocBox = await mPage.getByRole("button", { name: "New Doc" }).boundingBox();
+      expect(mNewDocBox?.height).toBeGreaterThanOrEqual(24);
+      expect(mNewDocBox?.height).toBeLessThanOrEqual(30);
+      const mStatusGroup = mPage.getByRole("group", { name: "Filter Docs by status" });
+      const mActivePill = mStatusGroup.getByRole("button", { name: /^Active\b/ });
+      const mUnreadPill = mPage.getByRole("button", { name: /^Unread\b/ });
+      const mStatusGroupBox = await mStatusGroup.boundingBox();
+      const mActivePillBox = await mActivePill.boundingBox();
+      const mUnreadPillBox = await mUnreadPill.boundingBox();
+      expect(mActivePillBox?.height).toBeLessThanOrEqual(24);
+      expect(mStatusGroupBox?.height).toBeLessThanOrEqual(28);
+      expect(Math.abs((mStatusGroupBox?.height ?? 0) - (mUnreadPillBox?.height ?? 99))).toBeLessThanOrEqual(1);
+      expect((await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+
+      // 4. `DocPage` Masthead title deduplication, multi-contributor byline, and unsaved draft Resume/Discard banner.
+      await page.goto(`${server.url}/#/d/${d2.ref}`, { waitUntil: "networkidle" });
+      await page.waitForSelector(`article[aria-label="Text of ${d2.ref}"]`);
+      // D-2 starts with `# Dogfooding Guide`, so Masthead suppresses a duplicate serif title.
+      expect(await page.locator("[data-doc-masthead-title]").count()).toBe(0);
+
+      await page.goto(`${server.url}/#/d/${d1Ref}`, { waitUntil: "networkidle" });
+      await page.waitForSelector(`article[aria-label="Text of ${d1Ref}"]`);
+      // D-1 starts directly with prose, so Masthead shows its serif title AND both contributors (@owner, @reviewerAgent).
+      expect(await page.locator("[data-doc-masthead-title]").textContent()).toBe("Private Runbook Without Leading H1");
+      const d1MastheadText = (await page.locator("[data-doc-masthead]").textContent()) ?? "";
+      expect(d1MastheadText).toContain(`@${workspace.owner.handle}`);
+      expect(d1MastheadText).toContain(`@${reviewerAgent.handle}`);
+
+      // Create an unsaved edit draft on D-1, return to reading view -> Masthead shows `Resume draft` / `Discard draft`
+      // and `#/docs` shows the `draft` badge on D-1's row.
+      await page.getByRole("button", { name: /^Edit$/ }).click();
+      const cmSelector = `.cm-content[aria-label="Text of ${d1Ref}"]`;
+      await page.locator(cmSelector).waitFor();
+      await page.evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(cmSelector)});
+        el.focus();
+      })()`);
+      await page.keyboard.insertText("Unsaved prefix — ");
+
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      expect((await page.locator(`main a[data-doc-row="${d1Ref}"]`).textContent()) ?? "").toContain("draft");
+
+      await page.goto(`${server.url}/#/d/${d1Ref}`, { waitUntil: "networkidle" });
+      const draftBanner = page.locator("[data-doc-draft-banner]");
+      await draftBanner.waitFor();
+      await draftBanner.getByRole("button", { name: "Resume draft" }).click();
+      await page.locator(cmSelector).waitFor();
+      expect(await page.evaluate(`document.querySelector(${JSON.stringify(cmSelector)})?.textContent ?? ""`)).toContain(
+        "Unsaved prefix — ",
+      );
+
+      // Navigate back to reading view and click `Discard draft` from the Masthead banner.
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/d/${d1Ref}`, { waitUntil: "networkidle" });
+      await draftBanner.getByRole("button", { name: "Discard draft" }).click();
+      await expect.poll(async () => await draftBanner.count()).toBe(0);
+
+      // 5. Collapse Comments on desktop, select prose text -> floating `Quote & comment` auto-expands Comments,
+      //    attaches the quote card, toggles `Draft`, and submits via `Meta+Enter` (after yielding to `@` mention).
+      const commentsAside = page.locator("#doc-comments");
+      await commentsAside.getByRole("button", { name: "Hide comments" }).click();
+      await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
+
+      await page.evaluate(`(() => {
+        const p = [...document.querySelectorAll('.doc-prose p')].find((el) => el.textContent.includes('refined by agent'));
+        if (!p) throw new Error('Target paragraph missing');
+        const range = document.createRange();
+        range.selectNodeContents(p);
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(range);
+        document.dispatchEvent(new Event('selectionchange'));
+      })()`);
+
+      const quoteAndCommentBtn = page.getByRole("button", { name: "Quote & comment" });
+      await quoteAndCommentBtn.waitFor();
+      await quoteAndCommentBtn.click();
+
+      await expect.poll(async () => await commentsAside.isVisible()).toBe(true);
+      const attachedQuoteCard = commentsAside.locator("[data-doc-attached-quote]");
+      await attachedQuoteCard.waitFor();
+      expect((await attachedQuoteCard.textContent()) ?? "").toContain("Second paragraph refined by agent for quoting.");
+      expect(await page.evaluate('document.activeElement?.getAttribute("aria-label")')).toBe("New comment");
+
+      // Toggle Draft pill ON, type `@` to verify Enter picks mention instead of submitting prematurely, then `Meta+Enter` saves draft!
+      const draftPill = commentsAside.getByRole("button", { name: "Draft", exact: true });
+      await draftPill.click();
+      expect(await draftPill.getAttribute("aria-pressed")).toBe("true");
+
+      const commentBox = commentsAside.locator('textarea[aria-label="New comment"]');
+      await commentBox.pressSequentially(`@${reviewerAgent.handle.slice(0, 3)}`);
+      await commentsAside.getByRole("listbox", { name: "Mention" }).waitFor();
+      await page.keyboard.press("Enter");
+      expect(await commentBox.inputValue()).toBe(`@${reviewerAgent.handle} `);
+
+      await commentBox.pressSequentially("Looks solid — saving as draft via shortcut.");
+      await commentBox.press("Meta+Enter");
+
+      await expect.poll(async () => await commentBox.inputValue()).toBe("");
+      expect(await attachedQuoteCard.count()).toBe(0);
+      await expect
+        .poll(async () => (await commentsAside.textContent()) ?? "")
+        .toContain("1 draft comment, seen only by you.");
+
+      // 6. Unpinned unread Doc (`D-1`) stays visible and filterable under `Unread` on `#/docs` even when pushed past
+      //    both 200 newer Docs AND 200 newer unread Tasks (which evict unpinned Docs from default `/api/inbox`).
+      await page.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });
+      await seedNewerDocs(database.db, teammate.id, 201);
+      // Publish the last filler Doc through the API so connected clients refresh the over-limit list.
+      await api("POST", "/api/docs", { title: "Overflow Doc 201", content: "Filler." }, teammate.token);
+      await api(
+        "POST",
+        `/api/docs/${d1Ref}/comments`,
+        { body: `@${workspace.owner.handle} Unpinned comment past 200 Docs and 200 unread Tasks.` },
+        teammate.token,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      await seedUnreadTasks(database.db, workspace.ownerId, reviewerAgent.id, 202);
+
+      await page.reload({ waitUntil: "networkidle" });
+      const overflowUnreadPill = page.getByRole("button", { name: /^Unread\b/ });
+      await overflowUnreadPill.waitFor();
+      await overflowUnreadPill.click();
+      const overflowD1Row = page.locator(`main a[data-doc-row="${d1Ref}"]`);
+      await overflowD1Row.waitFor();
+      expect((await overflowD1Row.locator('[aria-label*="unread"]').textContent())?.trim()).toContain("@");
+    } finally {
+      await desktop.close();
+      await mobile.close();
+    }
+  }, 60_000);
+});

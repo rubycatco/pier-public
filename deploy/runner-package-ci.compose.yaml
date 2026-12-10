@@ -1,0 +1,11 @@
+# Used with compose.yaml by the package smoke test. Ports, images and volumes belong to this run.
+services:
+  migrate:
+    image: ${COMPOSE_PROJECT_NAME}-server
+  pier:
+    image: ${COMPOSE_PROJECT_NAME}-server
+    build:
+      context: .
+      target: with-runner
+    ports: !override
+      - "127.0.0.1::3000"

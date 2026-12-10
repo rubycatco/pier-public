@@ -1,0 +1,513 @@
+/**
+ * Where the page keeps the timelines of open conversations (the query cache,
+ * under `["timeline", target]`), and how they follow what happens on the server.
+ *
+ * A timeline is fetched once, as the newest page, and then only grows: later
+ * messages are fetched by `after=<last seq held>` whenever the server says the
+ * conversation changed or the event socket (re)connects.
+ */
+
+import type { QueryClient } from "@tanstack/react-query";
+
+import type { MessageDto, ReceiptDto, SendMessageResponse } from "@pier/shared/protocol";
+
+import { ApiError, type Api } from "../api/client.ts";
+import { threadOf } from "../routes.ts";
+import type { ChangeEvent } from "../sync/eventSocket.ts";
+import { parseJoinEvent } from "./activity.ts";
+
+import {
+  canReceiptsAdvance,
+  firstSeq,
+  fromNewestPage,
+  hasEarlierUnread,
+  lastSeq,
+  NOT_STARTED,
+  receiptSpans,
+  withEarlier,
+  withLater,
+  withMessageReceipts,
+  withNewReceipts,
+  type Timeline,
+} from "./timeline.ts";
+
+export const PAGE_SIZE = 50;
+/** Further behind than this many pages, the timeline starts over from the newest page. */
+const MAX_CATCH_UP_PAGES = 10;
+
+export const timelineKey = (target: string) => ["timeline", target] as const;
+const isTimelineKey = (key: readonly unknown[]): key is ReturnType<typeof timelineKey> =>
+  key[0] === "timeline" && typeof key[1] === "string";
+
+export const threadRootKey = (channelTarget: string, seq: number) => ["thread-root", channelTarget, seq] as const;
+
+/**
+ * Fetches a thread's root message from its parent channel (`after = seq - 1`, `limit = 1`),
+ * merging any fresher receipt already held in an open parent channel timeline or announced
+ * while the request was in flight.
+ */
+export async function openThreadRoot(
+  api: Api,
+  queries: QueryClient,
+  channelTarget: string,
+  seq: number,
+): Promise<MessageDto | null> {
+  const earlyBefore = new Map(earlyReceiptUpdates.get(queries));
+  let found =
+    (await api.messages(channelTarget, { after: seq - 1, limit: 1 })).messages.find(
+      (message) => message.conv_seq === seq,
+    ) ?? null;
+  if (found === null) return null;
+
+  for (const query of queries.getQueryCache().findAll({ queryKey: ["timeline"] })) {
+    const timeline = query.state.data as Timeline | undefined;
+    if (timeline?.conversation?.id !== found.conversation_id) continue;
+    const held = timeline.messages.find((message) => message.id === found?.id);
+    if (held?.receipts !== undefined) {
+      found = withMessageReceipts(found, { [held.id]: held.receipts });
+    }
+  }
+
+  if (
+    canReceiptsAdvance(found) &&
+    earlyReceiptsFor(queries, found.conversation_id) !== (earlyBefore.get(found.conversation_id) ?? 0)
+  ) {
+    const { receipts } = await api.receipts(found.conversation_id, found.conv_seq, found.conv_seq);
+    found = withMessageReceipts(found, receipts);
+  }
+  return found;
+}
+
+export async function openTimeline(api: Api, target: string): Promise<Timeline> {
+  try {
+    return fromNewestPage(await api.messages(target, { limit: PAGE_SIZE }));
+  } catch (error) {
+    // A direct conversation exists from its first message, and a thread from its first reply.
+    if ((target.startsWith("@") || threadOf(target) !== undefined) && error instanceof ApiError && error.code === "CONVERSATION_NOT_FOUND") {
+      return NOT_STARTED;
+    }
+    throw error;
+  }
+}
+
+/** Marks cached channel membership and `@` completion state for `#<channel>` stale once someone joins it. */
+function invalidateChannelMembership(queries: QueryClient, channel: string): void {
+  void queries.invalidateQueries({ queryKey: ["actors", "in"] });
+  void queries.invalidateQueries({ queryKey: ["manage", "members", channel] });
+  void queries.invalidateQueries({ queryKey: ["channels"] });
+}
+
+function mergeOpenedTimeline(now: Timeline | undefined, opened: Timeline): Timeline | undefined {
+  if (now === undefined || opened.conversation === undefined) return now;
+  if (now.conversation === undefined) return opened;
+  if (lastSeq(opened) <= lastSeq(now)) return withLater(now, [], opened.conversation);
+  if (firstSeq(opened) <= lastSeq(now) + 1) return withLater(now, opened.messages, opened.conversation);
+  return opened;
+}
+
+/** In-flight initializations for `NOT_STARTED` timelines so overlapping catch-ups and receipt updates wait for them. */
+const openingTimelines = new WeakMap<QueryClient, Map<string, Promise<void>>>();
+
+/** Counts `conv:receipts` events per conversation id that arrived before any open timeline held that conversation id. */
+const earlyReceiptUpdates = new WeakMap<QueryClient, Map<string, number>>();
+const earlyReceiptsFor = (queries: QueryClient, conversationId: string): number =>
+  earlyReceiptUpdates.get(queries)?.get(conversationId) ?? 0;
+function noteEarlyReceiptUpdate(queries: QueryClient, conversationId: string): void {
+  const counts = earlyReceiptUpdates.get(queries) ?? new Map<string, number>();
+  earlyReceiptUpdates.set(queries, counts);
+  counts.set(conversationId, (counts.get(conversationId) ?? 0) + 1);
+}
+
+function initializeTimeline(api: Api, queries: QueryClient, target: string): Promise<void> {
+  let active = openingTimelines.get(queries);
+  if (active === undefined) {
+    active = new Map();
+    openingTimelines.set(queries, active);
+  }
+  const key = timelineKey(target);
+  const receiptsBefore = receiptsAsked(queries, target);
+  const earlyBefore = new Map(earlyReceiptUpdates.get(queries));
+  const pending = (async () => {
+    const opened = await openTimeline(api, target);
+    if (opened.conversation === undefined) return;
+    queries.setQueryData<Timeline>(key, (now) => mergeOpenedTimeline(now, opened));
+    for (const each of opened.messages) {
+      if (each.kind !== "event") continue;
+      const join = parseJoinEvent(each.content);
+      if (join !== undefined) invalidateChannelMembership(queries, join.channel);
+    }
+    const conversationId = opened.conversation.id;
+    if (
+      receiptsAsked(queries, target) !== receiptsBefore ||
+      earlyReceiptsFor(queries, conversationId) !== (earlyBefore.get(conversationId) ?? 0)
+    ) {
+      await refreshReceipts(api, queries, target);
+    }
+  })().finally(() => {
+    if (active.get(target) === pending) active.delete(target);
+  });
+  active.set(target, pending);
+  return pending;
+}
+
+/** Fetches what was stored after the end of an open timeline and adds it. */
+export async function catchUp(api: Api, queries: QueryClient, target: string): Promise<void> {
+  const key = timelineKey(target);
+  const held = queries.getQueryData<Timeline>(key);
+  if (held === undefined) return;
+  if (held.conversation === undefined) {
+    const existing = openingTimelines.get(queries)?.get(target);
+    if (existing !== undefined) {
+      await existing.catch(() => undefined);
+      return catchUp(api, queries, target);
+    }
+    await initializeTimeline(api, queries, target);
+    return;
+  }
+
+  // Once opened, address by immutable conversation id so archiving and recreating a channel under the same name
+  // never redirects an open tab to the replacement channel.
+  const fetchTarget = held.conversation.id;
+  // Receipts that change while a page is on its way are not on the messages it brings: those come as they were.
+  const receiptsBefore = receiptsAsked(queries, target);
+  let after = lastSeq(held);
+  for (let pages = 0; pages < MAX_CATCH_UP_PAGES; pages += 1) {
+    const { conversation, messages } = await api.messages(fetchTarget, { after, limit: PAGE_SIZE });
+    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withLater(now, messages, conversation)));
+    for (const each of messages) {
+      if (each.kind !== "event") continue;
+      const join = parseJoinEvent(each.content);
+      if (join !== undefined) invalidateChannelMembership(queries, join.channel);
+    }
+    const last = messages.at(-1);
+    if (last === undefined || messages.length < PAGE_SIZE) {
+      if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
+      return;
+    }
+    after = last.conv_seq;
+  }
+  const startingOver = (async () => {
+    const latest = fromNewestPage(await api.messages(fetchTarget, { limit: PAGE_SIZE }));
+    queries.setQueryData<Timeline>(key, (now) => {
+      if (now === undefined) return now;
+      if (lastSeq(latest) <= lastSeq(now)) return withLater(now, [], latest.conversation);
+      return latest;
+    });
+    if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
+  })();
+  let active = openingTimelines.get(queries);
+  if (active === undefined) {
+    active = new Map();
+    openingTimelines.set(queries, active);
+  }
+  active.set(target, startingOver);
+  try {
+    await startingOver;
+  } finally {
+    if (active.get(target) === startingOver) active.delete(target);
+  }
+}
+
+/** How many times each open timeline's receipts were asked for, per page: a catch-up compares before and after. */
+const receiptRefreshes = new WeakMap<QueryClient, Map<string, number>>();
+const receiptsAsked = (queries: QueryClient, target: string): number => receiptRefreshes.get(queries)?.get(target) ?? 0;
+
+function applyReceiptsToThreadRoots(
+  queries: QueryClient,
+  receipts: Readonly<Record<string, readonly ReceiptDto[]>>,
+): void {
+  for (const query of queries.getQueryCache().findAll({ queryKey: ["thread-root"] })) {
+    const rootMsg = query.state.data as MessageDto | null | undefined;
+    if (rootMsg == null || receipts[rootMsg.id] === undefined) continue;
+    queries.setQueryData<MessageDto | null>(query.queryKey, (now) =>
+      now == null ? now : withMessageReceipts(now, receipts),
+    );
+  }
+}
+
+/**
+ * Fetches the receipts that can still change on the messages an open timeline holds, a stretch at a time,
+ * and puts them in place, leaving the messages where they are.
+ */
+export async function refreshReceipts(api: Api, queries: QueryClient, target: string): Promise<void> {
+  const counts = receiptRefreshes.get(queries) ?? new Map<string, number>();
+  receiptRefreshes.set(queries, counts);
+  counts.set(target, (counts.get(target) ?? 0) + 1);
+
+  const key = timelineKey(target);
+  const held = queries.getQueryData<Timeline>(key);
+  if (held === undefined) return;
+  const fetchTarget = held.conversation?.id ?? target;
+  await Promise.all(
+    receiptSpans(held).map(async ({ from, to }) => {
+      const { receipts } = await api.receipts(fetchTarget, from, to);
+      queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withNewReceipts(now, receipts)));
+      applyReceiptsToThreadRoots(queries, receipts);
+    }),
+  );
+}
+
+/**
+ * Refreshes receipts on cached `thread-root` queries for `conversationId` whose root message lies outside
+ * every open timeline of that conversation (for example, an older message above the loaded 50-message page).
+ */
+async function refreshDetachedThreadRootReceipts(
+  api: Api,
+  queries: QueryClient,
+  conversationId: string,
+): Promise<boolean> {
+  const coveredMessageIds = new Set<string>();
+  for (const query of queries.getQueryCache().findAll({ queryKey: ["timeline"] })) {
+    const timeline = query.state.data as Timeline | undefined;
+    if (timeline?.conversation?.id !== conversationId) continue;
+    for (const message of timeline.messages) coveredMessageIds.add(message.id);
+  }
+
+  let matched = false;
+  const rootQueries = queries.getQueryCache().findAll({ queryKey: ["thread-root"] });
+  await Promise.all(
+    rootQueries.map(async (query) => {
+      while (query.state.fetchStatus === "fetching") {
+        await query.fetch().catch(() => undefined);
+      }
+      const rootMsg = query.state.data as MessageDto | null | undefined;
+      if (rootMsg == null || rootMsg.conversation_id !== conversationId) return;
+      matched = true;
+      if (coveredMessageIds.has(rootMsg.id) || !canReceiptsAdvance(rootMsg)) return;
+      const { receipts } = await api.receipts(rootMsg.conversation_id, rootMsg.conv_seq, rootMsg.conv_seq);
+      queries.setQueryData<MessageDto | null>(query.queryKey, (now) =>
+        now == null ? now : withMessageReceipts(now, receipts),
+      );
+    }),
+  );
+  return matched;
+}
+
+/** Fetches the page before the start of an open timeline and adds it. */
+export async function loadEarlier(api: Api, queries: QueryClient, target: string): Promise<void> {
+  const key = timelineKey(target);
+  const held = queries.getQueryData<Timeline>(key);
+  if (held === undefined || !held.hasEarlier) return;
+  const fetchTarget = held.conversation?.id ?? target;
+  // As in catching up: receipts that changed while the page was on its way are not on its messages.
+  const receiptsBefore = receiptsAsked(queries, target);
+  const { conversation, messages } = await api.messages(fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
+  queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, messages, conversation)));
+  if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
+}
+
+/**
+ * Fetches earlier pages until the open timeline holds `readSeqAtOpen + 1` (the
+ * boundary where unread messages begin), runs out of earlier messages, or reaches
+ * `maxPages`. Refreshes receipts once if a receipt update arrived in flight.
+ */
+export async function loadEarlierToUnread(
+  api: Api,
+  queries: QueryClient,
+  target: string,
+  maxPages = MAX_CATCH_UP_PAGES,
+): Promise<void> {
+  const key = timelineKey(target);
+  const receiptsBefore = receiptsAsked(queries, target);
+  for (let pages = 0; pages < maxPages; pages += 1) {
+    const held = queries.getQueryData<Timeline>(key);
+    if (held === undefined || !hasEarlierUnread(held)) break;
+    const fetchTarget = held.conversation?.id ?? target;
+    const { conversation, messages } = await api.messages(fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
+    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, messages, conversation)));
+    if (messages.length < PAGE_SIZE) break;
+  }
+  if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
+}
+
+/**
+ * Fetches earlier pages until the open timeline holds `targetSeq`, runs out of
+ * earlier messages, or reaches `maxPages`. Returns `true` when `targetSeq` is
+ * within the loaded range (`firstSeq(held) <= targetSeq`).
+ */
+export async function loadEarlierToSeq(
+  api: Api,
+  queries: QueryClient,
+  target: string,
+  targetSeq: number,
+  maxPages = MAX_CATCH_UP_PAGES,
+): Promise<boolean> {
+  if (!Number.isFinite(targetSeq) || targetSeq < 1) return false;
+  const key = timelineKey(target);
+  const receiptsBefore = receiptsAsked(queries, target);
+  for (let pages = 0; pages < maxPages; pages += 1) {
+    const held = queries.getQueryData<Timeline>(key);
+    if (held === undefined || held.messages.length === 0) break;
+    if (firstSeq(held) <= targetSeq || !held.hasEarlier) break;
+    const fetchTarget = held.conversation?.id ?? target;
+    const { conversation, messages } = await api.messages(fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
+    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, messages, conversation)));
+    if (messages.length < PAGE_SIZE) break;
+  }
+  if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
+  const finalHeld = queries.getQueryData<Timeline>(key);
+  return finalHeld !== undefined && finalHeld.messages.length > 0 && firstSeq(finalHeld) <= targetSeq;
+}
+
+/** Shows a message the user just sent without waiting for the server to announce it, and refreshes membership if a mention joined someone. */
+export async function addSent(
+  api: Api,
+  queries: QueryClient,
+  target: string,
+  message: MessageDto,
+  joined?: SendMessageResponse["joined"],
+): Promise<void> {
+  const key = timelineKey(target);
+  queries.setQueryData<Timeline>(key, (now) => (now?.conversation === undefined ? now : withLater(now, [message])));
+  const held = queries.getQueryData<Timeline>(key);
+  // Not shown yet: the conversation did not exist until now, or others wrote just before.
+  if (held !== undefined && lastSeq(held) < message.conv_seq) await catchUp(api, queries, target);
+  if (joined !== undefined) {
+    invalidateChannelMembership(queries, joined.channel);
+    await catchUp(api, queries, `#${joined.channel}`);
+  }
+}
+
+/**
+ * Catches up the open timelines that `concerned` picks. A timeline whose newest page is on its way, as it is
+ * when the timeline is opened or starts over, is looked at once the page is here: the page was asked for
+ * before whatever calls for catching up, and may lack it. Caught up before, it would be put back by the page.
+ */
+async function catchUpOpenTimelines(
+  api: Api,
+  queries: QueryClient,
+  concerned: (timeline: Timeline) => boolean,
+  work: (target: string) => Promise<void> = (target) => catchUp(api, queries, target),
+): Promise<void> {
+  const timelines = queries.getQueryCache().findAll({ queryKey: ["timeline"] });
+  await Promise.all(
+    timelines.map(async (query) => {
+      if (!isTimelineKey(query.queryKey)) return;
+      const target = query.queryKey[1];
+      // The request under way, not a new one. A timeline that fails to open has nothing to catch up.
+      while (query.state.fetchStatus === "fetching" || openingTimelines.get(queries)?.has(target) === true) {
+        if (query.state.fetchStatus === "fetching") await query.fetch().catch(() => undefined);
+        const opening = openingTimelines.get(queries)?.get(target);
+        if (opening !== undefined) await opening.catch(() => undefined);
+      }
+      const timeline = query.state.data as Timeline | undefined;
+      if (timeline !== undefined && concerned(timeline)) await work(target);
+    }),
+  );
+}
+
+/** The event socket (re)connected: anything may have changed while nobody was listening. */
+export async function refreshEverything(api: Api, queries: QueryClient): Promise<void> {
+  await Promise.all([
+    queries.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "timeline" }),
+    // Receipts too: messages held from before may have been read while nobody was listening.
+    catchUpOpenTimelines(api, queries, () => true, async (target) => {
+      await catchUp(api, queries, target);
+      await refreshReceipts(api, queries, target);
+    }),
+  ]);
+}
+
+/** The server said something changed: fetch what the page shows of it. */
+export async function applyChange(api: Api, queries: QueryClient, event: ChangeEvent): Promise<void> {
+  if (event.type === "run:status") {
+    // Runs, account usage limits, and any open channel rosters showing agents' limit/pause flags change together; so do
+    // the computers on the Manage page and the agents listed with the computer each is on, as a computer's name,
+    // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
+    return Promise.all([
+      queries.invalidateQueries({ queryKey: ["runs"] }),
+      queries.invalidateQueries({ queryKey: ["runtime-usage"] }),
+      queries.invalidateQueries({ queryKey: ["manage", "members"] }),
+      queries.invalidateQueries({ queryKey: ["manage", "runners"] }),
+      queries.invalidateQueries({ queryKey: ["manage", "agents"] }),
+    ]).then(() => undefined);
+  }
+  // Every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
+  if (event.type === "task:updated") {
+    return Promise.all([
+      queries.invalidateQueries({ queryKey: ["tasks"] }),
+      queries.invalidateQueries({ queryKey: ["inbox"] }),
+    ]).then(() => undefined);
+  }
+  // Every Doc the page holds, listed or open, with its comments, plus Doc rows on an open Activity stream.
+  if (event.type === "doc:updated") {
+    return Promise.all([
+      queries.invalidateQueries({ queryKey: ["docs"] }),
+      queries.invalidateQueries({ queryKey: ["inbox", "activity"] }),
+    ]).then(() => undefined);
+  }
+  // Actor profile updates (such as a person's chosen avatar seed) refresh actor lists, /api/me, and channel rosters.
+  if (event.type === "actors:updated") {
+    return Promise.all([
+      queries.invalidateQueries({ queryKey: ["actors"] }),
+      queries.invalidateQueries({ queryKey: ["me"] }),
+      queries.invalidateQueries({ queryKey: ["manage", "members"] }),
+    ]).then(() => undefined);
+  }
+  if (event.type === "channels:updated") {
+    return Promise.all([
+      queries.invalidateQueries({ queryKey: ["channels"] }),
+      queries.invalidateQueries({ queryKey: ["inbox"] }),
+      queries.invalidateQueries({ queryKey: ["threads"] }),
+      // Archiving or unarchiving a parent channel changes an open thread's effective `archived_at` without
+      // writing a message into the thread itself; refresh open thread timelines so their read-only state updates.
+      catchUpOpenTimelines(
+        api,
+        queries,
+        (timeline) => timeline.conversation?.kind === "thread",
+        (target) =>
+          catchUp(api, queries, target).catch((error: unknown) => {
+            if (error instanceof ApiError && error.code === "CONVERSATION_NOT_FOUND") return;
+            throw error;
+          }),
+      ),
+    ]).then(() => undefined);
+  }
+  if (event.type === "inbox:updated") return queries.invalidateQueries({ queryKey: ["inbox"] });
+  // An owner's wake trace views: the stream on `/debug` and any open message trace sidebar.
+  if (event.type === "trace:new") return queries.invalidateQueries({ queryKey: ["debug"] });
+  // Everything that names the channel names it anew: the list of channels (the page then moves to the new name),
+  // the inbox, Tasks and Docs kept there. Its open timeline holds the event that records it.
+  if (event.type === "channel:renamed") {
+    await Promise.all([
+      queries.invalidateQueries({ predicate: (query) => query.queryKey[0] !== "timeline" }),
+      catchUpOpenTimelines(api, queries, (timeline) => timeline.conversation?.id === event.conversation_id),
+    ]);
+    return;
+  }
+  if (event.type === "conv:receipts") {
+    let matched = false;
+    const [, detachedMatched] = await Promise.all([
+      catchUpOpenTimelines(
+        api,
+        queries,
+        (timeline) => {
+          const hit = timeline.conversation?.id === event.conversation_id;
+          if (hit) matched = true;
+          return hit;
+        },
+        (target) => refreshReceipts(api, queries, target),
+      ),
+      refreshDetachedThreadRootReceipts(api, queries, event.conversation_id),
+    ]);
+    if (!matched && !detachedMatched) noteEarlyReceiptUpdate(queries, event.conversation_id);
+    return;
+  }
+  if (event.type === "conv:updated") {
+    await Promise.all([
+      queries.invalidateQueries({ queryKey: ["inbox"] }),
+      // The conversation may be a thread under a message of an open channel: its count of replies changed.
+      queries.invalidateQueries({ queryKey: ["threads"] }),
+      // An agent's wake is set, called off and comes due with a line in its conversation.
+      queries.invalidateQueries({ queryKey: ["wakes"] }),
+      catchUpOpenTimelines(
+        api,
+        queries,
+        // A direct conversation or a thread that did not exist may be the one that just got its first message.
+        (timeline) => timeline.conversation === undefined || timeline.conversation.id === event.conversation_id,
+      ),
+    ]);
+    return;
+  }
+  event satisfies never;
+}

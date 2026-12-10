@@ -1,0 +1,1 @@
+ALTER TABLE "tasks" ADD COLUMN "merged_prs" jsonb DEFAULT '[]'::jsonb NOT NULL;

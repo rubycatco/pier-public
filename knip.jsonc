@@ -1,0 +1,21 @@
+// Fails `pnpm lint` when an export has no importer anywhere in the repository (T-142).
+//
+// Fix a report by deleting the export, or by dropping the `export` keyword when the file itself still
+// uses the name. An entry point Knip cannot find on its own goes under `entry` below. Only an export that
+// something outside this repository imports is marked `/** @public */`, with the reason beside it.
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  // Unused files and unused dependencies are not checked: they need an entry for every script that
+  // CI, the Dockerfile and the deploy scripts run by path. So an export in a file nothing imports passes.
+  "include": ["exports", "types"],
+  // An export that only its own file reads is not reported. Tests count as importers.
+  "ignoreExportsUsedInFile": true,
+  // Only this repository imports `@pier/shared/protocol` and `@pier/shared/core`, so their exports are checked too.
+  "includeEntryExports": true,
+  "workspaces": {
+    "packages/web": {
+      // Vite compiles the service worker in a second build that Knip does not see (vite.config.ts).
+      "entry": ["src/sw/sw.ts"]
+    }
+  }
+}

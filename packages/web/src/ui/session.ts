@@ -1,0 +1,603 @@
+import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+
+import type {
+  ChannelsResponse,
+  CredentialLimitDto,
+  DocDto,
+  DocStatus,
+  MeResponse,
+  MentionableActorDto,
+  MessageDto,
+  TaskDto,
+  UsagePeriod,
+  WorkspaceUsagePeriod,
+} from "@pier/shared/protocol";
+
+import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
+import type { Api } from "../api/client.ts";
+import type { DocEditDraftStore } from "../docs/docEditDrafts.ts";
+import { originMessageBatches, projectedTaskRefBatches } from "../messages/activity.ts";
+import type { DraftStore } from "../messages/drafts.ts";
+import {
+  getKeyboardViewportSnapshot,
+  isCoarsePointer,
+  isCompactViewport,
+  isDesktopSidebarLayout,
+  isDocSideCommentsLayout,
+  subscribeCoarsePointer,
+  subscribeCompactViewport,
+  subscribeDesktopSidebarLayout,
+  subscribeDocSideCommentsLayout,
+  subscribeKeyboardViewport,
+  type KeyboardViewportSnapshot,
+} from "../pwa/viewport.ts";
+import { debugHashFromLocation, placeFromHash, type Place } from "../routes.ts";
+import { hasReleaseBuild } from "../release.ts";
+import {
+  pinnedIdsFromServerChannels,
+  pinnedIdsFromServerDms,
+  type ChannelPinController,
+  type ChannelPinTarget,
+  type SidebarCollapsedState,
+  type SidebarCollapsedStore,
+  type SidebarSectionId,
+} from "../sidebar.ts";
+import {
+  detectBrowserTimeZone,
+  getDisplayTimeZonePreference,
+  setDisplayTimeZonePreference,
+  subscribeDisplayTimeZone,
+} from "../time.ts";
+import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
+import type { BoardViewStore, TaskFormDraftStore } from "../tasks/taskFormDrafts.ts";
+
+/** Who is signed in, and how they reach the server. */
+export interface Session {
+  readonly api: Api;
+  readonly me: MeResponse["actor"];
+  readonly drafts: DraftStore;
+  readonly taskDrafts: TaskFormDraftStore;
+  readonly docDrafts: DocEditDraftStore;
+  readonly boardView: BoardViewStore;
+  readonly sidebarCollapsed: SidebarCollapsedStore;
+  readonly channelPins: ChannelPinController;
+  /** False while offline or while re-verifying `/api/me` after an outage. */
+  readonly canSend: boolean;
+  readonly offline: boolean;
+  reportNetworkFailure(): void;
+  signOut(): void;
+}
+
+export const SessionContext = createContext<Session | undefined>(undefined);
+
+export function useSession(): Session {
+  const session = useContext(SessionContext);
+  if (session === undefined) throw new Error("Nobody is signed in here.");
+  return session;
+}
+
+// Lists that change rarely or are announced by the event socket. `useLiveSync`
+// marks them stale by these keys.
+export function useServerVersion() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["version"], queryFn: () => api.version() });
+}
+export function useChangelog(commit: string | undefined, enabled: boolean) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["changelog", commit ?? null],
+    queryFn: () => api.changelog(),
+    enabled,
+    staleTime: 60_000,
+  });
+}
+export function useActors() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["actors"], queryFn: () => api.actors() });
+}
+/** Those a mention in the conversation reaches. Under `actors`, so it goes stale with that list. */
+export function useActorsIn(target: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["actors", "in", target], queryFn: () => api.actors(target), enabled });
+}
+export function useChannels() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["channels"], queryFn: () => api.channels() });
+}
+/** Open and archived visible channels for Manage -> Channels; invalidated together with `["channels"]`. */
+export function useManagedChannels() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["channels", "manage"], queryFn: () => api.channels({ archived: "include" }) });
+}
+// An owner's settings: changed only from that page, which marks them stale itself.
+export function useRunners(enabled = true) {
+  const { api } = useSession();
+  // Whether a computer is online changes without word from the server.
+  return useQuery({ queryKey: ["manage", "runners"], queryFn: () => api.runners(), enabled, refetchInterval: enabled ? 10_000 : false });
+}
+export function useManagedAgents() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["manage", "agents"], queryFn: () => api.managedAgents() });
+}
+export function useChannelMembers(name: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["manage", "members", name], queryFn: () => api.channelMembers(name), enabled: enabled && name !== "" });
+}
+export function useInbox() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["inbox"], queryFn: () => api.inbox() });
+}
+/** Unread Docs for `#/docs` (`GET /api/inbox?kind=doc`), invalidated together with `["inbox"]`. */
+export function useDocInbox() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["inbox", "docs"], queryFn: () => api.inboxDocs() });
+}
+/** Participated threads, Tasks, and Docs (`include_read=true`), invalidated together with `["inbox"]`. */
+export function useActivity() {
+  const { api } = useSession();
+  return useInfiniteQuery({
+    queryKey: ["inbox", "activity"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.activity({ before: pageParam, limit: ACTIVITY_PAGE_SIZE }),
+    getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
+  });
+}
+export function useRuns() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["runs"], queryFn: () => api.runs() });
+}
+// Agents' own wakes still to come in a conversation. Under `wakes`: each change to one leaves a line in the
+// conversation, and the server announces that.
+export function useWakes(target: string) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["wakes", target], queryFn: () => api.wakes(target) });
+}
+// Under `runs`: the server announces a change to either as a Run's.
+export function useBackground(enabled = true) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["runs", "background"], queryFn: () => api.background(), enabled });
+}
+
+// Under `runs` as well: what an agent has spent and how its Runs stand change when a Run does.
+export function useAgent(handle: string) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["runs", "agent", handle], queryFn: () => api.agent(handle), enabled: handle !== "" });
+}
+
+export function useAgentUsage(handle: string, period: UsagePeriod, group: string | null, enabled = true) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["runs", "agent", handle, "usage", period, group],
+    queryFn: () => api.agentUsage(handle, { period, group }),
+    enabled: enabled && handle !== "",
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === handle ? previous : undefined),
+  });
+}
+
+export function useWorkspaceUsage(period: WorkspaceUsagePeriod, timeZone: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["runs", "workspace-usage", period, timeZone],
+    queryFn: () => api.workspaceUsage({ period, tz: timeZone }),
+    enabled,
+    placeholderData: (previous) => previous,
+  });
+}
+
+/**
+ * Reads what is under `runs` again once the first of these limits has run out. The server announces a change to
+ * Runs, and when nothing waited for the account no Run starts at that moment: the note would stay up past its time.
+ */
+export function useRefreshWhenLimitsEnd(limits: readonly CredentialLimitDto[]): void {
+  const queries = useQueryClient();
+  const first = Math.min(...limits.map((limit) => Date.parse(limit.until)));
+  useEffect(() => {
+    if (!Number.isFinite(first)) return;
+    // A second late, so that the server has passed the time as well.
+    const timer = setTimeout(() => void queries.invalidateQueries({ queryKey: ["runs"] }), Math.max(0, first - Date.now()) + 1_000);
+    return () => clearTimeout(timer);
+  }, [first, queries]);
+}
+
+// Everything about Tasks is under the key `tasks`: the server says only that some Task changed.
+export function useTasks(which: "open" | "closed") {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["tasks", which],
+    queryFn: () => api.tasks(which, which === "open" ? OPEN_TASKS_FETCHED : CLOSED_TASKS_FETCHED),
+  });
+}
+/** Asked of the server on its own: the board's lists hold only the newest Tasks. */
+export function useTasksWaitingOnMe() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["tasks", "waiting on me"], queryFn: () => api.tasksWaitingOnMe() });
+}
+/**
+ * Visible `done` Tasks with merged pull requests not listed in this server build, however old.
+ * Skipped on local source checkouts without a release manifest; re-queried when `tasks` change or the server commit moves.
+ */
+export function useTasksUndeployed() {
+  const { api } = useSession();
+  const discovery = useServerVersion().data;
+  return useQuery({
+    queryKey: ["tasks", "undeployed", discovery?.commit ?? null],
+    queryFn: () => api.tasksUndeployed(),
+    enabled: hasReleaseBuild(discovery),
+  });
+}
+export function useTask(ref: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["tasks", "one", ref.toUpperCase()],
+    queryFn: () => api.task(ref),
+    enabled: enabled && ref !== "",
+  });
+}
+/**
+ * Visible Tasks tied to `messages` — both those created from a message in the
+ * list (`tasksByOrigin`) and those named by projections in it (`tasksByRef`).
+ * Kept under the `["tasks", ...]` query key prefix so `task:updated` refreshes
+ * every open or closed Task regardless of the board's newest-30 window.
+ */
+export function useTimelineTasks(messages: readonly MessageDto[]): {
+  readonly tasksByOrigin: ReadonlyMap<string, readonly TaskDto[]>;
+  readonly tasksByRef: ReadonlyMap<string, TaskDto>;
+} {
+  const { api } = useSession();
+  const originBatches = useMemo(() => originMessageBatches(messages), [messages]);
+  const refBatches = useMemo(() => projectedTaskRefBatches(messages), [messages]);
+  const open = useTasks("open").data?.tasks;
+  const waitingOnMe = useTasksWaitingOnMe().data?.tasks;
+  const closed = useTasks("closed").data?.tasks;
+
+  const originResults = useQueries({
+    queries: originBatches.map(({ bucket, ids }) => ({
+      queryKey: ["tasks", "origin", bucket, ids.join(",")] as const,
+      queryFn: () => api.tasksByOrigin(ids),
+      placeholderData: (previousData: Awaited<ReturnType<Api["tasksByOrigin"]>> | undefined) => previousData,
+    })),
+  });
+  const refResults = useQueries({
+    queries: refBatches.map((refs) => ({
+      queryKey: ["tasks", "refs", refs.join(",")] as const,
+      queryFn: () => api.tasksByRefs(refs),
+      placeholderData: (previousData: Awaited<ReturnType<Api["tasksByRefs"]>> | undefined) => previousData,
+    })),
+  });
+
+  const originStamp = originResults.map((result) => `${result.status}:${result.dataUpdatedAt}`).join(",");
+  const refStamp = refResults.map((result) => `${result.status}:${result.dataUpdatedAt}`).join(",");
+
+  return useMemo(() => {
+    const loadedMessageIds = new Set(messages.map((message) => message.id));
+    const byRef = new Map<string, TaskDto>();
+    const byOrigin = new Map<string, TaskDto[]>();
+    const seenPerOrigin = new Map<string, Set<string>>();
+
+    const addTask = (task: TaskDto, fromOriginQuery: boolean): void => {
+      const ref = task.ref.toUpperCase();
+      if (!byRef.has(ref)) byRef.set(ref, task);
+      if (task.origin_message_id !== null && (fromOriginQuery || loadedMessageIds.has(task.origin_message_id))) {
+        let seen = seenPerOrigin.get(task.origin_message_id);
+        if (seen === undefined) {
+          seen = new Set<string>();
+          seenPerOrigin.set(task.origin_message_id, seen);
+        }
+        if (!seen.has(ref)) {
+          seen.add(ref);
+          const list = byOrigin.get(task.origin_message_id) ?? [];
+          list.push(task);
+          byOrigin.set(task.origin_message_id, list);
+        }
+      }
+    };
+
+    for (const result of originResults) {
+      for (const task of result.data?.tasks ?? []) addTask(task, true);
+    }
+    for (const result of refResults) {
+      for (const task of result.data?.tasks ?? []) addTask(task, false);
+    }
+    for (const list of [waitingOnMe, open, closed]) {
+      for (const task of list ?? []) addTask(task, false);
+    }
+
+    return { tasksByOrigin: byOrigin, tasksByRef: byRef };
+  }, [messages, open, waitingOnMe, closed, originStamp, refStamp]);
+}
+
+// Everything about Docs is under the key `docs`: the server says only that some Doc changed.
+export function useDocs() {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["docs", "list"], queryFn: () => api.docs() });
+}
+export function useDoc(ref: string) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["docs", "one", ref], queryFn: () => api.doc(ref) });
+}
+export function useDocComments(
+  ref: string,
+  options: {
+    readonly peek?: boolean | undefined;
+    readonly seenVersion?: number | undefined;
+    readonly seenStatus?: DocStatus | undefined;
+  } = {},
+) {
+  const { api } = useSession();
+  const queries = useQueryClient();
+  const peek = options.peek === true;
+  const seenVersionRef = useMemo(() => ({ version: options.seenVersion, status: options.seenStatus }), [options.seenVersion, options.seenStatus]);
+  return useQuery({
+    queryKey: ["docs", "comments", ref, peek ? "peek" : "seen"],
+    queryFn: async () => {
+      const response = await api.docComments(ref, {
+        peek,
+        seenVersion: seenVersionRef.version,
+        seenStatus: seenVersionRef.status,
+      });
+      if (!peek) {
+        // Fetching visible comments advances the Doc's seen cursor on the server, updating `inbox` and `docs.needs_me`.
+        void queries.invalidateQueries({ queryKey: ["inbox"] });
+      }
+      return response;
+    },
+    enabled: ref !== "" && (peek || options.seenVersion !== undefined),
+    staleTime: 0,
+    placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === ref ? previous : undefined),
+  });
+}
+export function useDocPublication(ref: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["docs", "publication", ref], queryFn: () => api.docPublication(ref), enabled });
+}
+
+const onHashChange = (notify: () => void): (() => void) => {
+  window.addEventListener("hashchange", notify);
+  window.addEventListener("popstate", notify);
+  return () => {
+    window.removeEventListener("hashchange", notify);
+    window.removeEventListener("popstate", notify);
+  };
+};
+const currentHash = (): string =>
+  location.hash !== "" ? location.hash : (debugHashFromLocation(location.pathname, location.search) ?? "");
+
+/** The raw URL fragment (including `/debug` pathname normalization), or `""` when opened at `/`. */
+export const useLocationHash = (): string => useSyncExternalStore(onHashChange, currentHash);
+
+/** The place the URL names, or undefined. */
+export const usePlace = (): Place | undefined => placeFromHash(useLocationHash());
+
+const onVisibilityChange = (notify: () => void): (() => void) => {
+  document.addEventListener("visibilitychange", notify);
+  return () => document.removeEventListener("visibilitychange", notify);
+};
+const isPageVisible = (): boolean => document.visibilityState === "visible";
+
+/** False while the page is in a background tab or a minimized window. */
+export const usePageVisible = (): boolean => useSyncExternalStore(onVisibilityChange, isPageVisible);
+
+/** Current epoch milliseconds, refreshed periodically only while `active` and the page is in view. */
+export function useNow(active: boolean, intervalMs = 15_000): number {
+  const visible = usePageVisible();
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !visible) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), intervalMs);
+    return () => clearInterval(timer);
+  }, [active, visible, intervalMs]);
+  return now;
+}
+
+const onCoarsePointerChange = (notify: () => void): (() => void) => subscribeCoarsePointer(notify);
+const readCoarsePointer = (): boolean => isCoarsePointer();
+
+/** True when the device's primary pointer is touch (`pointer: coarse`). */
+export const useCoarsePointer = (): boolean => useSyncExternalStore(onCoarsePointerChange, readCoarsePointer);
+
+/** Current mobile software-keyboard state and visual viewport height (updated by `installVisualViewportSync`). */
+export const useKeyboardViewport = (): KeyboardViewportSnapshot =>
+  useSyncExternalStore(subscribeKeyboardViewport, getKeyboardViewportSnapshot);
+
+const onCompactViewportChange = (notify: () => void): (() => void) => subscribeCompactViewport(notify);
+const readCompactViewport = (): boolean => isCompactViewport();
+
+/** True when the viewport is phone-width (`< 40rem`, matching Tailwind's `max-sm:`). */
+export const useCompactViewport = (): boolean => useSyncExternalStore(onCompactViewportChange, readCompactViewport);
+
+const onDesktopSidebarChange = (notify: () => void): (() => void) => subscribeDesktopSidebarLayout(notify);
+const readDesktopSidebar = (): boolean => isDesktopSidebarLayout();
+
+/** True when the viewport docks the desktop left sidebar beside `<main>` (`>= 48rem`, 768px). */
+export const useDesktopSidebarLayout = (): boolean =>
+  useSyncExternalStore(onDesktopSidebarChange, readDesktopSidebar);
+
+const onDocSideCommentsChange = (notify: () => void): (() => void) => subscribeDocSideCommentsLayout(notify);
+const readDocSideComments = (): boolean => isDocSideCommentsLayout();
+
+/** True when the viewport places `DocPage` Comments in a right-hand column (`>= 48rem`) rather than below the text. */
+export const useDocSideCommentsLayout = (): boolean =>
+  useSyncExternalStore(onDocSideCommentsChange, readDocSideComments);
+
+/** Reactive browser display time zone preference (`null` = browser default) and effective IANA time zone. */
+export function useDisplayTimeZone(): {
+  readonly preference: string | null;
+  readonly effective: string;
+  readonly browser: string;
+  setPreference(next: string | null): void;
+} {
+  const preference = useSyncExternalStore(subscribeDisplayTimeZone, getDisplayTimeZonePreference);
+  const browser = detectBrowserTimeZone();
+  const effective = preference ?? browser;
+  return useMemo(
+    () => ({
+      preference,
+      effective,
+      browser,
+      setPreference: setDisplayTimeZonePreference,
+    }),
+    [preference, effective, browser],
+  );
+}
+
+/** Per-actor collapsible sidebar section state stored in browser `localStorage`. */
+export function useSidebarCollapsed(): {
+  readonly collapsed: SidebarCollapsedState;
+  toggle(section: SidebarSectionId): void;
+  setCollapsed(section: SidebarSectionId, next: boolean): void;
+} {
+  const { sidebarCollapsed } = useSession();
+  const collapsed = useSyncExternalStore(sidebarCollapsed.subscribe, sidebarCollapsed.getSnapshot);
+  return useMemo(
+    () => ({
+      collapsed,
+      toggle: (section: SidebarSectionId) => sidebarCollapsed.toggle(section),
+      setCollapsed: (section: SidebarSectionId, next: boolean) => sidebarCollapsed.setCollapsed(section, next),
+    }),
+    [collapsed, sidebarCollapsed],
+  );
+}
+
+export type { ChannelPinTarget } from "../sidebar.ts";
+
+const isPinnedTimestamp = (value: string | null | undefined): value is string =>
+  typeof value === "string" && value !== "";
+
+/** Personal pinned channels synchronized via `read_states.pinned_at` (`GET /api/channels` + `POST /api/conversations/:id/pin`). */
+export function useChannelPins(): {
+  readonly effectiveChannels: ChannelsResponse["channels"];
+  readonly pinnedIds: readonly string[];
+  readonly pinnedSet: ReadonlySet<string>;
+  isPinned(channelId: string | undefined): boolean;
+  togglePin(channel: ChannelPinTarget, nextPinned?: boolean): void;
+} {
+  const { channelPins } = useSession();
+  const channels = useChannels().data?.channels;
+  const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
+  const effectiveChannels = useMemo(() => {
+    if (channels === undefined) return [];
+    if (overrides.size === 0) return channels;
+    return channels.map((channel) =>
+      overrides.has(channel.id) ? { ...channel, pinned_at: overrides.get(channel.id) ?? null } : channel,
+    );
+  }, [channels, overrides]);
+  const pinnedIds = useMemo(() => pinnedIdsFromServerChannels(effectiveChannels), [effectiveChannels]);
+  const pinnedSet = useMemo(() => new Set(pinnedIds), [pinnedIds]);
+
+  return useMemo(
+    () => ({
+      effectiveChannels,
+      pinnedIds,
+      pinnedSet,
+      isPinned: (channelId: string | undefined) => channelId !== undefined && pinnedSet.has(channelId),
+      togglePin: channelPins.togglePin,
+    }),
+    [channelPins.togglePin, effectiveChannels, pinnedIds, pinnedSet],
+  );
+}
+
+/** Personal pinned Docs synchronized via `read_states.pinned_at` (`GET /api/docs` + `POST /api/conversations/:id/pin`). */
+export function useDocPins(): {
+  readonly effectiveDocs: readonly DocDto[];
+  readonly pinnedDocRefSet: ReadonlySet<string>;
+  isDocPinned(doc: Pick<DocDto, "conversation_id" | "status" | "pinned_at"> | undefined): boolean;
+  togglePin(doc: ChannelPinTarget, nextPinned?: boolean): void;
+} {
+  const { channelPins } = useSession();
+  const docs = useDocs().data?.docs;
+  const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
+  const effectiveDocs = useMemo(() => {
+    if (docs === undefined) return [];
+    if (overrides.size === 0) return docs;
+    return docs.map((doc) =>
+      overrides.has(doc.conversation_id)
+        ? { ...doc, pinned_at: doc.status === "archived" ? null : (overrides.get(doc.conversation_id) ?? null) }
+        : doc,
+    );
+  }, [docs, overrides]);
+  const pinnedDocRefSet = useMemo(
+    () =>
+      new Set(
+        effectiveDocs
+          .filter((doc) => doc.status !== "archived" && isPinnedTimestamp(doc.pinned_at))
+          .map((doc) => doc.ref.toUpperCase()),
+      ),
+    [effectiveDocs],
+  );
+
+  return useMemo(
+    () => ({
+      effectiveDocs,
+      pinnedDocRefSet,
+      isDocPinned: (doc) => {
+        if (doc === undefined || doc.status === "archived") return false;
+        if (overrides.has(doc.conversation_id)) {
+          return isPinnedTimestamp(overrides.get(doc.conversation_id));
+        }
+        return isPinnedTimestamp(doc.pinned_at);
+      },
+      togglePin: channelPins.togglePin,
+    }),
+    [channelPins.togglePin, effectiveDocs, overrides, pinnedDocRefSet],
+  );
+}
+
+/** Personal pinned direct messages synchronized via `read_states.pinned_at` (`GET /api/actors` + `POST /api/conversations/:target/pin`). */
+export function useDmPins(): {
+  readonly effectiveOthers: readonly MentionableActorDto[];
+  readonly pinnedActorIds: readonly string[];
+  readonly pinnedActorSet: ReadonlySet<string>;
+  isDmPinned(actorId: string | undefined): boolean;
+  togglePin(dm: ChannelPinTarget, nextPinned?: boolean): void;
+} {
+  const { me, channelPins } = useSession();
+  const actors = useActors().data?.actors;
+  const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
+  const effectiveOthers = useMemo(() => {
+    if (actors === undefined) return [];
+    const others = actors.filter((actor) => actor.id !== me.id);
+    if (overrides.size === 0) return others;
+    return others.map((actor) =>
+      overrides.has(actor.id) ? { ...actor, pinned_at: overrides.get(actor.id) ?? null } : actor,
+    );
+  }, [actors, me.id, overrides]);
+  const pinnedActorIds = useMemo(() => pinnedIdsFromServerDms(effectiveOthers), [effectiveOthers]);
+  const pinnedActorSet = useMemo(() => new Set(pinnedActorIds), [pinnedActorIds]);
+
+  return useMemo(
+    () => ({
+      effectiveOthers,
+      pinnedActorIds,
+      pinnedActorSet,
+      isDmPinned: (actorId: string | undefined) => actorId !== undefined && pinnedActorSet.has(actorId),
+      togglePin: channelPins.togglePin,
+    }),
+    [channelPins.togglePin, effectiveOthers, pinnedActorIds, pinnedActorSet],
+  );
+}
+
+export const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+// An agent's memory, under `memory`: the server does not announce a push to it, so the page reads it again when asked.
+// A file or a commit named by its hash never changes.
+export function useAgentMemory(handle: string, enabled: boolean) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["memory", handle, "tree"], queryFn: () => api.agentMemory(handle), enabled });
+}
+
+export function useAgentMemoryFile(handle: string, rev: string, path: string) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["memory", handle, "file", rev, path], queryFn: () => api.agentMemoryFile(handle, rev, path), staleTime: Infinity });
+}
+
+export function useAgentMemoryLog(handle: string, rev: string) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["memory", handle, "log", rev], queryFn: () => api.agentMemoryLog(handle, rev), staleTime: Infinity });
+}
+
+export function useAgentMemoryCommit(handle: string, sha: string) {
+  const { api } = useSession();
+  return useQuery({ queryKey: ["memory", handle, "commit", sha], queryFn: () => api.agentMemoryCommit(handle, sha), staleTime: Infinity });
+}

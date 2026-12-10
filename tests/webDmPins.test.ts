@@ -1,0 +1,223 @@
+/**
+ * End-to-end WebKit verification for personal sidebar DM / agent pins (T-163):
+ *
+ * 1. Desktop sidebar lets users pin/unpin both agents and human peers with the same gesture and
+ *    `Pinned` section as channels (interleaved by `pinned_at` ascending, removed from `Direct messages`,
+ *    preserving keyboard focus across section moves).
+ * 2. Shared DM conversation header provides the touch/desktop `Pin` / `Pinned` control for both agent
+ *    DMs and human DMs (which have no `AgentDetails`), with zero horizontal overflow on 375x812 phones.
+ * 3. Cross-device live sync (`actors:updated` + `inbox:updated`): pinning an older unread DM pushed
+ *    outside the newest-200 `GET /api/inbox` window immediately surfaces its unread badge and hoists it
+ *    into `Active` on another connected device without reloading, and unpinning drops it live.
+ */
+
+import { expect } from "vitest";
+
+import { createActor, type TestActor } from "../packages/server/src/db/testing.ts";
+import { seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
+
+import { describeWeb, webTest as it } from "./web/harness.ts";
+
+describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
+  let reader: TestActor;
+  let colleague: TestActor;
+  let quietAgent: TestActor;
+
+  it.beforeAll(async ({ web }) => {
+    const { database, workspace } = web;
+    const seeded = await database.db.transaction(async (tx) => {
+      const r = await createActor(tx, "human", { role: "member" });
+      const c = await createActor(tx, "human", { role: "member", displayName: "Alex Chen" });
+      const a = await createActor(tx, "agent", {
+        defaultRunnerId: workspace.runnerId,
+        runtime: "claude",
+        displayName: "Scout",
+      });
+      return { r, c, a };
+    });
+    reader = seeded.r;
+    colleague = seeded.c;
+    quietAgent = seeded.a;
+  }, 60_000);
+
+  it("pins agent and human DMs via desktop sidebar and shared mobile DM header, syncs live, and surfaces >200-cap unread DMs via inbox:updated", async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+
+    const desktopContext = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      serviceWorkers: "block",
+    });
+    const mobileContext = await browser.newContext({
+      viewport: { width: 375, height: 812 },
+      deviceScaleFactor: 3,
+      isMobile: true,
+      hasTouch: true,
+      serviceWorkers: "block",
+    });
+
+    const dPage = await desktopContext.newPage();
+    const mPage = await mobileContext.newPage();
+    try {
+      await signIn(dPage, reader.token);
+      await signIn(mPage, reader.token);
+
+      const dNav = dPage.locator('nav[aria-label="Conversations"]');
+      const mNav = mPage.locator('nav[aria-label="Conversations"]');
+      const dPinnedPanel = dNav.locator("#sidebar-section-pinned");
+      const dDmsPanel = dNav.locator("#sidebar-section-dms");
+
+      // 1) Pin a channel first, then pin a never-messaged agent from the desktop sidebar.
+      await dNav.locator(`button[data-channel-pin="${workspace.channelId}"]`).click({ force: true });
+      await dPinnedPanel.locator(`a[href="#/c/${workspace.channelName}"]`).waitFor();
+
+      const dAgentPin = dDmsPanel.locator(`button[data-dm-pin="${quietAgent.id}"]`);
+      await dAgentPin.click({ force: true });
+      await dPinnedPanel.locator(`a[href="#/dm/${quietAgent.handle}"]`).waitFor();
+      expect(await dDmsPanel.locator(`a[href="#/dm/${quietAgent.handle}"]`).count()).toBe(0);
+
+      // Keyboard focus stays on the moved pin button in `Pinned`.
+      expect(await dPage.evaluate('document.activeElement?.getAttribute("data-dm-pin") ?? null')).toBe(quietAgent.id);
+
+      // Mobile home `#/` receives live `actors:updated`: quiet pinned agent is in `Pinned` and removed from `dmRail`.
+      await mPage.goto(`${server.url}/#/`, { waitUntil: "networkidle" });
+      const mPinnedPanel = mNav.locator("#sidebar-section-pinned");
+      await mPinnedPanel.locator(`a[href="#/dm/${quietAgent.handle}"]`).waitFor();
+      expect(await mNav.locator(`[data-mobile-dm-tile="${quietAgent.handle}"]`).count()).toBe(0);
+      expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+
+      // Mobile Pinned aligns pinned agent avatar with pinned channel icon (14x14, same left edge, text start, and row height).
+      const mPinnedBoxes = await mPinnedPanel.locator("a").evaluateAll((links) =>
+        links.map((a) => {
+          const row = a.children.item(0);
+          const icon = row?.children.item(0);
+          const label = row?.children.item(1);
+          if (icon == null || label == null) throw new Error(`Missing icon or label inside ${a.getAttribute("href")}`);
+          const aRect = a.getBoundingClientRect();
+          const iRect = icon.getBoundingClientRect();
+          const lRect = label.getBoundingClientRect();
+          return {
+            href: a.getAttribute("href"),
+            rowHeight: Math.round(aRect.height),
+            iconLeft: Math.round(iRect.left),
+            iconWidth: Math.round(iRect.width),
+            iconHeight: Math.round(iRect.height),
+            iconCenterY: Math.round(iRect.top + iRect.height / 2 - aRect.top),
+            textLeft: Math.round(lRect.left),
+            textCenterY: Math.round(lRect.top + lRect.height / 2 - aRect.top),
+          };
+        }),
+      );
+      expect(mPinnedBoxes).toHaveLength(2);
+      const [mChannelBox, mAgentBox] = mPinnedBoxes;
+      expect(mAgentBox).toMatchObject({
+        rowHeight: mChannelBox!.rowHeight,
+        iconLeft: mChannelBox!.iconLeft,
+        iconWidth: 14,
+        iconHeight: 14,
+        iconCenterY: mChannelBox!.iconCenterY,
+        textLeft: mChannelBox!.textLeft,
+        textCenterY: mChannelBox!.textCenterY,
+      });
+
+      // 2) Mobile pins a human DM (which has no `AgentDetails`) via the shared DM conversation header button.
+      await mPage.goto(`${server.url}/#/dm/${colleague.handle}`, { waitUntil: "networkidle" });
+      const mHumanHeaderPin = mPage.locator(`header button[data-dm-header-pin="${colleague.id}"]`);
+      await mHumanHeaderPin.waitFor();
+      expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+      await mHumanHeaderPin.click();
+      await expect.poll(async () => await mHumanHeaderPin.getAttribute("aria-pressed")).toBe("true");
+
+      // Desktop receives live sync and interleaves channel -> agent -> human in `Pinned` order without duplicates.
+      await dPinnedPanel.locator(`a[href="#/dm/${colleague.handle}"]`).waitFor();
+      expect(await dDmsPanel.locator(`a[href="#/dm/${colleague.handle}"]`).count()).toBe(0);
+      const pinnedHrefs = await dPinnedPanel.locator("a").evaluateAll((links) => links.map((a) => a.getAttribute("href")));
+      expect(pinnedHrefs).toEqual([
+        `#/c/${workspace.channelName}`,
+        `#/dm/${quietAgent.handle}`,
+        `#/dm/${colleague.handle}`,
+      ]);
+
+      // Desktop Pinned aligns agent and human avatars with channel icon (16x16), while Direct messages keeps 24x24 tiny avatars.
+      const measureDesktopRows = (panel: ReturnType<typeof dNav.locator>) =>
+        panel.locator("a").evaluateAll((links) =>
+          links.map((a) => {
+            const icon = a.children.item(0);
+            const label = a.children.item(1);
+            if (icon == null || label == null) throw new Error(`Missing icon or label inside ${a.getAttribute("href")}`);
+            const aRect = a.getBoundingClientRect();
+            const iRect = icon.getBoundingClientRect();
+            const lRect = label.getBoundingClientRect();
+            return {
+              href: a.getAttribute("href"),
+              rowHeight: Math.round(aRect.height),
+              iconLeft: Math.round(iRect.left),
+              iconWidth: Math.round(iRect.width),
+              iconHeight: Math.round(iRect.height),
+              iconCenterY: Math.round(iRect.top + iRect.height / 2 - aRect.top),
+              textLeft: Math.round(lRect.left),
+              textCenterY: Math.round(lRect.top + lRect.height / 2 - aRect.top),
+            };
+          }),
+        );
+      const dPinnedBoxes = await measureDesktopRows(dPinnedPanel);
+      const [dChannelBox, dAgentBox, dHumanBox] = dPinnedBoxes;
+      for (const pinnedDmBox of [dAgentBox, dHumanBox]) {
+        expect(pinnedDmBox).toMatchObject({
+          rowHeight: dChannelBox!.rowHeight,
+          iconLeft: dChannelBox!.iconLeft,
+          iconWidth: 16,
+          iconHeight: 16,
+          iconCenterY: dChannelBox!.iconCenterY,
+          textLeft: dChannelBox!.textLeft,
+          textCenterY: dChannelBox!.textCenterY,
+        });
+      }
+      const dUnpinnedDmBoxes = await measureDesktopRows(dDmsPanel);
+      expect(dUnpinnedDmBoxes.length).toBeGreaterThan(0);
+      for (const unpinnedDmBox of dUnpinnedDmBoxes) {
+        expect(unpinnedDmBox).toMatchObject({
+          iconWidth: 24,
+          iconHeight: 24,
+        });
+      }
+
+      // Agent DM header on mobile also offers the shared pin button alongside `Details` with zero horizontal overflow.
+      await mPage.goto(`${server.url}/#/dm/${quietAgent.handle}`, { waitUntil: "networkidle" });
+      const mAgentHeaderPin = mPage.locator(`header button[data-dm-header-pin="${quietAgent.id}"]`);
+      await mAgentHeaderPin.waitFor();
+      expect(await mAgentHeaderPin.getAttribute("aria-pressed")).toBe("true");
+      expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
+
+      // 3) Overflow unread DM (> 200 inbox cap): send unread DM from workspace.agent, push it past 200 unread Tasks.
+      await api("POST", `/api/conversations/@${reader.handle}/messages`, { content: "Older unread agent DM" }, workspace.agent.token);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      await seedUnreadTasks(database.db, reader.id, workspace.agentId, 202);
+
+      // Navigate mobile back to `#/` and reload both pages so inbox reflects the >200 cap seeded directly in DB.
+      await mPage.goto(`${server.url}/#/`, { waitUntil: "networkidle" });
+      await mPage.reload({ waitUntil: "networkidle" });
+      await dPage.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "networkidle" });
+      await dPage.reload({ waitUntil: "networkidle" });
+      await mNav.locator(`[data-mobile-dm-tile="${workspace.agent.handle}"]`).waitFor();
+      expect(await mNav.locator(`[data-mobile-active-item="dm:${workspace.agentId}"]`).count()).toBe(0);
+
+      // Desktop pins `workspace.agent` -> mobile receives `actors:updated` + `inbox:updated` live and hoists it into `Active` with unread count 1.
+      await dDmsPanel.locator(`button[data-dm-pin="${workspace.agentId}"]`).click({ force: true });
+      const dPinnedOverflowRow = dPinnedPanel.locator(`a[href="#/dm/${workspace.agent.handle}"]`);
+      await dPinnedOverflowRow.waitFor();
+      await expect.poll(async () => (await dPinnedOverflowRow.textContent()) ?? "").toContain("1");
+
+      const mActiveOverflowRow = mNav.locator(`[data-mobile-active-item="dm:${workspace.agentId}"]`);
+      await mActiveOverflowRow.waitFor();
+      await expect.poll(async () => (await mActiveOverflowRow.textContent()) ?? "").toContain("Older unread agent DM");
+
+      // Unpin from desktop -> mobile drops it live from `Active` and returns it to `dmRail`.
+      await dPinnedPanel.locator(`button[data-dm-pin="${workspace.agentId}"]`).click({ force: true });
+      await expect.poll(async () => await mNav.locator(`[data-mobile-active-item="dm:${workspace.agentId}"]`).count()).toBe(0);
+      await mNav.locator(`[data-mobile-dm-tile="${workspace.agent.handle}"]`).waitFor();
+    } finally {
+      await desktopContext.close();
+      await mobileContext.close();
+    }
+  }, 60_000);
+});

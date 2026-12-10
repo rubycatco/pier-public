@@ -1,0 +1,217 @@
+import type { Dialog } from "@base-ui/react/dialog";
+import { useEffect } from "react";
+
+import {
+  formatBuildSummary,
+  formatBuiltTimestamp,
+  formatReleaseTip,
+  formatVersionLabel,
+  groupChangelogEntries,
+  hasReleaseBuild,
+  pageReleaseTracker,
+} from "../release.ts";
+import { BOARD_HASH, isPlainLeftClick, navigateHash } from "../routes.ts";
+import { summarizeUndeployedPrs } from "../tasks/mergedPrs.ts";
+import { BOARD_VIEW_FOR_NOT_IN_BUILD } from "../tasks/taskFormDrafts.ts";
+import { AgentTag, ALERT, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, REF } from "./bits.tsx";
+import { ModalDialog } from "./kit.tsx";
+import {
+  messageOf,
+  useChangelog,
+  useDisplayTimeZone,
+  useServerVersion,
+  useSession,
+  useTasksUndeployed,
+} from "./session.ts";
+
+export function useReleaseState() {
+  const { effective: displayTimeZone } = useDisplayTimeZone();
+  const versionQuery = useServerVersion();
+  const undeployedQuery = useTasksUndeployed();
+  const discovery = versionQuery.data;
+  const { baseline, stale } = pageReleaseTracker.observe(discovery);
+  return {
+    versionQuery,
+    undeployedQuery,
+    discovery,
+    baseline,
+    stale,
+    hasBuild: hasReleaseBuild(discovery),
+    releaseTracked: undeployedQuery.data?.release_tracked === true,
+    undeployedSummary: summarizeUndeployedPrs(undeployedQuery.data),
+    versionLabel: formatVersionLabel(discovery),
+    buildSummary: formatBuildSummary(discovery, undefined, displayTimeZone),
+    tip: formatReleaseTip(discovery, stale, undefined, displayTimeZone),
+  };
+}
+
+/** Shown above the active pane once a deployment swaps the running server beneath an already-open tab. */
+export function StaleReleaseBanner({ onOpenChangelog }: { onOpenChangelog(): void }) {
+  const { stale, versionLabel } = useReleaseState();
+  if (!stale) return null;
+
+  return (
+    <div
+      role="status"
+      className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-300/60 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/70 dark:text-amber-100"
+    >
+      <span>
+        Server updated to <span className="font-mono font-medium">{versionLabel}</span>. Reload to load the latest page.
+      </span>
+      <span className="inline-flex items-center gap-2">
+        <button
+          type="button"
+          onClick={onOpenChangelog}
+          className="font-medium underline decoration-amber-600/70 underline-offset-2 hover:decoration-2 dark:decoration-amber-400"
+        >
+          Changelog
+        </button>
+        <button
+          type="button"
+          onClick={() => location.reload()}
+          className="rounded bg-amber-900 px-2 py-0.5 font-medium text-amber-50 transition-colors hover:bg-amber-800 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-white"
+        >
+          Reload
+        </button>
+      </span>
+    </div>
+  );
+}
+
+/** Read-only dialog displaying the full server version metadata (`Commit` and `Built` time) and recent changelog. */
+export function ReleaseDialog({
+  open,
+  onClose,
+  finalFocus,
+}: {
+  readonly open: boolean;
+  onClose(): void;
+  readonly finalFocus?: Dialog.Popup.Props["finalFocus"];
+}) {
+  const { effective: displayTimeZone } = useDisplayTimeZone();
+  const { boardView } = useSession();
+  const { versionQuery, discovery, baseline, stale, hasBuild, undeployedSummary, versionLabel } = useReleaseState();
+  const changelog = useChangelog(discovery?.commit, open);
+  const { refetch: refetchVersion } = versionQuery;
+
+  useEffect(() => {
+    if (open) void refetchVersion();
+  }, [open, refetchVersion]);
+
+  const commit = discovery?.commit?.trim() || undefined;
+  const builtAt = discovery?.built_at?.trim() || undefined;
+  const entries = changelog.data?.entries ?? [];
+  const groups = groupChangelogEntries(entries);
+
+  const subtitle =
+    discovery === undefined ? (
+      <span>{versionQuery.error === null ? "Checking server version…" : messageOf(versionQuery.error)}</span>
+    ) : !hasBuild ? (
+      <span>Running from source without a release manifest.</span>
+    ) : (
+      <div className="space-y-0.5">
+        {commit !== undefined && (
+          <p>
+            Commit{" "}
+            <code className="rounded bg-ink-100 px-1 py-0.5 font-mono text-[11px] break-all text-ink-800 box-decoration-clone dark:bg-ink-900 dark:text-ink-200">
+              {commit}
+            </code>
+          </p>
+        )}
+        {builtAt !== undefined && (
+          <p>
+            Built <time dateTime={builtAt}>{formatBuiltTimestamp(builtAt, undefined, displayTimeZone).full}</time>
+          </p>
+        )}
+      </div>
+    );
+
+  return (
+    <ModalDialog open={open} onClose={onClose} finalFocus={finalFocus} title={versionLabel} subtitle={subtitle}>
+      {stale && (
+        <div
+          role="status"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-100"
+        >
+          <p className="min-w-0 flex-1 break-words">
+            This tab loaded an older build (<span className="font-mono">{formatVersionLabel(baseline)}</span>). Reload to
+            load the latest page.
+          </p>
+          <button type="button" onClick={() => location.reload()} className={`${PRIMARY_BUTTON} shrink-0 text-xs`}>
+            Reload page
+          </button>
+        </div>
+      )}
+
+      {undeployedSummary !== null && (
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-ink-100 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-950 dark:border-ink-700/60 dark:bg-sky-950/35 dark:text-sky-100">
+          <p className="min-w-0 flex-1 break-words">{undeployedSummary.sentence}</p>
+          <a
+            href={BOARD_HASH}
+            onClick={(event) => {
+              boardView.update(BOARD_VIEW_FOR_NOT_IN_BUILD);
+              onClose();
+              if (!isPlainLeftClick(event)) return;
+              event.preventDefault();
+              navigateHash(BOARD_HASH, "push");
+            }}
+            className={`shrink-0 ${LINK}`}
+          >
+            Open in Board
+          </a>
+        </div>
+      )}
+
+      {changelog.data === undefined ? (
+        changelog.error === null ? (
+          <p className="px-4 py-6 text-sm text-ink-500">Loading changelog…</p>
+        ) : (
+          <div className="space-y-3 px-4 py-5">
+            <p role="alert" className={ALERT}>
+              {messageOf(changelog.error)}
+            </p>
+            <button type="button" className={OUTLINE_BUTTON} onClick={() => void changelog.refetch()}>
+              Try again
+            </button>
+          </div>
+        )
+      ) : groups.length === 0 ? (
+        <p className="px-4 py-6 text-sm text-ink-500">
+          {hasBuild
+            ? "No user-visible changes recorded for this build."
+            : "No release changelog is bundled with a local source checkout."}
+        </p>
+      ) : (
+        <section aria-label="Recent changes">
+          <div className="flex items-center justify-between border-b border-ink-100 px-4 py-2 dark:border-ink-700/60">
+            <h3 className="font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
+              Recent changes
+            </h3>
+            {entries.length >= 50 && (
+              <span className="text-[11px] text-ink-400 dark:text-ink-500">Latest 50</span>
+            )}
+          </div>
+          <ul className="divide-y divide-ink-100 dark:divide-ink-700/60">
+            {groups.map((group) => (
+              <li key={group.pr} className="flex items-baseline gap-3 px-4 py-2.5 text-sm">
+                <span className={`${REF} shrink-0`}>#{group.pr}</span>
+                <ul className="min-w-0 flex-1 space-y-1.5">
+                  {group.notes.map((note, index) => (
+                    <li key={index} className="leading-snug break-words text-ink-800 dark:text-ink-100">
+                      {note.audience === "agent" && (
+                        <span className="mr-1.5 inline-block align-middle">
+                          <AgentTag />
+                        </span>
+                      )}
+                      <span className="align-middle">{note.text}</span>
+                    </li>
+                  ))}
+                </ul>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </ModalDialog>
+  );
+}

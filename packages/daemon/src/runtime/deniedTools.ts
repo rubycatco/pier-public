@@ -1,0 +1,53 @@
+/**
+ * The tools of a runtime that Pier's sessions do not get, because Pier has its
+ * own way to do what they do, or forbids it. Pier's instructions say so in
+ * words (runs/systemPrompt.ts); where the runtime can turn a tool off, the
+ * daemon turns it off as well, so that the rule does not rest on the words.
+ *
+ * Names are the runtime's own. Only Claude Code has a list: Codex can turn off
+ * MCP tools alone and refuses every other name, and Antigravity cannot turn off
+ * any (OAR 0.144.0). This selects tools and is no sandbox: a shell command can
+ * still publish or schedule.
+ *
+ * Claude Code ignores a name it does not know, without an error, and a new
+ * version may bring new tools. So check the list against a real session's
+ * `system/init` tools when it or the runtime changes, as docs/DESIGN.md §4.5
+ * describes. Last checked with Claude Code 2.1.337: a session there has every
+ * tool named here except `ArtifactCheck` and `SendFeedback`, which other
+ * installations have reported, and loses each one it has.
+ */
+
+const CLAUDE_DENIED_TOOLS: readonly string[] = [
+  // Timers and triggers: Pier decides when a session runs, and `pier wake` is how an agent comes back.
+  "CronCreate",
+  "CronDelete",
+  "CronList",
+  "ScheduleWakeup",
+  "RemoteTrigger",
+  // The skills that schedule. A denied skill stays in the session's list of skills and is refused when called, with or without arguments.
+  "Skill(loop)",
+  "Skill(schedule)",
+  // Publishing under the machine owner's claude.ai account, or sending the session to the vendor.
+  "Artifact",
+  "ArtifactComments",
+  "ArtifactData",
+  "ArtifactCheck",
+  "DesignSync",
+  "SendFeedback",
+  // Reaching a person or another session around Pier: these list and message the owner's other Claude Code
+  // sessions on this machine and notify the owner's devices. An agent can no longer continue a sub-agent
+  // it started; it starts another.
+  "SendMessage",
+  "ListAgents",
+  "PushNotification",
+  // A checkout Pier does not know: the Task's next session looks for its work where `pier task workspace` put it.
+  "EnterWorktree",
+  "ExitWorktree",
+];
+
+const DENIED_TOOLS: Readonly<Record<string, readonly string[]>> = {
+  claude: CLAUDE_DENIED_TOOLS,
+};
+
+/** The tools to turn off in a session of this runtime; none for a runtime without a list. */
+export const deniedTools = (runtimeId: string): readonly string[] => (Object.hasOwn(DENIED_TOOLS, runtimeId) ? (DENIED_TOOLS[runtimeId] ?? []) : []);

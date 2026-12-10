@@ -1,0 +1,504 @@
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { ConversationDto, MessageDto, ReadMessagesResponse, ReceiptsResponse } from "@pier/shared/protocol";
+
+import { ApiError, type Api, type PageQuery } from "../api/client.ts";
+import type { Timeline } from "../messages/timeline.ts";
+import { openTimeline, timelineKey } from "../messages/timelineStore.ts";
+import { createConnectivityController } from "../pwa/connectivity.ts";
+import { connectEvents, RESUME_COALESCE_MS, RESUME_PROBE_TIMEOUT_MS, type SocketLike, type SocketListener } from "./eventSocket.ts";
+import {
+  createLiveSyncController,
+  LIVE_SYNC_MAX_RETRIES,
+  LIVE_SYNC_RETRY_BASE_MS,
+} from "./useLiveSync.ts";
+
+const general: ConversationDto = {
+  id: "c0000000-0000-4000-8000-000000000001",
+  kind: "channel",
+  name: "general",
+  target: "#general",
+};
+
+const direct: ConversationDto = {
+  id: "c0000000-0000-4000-8000-000000000002",
+  kind: "dm",
+  name: null,
+  target: "@max",
+};
+
+const alice = {
+  id: "a0000000-0000-4000-8000-000000000001",
+  handle: "alice",
+  kind: "human",
+  role: "owner",
+} as const;
+
+const message = (conversation: ConversationDto, seq: number): MessageDto => ({
+  id: `m-${conversation.target}-${seq}`,
+  conversation_id: conversation.id,
+  conv_seq: seq,
+  sender_id: "a0000000-0000-4000-8000-000000000002",
+  sender_handle: "max",
+  kind: "chat",
+  content: `reply ${seq}`,
+  mentions: [],
+  created_at: "2026-12-08T10:00:00.000Z",
+});
+
+const seqsOf = (queries: QueryClient, target: string): number[] | undefined =>
+  queries.getQueryData<Timeline>(timelineKey(target))?.messages.map((each) => each.conv_seq);
+
+const watching: (() => void)[] = [];
+
+beforeEach(() => {
+  vi.useFakeTimers();
+  vi.spyOn(console, "error").mockImplementation(() => undefined);
+});
+
+afterEach(() => {
+  for (const stop of watching.splice(0)) stop();
+  vi.restoreAllMocks();
+  vi.useRealTimers();
+});
+
+function createFakeServer(counts: Record<string, number>) {
+  const conversations: Record<string, ConversationDto> = {
+    "#general": general,
+    [general.id]: general,
+    "@max": direct,
+    [direct.id]: direct,
+  };
+  const asked: { target: string; page: PageQuery }[] = [];
+  const messages = vi.fn(async (target: string, page: PageQuery): Promise<ReadMessagesResponse> => {
+    asked.push({ target, page });
+    const conversation = conversations[target];
+    const count = conversation === undefined ? undefined : counts[conversation.target];
+    if (conversation === undefined || count === undefined) {
+      throw new ApiError(404, "CONVERSATION_NOT_FOUND", `No conversation ${target}.`);
+    }
+    const all = Array.from({ length: count }, (_, index) => message(conversation, index + 1));
+    const selected =
+      page.after !== undefined
+        ? all.filter((each) => each.conv_seq > page.after!).slice(0, page.limit)
+        : all.filter((each) => each.conv_seq < (page.before ?? Infinity)).slice(-page.limit);
+    return { conversation, messages: selected, last_seq: count, last_read_seq: 0 };
+  });
+  const receipts = vi.fn(async (): Promise<ReceiptsResponse> => ({ receipts: {} }));
+  const api = { messages, receipts } as unknown as Api;
+  return { api, asked, counts, messages, receipts };
+}
+
+async function openConversations(api: Api, ...targets: string[]): Promise<QueryClient> {
+  const queries = new QueryClient();
+  for (const target of targets) {
+    const observer = new QueryObserver(queries, {
+      queryKey: timelineKey(target),
+      queryFn: () => openTimeline(api, target),
+      staleTime: Infinity,
+      retry: false,
+    });
+    watching.push(observer.subscribe(() => undefined));
+    await observer.refetch();
+  }
+  return queries;
+}
+
+describe("live-sync catch-up retry and failure reporting", () => {
+  it("retries with backoff when an event catch-up fails once, showing the new reply without needing another event", async () => {
+    const { api, asked, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general", "@max");
+    asked.length = 0;
+
+    const failures: { what: string; error: unknown }[] = [];
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+      onSyncFailed: (what, error) => failures.push({ what, error }),
+    });
+
+    // An agent replies in `#general`, and the initial catch-up GET hits a transient 502.
+    counts["#general"] = 3;
+    const realMessages = messages.getMockImplementation()!;
+    let shouldFailGeneral = true;
+    messages.mockImplementation(async (target, page) => {
+      if ((target === "#general" || target === general.id) && shouldFailGeneral) {
+        shouldFailGeneral = false;
+        asked.push({ target, page });
+        throw new ApiError(502, "INTERNAL", "The server answered with HTTP 502.");
+      }
+      return realMessages(target, page);
+    });
+
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // First attempt failed: message 3 is not there yet, and no failure toast has fired while a retry is pending.
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+    expect(failures).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS - 1);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    expect(failures).toEqual([]);
+
+    // Also covers the first reply in a previously empty (`NOT_STARTED`) DM when its initial fetch fails once.
+    counts["@max"] = 1;
+    let shouldFailDirect = true;
+    messages.mockImplementation(async (target, page) => {
+      if ((target === "@max" || target === direct.id) && shouldFailDirect) {
+        shouldFailDirect = false;
+        asked.push({ target, page });
+        throw new ApiError(503, "INTERNAL", "The server answered with HTTP 503.");
+      }
+      return realMessages(target, page);
+    });
+
+    sync.apply({ type: "conv:updated", conversation_id: direct.id });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seqsOf(queries, "@max")).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
+    expect(seqsOf(queries, "@max")).toEqual([1]);
+    expect(failures).toEqual([]);
+
+    sync.dispose();
+  });
+
+  it("caps catch-up retries at a small bounded count and notifies the user once retries are exhausted", async () => {
+    const { api, asked, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    asked.length = 0;
+
+    const failures: { what: string; message: string }[] = [];
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+      onSyncFailed: (what, error) =>
+        failures.push({ what, message: error instanceof Error ? error.message : String(error) }),
+    });
+
+    counts["#general"] = 3;
+    messages.mockImplementation(async (target, page) => {
+      asked.push({ target, page });
+      throw new ApiError(502, "INTERNAL", "The server answered with HTTP 502.");
+    });
+
+    // Even if a second announcement arrives while retrying, requests coalesce into the same bounded backoff chain.
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toHaveLength(1);
+    expect(failures).toEqual([]);
+
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
+    expect(asked).toHaveLength(2);
+    expect(failures).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS * 2);
+    expect(asked).toHaveLength(1 + LIVE_SYNC_MAX_RETRIES);
+    expect(failures).toEqual([
+      {
+        what: "Could not load new messages",
+        message: "The server answered with HTTP 502.",
+      },
+    ]);
+
+    // No further requests are made after the bounded retry budget is spent.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(asked).toHaveLength(1 + LIVE_SYNC_MAX_RETRIES);
+
+    sync.dispose();
+  });
+
+  it("does not retry when the page is in disconnected state, waiting instead for the post-reconnect refresh", async () => {
+    const { api, asked, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    asked.length = 0;
+
+    const failures: { what: string; error: unknown }[] = [];
+    let sync!: ReturnType<typeof createLiveSyncController>;
+    const connectivity = createConnectivityController({
+      expectedActorId: alice.id,
+      initialBrowserOnline: true,
+      fetchMe: async () => alice,
+      onVerified: () => sync.refresh(),
+      onActorChanged: () => {
+        throw new Error("unexpected actor change");
+      },
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+    });
+    const unsubscribeConnectivity = connectivity.subscribe(() => {
+      if (connectivity.getSnapshot().offline) sync.cancelRetries();
+    });
+    sync = createLiveSyncController({
+      api,
+      queries,
+      shouldSync: () => connectivity.getSnapshot().canSend,
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+      onSyncFailed: (what, error) => failures.push({ what, error }),
+    });
+
+    counts["#general"] = 3;
+    const realMessages = messages.getMockImplementation()!;
+
+    // 1. Already offline when an event arrives: zero requests, zero retries, zero error toasts.
+    connectivity.setBrowserOnline(false);
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(asked).toEqual([]);
+    expect(failures).toEqual([]);
+
+    // Reconnecting verifies `/api/me` and runs the full refresh, bringing in message 3.
+    connectivity.setBrowserOnline(true);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    asked.length = 0;
+
+    // 2. Online when catch-up fails once, then enters offline state during the retry wait: cancels retry without toasting.
+    counts["#general"] = 4;
+    let failOnce = true;
+    messages.mockImplementation(async (target, page) => {
+      if (failOnce) {
+        failOnce = false;
+        asked.push({ target, page });
+        throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
+      }
+      return realMessages(target, page);
+    });
+
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(asked).toHaveLength(1);
+
+    // WebSocket drops into offline before the retry timer fires.
+    sync.setLiveness("offline");
+    connectivity.setLiveness("offline");
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(asked).toHaveLength(1);
+    expect(failures).toEqual([]);
+
+    // Reconnects and confirms `/api/me`: full refresh fetches message 4.
+    sync.setLiveness("live");
+    connectivity.setLiveness("live");
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+    expect(failures).toEqual([]);
+
+    unsubscribeConnectivity();
+    connectivity.dispose();
+    sync.dispose();
+  });
+
+  it("routes 401 UNAUTHENTICATED straight to onUnauthenticated without retrying or reporting a sync toast", async () => {
+    const { api, asked, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    asked.length = 0;
+
+    let unauthenticatedCalls = 0;
+    const failures: unknown[] = [];
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      onUnauthenticated: () => {
+        unauthenticatedCalls += 1;
+      },
+      onSyncFailed: (_what, error) => failures.push(error),
+    });
+
+    counts["#general"] = 3;
+    messages.mockImplementation(async (target, page) => {
+      asked.push({ target, page });
+      throw new ApiError(401, "UNAUTHENTICATED", "Sign in required.");
+    });
+
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(30_000);
+
+    expect(asked).toHaveLength(1);
+    expect(unauthenticatedCalls).toBe(1);
+    expect(failures).toEqual([]);
+
+    sync.dispose();
+  });
+
+  it("runs one trailing catch-up when a second event arrives while the first catch-up is still in flight", async () => {
+    const { api, counts, messages } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+
+    const sync = createLiveSyncController({
+      api,
+      queries,
+      onUnauthenticated: () => undefined,
+    });
+
+    const realMessages = messages.getMockImplementation()!;
+    const firstFetchGate = Promise.withResolvers<void>();
+    let interceptFirst = true;
+    messages.mockImplementation(async (target, page) => {
+      if (interceptFirst) {
+        interceptFirst = false;
+        const snapshot = await realMessages(target, page);
+        await firstFetchGate.promise;
+        return snapshot;
+      }
+      return realMessages(target, page);
+    });
+
+    counts["#general"] = 3;
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Message 4 arrives after the first GET already took its snapshot at seq 3.
+    counts["#general"] = 4;
+    sync.apply({ type: "conv:updated", conversation_id: general.id });
+
+    firstFetchGate.resolve();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+    sync.dispose();
+  });
+
+  it("catches up once on healthy ping/pong resume and gates dead-socket reconnect behind /api/me verification", async () => {
+    const { api, asked, counts } = createFakeServer({ "#general": 2 });
+    const queries = await openConversations(api, "#general");
+    asked.length = 0;
+
+    const sockets: {
+      readonly sent: unknown[];
+      opens(): void;
+      says(frame: unknown): void;
+      ends(code?: number): void;
+    }[] = [];
+    let resolveMe: ((who: typeof alice) => void) | undefined;
+    let meCalls = 0;
+
+    let sync!: ReturnType<typeof createLiveSyncController>;
+    const connectivity = createConnectivityController({
+      expectedActorId: alice.id,
+      initialBrowserOnline: true,
+      fetchMe: () => {
+        meCalls += 1;
+        return new Promise<typeof alice>((resolve) => {
+          resolveMe = resolve;
+        });
+      },
+      onVerified: () => {
+        sync.refresh();
+      },
+      onActorChanged: () => {
+        throw new Error("unexpected actor change");
+      },
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+    });
+    sync = createLiveSyncController({
+      api,
+      queries,
+      shouldSync: () => connectivity.getSnapshot().canSend,
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+    });
+
+    const events = connectEvents({
+      url: "ws://pier.test/ws/web",
+      token: "pier_usr_mine",
+      onReady: () => {
+        sync.refresh();
+      },
+      onResumed: () => {
+        sync.refresh({ skipIfInFlight: true });
+      },
+      onEvent: (event) => sync.apply(event),
+      onLiveness: (next) => {
+        sync.setLiveness(next);
+        connectivity.setLiveness(next);
+      },
+      onUnauthenticated: () => {
+        throw new Error("unexpected unauthenticated");
+      },
+      open: (_url, listener: SocketListener): SocketLike => {
+        const sent: unknown[] = [];
+        const fake = {
+          sent,
+          send(data: string) {
+            sent.push(JSON.parse(data));
+          },
+          close() {},
+          opens() {
+            listener.opened();
+          },
+          says(frame: unknown) {
+            listener.said(JSON.stringify(frame));
+          },
+          ends(code = 1006) {
+            listener.ended(code);
+          },
+        };
+        sockets.push(fake);
+        return fake;
+      },
+    });
+
+    // Initial connection becomes live.
+    sockets.at(-1)!.opens();
+    sockets.at(-1)!.says({ type: "ready" });
+    await vi.advanceTimersByTimeAsync(0);
+    asked.length = 0;
+
+    // 1. Healthy resume: new message arrived while asleep; ping/pong catches up once without blocking send.
+    counts["#general"] = 3;
+    vi.advanceTimersByTime(RESUME_COALESCE_MS + 100);
+    events.resume();
+    expect(sockets.at(-1)!.sent.at(-1)).toEqual({ type: "ping" });
+    sockets.at(-1)!.says({ type: "pong" });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3]);
+    expect(asked).toHaveLength(1);
+    expect(connectivity.getSnapshot()).toEqual({ offline: false, canSend: true });
+    expect(meCalls).toBe(0);
+    asked.length = 0;
+
+    // 2. Dead socket resume: no pong within 3s -> offline -> reconnect -> ready -> send stays blocked until /api/me confirms actor -> single refresh.
+    counts["#general"] = 4;
+    vi.advanceTimersByTime(RESUME_COALESCE_MS + 100);
+    events.resume();
+    vi.advanceTimersByTime(RESUME_PROBE_TIMEOUT_MS);
+    expect(sockets).toHaveLength(2);
+    expect(connectivity.getSnapshot()).toEqual({ offline: true, canSend: false });
+
+    sockets.at(-1)!.opens();
+    sockets.at(-1)!.says({ type: "ready" });
+    await vi.advanceTimersByTimeAsync(0);
+    // Still waiting for /api/me before unlocking send or fetching.
+    expect(meCalls).toBe(1);
+    expect(connectivity.getSnapshot()).toEqual({ offline: true, canSend: false });
+    expect(asked).toHaveLength(0);
+
+    resolveMe!(alice);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(connectivity.getSnapshot()).toEqual({ offline: false, canSend: true });
+    expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
+    expect(asked).toHaveLength(1);
+
+    events.close();
+    connectivity.dispose();
+    sync.dispose();
+  });
+});

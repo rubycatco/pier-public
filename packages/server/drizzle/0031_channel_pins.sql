@@ -1,0 +1,2 @@
+ALTER TABLE "read_states" ADD COLUMN "pinned_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "read_states" ADD CONSTRAINT "read_states_pinned_target_check" CHECK ("read_states"."pinned_at" IS NULL OR "read_states"."target_kind" = 'conv');

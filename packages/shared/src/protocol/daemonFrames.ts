@@ -1,0 +1,595 @@
+/**
+ * What a daemon and the server say to each other over the WebSocket at
+ * `/daemon/connect`: one JSON object per message, told apart by `type`.
+ *
+ * The server decides which Runs exist and what they are given; the daemon runs
+ * them and reports. Neither side trusts the connection to stay up: the server
+ * can derive everything it sends again, and the daemon repeats what it could
+ * not send (docs/SUBSTRATE_AND_STACK.md §2.1).
+ */
+
+import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
+import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
+
+export const DAEMON_CONNECT_PATH = "/daemon/connect";
+
+/** Either side sends `ping` this often and gives up on a connection that stays silent for three intervals. */
+export const HEARTBEAT_INTERVAL_MS = 15_000;
+
+/** What a delivery shows a Run of one conversation, so the daemon's proxy can answer the Freshness Gate for it. */
+export interface DeliveredMessages {
+  readonly conversation_id: string;
+  /** How the Run's agent addresses the conversation, such as `#general`. */
+  readonly target: string;
+  /** How far the agent had read the conversation when the delivery was put together. */
+  readonly read_seq: number;
+  /**
+   * Set when the delivery showed every message after `from_seq` up to `up_to_seq`
+   * without a gap. Absent when it showed single messages out of a longer backlog.
+   */
+  readonly continuous?: { readonly from_seq: number; readonly up_to_seq: number } | undefined;
+  /** The messages shown, whether or not they were continuous. */
+  readonly messages: readonly { readonly id: string; readonly conv_seq: number }[];
+}
+
+/**
+ * Tokens spent. The first four fields are what every daemon sends: `input_new` is the input less the cache counts
+ * that were reported, and a cache count the runtime did not report is sent as 0. A newer daemon adds `input`, and
+ * names in `unreported` the cache counts whose 0 means "not reported"; a server that does not know the two drops them.
+ * Without `input`, a 0 cache count may mean either.
+ */
+export interface TokenUsage {
+  readonly input_new: number;
+  readonly cache_read: number;
+  readonly cache_write: number;
+  readonly output: number;
+  /** All input, cache reads and writes included. */
+  readonly input?: number | undefined;
+  /** With `input`: the cache counts the runtime did not report. */
+  readonly unreported?: readonly CacheCount[] | undefined;
+}
+
+export const CACHE_COUNTS = ["cache_read", "cache_write"] as const;
+export type CacheCount = (typeof CACHE_COUNTS)[number];
+
+/**
+ * The part of a Run's usage spent by a model the runtime named as its own, as a running total. The root agent's
+ * share only: what sub-agents and derived sessions spent is in the Run's total and in no model's part.
+ */
+export interface ModelUsageDto {
+  readonly model: string;
+  readonly usage: TokenUsage;
+}
+
+/** How many models a usage report names at most; a daemon sends the largest parts. */
+export const MODEL_USAGE_LIMIT = 16;
+
+/**
+ * A process an agent started with `pier bg` to outlive its turns, such as a
+ * dev server. The daemon owns it: it ends when someone stops it, not with the Run.
+ */
+export interface BackgroundProcessDto {
+  /** Chosen by the daemon. */
+  readonly id: string;
+  readonly name: string;
+  readonly agent_handle: string;
+  readonly command: readonly string[];
+  readonly cwd: string;
+  readonly pid: number;
+  readonly started_at: string;
+  /** Where its output goes, on the daemon's machine. */
+  readonly log_path: string;
+}
+
+/** What `pier bg` may name a process: a word, unique among the agent's running ones. */
+export const BACKGROUND_NAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
+
+/**
+ * What a background process's description may hold. A daemon starts nothing it could not report:
+ * at most 50 processes of `descriptionBytes` each keep a snapshot well within one daemon frame (1 MB).
+ */
+export const BACKGROUND_LIMITS = { arguments: 200, argumentLength: 10_000, pathLength: 4_096, descriptionBytes: 16_000 } as const;
+
+/**
+ * A Run's requests to its daemon's proxy for `pier bg`: start `{ name, command, cwd }`,
+ * stop `{ name }`, list `{}`. Each answers `BackgroundAnswer`.
+ */
+export const LOCAL_BACKGROUND_PATHS = { start: "/local/bg/start", stop: "/local/bg/stop", list: "/local/bg/list" } as const;
+
+export interface BackgroundAnswer {
+  /** The agent's own background processes, after the request. */
+  readonly processes: readonly BackgroundProcessDto[];
+  /** What was started, or stopped. */
+  readonly process?: BackgroundProcessDto | undefined;
+}
+
+/**
+ * One entry of a Run's transcript: what its agent was given and did. The daemon
+ * keeps them on its machine, one JSON object per line, and sends them only when
+ * asked (`run:logs`). `sub_agent` names a sub-agent's line of descent; absent
+ * for the agent itself.
+ */
+export type RunLogEntry = { readonly at: string; readonly sub_agent?: string | undefined } & (
+  | { readonly kind: "input"; readonly text: string }
+  | { readonly kind: "text"; readonly text: string }
+  | { readonly kind: "reasoning"; readonly text: string }
+  | {
+      readonly kind: "tool";
+      readonly tool: string;
+      readonly input?: string | undefined;
+      readonly output?: string | undefined;
+      /** The runtime's own verdict; absent when it gave none. */
+      readonly ok?: boolean | undefined;
+      readonly exit_code?: number | null | undefined;
+    }
+  | { readonly kind: "turn_ended"; readonly outcome: string; readonly reason?: string | undefined }
+  | { readonly kind: "compacted" }
+  | { readonly kind: "exited"; readonly code: number | null }
+);
+
+/** What a transcript keeps of one text, and of the whole Run, before it says the rest was left out. */
+export const RUN_LOG_LIMITS = { textLength: 8_000, transcriptBytes: 20_000_000, answerBytes: 400_000 } as const;
+
+/** Longest one-line summary of what a Run's agent is doing right now. */
+export const MAX_RUN_ACTIVITY_LENGTH = 120;
+
+/** What a Run's root agent is doing right now, and when its runtime last reported anything in the open turn. */
+export interface RunActivityReport {
+  readonly summary: string | null;
+  readonly last_activity_at: string | null;
+}
+
+// --- Server to daemon ---
+
+/**
+ * The versions of the protocol between server and daemon that this build speaks. A daemon and a server
+ * whose lists have no version in common do not work together: the server gives that daemon no work.
+ * An ability one side may lack within a version is negotiated with `features` instead.
+ */
+export const RUNNER_PROTOCOLS: readonly number[] = [1];
+
+/** What a daemon that leaves `protocols` out of `runner:ready` speaks. */
+export const LEGACY_RUNNER_PROTOCOLS: readonly number[] = [1];
+
+/** The longest id and reason of a runner's pause. */
+export const RUNNER_PAUSE_LIMITS = { id: 100, reason: 500 } as const;
+
+/** Who paused a runner: its daemon's own upgrade, or an owner. */
+export const RUNNER_PAUSE_BY = ["upgrade", "owner"] as const;
+
+/**
+ * A runner the server gives no new work, kept across reconnects and server restarts until whoever set it
+ * lifts it: the daemon's own upgrade (`pier daemon upgrade`), or an owner.
+ */
+export interface RunnerPauseDto {
+  /** Chosen by whoever paused it; lifting it names it, so one pause is never lifted for another. */
+  readonly id: string;
+  readonly reason: string;
+  readonly by: (typeof RUNNER_PAUSE_BY)[number];
+  readonly since: string;
+}
+
+/** Answers `runner:ready`. Any Run the daemon has that is not listed has ended, and must be stopped. */
+export interface RunnerWelcomeFrame {
+  readonly type: "runner:welcome";
+  readonly live_run_ids: readonly string[];
+  /**
+   * Set while the runner is paused. Like `runner:paused`, it comes after everything sent before it, so
+   * from here on the daemon is given no new work. Absent from a server older than pauses.
+   */
+  readonly pause?: RunnerPauseDto | undefined;
+}
+
+/**
+ * The runner is paused: no Run is started on it and nothing is delivered to its Runs until it is resumed.
+ * Every frame sent before this one was sent before the pause, and none that gives work comes after it,
+ * so a daemon that has this and has finished what it was given is idle for good.
+ */
+export interface RunnerPausedFrame {
+  readonly type: "runner:paused";
+  readonly pause: RunnerPauseDto;
+}
+
+/** The pause is lifted: the server gives the runner work again. */
+export interface RunnerResumedFrame {
+  readonly type: "runner:resumed";
+}
+
+/** Prepare a Run. Its runtime starts with the first `run:deliver`. */
+export interface RunStartFrame {
+  readonly type: "run:start";
+  readonly run_id: string;
+  /** The agent's handle, without the `@`. */
+  readonly agent_handle: string;
+  readonly runtime: string;
+  readonly model?: string | undefined;
+  /** The runtime's own name for a reasoning effort, such as `high`; the runtime's default when absent. */
+  readonly effort?: string | undefined;
+  /** The runtime session of an earlier Run in the same conversation, to continue. */
+  readonly resume?: string | undefined;
+  /** The Task the Run works on, such as `T-42`. Absent for a Run that is not a Task's. */
+  readonly task_ref?: string | undefined;
+}
+
+export interface RunDeliverFrame {
+  readonly type: "run:deliver";
+  readonly run_id: string;
+  /**
+   * `inline` carries the messages themselves and always reaches the agent.
+   * `notice` only says that something is new; the daemon drops it while the
+   * agent has an earlier notice it has not acted on, unless it is `urgent`.
+   */
+  readonly mode: "inline" | "notice";
+  readonly urgent: boolean;
+  /** What the agent is given, ready to be handed to the runtime. */
+  readonly text: string;
+  readonly seen: readonly DeliveredMessages[];
+  /**
+   * On every `inline` delivery, and larger on each later one of the same Run. The daemon says how far it got
+   * with them (`received_through`, `delivered_through`), and the server counts as given to a turn only what was.
+   */
+  readonly delivery_seq?: number | undefined;
+  /**
+   * On every `inline` delivery: the Doc bound to the channel the conversation belongs to, as it stands, or null when
+   * there is none the agent can see. Absent on a notice, and from a server older than guides: nothing is known then.
+   */
+  readonly guide?: ChannelGuideSnapshot | null | undefined;
+}
+
+/**
+ * A channel's guide, one version of it, whole. The daemon decides what a session is shown of it: the text in a
+ * new session, what changed in one that goes on, nothing when it has seen this version.
+ */
+export interface ChannelGuideSnapshot {
+  /** The channel as the agent addresses it, such as `#dev`. */
+  readonly channel: string;
+  /** Such as `D-2`. */
+  readonly doc: string;
+  readonly doc_id: string;
+  readonly version: number;
+  /** The text of that version. */
+  readonly content: string;
+}
+
+export interface RunStopFrame {
+  readonly type: "run:stop";
+  readonly run_id: string;
+  /** `ended`: the server has already ended the Run, and nothing more from it will be accepted. */
+  readonly reason: "requested" | "ended";
+}
+
+/**
+ * The Task is closed and no session of it is running: its worktree is to be
+ * removed if nothing in it would be lost. Sent again until `workspace:settled` answers.
+ */
+export interface WorkspaceSettleFrame {
+  readonly type: "workspace:settle";
+  readonly task_ref: string;
+  readonly repo_path: string;
+  readonly path: string;
+}
+
+/** Kill a background process and its process group. */
+export interface BackgroundStopFrame {
+  readonly type: "bg:stop";
+  readonly id: string;
+}
+
+/**
+ * Send the Run's transcript from entry `after` on (0 is the first), or without `after` the newest entries;
+ * as many as fit `RUN_LOG_LIMITS.answerBytes`. Answered by `run:logs` with the same `request_id`.
+ */
+export interface RunLogsRequestFrame {
+  readonly type: "run:logs_request";
+  readonly request_id: string;
+  readonly run_id: string;
+  readonly after?: number | undefined;
+}
+
+/** How long a side question's text and answer may be, and how long the daemon gives the runtime to answer. */
+export const SIDE_QUESTION_LIMITS = { questionLength: 2_000, answerLength: 8_000, answerTimeoutMs: 90_000 } as const;
+
+/**
+ * Ask a Run's agent one question from a throwaway copy of its conversation, which ends with the answer: the
+ * Run itself is not interrupted and never sees it. Answered by `run:side_answer` with the same `request_id`.
+ */
+export interface RunSideQuestionFrame {
+  readonly type: "run:side_question";
+  readonly request_id: string;
+  readonly run_id: string;
+  readonly question: string;
+}
+
+export interface PingFrame {
+  readonly type: "ping";
+}
+
+/**
+ * Which of a Task's pull requests are still open, and which merged, asked before the Task is done (T-39,
+ * T-108). The daemon holds the Task's worktrees and has `gh`; it answers `task:prs` with those it finds to be
+ * the Task's own.
+ */
+export interface TaskPrsRequestFrame {
+  readonly type: "task:prs_request";
+  readonly request_id: string;
+  readonly task_ref: string;
+  /** The Task's worktrees on this machine: the repository and the Task's branch in it. */
+  readonly workspaces: readonly { readonly repo_path: string; readonly branch: string }[];
+  /** Pull request links found in what the Task is closed with; each counts only once it is seen to be the Task's. */
+  readonly links: readonly string[];
+  /**
+   * When the Task was made (T-108): its merged pull requests are looked for among those changed since. Absent
+   * from servers from before; then only links are looked at for merged ones.
+   */
+  readonly since?: string | undefined;
+}
+
+export type ServerFrame =
+  | RunLogsRequestFrame
+  | TaskPrsRequestFrame
+  | RuntimeUsageRequestFrame
+  | RuntimeLimitResetFrame
+  | RunSideQuestionFrame
+  | RunnerWelcomeFrame
+  | RunnerPausedFrame
+  | RunnerResumedFrame
+  | RunStartFrame
+  | RunDeliverFrame
+  | RunStopFrame
+  | WorkspaceSettleFrame
+  | BackgroundStopFrame
+  | PingFrame
+  | PongFrame;
+
+// --- Daemon to server ---
+
+/** Sent after connecting, and again whenever the daemon wants the server's list of live Runs. */
+export interface RunnerReadyFrame {
+  readonly type: "runner:ready";
+  readonly runner_version: string;
+  /** Every Run the daemon is running. A Run the server thinks is live here and that is not listed is lost. */
+  readonly active_run_ids: readonly string[];
+  /**
+   * For each of those Runs, the `delivery_seq` of the last inline delivery that reached the daemon; 0 when none
+   * did. A later one the server sent was lost with a connection and will never arrive. A daemon that leaves
+   * this out is taken to have received everything.
+   */
+  readonly received_through?: Readonly<Record<string, number>> | undefined;
+  /** The background processes running on this machine. */
+  readonly background?: readonly BackgroundProcessDto[] | undefined;
+  /** For each Run at work here, what its agent is doing now and when its runtime last reported. */
+  readonly run_activities?: Readonly<Record<string, RunActivityReport>> | undefined;
+  /** What this daemon can be asked beyond what every daemon can, such as `task_prs`. Absent from older daemons. */
+  readonly features?: readonly string[] | undefined;
+  /** The protocol versions it speaks (`RUNNER_PROTOCOLS`). Absent from older daemons, which speak `LEGACY_RUNNER_PROTOCOLS`. */
+  readonly protocols?: readonly number[] | undefined;
+  /** The full commit the daemon was built from, 40 hex digits. Absent when it does not know, such as from a checkout without git. */
+  readonly build_sha?: string | undefined;
+}
+
+/** A daemon that says this in `runner:ready` answers `task:prs_request`. */
+export const TASK_PRS_FEATURE = "task_prs";
+
+/** The background processes running on this machine, sent whenever that changes. */
+export interface BackgroundSnapshotFrame {
+  readonly type: "bg:snapshot";
+  readonly processes: readonly BackgroundProcessDto[];
+}
+
+/**
+ * The Run is alive and its runtime has done something since the last one: renews the Run's lease,
+ * and while a turn runs may carry what the root agent is doing now and when its runtime last reported.
+ */
+export interface RunEventFrame {
+  readonly type: "run:event";
+  readonly run_id: string;
+  readonly summary?: string | null | undefined;
+  readonly last_activity_at?: string | null | undefined;
+}
+
+/**
+ * A turn of the Run began. Sent before that turn's `run:turn_end`. The server learns of turns it did not start
+ * this way: one begun by a notice, by input the runtime had queued, or by the daemon itself.
+ */
+export interface RunTurnStartFrame {
+  readonly type: "run:turn_start";
+  readonly run_id: string;
+  /**
+   * The turn's number within the Run, from 1, counted on across every runtime session the Run opens. Its
+   * `run:turn_end` carries the same number, so a repeated frame is told from the next turn's. Absent from older daemons.
+   */
+  readonly turn_seq?: number | undefined;
+}
+
+/**
+ * The Run's runtime took an inline delivery into a turn: the messages it showed in full, as listed in its
+ * `seen`, have reached the agent. Only says so for the receipts people see; nothing else waits on it.
+ */
+export interface RunReceivedFrame {
+  readonly type: "run:received";
+  readonly run_id: string;
+  readonly message_ids: readonly string[];
+  /** The `delivery_seq` of the delivery the runtime took. Absent from older daemons. */
+  readonly delivery_seq?: number | undefined;
+}
+
+export interface RunTurnEndFrame {
+  readonly type: "run:turn_end";
+  readonly run_id: string;
+  /** `error` covers a turn that failed and a runtime that would not take the input at all. */
+  readonly outcome: "ok" | "error" | "aborted";
+  /** A coarse class such as `auth`, `quota`, `rate_limited` or `runtime_exited`. */
+  readonly error_class?: string | undefined;
+  /** The runtime's own words. */
+  readonly reason?: string | undefined;
+  /**
+   * For `quota`: when the runtime said the limit resets, as an ISO instant; absent when it did not say. It may be
+   * past already, and then means nothing. A server that does not know the field ignores it.
+   */
+  readonly resets_at?: string | undefined;
+  /** For `quota`: the runtime's own name for the limit that was reached, such as `five_hour`, where it said. */
+  readonly limit_type?: string | undefined;
+  /** The runtime session to resume later; absent when none was opened. */
+  readonly runtime_session_id?: string | undefined;
+  /** The Run's total so far. */
+  readonly usage: TokenUsage;
+  /** The parts of `usage` that a model the runtime named spent. Absent from older daemons. */
+  readonly by_model?: readonly ModelUsageDto[] | undefined;
+  /** The model the runtime says the Run's session uses now; absent when it has not said. */
+  readonly model?: string | undefined;
+  /**
+   * The `delivery_seq` of the last inline delivery that this turn, or one before it, was given; 0 when none was.
+   * A later one that has reached the daemon begins a turn of its own, which ends with its own frame. A daemon
+   * that leaves this out is taken to have given the turn everything the server sent.
+   */
+  readonly delivered_through?: number | undefined;
+  /**
+   * The number its `run:turn_start` carried. Absent from older daemons, and when no turn began: a runtime that
+   * would not take the input at all.
+   */
+  readonly turn_seq?: number | undefined;
+  /**
+   * How large the context of `runtime_session_id` is now, as the runtime reports it at the end of a root turn;
+   * null when it cannot say, as right after a compaction. Absent from older daemons.
+   */
+  readonly context_tokens?: number | null | undefined;
+  /**
+   * When the turn ended, by the daemon's clock (ISO 8601). Sent again unchanged when the frame is repeated, so a
+   * report repeated after a reconnection still dates the turn to its real end.
+   */
+  readonly ended_at?: string | undefined;
+}
+
+/** The Run's processes are gone. */
+export interface RunStoppedFrame {
+  readonly type: "run:stopped";
+  readonly run_id: string;
+  /**
+   * `requested`: the server asked. `fenced`: the server refused a request of the Run.
+   * `idle`: the runtime sat unused past its limit. `failed`: the Run could not go on.
+   * `unknown`: the daemon was told about a Run it does not have.
+   */
+  readonly reason: "requested" | "fenced" | "idle" | "failed" | "unknown";
+  /** The Run's final total; absent for `unknown`. */
+  readonly usage?: TokenUsage | undefined;
+  readonly by_model?: readonly ModelUsageDto[] | undefined;
+  readonly model?: string | undefined;
+}
+
+/** The answer to `task:prs_request`: the Task's own pull requests that are open, or why they could not be read. */
+export interface TaskPrsFrame {
+  readonly type: "task:prs";
+  readonly request_id: string;
+  readonly open_prs: readonly TaskPullRequestDto[];
+  /** Set when GitHub could not be asked, in words that follow "could not read the pull requests: ". */
+  readonly error?: string | undefined;
+  /**
+   * The Task's own pull requests that are merged (T-108), kept with the Task once it is done. Absent from a
+   * daemon from before them. Only the server computes deployment status when serving the Task.
+   */
+  readonly merged_prs?: readonly Omit<TaskMergedPrDto, "deployed">[] | undefined;
+  /** Set when the merged ones could not all be read; those in `merged_prs` were. Same wording as `error`. */
+  readonly merged_error?: string | undefined;
+}
+
+/** What became of a closed Task's worktree. */
+export interface WorkspaceSettledFrame {
+  readonly type: "workspace:settled";
+  readonly task_ref: string;
+  readonly path: string;
+  /** `removed`: it is gone, and its branch is still there. `kept`: it was left as it is, for `reason`. */
+  readonly outcome: "removed" | "kept";
+  /** Why it was kept, to follow "because": `it has uncommitted changes`. */
+  readonly reason?: string | undefined;
+}
+
+/** The answer to `run:logs_request`. */
+export interface RunLogsFrame {
+  readonly type: "run:logs";
+  readonly request_id: string;
+  /** `entries[0]` is entry number `first`; 0 is the first of the Run. */
+  readonly first: number;
+  readonly entries: readonly RunLogEntry[];
+  /** How many entries the transcript has. */
+  readonly total: number;
+}
+
+/**
+ * Why a side question got no answer: the Run is not running here, has no conversation yet, its runtime cannot
+ * fork one, the Run or the machine already has as many questions in flight as it takes, the runtime took longer
+ * than `SIDE_QUESTION_LIMITS.answerTimeoutMs`, or it failed.
+ */
+export const SIDE_QUESTION_FAILURES = ["not_running", "no_conversation", "unsupported", "busy", "timed_out", "failed"] as const;
+export type SideQuestionFailure = (typeof SIDE_QUESTION_FAILURES)[number];
+
+/** The answer to `run:side_question`. `usage` is what the question spent, when the runtime said; it is never the Run's. */
+export interface RunSideAnswerFrame {
+  readonly type: "run:side_answer";
+  readonly request_id: string;
+  readonly outcome: "answered" | SideQuestionFailure;
+  /** With `answered`: at most `SIDE_QUESTION_LIMITS.answerLength` characters, `truncated` when the runtime said more. */
+  readonly answer?: string | undefined;
+  readonly truncated?: boolean | undefined;
+  /** Otherwise, why there is none. */
+  readonly reason?: string | undefined;
+  readonly usage?: TokenUsage | undefined;
+}
+
+export interface PongFrame {
+  readonly type: "pong";
+}
+
+/** A model a runtime on the machine offers now, as `listModels` reports it. */
+export interface RuntimeModelDto {
+  /** What to ask the runtime for, as an agent's `model`. */
+  readonly id: string;
+  readonly display_name?: string | undefined;
+  /** The efforts it takes, in the runtime's own words; absent when the runtime does not say. */
+  readonly effort_levels?: readonly string[] | undefined;
+  readonly default_effort?: string | undefined;
+  /** The one a session uses when no model is asked for, where the runtime says so. */
+  readonly default?: boolean | undefined;
+}
+
+/** How much of a runtime's list the server takes; the daemon trims what it sends to fit. */
+export const RUNTIME_CATALOG_LIMITS = { models: 200, id: 200, effortLevels: 20, effort: 40, reason: 500 } as const;
+
+/** What one runtime on the machine offers: its models, or why it lists none. */
+export type RuntimeCatalogDto =
+  | {
+      readonly status: "ok";
+      readonly models: readonly RuntimeModelDto[];
+      /** It can answer a side question from a copy of a Run's conversation (`run:side_question`). */
+      readonly side_question?: boolean | undefined;
+    }
+  | { readonly status: "unavailable"; readonly reason: string };
+
+/** The models each runtime on the machine offers, sent once the daemon has asked them. */
+export interface RunnerModelsFrame {
+  readonly type: "runner:models";
+  readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>>;
+}
+
+/** The daemon is shutting down: give it no new Runs. */
+export interface RunnerDrainingFrame {
+  readonly type: "runner:draining";
+}
+
+export type DaemonFrame =
+  | RunnerReadyFrame
+  | RunLogsFrame
+  | RunSideAnswerFrame
+  | RunEventFrame
+  | RunTurnStartFrame
+  | RunReceivedFrame
+  | RunTurnEndFrame
+  | RunStoppedFrame
+  | WorkspaceSettledFrame
+  | TaskPrsFrame
+  | BackgroundSnapshotFrame
+  | PingFrame
+  | PongFrame
+  | RunnerDrainingFrame
+  | RunnerModelsFrame
+  | RuntimeUsageFrame
+  | RuntimeLimitResetResultFrame;

@@ -1,0 +1,543 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import type { DocContentResponse, DocDto, MessageDto } from "@pier/shared/protocol";
+import { MAX_DOC_LINES } from "@pier/shared/protocol";
+
+import type { Database, DbTx } from "../db/client.ts";
+import { createActor, createConversation, createPgliteDatabase, messagesOf, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { createApp } from "../http/app.ts";
+import { apiClient, type ApiClient } from "../http/testing.ts";
+import { findNeeds } from "../runs/wake.ts";
+import { blameBlocks, splitBlocks } from "./blocks.ts";
+import { listDocs } from "./docView.ts";
+
+let database: Database;
+let api: ApiClient;
+/** Messages the server announced as sent. */
+const announced: MessageDto[] = [];
+/** How often the server announced that some Doc changed. */
+let docChanges = 0;
+beforeAll(async () => {
+  database = await createPgliteDatabase();
+  api = apiClient(
+    createApp({
+      db: database.db,
+      isDraining: () => false,
+      onMessageSent: (message) => announced.push(message),
+      onDocChanged: () => (docChanges += 1),
+    }),
+  );
+});
+afterAll(async () => {
+  await database.close();
+});
+
+const inTx = <T>(work: (tx: DbTx) => Promise<T>): Promise<T> => database.db.transaction(work);
+const seed = (): Promise<Workspace> => inTx(seedWorkspace);
+type Caller = Parameters<ApiClient["createDoc"]>[0];
+
+async function make(caller: Caller, body: Record<string, unknown> = {}): Promise<DocDto> {
+  const created = await api.createDoc(caller, { title: "Release plan", content: "", ...body });
+  expect(created.status, JSON.stringify(created.body)).toBe(201);
+  return created.body.doc;
+}
+
+async function read(caller: Caller, ref: string): Promise<DocContentResponse> {
+  const got = await api.doc(caller, ref);
+  expect(got.status, JSON.stringify(got.body)).toBe(200);
+  return got.body;
+}
+
+/** Each block's own text, without the blank lines after it, with who last changed it. */
+const blame = ({ content, blocks }: DocContentResponse) =>
+  blocks.map((block) => [content.slice(block.start, block.end).trimEnd(), block.author, block.version]);
+
+const texts = (content: string) => splitBlocks(content).map((block) => content.slice(block.start, block.end));
+
+describe("a Doc's blocks", () => {
+  it("cover the content without gaps, and keep a fenced block whole across its blank lines", () => {
+    const content = "\n# Title\n\nFirst 😀 paragraph.\n\n```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\nLast line";
+
+    expect(texts(content)).toEqual([
+      "\n# Title\n\n",
+      "First 😀 paragraph.\n\n",
+      "```ts\nconst a = 1;\n\n\nconst b = 2;\n```\n\n",
+      "Last line",
+    ]);
+    expect(splitBlocks("")).toEqual([]);
+  });
+
+  it("are an item each in a list, nested lists inside their item, and a row each in a table", () => {
+    const content = "- one\n- two\n  - two.a\n  - two.b\n- three\n\n| a | b |\n|---|---|\n| 1 | 2 |\n| 3 | 4 |\n";
+
+    expect(texts(content)).toEqual([
+      "- one\n",
+      "- two\n  - two.a\n  - two.b\n",
+      "- three\n\n",
+      "| a | b |\n|---|---|\n",
+      "| 1 | 2 |\n",
+      "| 3 | 4 |\n",
+    ]);
+  });
+});
+
+describe("who last changed each block", () => {
+  it("pairs identical blocks in order, and takes no longer for a Doc that is one item repeated", () => {
+    const repeated = "- x\n".repeat(50_000);
+    const blocks = splitBlocks(repeated);
+    const previous = blameBlocks(blocks.slice(1), [], { authorId: "a", version: 1 });
+
+    const started = performance.now();
+    const blamed = blameBlocks(blocks, previous, { authorId: "b", version: 2 });
+
+    expect(performance.now() - started).toBeLessThan(1_000);
+    expect([blamed[0]?.author_id, blamed.at(-2)?.author_id, blamed.at(-1)?.author_id]).toEqual(["a", "a", "b"]);
+  }, 30_000);
+
+  it("puts a change to a table's delimiter row on whoever made it", () => {
+    const before = splitBlocks("| a | b |\n|---|---|\n| 1 | 2 |\n");
+    const after = splitBlocks("| a | b |\n|:--|--:|\n| 1 | 2 |\n");
+    const blamed = blameBlocks(after, blameBlocks(before, [], { authorId: "a", version: 1 }), { authorId: "b", version: 2 });
+    expect(blamed.map((entry) => entry.author_id)).toEqual(["b", "a"]);
+  });
+});
+
+describe("a new Doc", () => {
+  it("gets the next number and version 1, all of it by its creator, and a conversation addressed as D-n", async () => {
+    const { owner, agent } = await seed();
+    announced.length = 0;
+
+    const first = await make(owner, { content: "Intro.\n\n- a\n- b\n" });
+    const second = await make(agent, { title: "  Notes  " });
+
+    expect(first).toMatchObject({ ref: expect.stringMatching(/^D-\d+$/), status: "working", version: 1, settled_version: null, home: null });
+    expect(Number(second.ref.slice(2))).toBe(Number(first.ref.slice(2)) + 1);
+    expect([second.title, second.created_by]).toEqual(["Notes", agent.handle]);
+    expect(blame(await read(agent, first.ref))).toEqual([
+      ["Intro.", owner.handle, 1],
+      ["- a", owner.handle, 1],
+      ["- b", owner.handle, 1],
+    ]);
+    expect((await read(owner, second.ref)).blocks).toEqual([]);
+    expect((await read(owner, first.ref.toLowerCase())).doc.ref).toBe(first.ref);
+
+    // Its conversation is read and written like any other, by the Doc's number.
+    const conversation = await api.read(owner, first.ref);
+    expect(conversation.body.conversation.target).toBe(first.ref);
+    expect(conversation.body.messages.map((message) => [message.kind, message.content])).toEqual([
+      ["event", `Created ${first.ref}: Release plan`],
+    ]);
+    expect(announced.map((message) => message.conversation_id)).toEqual([first.conversation_id, second.conversation_id]);
+    expect((await api.send(agent, first.ref, `@${owner.handle} should b go first?`)).status).toBe(201);
+  });
+
+  it("shares the audience of its Home: whoever cannot see that cannot see the Doc or its conversation", async () => {
+    const { owner } = await seed();
+    const outsider = await inTx((tx) => createActor(tx, "human"));
+    const secret = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id]));
+
+    const doc = await make(owner, { home: `#${secret.name}`, content: "secret" });
+    const open = await make(owner);
+
+    expect(doc.home).toMatchObject({ id: secret.id, target: `#${secret.name}` });
+    for (const name of [doc.ref, doc.id]) expect((await api.doc(outsider, name)).error?.code).toBe("DOC_NOT_FOUND");
+    expect((await api.editDoc(outsider, doc.ref, { edits: [{ old_text: "secret", new_text: "mine" }] })).error?.code).toBe(
+      "DOC_NOT_FOUND",
+    );
+    expect((await api.read(outsider, doc.ref)).error?.code).toBe("CONVERSATION_NOT_FOUND");
+    const listed = (await api.docs(outsider)).body.docs.map((listedDoc) => listedDoc.ref);
+    expect([listed.includes(doc.ref), listed.includes(open.ref)]).toEqual([false, true]);
+  });
+
+  it("has a channel or a direct conversation for a Home, not a Task or another Doc", async () => {
+    const { owner } = await seed();
+    const other = await make(owner);
+    const task = (await api.createTask(owner, { title: "x" })).body.task;
+
+    for (const home of [other.ref, other.conversation_id, task.ref]) {
+      expect((await api.createDoc(owner, { title: "x", content: "", home })).error?.code).toBe("INVALID_REQUEST");
+    }
+    // Nor can a Task live in a Doc's conversation.
+    expect((await api.createTask(owner, { title: "x", home: other.ref })).error?.code).toBe("INVALID_REQUEST");
+  });
+});
+
+describe("Quote-Replace", () => {
+  const content = "# Plan\n\nShip on Monday.\n\n- tests\n- docs\n- docs\n";
+
+  it("applies edits in order and refuses only the ones that do not quote the text exactly once", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner, { content });
+
+    const edited = await api.editDoc(agent, doc.ref, {
+      edits: [
+        { old_text: "Monday", new_text: "Tuesday" },
+        { old_text: "Tuesday.", new_text: "Tuesday, after review." },
+        { old_text: "- docs", new_text: "- notes" },
+        { old_text: "Friday", new_text: "Saturday" },
+        { old_text: "# Plan", new_text: "# Plan" },
+      ],
+      summary: "Move the date",
+    });
+
+    expect(edited.status, JSON.stringify(edited.body)).toBe(200);
+    expect([edited.body.applied, edited.body.refused, edited.body.doc.version]).toEqual([
+      2,
+      [
+        { index: 2, reason: "ambiguous", occurrences: 2 },
+        { index: 3, reason: "not_found", occurrences: 0 },
+        { index: 4, reason: "unchanged", occurrences: 1 },
+      ],
+      2,
+    ]);
+    // Only the block that changed is the editor's.
+    expect(blame(await read(owner, doc.ref))).toEqual([
+      ["# Plan", owner.handle, 1],
+      ["Ship on Tuesday, after review.", agent.handle, 2],
+      ["- tests", owner.handle, 1],
+      ["- docs", owner.handle, 1],
+      ["- docs", owner.handle, 1],
+    ]);
+    const events = (await messagesOf(database.db, doc.conversation_id)).map((message) => message.content);
+    expect(events.at(-1)).toBe(`Changed ${doc.ref} to version 2: Move the date`);
+  });
+
+  it("writes nothing when no edit applies, and answers with the Doc as it is to quote from", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner, { content });
+
+    const refused = await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Ship on monday", new_text: "x" }] });
+
+    expect([refused.status, refused.error?.code, refused.body.version, refused.body.content]).toEqual([409, "DOC_EDIT_REFUSED", 1, content]);
+    expect((await read(owner, doc.ref)).doc.version).toBe(1);
+    expect(await messagesOf(database.db, doc.conversation_id)).toHaveLength(1);
+    for (const body of [{ edits: [] }, { edits: [{ old_text: "", new_text: "x" }] }, { edits: [{ old_text: "a" }] }]) {
+      expect((await api.editDoc(owner, doc.ref, body)).error?.code).toBe("INVALID_REQUEST");
+    }
+  });
+
+  it("refuses a Doc of more lines than the merge can take quickly, however the text gets there", async () => {
+    const { owner } = await seed();
+    // The last line of each is the empty one after its final line break.
+    const full = "- x\n".repeat(MAX_DOC_LINES - 1);
+    const doc = await make(owner, { content: full });
+
+    expect((await api.createDoc(owner, { title: "Long", content: `${full}- y\n` })).error?.code).toBe("INVALID_REQUEST");
+    const whole = await api.submitDoc(owner, doc.ref, { base_version: 1, content: `${full}- y\n` });
+    expect(whole.error?.code).toBe("INVALID_REQUEST");
+    const longer = await api.editDoc(owner, doc.ref, { edits: [{ old_text: full, new_text: `${full}- y\n` }] });
+    expect([longer.status, longer.error?.message]).toEqual([400, `${doc.ref} would have more than ${MAX_DOC_LINES} lines.`]);
+    expect((await read(owner, doc.ref)).doc.version).toBe(1);
+  });
+
+  it("puts a change in the inbox of whoever follows the Doc, and wakes no agent", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner, { content });
+    await api.editDoc(agent, doc.ref, { edits: [{ old_text: "tests", new_text: "unit tests" }] });
+
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Monday", new_text: "Friday" }] });
+
+    // The agent follows the Doc since it changed it; its creator follows it from the start.
+    const unread = async (caller: Caller) =>
+      (await api.inbox(caller)).body.entries.find((entry) => entry.conversation.target === doc.ref)?.unread;
+    expect([await unread(owner), await unread(agent)]).toEqual([1, 1]);
+    const needs = await findNeeds(database.db, 10);
+    expect(needs.filter((need) => need.conversationId === doc.conversation_id)).toEqual([]);
+  });
+});
+
+describe("submitting a whole Doc", () => {
+  const content = "# Plan\n\nShip on Monday.\n\nTests first.\n";
+
+  it("merges in what others changed since its base, and only the blocks it changed become the writer's", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content });
+    await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Monday", new_text: "Friday" }] });
+
+    const submitted = await api.submitDoc(owner, doc.ref, { base_version: 1, content: content.replace("Tests first.", "Tests last."), summary: "Reorder" });
+
+    expect(submitted.status, JSON.stringify(submitted.body)).toBe(200);
+    expect([submitted.body.changed, submitted.body.merged, submitted.body.doc.version]).toEqual([true, true, 3]);
+    expect(blame(await read(owner, doc.ref))).toEqual([
+      ["# Plan", agent.handle, 1],
+      ["Ship on Friday.", agent.handle, 2],
+      ["Tests last.", owner.handle, 3],
+    ]);
+    const events = (await messagesOf(database.db, doc.conversation_id)).map((message) => message.content);
+    expect(events.at(-1)).toBe(`Changed ${doc.ref} to version 3 (written over version 1, merged with the changes since): Reorder`);
+    // The same text again changes nothing and writes no version.
+    const again = await api.submitDoc(owner, doc.ref, { base_version: 3, content: content.replace("Monday", "Friday").replace("first", "last") });
+    expect([again.body.changed, again.body.doc.version]).toEqual([false, 3]);
+    expect((await api.submitDoc(owner, doc.ref, { base_version: 4, content })).error?.code).toBe("INVALID_REQUEST");
+  });
+
+  it("writes nothing where both changed the same block differently, and says what each side has", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner, { content });
+    await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Monday", new_text: "Friday" }] });
+
+    const refused = await api.submitDoc(owner, doc.ref, { base_version: 1, content: content.replace("Monday", "Tuesday") });
+
+    expect([refused.status, refused.error?.code, refused.body.version, refused.body.conflicts]).toEqual([
+      409,
+      "DOC_CONFLICT",
+      2,
+      [{ base: "Ship on Monday.", theirs: "Ship on Friday.", their_authors: [agent.handle], yours: "Ship on Tuesday.", base_block: 1 }],
+    ]);
+    expect((await read(owner, doc.ref)).doc.version).toBe(2);
+
+    // Sent again with a choice for the conflict, the same text goes through.
+    const resolved = await api.submitDoc(owner, doc.ref, {
+      base_version: 1,
+      content: content.replace("Monday", "Tuesday"),
+      resolutions: [{ theirs: "Ship on Friday.", yours: "Ship on Tuesday.", base_block: 1, take: "yours" }],
+    });
+    expect([resolved.status, (await read(owner, doc.ref)).content]).toEqual([200, content.replace("Monday", "Tuesday")]);
+  });
+
+  it("from an agent, is refused where it changes what others wrote, however often it is sent, unless it keeps theirs", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner, { content });
+    const rewrite = { base_version: 1, content: "# Plan\n\nShip on Tuesday.\n\nTests first.\n\nA note of mine.\n" };
+
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const refused = await api.submitDoc(agent, doc.ref, rewrite);
+      expect([refused.error?.code, refused.body.overwrites]).toEqual([
+        "OVERWRITES_OTHERS",
+        [{ text: "Ship on Monday.", authors: [owner.handle], yours: "Ship on Tuesday." }],
+      ]);
+    }
+    const kept = await api.submitDoc(agent, doc.ref, { ...rewrite, keep_others: true });
+    expect([kept.status, kept.body.kept.length]).toEqual([200, 1]);
+    expect((await read(owner, doc.ref)).content).toBe(`${content}\nA note of mine.\n`);
+    // A person writes over anyone: they see the Doc as they change it.
+    expect((await api.submitDoc(owner, doc.ref, { base_version: 2, content: "# Plan\n" })).body.doc.version).toBe(3);
+  });
+});
+
+describe("a settled Doc", () => {
+  it("refuses the next change once, and takes it when it is sent again with reopen, working again", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(owner, { content: "Ship on Monday.\n" });
+
+    const settled = await api.updateDoc(owner, doc.ref, { status: "settled" });
+    expect(settled.body.doc).toMatchObject({ status: "settled", settled_version: 1 });
+    expect((await api.updateDoc(owner, doc.ref, { status: "settled" })).body.doc.updated_at).toBe(settled.body.doc.updated_at);
+
+    const edit = { edits: [{ old_text: "Monday", new_text: "Friday" }] };
+    const refused = await api.editDoc(agent, doc.ref, edit);
+    expect([refused.error?.code, refused.body.settled_version]).toEqual(["DOC_SETTLED", 1]);
+    expect((await api.submitDoc(owner, doc.ref, { base_version: 1, content: "Ship on Friday.\n" })).error?.code).toBe("DOC_SETTLED");
+    // A refused quote is refused for that before the settling is mentioned.
+    expect((await api.editDoc(agent, doc.ref, { edits: [{ old_text: "nowhere", new_text: "x" }] })).error?.code).toBe("DOC_EDIT_REFUSED");
+
+    const reopened = await api.editDoc(agent, doc.ref, { ...edit, reopen: true });
+    expect(reopened.body.doc).toMatchObject({ status: "working", version: 2, settled_version: 1 });
+    const events = (await messagesOf(database.db, doc.conversation_id)).map((message) => message.content);
+    expect(events.slice(-2)).toEqual([`Settled ${doc.ref} at version 1`, `Changed ${doc.ref} to version 2; it is working again`]);
+  });
+});
+
+describe("comments", () => {
+  const content = "# Plan\n\nShip on Monday.\n\n## Risks\n\nTests are slow.\n";
+
+  it("quote the text once, answer in threads, follow the quote as the Doc changes, and say when it went away", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content });
+
+    const first = (await api.comment(owner, doc.ref, { quote: "slow", body: "How slow?" })).body.comment;
+    const whole = (await api.comment(owner, doc.ref, { body: "Looks fine overall." })).body.comment;
+    const answer = (await api.comment(agent, doc.ref, { reply_to: first.number, body: "Ten minutes." })).body.comment;
+    expect([first.anchor, whole.anchor, answer.reply_to]).toEqual([
+      { quote: "slow", heading: "Risks", start: content.indexOf("slow"), end: content.indexOf("slow") + 4, changed_in_version: null },
+      null,
+      first.number,
+    ]);
+
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "# Plan\n\n", new_text: "# Plan\n\nIntro.\n\n" }] });
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Tests are slow.", new_text: "Tests are fast now." }] });
+    const listed = (await api.comments(agent, doc.ref)).body.comments;
+    expect(listed.map((comment) => [comment.number, comment.reply_to])).toEqual([
+      [first.number, null],
+      [answer.number, first.number],
+      [whole.number, null],
+    ]);
+    expect(listed[0]?.anchor).toMatchObject({ start: null, changed_in_version: 3 });
+    expect((await read(owner, doc.ref)).doc.open_comments).toBe(2);
+
+    // Resolving is a thread's; answering it opens it again.
+    expect((await api.resolveComment(agent, doc.ref, answer.number)).body.comment).toMatchObject({ number: first.number, resolved: { by: agent.handle } });
+    expect((await read(owner, doc.ref)).doc.open_comments).toBe(1);
+    await api.comment(owner, doc.ref, { reply_to: first.number, body: "Good." });
+    expect((await api.comments(owner, doc.ref)).body.comments[0]?.resolved).toBeNull();
+
+    for (const [body, code] of [
+      [{ quote: "o", body: "x" }, "INVALID_REQUEST"],
+      [{ quote: "nowhere", body: "x" }, "INVALID_REQUEST"],
+      [{ quote: "fast", reply_to: first.number, body: "x" }, "INVALID_REQUEST"],
+      [{ reply_to: 999_999, body: "x" }, "DOC_COMMENT_NOT_FOUND"],
+    ] as const) {
+      expect((await api.comment(owner, doc.ref, body)).error?.code).toBe(code);
+    }
+  });
+
+  it("kept as drafts are their author's alone, and a review publishes them in one message that wakes the writer once", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content });
+    // Someone else wrote the heading, which nobody comments on: the review is not theirs to hear of.
+    const bystander = await inTx((tx) => createActor(tx, "human"));
+    await api.editDoc(bystander, doc.ref, { edits: [{ old_text: "# Plan", new_text: "# The plan" }] });
+    await api.comment(owner, doc.ref, { quote: "Monday", body: "Too soon.", draft: true });
+    await api.comment(owner, doc.ref, { quote: "slow", body: "Fix first?", draft: true });
+    expect((await api.comments(agent, doc.ref)).body.comments).toEqual([]);
+    expect((await api.comments(owner, doc.ref)).body.comments.map((comment) => comment.state)).toEqual(["draft", "draft"]);
+    announced.length = 0;
+
+    const review = await api.publishReview(owner, doc.ref);
+
+    expect(review.body.comments.map((comment) => comment.state)).toEqual(["published", "published"]);
+    expect(announced).toHaveLength(1);
+    expect(announced[0]).toMatchObject({ kind: "chat", mentions: [agent.id] });
+    expect(announced[0]?.content).toContain(`2 comments on ${doc.ref} (version 2) for @${agent.handle}:`);
+    expect((await findNeeds(database.db, 10)).filter((need) => need.conversationId === doc.conversation_id)).toEqual([
+      expect.objectContaining({ agentId: agent.id }),
+    ]);
+    expect((await api.publishReview(owner, doc.ref)).error?.code).toBe("INVALID_REQUEST");
+  });
+
+  it("hold back an agent's change to text they are on until it has seen them; elsewhere, and for people, nothing waits", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content });
+    await api.comment(owner, doc.ref, { quote: "slow", body: "How slow?" });
+
+    const touching = { edits: [{ old_text: "Tests are slow.", new_text: "Tests take ten minutes." }] };
+    const refused = await api.editDoc(agent, doc.ref, touching);
+    expect([refused.status, refused.error?.code, refused.body.comments?.map((comment) => comment.body)]).toEqual([409, "UNREAD_COMMENTS", ["How slow?"]]);
+    expect((await api.submitDoc(agent, doc.ref, { base_version: 1, content: content.replace("slow", "fast") })).error?.code).toBe("UNREAD_COMMENTS");
+    expect((await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Monday", new_text: "Friday" }] })).status).toBe(200);
+
+    await api.comments(agent, doc.ref);
+    expect((await api.editDoc(agent, doc.ref, touching)).status).toBe(200);
+
+    // A comment on the whole Doc is about every part of it; a resolved one about none.
+    const whole = (await api.comment(owner, doc.ref, { body: "Shorter, please." })).body.comment;
+    expect((await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Friday", new_text: "Sunday" }] })).error?.code).toBe("UNREAD_COMMENTS");
+    await api.resolveComment(owner, doc.ref, whole.number);
+    expect((await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Friday", new_text: "Sunday" }] })).status).toBe(200);
+    expect((await api.comment(agent, doc.ref, { body: "My own note." })).status).toBe(201);
+    expect((await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Sunday", new_text: "Monday" }] })).status).toBe(200);
+  });
+
+  it("lets a collapsed page peek at comments, anchors, drafts, and per-Doc unseen counts without advancing the seen cursor", async () => {
+    const { owner, agent, channelName } = await seed();
+    const colleague = await inTx((tx) => createActor(tx, "human"));
+    const bystander = await inTx((tx) => createActor(tx, "human"));
+
+    const docA = (await api.createDoc(owner, { title: "Doc A", home: `#${channelName}`, content })).body.doc;
+    await api.comment(owner, docA.ref, { quote: "Monday", body: "My own draft.", draft: true });
+    // First visit with Comments expanded establishes a non-zero Doc seen cursor.
+    await api.comment(colleague, docA.ref, { quote: "Monday", body: "Initial comment." });
+    expect((await api.comments(owner, docA.ref)).body.unseen_comments).toBe(0);
+
+    // Colleague posts a new `@owner` comment on Doc A and immediately resolves it (`open_comments === 0`).
+    const mentioned = (await api.comment(colleague, docA.ref, { body: `@${owner.handle} resolved note.` })).body.comment;
+    await api.resolveComment(colleague, docA.ref, mentioned.number);
+    expect((await api.inbox(owner)).body.docs?.needs_me).toBe(1);
+
+    // Peeking returns drafts, anchored comments, and `unseen_comments: 1` while preserving `docs.needs_me = 1` and `UNREAD_COMMENTS`.
+    expect((await api.comments(owner, docA.ref, "?peek=yes")).error?.code).toBe("INVALID_REQUEST");
+    const peekedA = await api.comments(owner, docA.ref, "?peek=true");
+    expect([
+      peekedA.status,
+      peekedA.body.unseen_comments,
+      peekedA.body.comments.filter((comment) => comment.state === "draft").length,
+    ]).toEqual([200, 1, 1]);
+    expect((await api.inbox(owner)).body.docs?.needs_me).toBe(1);
+
+    // Agent peeking also keeps `UNREAD_COMMENTS` active until a non-peek fetch.
+    await api.comment(owner, docA.ref, { quote: "slow", body: `@${agent.handle} fix slow tests.` });
+    expect((await api.comments(agent, docA.ref, "?peek=true")).body.unseen_comments).toBe(1);
+    expect(
+      (await api.editDoc(agent, docA.ref, { edits: [{ old_text: "Tests are slow.", new_text: "Tests are fast." }] })).error
+        ?.code,
+    ).toBe("UNREAD_COMMENTS");
+
+    // Doc B has only a Discussion chat `@owner` mention and zero comments: `unseen_comments` stays 0.
+    const docB = (await api.createDoc(colleague, { title: "Doc B", home: `#${channelName}`, content })).body.doc;
+    await api.send(colleague, docB.ref, `@${owner.handle} Discussion-only note`);
+    expect((await api.comments(owner, docB.ref, "?peek=true")).body.unseen_comments).toBe(0);
+
+    // Bystander opening a Doc where others commented and resolved without involving them sees `unseen_comments: 0`.
+    expect((await api.comments(bystander, docA.ref, "?peek=true")).body.unseen_comments).toBe(0);
+
+    // Expanding Comments (`peek=false` / omitted) advances the Doc seen cursor and clears `unseen_comments`.
+    expect((await api.comments(owner, docA.ref, "?peek=false")).body.unseen_comments).toBe(0);
+    expect((await api.comments(owner, docA.ref, "?peek=true")).body.unseen_comments).toBe(0);
+    expect((await api.inbox(owner)).body.docs?.needs_me).toBe(0);
+  });
+});
+
+describe("saving the whole Doc with draft comments", () => {
+  it("writes the version and publishes the drafts in one go, announced once each, the review naming the new text's writers", async () => {
+    const { owner, agent } = await seed();
+    const doc = await make(agent, { content: "# Plan\n\nShip on Monday.\n" });
+    await api.comment(owner, doc.ref, { quote: "Monday", body: "Why Monday?", draft: true });
+    [announced.length, docChanges] = [0, 0];
+
+    const saved = await api.submitDoc(owner, doc.ref, {
+      base_version: 1,
+      content: "# Plan\n\nShip on Monday.\n\nRoll back on errors.\n",
+      publish_drafts: true,
+    });
+
+    expect(saved.status, JSON.stringify(saved.body)).toBe(200);
+    expect([saved.body.doc.version, saved.body.published.map((comment) => comment.state), saved.body.doc.open_comments]).toEqual([
+      2,
+      ["published"],
+      1,
+    ]);
+    expect(announced.map((message) => [message.kind, message.mentions])).toEqual([
+      ["event", []],
+      ["chat", [agent.id]],
+    ]);
+    expect(docChanges).toBe(1);
+    // Without drafts, or without asking, nothing is published.
+    expect((await api.submitDoc(owner, doc.ref, { base_version: 2, content: "# Plan\n", publish_drafts: true })).body.published).toEqual([]);
+  });
+});
+
+describe("listing Docs of one Home", () => {
+  it("lists only the Docs whose Home it is, matched by id, and refuses what is not a Home", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const other = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const here = await make(owner, { home: `#${room.name}` });
+    await make(owner, { home: `#${other.name}` });
+    await make(owner, { home: null });
+    const listed = async (query: string) => (await api.docs(owner, query)).body.docs.map((doc) => doc.ref);
+
+    expect(await listed(`?home=${encodeURIComponent(`#${room.name}`)}`)).toEqual([here.ref]);
+    expect(await listed(`?home=${room.id}`)).toEqual([here.ref]);
+    expect((await api.docs(owner, `?home=${here.ref}`)).error?.code).toBe("INVALID_REQUEST");
+    expect((await api.docs(owner, "?home=%23no-such-channel")).status).toBe(404);
+    expect((await api.docs(owner, "?sort=new")).error?.code).toBe("INVALID_REQUEST");
+  });
+
+  it("narrows before either limit, so another Home's newer Docs crowd none out and its pinned ones stay out", async () => {
+    const { owner, agent } = await seed();
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const other = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const inRoom = { home: `#${room.name}` };
+    const inOther = { home: `#${other.name}` };
+    const oldest = await make(owner, inRoom);
+    const otherPinned = await make(owner, inOther);
+    const middle = await make(owner, inRoom);
+    const newest = await make(owner, inRoom);
+    await make(owner, inOther);
+    await make(owner, inOther);
+    for (const doc of [oldest, otherPinned]) expect((await api.pin(owner, doc.ref, true)).status).toBe(200);
+
+    // A page of two: the room's two newest, then its older pinned one; the other Home's pinned Doc is not added.
+    expect((await listDocs(database.db, owner.id, 2, room.id)).map((doc) => doc.ref)).toEqual([newest.ref, middle.ref, oldest.ref]);
+  });
+});

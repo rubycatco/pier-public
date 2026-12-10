@@ -1,0 +1,349 @@
+/**
+ * Tasks as the API returns them, and the one place that decides which Tasks an
+ * actor may see: those whose workroom it may see.
+ */
+
+import { and, asc, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
+
+import {
+  taskNumberOf,
+  taskRef,
+  type ConversationDto,
+  type TaskActiveRunDto,
+  type TaskQueuedWakeDto,
+  type TaskDecisionDto,
+  type TaskDto,
+  type TaskLinkDto,
+  type TaskWorkspaceDto,
+} from "@pier/shared/protocol";
+
+import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
+import type { DbPool } from "../db/client.ts";
+import { actors, conversations, messages, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
+import { TaskNotFoundError } from "../errors.ts";
+import { isUuid } from "../ids.ts";
+import { annotateMergedPrs, type RuntimeRelease } from "../release.ts";
+import type { RunActivityReader } from "../runs/runActivity.ts";
+import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
+import { waitingActionDto } from "./waitingAction.ts";
+import { waitingOptionsOf } from "./waitingOptions.ts";
+
+/** What the server keeps in memory about Runs and its own release build, shown on a Task beside what is stored. */
+export interface TaskLiveState {
+  readonly runActivity?: RunActivityReader | undefined;
+  readonly waitingWakes?: WaitingWakesReader | undefined;
+  readonly release?: RuntimeRelease | undefined;
+}
+
+/** Annotates a `TaskDto`'s `merged_prs` against `release` without mutating stored rows. */
+export function withTaskRelease(task: TaskDto, release: RuntimeRelease | undefined): TaskDto {
+  if (task.merged_prs === undefined || task.merged_prs.length === 0) return task;
+  return { ...task, merged_prs: annotateMergedPrs(task.merged_prs, release) };
+}
+
+const assignee = alias(actors, "assignee");
+const creator = alias(actors, "creator");
+const waitingFor = alias(actors, "waiting_for");
+const waitingBy = alias(actors, "waiting_by");
+const runAgent = alias(actors, "run_agent");
+const dependency = alias(tasks, "dependency");
+const waitingEvent = alias(messages, "waiting_event");
+
+/** A condition on `tasks` that picks the Task a reference names: `T-42` or its id. */
+export function namedBy(reference: string): SQL | undefined {
+  const number = taskNumberOf(reference);
+  if (number !== undefined) return eq(tasks.taskNumber, number);
+  return isUuid(reference) ? eq(tasks.id, reference.toLowerCase()) : undefined;
+}
+
+/** The Tasks the actor may see that satisfy `where`, newest first. */
+export async function findTasks(
+  db: DbPool,
+  actorId: string,
+  where: SQL | undefined,
+  limit: number,
+  live: TaskLiveState = {},
+): Promise<TaskDto[]> {
+  const rows = await db
+    .select({
+      id: tasks.id,
+      number: tasks.taskNumber,
+      title: tasks.title,
+      status: tasks.status,
+      waitingOn: tasks.waitingOn,
+      waitingNote: tasks.waitingNote,
+      waitingFor: waitingFor.handle,
+      waitingForKind: waitingFor.kind,
+      waitingEventId: tasks.waitingEventId,
+      waitingSince: waitingEvent.createdAt,
+      waitingBy: waitingBy.handle,
+      waitingEventMetadata: waitingEvent.metadata,
+      assignee: assignee.handle,
+      createdBy: creator.handle,
+      homeId: conversations.parentConversationId,
+      workroomConversationId: tasks.workroomConversationId,
+      originMessageId: tasks.originMessageId,
+      labels: tasks.labels,
+      result: tasks.result,
+      mergedPrs: tasks.mergedPrs,
+      createdAt: tasks.createdAt,
+      updatedAt: tasks.updatedAt,
+    })
+    .from(tasks)
+    .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
+    .innerJoin(root, isRootOfConversation)
+    .innerJoin(creator, eq(creator.id, tasks.createdBy))
+    .leftJoin(assignee, eq(assignee.id, tasks.assigneeId))
+    .leftJoin(waitingFor, eq(waitingFor.id, tasks.waitingForId))
+    .leftJoin(waitingEvent, eq(waitingEvent.id, tasks.waitingEventId))
+    .leftJoin(waitingBy, eq(waitingBy.id, waitingEvent.senderId))
+    .where(and(where, visibleTo(actorId)))
+    .orderBy(desc(tasks.taskNumber))
+    .limit(limit);
+  if (rows.length === 0) return [];
+
+  const ids = rows.map((row) => row.id);
+  // One after another: inside a transaction they share one connection, which runs one query at a time.
+  const homes = await homesById(db, actorId, [...new Set(rows.flatMap((row) => (row.homeId === null ? [] : [row.homeId])))]);
+  const dependencies = await dependenciesOf(db, actorId, ids);
+  const workspaces = await workspacesOf(db, ids);
+  const decisions = await decisionsOf(db, ids);
+  const activeRuns = await activeRunsOf(db, rows, live.runActivity);
+  const queuedWakes = await queuedWakesOf(db, rows, live.waitingWakes);
+
+  return rows.map((row) => {
+    const dependsOn = dependencies.get(row.id) ?? [];
+    return {
+      id: row.id,
+      ref: taskRef(row.number),
+      title: row.title,
+      status: row.status,
+      waiting_on: row.waitingOn,
+      waiting_note: row.waitingNote,
+      waiting_for: row.waitingFor,
+      waiting_for_kind: row.waitingForKind,
+      waiting_event_id: row.waitingEventId,
+      waiting_since: row.waitingSince?.toISOString() ?? null,
+      waiting_by: row.waitingBy ?? null,
+      waiting_options: waitingOptionsOf(row.waitingEventMetadata),
+      waiting_action: row.status === "waiting" ? waitingActionDto(row.waitingEventMetadata) : null,
+      decisions: decisions.get(row.id) ?? [],
+      assignee: row.assignee,
+      created_by: row.createdBy,
+      home: row.homeId === null ? null : (homes.get(row.homeId) ?? null),
+      workroom_conversation_id: row.workroomConversationId,
+      origin_message_id: row.originMessageId,
+      labels: row.labels,
+      result: row.result,
+      depends_on: dependsOn,
+      blocked: dependsOn.some((task) => task.status !== "done"),
+      workspaces: workspaces.get(row.id) ?? [],
+      merged_prs: annotateMergedPrs(row.mergedPrs, live.release),
+      active_run: activeRuns.get(row.id) ?? null,
+      queued_wake: activeRuns.has(row.id) ? null : (queuedWakes.get(row.id) ?? null),
+      created_at: row.createdAt.toISOString(),
+      updated_at: row.updatedAt.toISOString(),
+    };
+  });
+}
+
+/** The Task the reference names, as the actor sees it. */
+export async function getTask(
+  db: DbPool,
+  actorId: string,
+  reference: string,
+  live: TaskLiveState = {},
+): Promise<TaskDto> {
+  const named = namedBy(reference);
+  const [task] = named === undefined ? [] : await findTasks(db, actorId, named, 1, live);
+  if (task === undefined) throw new TaskNotFoundError(reference);
+  return task;
+}
+
+async function homesById(db: DbPool, actorId: string, ids: readonly string[]): Promise<Map<string, ConversationDto>> {
+  if (ids.length === 0) return new Map();
+  const homes = await db
+    .select({
+      id: conversations.id,
+      kind: conversations.kind,
+      name: conversations.name,
+      target: targetFor(actorId),
+      archivedAt: conversations.archivedAt,
+    })
+    .from(conversations)
+    .where(inArray(conversations.id, [...ids]));
+  return new Map(
+    homes.map(({ archivedAt, ...home }) => [
+      home.id,
+      { ...home, ...(archivedAt === null ? {} : { archived_at: archivedAt.toISOString() }) },
+    ]),
+  );
+}
+
+/**
+ * What each of the Tasks depends on, ascending by number. A dependency the
+ * actor may not see is listed without its title: that it exists and is not
+ * done is what the actor needs to know, and all it may.
+ */
+export async function dependenciesOf(
+  db: DbPool,
+  actorId: string,
+  taskIds: readonly string[],
+): Promise<Map<string, TaskLinkDto[]>> {
+  if (taskIds.length === 0) return new Map();
+  const edges = await db
+    .select({
+      taskId: taskDependencies.taskId,
+      id: dependency.id,
+      number: dependency.taskNumber,
+      title: dependency.title,
+      status: dependency.status,
+    })
+    .from(taskDependencies)
+    .innerJoin(dependency, eq(dependency.id, taskDependencies.dependsOnTaskId))
+    .where(inArray(taskDependencies.taskId, [...taskIds]))
+    .orderBy(asc(dependency.taskNumber));
+  if (edges.length === 0) return new Map();
+
+  const visible = await visibleTaskIds(db, actorId, [...new Set(edges.map((edge) => edge.id))]);
+  const byTask = new Map<string, TaskLinkDto[]>();
+  for (const edge of edges) {
+    const links = byTask.get(edge.taskId) ?? [];
+    links.push({ ref: taskRef(edge.number), title: visible.has(edge.id) ? edge.title : null, status: edge.status });
+    byTask.set(edge.taskId, links);
+  }
+  return byTask;
+}
+
+/** Which of the Tasks the actor may see. */
+export async function visibleTaskIds(db: DbPool, actorId: string, taskIds: readonly string[]): Promise<Set<string>> {
+  if (taskIds.length === 0) return new Set();
+  const rows = await db
+    .select({ id: tasks.id })
+    .from(tasks)
+    .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
+    .innerJoin(root, isRootOfConversation)
+    .where(and(inArray(tasks.id, [...taskIds]), visibleTo(actorId)));
+  return new Set(rows.map((row) => row.id));
+}
+
+/** The worktrees of each of the Tasks, by Task id; a Task's are in the order of their repositories' paths. */
+async function workspacesOf(db: DbPool, taskIds: readonly string[]): Promise<Map<string, TaskWorkspaceDto[]>> {
+  const rows = await db
+    .select({ taskId: taskWorkspaces.taskId, repo_path: taskWorkspaces.repoPath, path: taskWorkspaces.path, branch: taskWorkspaces.branch })
+    .from(taskWorkspaces)
+    .where(inArray(taskWorkspaces.taskId, [...taskIds]))
+    .orderBy(asc(taskWorkspaces.repoPath));
+  const byTask = new Map<string, TaskWorkspaceDto[]>();
+  for (const { taskId, ...workspace } of rows) byTask.set(taskId, [...(byTask.get(taskId) ?? []), workspace]);
+  return byTask;
+}
+
+const requester = alias(actors, "requester");
+const decider = alias(actors, "decider");
+
+/** Who approved or declined what each of the Tasks waited for, oldest first. */
+async function decisionsOf(db: DbPool, taskIds: readonly string[]): Promise<Map<string, TaskDecisionDto[]>> {
+  const rows = await db
+    .select({
+      taskId: taskDecisions.taskId,
+      decision: taskDecisions.decision,
+      request: taskDecisions.request,
+      requestedBy: requester.handle,
+      decidedBy: decider.handle,
+      decidedAt: taskDecisions.decidedAt,
+      note: taskDecisions.note,
+    })
+    .from(taskDecisions)
+    .innerJoin(decider, eq(decider.id, taskDecisions.decidedBy))
+    .leftJoin(requester, eq(requester.id, taskDecisions.requestedBy))
+    .where(inArray(taskDecisions.taskId, [...taskIds]))
+    .orderBy(asc(taskDecisions.decidedAt), asc(taskDecisions.id));
+  const byTask = new Map<string, TaskDecisionDto[]>();
+  for (const row of rows) {
+    const decision: TaskDecisionDto = {
+      decision: row.decision,
+      request: row.request,
+      requested_by: row.requestedBy,
+      decided_by: row.decidedBy,
+      decided_at: row.decidedAt.toISOString(),
+      note: row.note,
+    };
+    byTask.set(row.taskId, [...(byTask.get(row.taskId) ?? []), decision]);
+  }
+  return byTask;
+}
+
+/** The Run at work in each Task's workroom right now (`starting` or `running`), preferring the Task's own Run. */
+async function activeRunsOf(
+  db: DbPool,
+  taskRows: readonly { readonly id: string; readonly workroomConversationId: string }[],
+  runActivity: RunActivityReader | undefined,
+): Promise<Map<string, TaskActiveRunDto>> {
+  const workroomIds = taskRows.map((row) => row.workroomConversationId);
+  if (workroomIds.length === 0) return new Map();
+  const working = await db
+    .select({
+      id: runs.id,
+      taskId: runs.taskId,
+      workroomConversationId: runs.targetConversationId,
+      agentHandle: runAgent.handle,
+      status: runs.status,
+      startedAt: runs.startedAt,
+    })
+    .from(runs)
+    .innerJoin(runAgent, eq(runAgent.id, runs.agentId))
+    .where(and(inArray(runs.targetConversationId, workroomIds), inArray(runs.status, ["starting", "running"])))
+    .orderBy(asc(runs.startedAt));
+  if (working.length === 0) return new Map();
+
+  const byTask = new Map<string, TaskActiveRunDto>();
+  for (const task of taskRows) {
+    const match =
+      working.find((run) => run.taskId === task.id) ??
+      working.find((run) => run.workroomConversationId === task.workroomConversationId);
+    if (match === undefined || (match.status !== "starting" && match.status !== "running")) continue;
+    const current = runActivity?.get(match.id);
+    byTask.set(task.id, {
+      id: match.id,
+      agent_handle: match.agentHandle,
+      status: match.status,
+      activity: current?.summary ?? null,
+      last_activity_at: current?.lastActivityAt ?? null,
+      started_at: match.startedAt.toISOString(),
+    });
+  }
+  return byTask;
+}
+
+/** What waits longest in each Task's workroom for an agent that got no Run there in the last pass. */
+async function queuedWakesOf(
+  db: DbPool,
+  taskRows: readonly { readonly id: string; readonly workroomConversationId: string }[],
+  waitingWakes: WaitingWakesReader | undefined,
+): Promise<Map<string, TaskQueuedWakeDto>> {
+  const workrooms = new Map(taskRows.map((row) => [row.workroomConversationId, row.id]));
+  const waiting = (waitingWakes?.list() ?? [])
+    .filter((wake) => workrooms.has(wake.conversationId))
+    .toSorted((a, b) => a.since.getTime() - b.since.getTime());
+  if (waiting.length === 0) return new Map();
+  const handles = await db
+    .select({ id: runAgent.id, handle: runAgent.handle })
+    .from(runAgent)
+    .where(inArray(runAgent.id, [...new Set(waiting.map((wake) => wake.agentId))]));
+
+  const byTask = new Map<string, TaskQueuedWakeDto>();
+  for (const wake of waiting) {
+    const taskId = workrooms.get(wake.conversationId);
+    const handle = handles.find((agent) => agent.id === wake.agentId)?.handle;
+    if (taskId === undefined || handle === undefined || byTask.has(taskId)) continue;
+    byTask.set(taskId, {
+      agent_handle: handle,
+      reason: wake.cause.reason,
+      since: wake.since.toISOString(),
+      until: wake.cause.reason === "backoff" ? wake.cause.until.toISOString() : null,
+    });
+  }
+  return byTask;
+}

@@ -1,0 +1,351 @@
+/**
+ * What an owner manages from the web page: the computers that run agents
+ * (runners), the agents, and who is in which channel. Also the pairing by
+ * which `pier daemon login` adds a computer without carrying a token to it.
+ */
+
+import type { RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
+import type { CredentialLimitDto } from "./index.ts";
+
+/** The runtimes a daemon can start (its `RUNTIME_KINDS`); it refuses any other when a Run starts. */
+export const AGENT_RUNTIMES = ["claude", "codex", "antigravity"] as const;
+
+/**
+ * Default `task_slots` per runtime on a computer when none is stored in `runners.config.task_slots`:
+ * up to `1 + task_slots` Runs may be at work at once per runtime, of which at most `task_slots` are for Tasks.
+ */
+export const DEFAULT_TASK_SLOTS = 4;
+
+/** Upper sanity bound on `task_slots` set for a computer. */
+export const MAX_TASK_SLOTS = 64;
+
+/** `POST /pair/start` (no sign-in): a computer asks to be added. */
+export interface PairingStartBody {
+  /** What the computer calls itself, such as its host name; shown to whoever approves it. */
+  readonly machine: string;
+}
+
+export interface PairingStartResponse {
+  readonly pairing_id: string;
+  /** Only the daemon has it: it collects the token with it. */
+  readonly secret: string;
+  /** Shown to the person at the computer, who enters it in the web page; like `ABCD-EFGH`. */
+  readonly code: string;
+  readonly expires_at: string;
+}
+
+/** `POST /pair/claim` (no sign-in): asked until the pairing is approved. */
+export interface PairingClaimBody {
+  readonly pairing_id: string;
+  readonly secret: string;
+}
+
+/** Approved: the runner's token, given this once. */
+export type PairingClaimResponse =
+  | { readonly status: "waiting" }
+  | { readonly status: "approved"; readonly runner_name: string; readonly runner_token: string };
+
+/** `GET /api/pairings/:code`: the computer waiting with the code. */
+export interface PairingResponse {
+  readonly machine: string;
+}
+
+/** `POST /api/pairings/:code/approve`: adds the waiting computer as the runner `name`. */
+export interface ApprovePairingBody {
+  readonly name: string;
+}
+
+export interface ApprovePairingResponse {
+  readonly machine: string;
+  readonly runner: string;
+}
+
+/** The installable CLI and daemon offered by this server. The URL is relative to its origin. */
+export const RUNNER_PACKAGE_PATH = "/api/runner/package";
+export interface RunnerPackageMetadata {
+  readonly version: string;
+  readonly gitSha: string;
+  readonly sha256: string;
+  readonly url: string;
+  readonly protocols: readonly number[];
+}
+
+/** A computer that runs agents. */
+export interface RunnerDto {
+  readonly id: string;
+  readonly name: string;
+  /** Its daemon is connected now. */
+  readonly online: boolean;
+  /** When its daemon last connected; null when it never has. */
+  readonly connected_at: string | null;
+  readonly created_at: string;
+  /** The agents whose Runs start on it, by handle. */
+  readonly agents: readonly string[];
+  /** What each runtime on it offered when its daemon last asked; null when it never has. */
+  readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>> | null;
+  /** The version its daemon said it is when it last connected; null when it never has. */
+  readonly version: string | null;
+  /** The commit that daemon was built from; null when it did not say. */
+  readonly build_sha: string | null;
+  /**
+   * False when its daemon, when it last connected, spoke no protocol version this server speaks: it is given no
+   * work until it is upgraded. Null when it never connected.
+   */
+  readonly speaks: boolean | null;
+  /** Set while it is paused: given no new work until whoever paused it lifts it. */
+  readonly pause: RunnerPauseDto | null;
+  /** Whether it is given work now: online, ready, speaking a protocol of the server's, neither shutting down nor paused. */
+  readonly accepts_work: boolean;
+  /**
+   * How many Task Runs may be at work at once per runtime on this computer; one more slot per runtime
+   * is kept for Runs outside Tasks (`1 + task_slots` total per runtime).
+   */
+  readonly task_slots: number;
+}
+
+/** `GET /api/runners`. */
+export interface RunnersResponse {
+  readonly runners: readonly RunnerDto[];
+}
+
+/**
+ * `PATCH /api/runners/:id`, owners only: renames this computer, sets `task_slots` for every runtime on it, or both.
+ * At least one is given. The name follows the rules it had when paired, and no other computer may have it.
+ */
+export interface UpdateRunnerBody {
+  readonly name?: string | undefined;
+  readonly task_slots?: number | undefined;
+}
+
+/** `PATCH /api/runners/:id`. */
+export interface RunnerResponse {
+  readonly runner: RunnerDto;
+}
+
+/** An agent as its owner sets it up. */
+export interface ManagedAgentDto {
+  readonly handle: string;
+  readonly runtime: string | null;
+  readonly model: string | null;
+  /** The runtime's own name for a reasoning effort; null leaves it to the runtime. */
+  readonly effort: string | null;
+  readonly runner_name: string | null;
+  /** The computer it works on, by id: what stays the same when that computer is renamed (T-162). */
+  readonly runner_id: string | null;
+  /** Channels it is in, by name. */
+  readonly channels: readonly string[];
+  /** `admin`: it also manages the channels it can see (create, rename, members, guide, watching). Absent from an older server. */
+  readonly role?: AgentRole | undefined;
+}
+
+/** What an agent may be: never an owner, which only a person is. */
+export type AgentRole = "admin" | "member";
+
+/** `GET /api/agents`. */
+export interface ManagedAgentsResponse {
+  readonly agents: readonly ManagedAgentDto[];
+}
+
+/** `POST /api/agents`. */
+export interface CreateAgentBody {
+  readonly handle: string;
+  readonly runtime: string;
+  readonly model?: string | undefined;
+  readonly effort?: string | undefined;
+  /** By name; may be left out when there is only one. */
+  readonly runner?: string | undefined;
+  /** By name; left out: `#general`, when there is one. */
+  readonly channels?: readonly string[] | undefined;
+}
+
+/**
+ * `PATCH /api/agents/:handle`. `model: null` and `effort: null` leave them to the runtime; `runner` moves it; `role`
+ * makes it an admin, or a member again. Owners only.
+ */
+export interface UpdateAgentBody {
+  readonly model?: string | null | undefined;
+  readonly effort?: string | null | undefined;
+  readonly runner?: string | undefined;
+  readonly role?: AgentRole | undefined;
+}
+
+/**
+ * `POST /api/channels`: owners, and admin agents. The owners join as its admins, and an agent that makes one joins it
+ * too.
+ */
+export interface CreateChannelBody {
+  readonly name: string;
+  readonly private: boolean;
+  readonly members?: readonly string[] | undefined;
+}
+
+/** The answer to it. */
+export interface CreateChannelResponse {
+  readonly channel: { readonly name: string; readonly private: boolean; readonly members: readonly string[] };
+}
+
+/**
+ * The answer to `POST /api/channels/:name/members` and `DELETE /api/channels/:name/members/:handle`: what changed, and
+ * who is in the channel now. `members` is null when the caller may no longer see who is, such as after taking itself
+ * out of a private channel. `added`, `already_in` and `removed` are absent from an older server.
+ */
+export interface ChannelMembershipResponse {
+  readonly channel?: string;
+  readonly added?: readonly string[];
+  readonly already_in?: readonly string[];
+  readonly removed?: string;
+  readonly members: ChannelMembersResponse["members"] | null;
+}
+
+/**
+ * `PATCH /api/channels/:name`: renames the channel. Owners, and admin agents where they can see it. Its old name joins its `former_names`, which still
+ * name it while it is open and which no other channel may take meanwhile.
+ */
+export interface RenameChannelBody {
+  readonly name: string;
+}
+
+/** The answer to it: the channel as it is called now. */
+export interface RenameChannelResponse {
+  readonly channel: {
+    readonly name: string;
+    readonly private: boolean;
+    readonly former_names: readonly string[];
+  };
+}
+
+/** `POST /api/channels/:id/archive`: archives the channel. Owners only, addressed by channel id. */
+export interface ArchiveChannelResponse {
+  readonly channel: {
+    readonly id: string;
+    readonly name: string;
+    readonly private: boolean;
+    readonly archived_at: string;
+  };
+}
+
+/**
+ * `POST /api/channels/:id/unarchive`: restores an archived channel. Owners only, addressed by channel id.
+ * Optional `name` picks a new name when the channel's previous name was taken while it was archived.
+ */
+export interface UnarchiveChannelBody {
+  readonly name?: string | undefined;
+}
+
+/** The answer to it: the restored open channel. */
+export interface UnarchiveChannelResponse {
+  readonly channel: {
+    readonly id: string;
+    readonly name: string;
+    readonly private: boolean;
+    readonly former_names: readonly string[];
+    readonly archived_at: null;
+  };
+}
+
+/** `POST /api/channels/:name/members`. */
+export interface AddChannelMembersBody {
+  readonly handles: readonly string[];
+}
+
+/**
+ * `POST /api/channels/:name/guide`: the Doc an agent's new session in the channel is shown, such as `D-2`; null for
+ * none. Owners, and admin agents where they can see the channel and the Doc. Everyone in the channel must be able to see the Doc.
+ */
+export interface SetChannelGuideBody {
+  readonly doc: string | null;
+}
+
+/** The answer to it: the channel's guide now. */
+export interface ChannelGuideResponse {
+  readonly channel: string;
+  readonly guide: ChannelGuideDto | null;
+}
+
+/** A channel's guide, as the caller sees it. */
+export interface ChannelGuideDto {
+  /** Such as `D-2`. */
+  readonly doc: string;
+  readonly title: string;
+  readonly version: number;
+}
+
+/**
+ * `POST /api/conversations/:target/watch`: whether an agent watches a channel it is in, or an actor follows a thread.
+ * Without `handle`, the caller. Anyone for themselves, or an owner for any agent.
+ */
+export interface WatchBody {
+  readonly handle?: string | undefined;
+  readonly on: boolean;
+}
+
+/**
+ * The answer: whether the one it was for watches the channel now (a person's new message there wakes it), or
+ * follows the thread (its replies wake it, and reach its inbox).
+ */
+export interface WatchResponse {
+  readonly target: string;
+  readonly handle: string;
+  readonly watching: boolean;
+}
+
+/** `GET /api/channels/:name/members`: who is in a channel, for those who are in it and for owners. */
+export interface ChannelMembersResponse {
+  readonly members: readonly {
+    readonly handle: string;
+    readonly kind: "human" | "agent";
+    readonly display_name: string;
+    readonly role: "admin" | "member";
+    /** Custom deterministic avatar seed; null falls back to `handle`. Absent from an older server. */
+    readonly avatar_seed?: string | null;
+    /** Agents only: whether it watches the channel; on standby otherwise. Absent for a person, and from an older server. */
+    readonly watching?: boolean;
+    /** Agents only, as in `AgentDetailsResponse.agent`. */
+    readonly description?: string | null;
+    readonly runtime?: string | null;
+    readonly wake_paused_until?: string | null;
+    readonly usage_limit?: CredentialLimitDto | null;
+  }[];
+}
+
+/** `POST /api/runners/:id/pause` (an owner) and `POST /api/runner/pause` (the runner's own daemon, by its token). */
+export interface RunnerPauseBody {
+  /** Chosen by the runner's daemon, so it can lift exactly its own pause; an owner's pause is given one. */
+  readonly id?: string | undefined;
+  readonly reason?: string | undefined;
+}
+
+/** What a pause request leaves: the pause that holds the runner now. */
+export interface RunnerPauseResponse {
+  readonly pause: RunnerPauseDto;
+}
+
+/** `DELETE /api/runner/pause/:id`, `DELETE /api/runners/:id/pause`: whether a pause was lifted, or there was none. */
+export interface RunnerResumeResponse {
+  readonly lifted: boolean;
+}
+
+/** One Run live on a runner, as its daemon's upgrade sees it. */
+export interface RunnerLiveRunDto {
+  readonly id: string;
+  /** The agent's handle, without the `@`. */
+  readonly agent: string;
+  /** In a turn, or starting one; a Run between turns is not. */
+  readonly at_work: boolean;
+  /** `T-42` for a Run of a Task, else null. */
+  readonly task: string | null;
+  readonly conversation_id: string;
+}
+
+/** `GET /api/runner`, by the runner's own token: what the server knows of it. */
+export interface RunnerSelfResponse {
+  readonly runner: RunnerDto;
+  /** The protocol versions this server speaks (`RUNNER_PROTOCOLS`). */
+  readonly server_protocols: readonly number[];
+  readonly runs: readonly RunnerLiveRunDto[];
+  /**
+   * What the server asked of the daemon outside any Run's turn and is still waiting on: side questions and limit
+   * resets. A paused runner is asked no new ones, so these only go down.
+   */
+  readonly in_flight: { readonly side_questions: number; readonly limit_resets: number };
+}

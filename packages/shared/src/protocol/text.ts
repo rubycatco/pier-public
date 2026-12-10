@@ -1,0 +1,202 @@
+/**
+ * How messages look as plain text, wherever Pier shows them: the `pier` command's
+ * output and what the server hands to an agent's runtime. One format, so an
+ * agent reads a delivered message and a `pier read` page the same way.
+ */
+
+import type { CredentialLimitDto, MessageDto, QueuedWakeDto } from "./index.ts";
+
+/**
+ * Prefix of every line of text written by someone else. Whatever a message
+ * says, it cannot be mistaken for Pier's own words or for the start of another message.
+ */
+export const QUOTE_GUTTER = "  │ ";
+
+/** `2026-12-05 18:02 UTC` from an ISO timestamp. */
+export function formatMinute(iso: string): string {
+  return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
+}
+
+type ShownMessage = Pick<MessageDto, "conv_seq" | "sender_handle" | "kind" | "content" | "created_at" | "by_server">;
+
+export function formatMessage(message: ShownMessage): string {
+  const kind = message.kind === "chat" ? "" : ` (${message.kind})`;
+  const body = message.content
+    .split("\n")
+    .map((line) => QUOTE_GUTTER + line)
+    .join("\n");
+  const sender = message.by_server === true ? "Pier server" : `@${message.sender_handle}`;
+  return `[${message.conv_seq}] ${sender}${kind}  ${formatMinute(message.created_at)}\n${body}`;
+}
+
+/**
+ * Makes text safe to place inside one of Pier's blocks: a tag of Pier's inside
+ * it, such as `</memory-index>`, would otherwise end the block early or start
+ * a false one. Pier's blocks are those named `memory-…`, `pier-…` and `channel-guide…`.
+ */
+export const escapePierTags = (text: string): string => text.replaceAll(/<(?=\/?(?:memory-|pier-|channel-guide))/gi, "&lt;");
+
+// Token costs in twelfths, to stay in integers: ASCII is about 4 bytes per token, other scripts
+// about 1.5 bytes per token in UTF-8. One rough measure for every limit on what an agent is shown,
+// so that text in Chinese and text in English get the same share of the context window.
+const TWELFTHS_PER_TOKEN = 12;
+const ASCII_COST = 3;
+const COST_PER_NON_ASCII_BYTE = 8;
+
+function costOf(character: string): number {
+  const codePoint = character.codePointAt(0) ?? 0;
+  if (codePoint < 0x80) return ASCII_COST;
+  return (codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4) * COST_PER_NON_ASCII_BYTE;
+}
+
+/** A rough count of the tokens a model spends on the text. */
+export function estimateTokens(text: string): number {
+  let cost = 0;
+  for (const character of text) cost += costOf(character);
+  return Math.ceil(cost / TWELFTHS_PER_TOKEN);
+}
+
+/** How many UTF-16 code units of the text, from its start, fit in so many estimated tokens. */
+export function lengthWithinTokens(text: string, tokenLimit: number): number {
+  const allowance = tokenLimit * TWELFTHS_PER_TOKEN;
+  let cost = 0;
+  let end = 0;
+  for (const character of text) {
+    cost += costOf(character);
+    if (cost > allowance) break;
+    end += character.length;
+  }
+  return end;
+}
+
+/**
+ * One account waiting for a limit, in a sentence, with times as `at` writes them. Says whether the time is the
+ * reset the runtime reported or Pier's own guess, and that it is the earliest: a full machine may start them later.
+ */
+export function formatCredentialLimit(limit: CredentialLimitDto, at: (iso: string) => string): string {
+  const where = `${limit.runtime} on ${limit.runner_name}`;
+  const when = at(limit.until);
+  if (limit.failure === "rate_limited") return `${where}: rate limited for now. Its agents there may start turns again after ${when}.`;
+  const what = `${where}: usage limit reached${limit.limit_type === null ? "" : ` (${limit.limit_type})`}.`;
+  return limit.reset_reported
+    ? `${what} ${limit.runtime} reports that it resets at ${when}; its agents there may start turns again after that.`
+    : `${what} ${limit.runtime} did not say when it resets; Pier tries again after ${when}.`;
+}
+
+/** A Run that something waits for, as the caller may see it: its conversation is null when hidden from them. */
+export interface HeldBy {
+  readonly agent_handle: string;
+  readonly target: string | null;
+}
+
+/**
+ * Why something that needs an agent has no Run yet, in a phrase: `no slot for Tasks is free (at work: @max in T-9)`.
+ * `heldBy` are the Runs of `held_by` that the caller was shown; times as `at` writes them.
+ */
+export function formatWakeWait(
+  wake: Pick<QueuedWakeDto, "reason" | "until" | "runner_name">,
+  heldBy: readonly HeldBy[],
+  at: (iso: string) => string,
+): string {
+  const atWork = heldBy.map((run) => `@${run.agent_handle} in ${run.target ?? "a conversation you cannot see"}`).join(", ");
+  const holding = atWork === "" ? "" : ` (at work: ${atWork})`;
+  switch (wake.reason) {
+    case "no_runner":
+      return "the agent has no runtime or machine set, so it cannot be woken";
+    case "runner_offline":
+      return `${wake.runner_name === null ? "its machine" : `the machine ${wake.runner_name}`} is not connected`;
+    case "backoff":
+      return `its Runs kept failing; it is tried again${wake.until === null ? " later" : ` at ${at(wake.until)}`}`;
+    case "usage_limit":
+      return "its account waits for a usage limit";
+    case "no_slot":
+      return `no slot is free on ${wake.runner_name ?? "its machine"}${holding}`;
+    case "no_task_slot":
+      return `no slot for Tasks is free on ${wake.runner_name ?? "its machine"}${holding}`;
+    case "busy": {
+      const where = heldBy[0]?.target;
+      return `its Run is at work ${where === undefined || where === null ? "elsewhere" : `in ${where}`} and comes here when that turn ends`;
+    }
+  }
+}
+
+/** Maximum Unicode code points returned in `InboxEntry.topic` for a thread's parent message. */
+export const MAX_THREAD_TOPIC_CHARS = 48;
+
+function attachmentLabelFromUrl(rawUrl: string): string {
+  const withoutHash = rawUrl.split("#")[0]?.split("?")[0] ?? "";
+  const segment = withoutHash.split("/").filter((part) => part !== "").at(-1);
+  if (segment === undefined) return "[image]";
+  try {
+    const decoded = decodeURIComponent(segment).trim();
+    return decoded === "" ? "[image]" : decoded;
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * Condenses a thread's parent Markdown message into a single-line plain-text topic summary
+ * (up to `maxChars` code points), stripping Markdown formatting without external dependencies.
+ * Returns `undefined` when the message contains no displayable text.
+ */
+export function summarizeThreadTopic(markdown: string, maxChars: number = MAX_THREAD_TOPIC_CHARS): string | undefined {
+  if (maxChars <= 0) return undefined;
+  let text = markdown.replaceAll(/[\uE000\uE001]/g, "").replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+  // Drop code-fence opening/closing lines while keeping any code inside if there is no surrounding prose.
+  text = text.replaceAll(/^ {0,3}(?:`{3,}|~{3,})[^\n]*$/gm, "");
+  // Drop horizontal rules and GFM table separator rows (`| --- | --- |`).
+  text = text.replaceAll(/^ {0,3}(?:[-*_]\s*){3,}$/gm, "");
+  text = text.replaceAll(/^\|?(?:\s*:?-+:?\s*\|)+\s*:?-+:?\s*\|?$/gm, "");
+  // Strip per-line block prefixes: blockquotes (`>`), headings (`#`), list markers, task checkboxes, and GFM table pipes.
+  text = text
+    .split("\n")
+    .map((line) => {
+      let cleaned = line.trim();
+      if (/^\|.*\|$/.test(cleaned)) {
+        cleaned = cleaned.replaceAll(/^\|\s*|\s*\|$/g, "").replaceAll(/\s*\|\s*/g, " ");
+      }
+      while (/^>\s*/.test(cleaned)) cleaned = cleaned.replace(/^>\s*/, "");
+      cleaned = cleaned.replace(/^#{1,6}\s+/, "");
+      cleaned = cleaned.replace(/^(?:[-*+]|\d+\.)\s+/, "");
+      cleaned = cleaned.replace(/^\[[ xX]\]\s+/, "");
+      return cleaned;
+    })
+    .join(" ");
+
+  // Images `![alt](url)` -> alt text, or the attachment filename / `[image]`.
+  text = text.replaceAll(/!\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_all, alt: string, url: string) => {
+    const trimmedAlt = alt.trim();
+    return trimmedAlt !== "" ? trimmedAlt : attachmentLabelFromUrl(url);
+  });
+  // Links `[label](url)` -> label (or url when empty).
+  text = text.replaceAll(/\[([^\]]*)\]\(([^)\s]+)(?:\s+"[^"]*")?\)/g, (_all, label: string, url: string) => {
+    const trimmedLabel = label.trim();
+    return trimmedLabel !== "" ? trimmedLabel : url;
+  });
+
+  // Protect inline code spans before stripping emphasis markers.
+  const codeSpans: string[] = [];
+  text = text.replaceAll(/`([^`\n]+)`/g, (_all, code: string) => {
+    const token = `\uE000${codeSpans.length}\uE001`;
+    codeSpans.push(code);
+    return token;
+  });
+
+  text = text
+    .replaceAll(/\*\*([^*\n]+)\*\*/g, "$1")
+    .replaceAll(/__([^_\n]+)__/g, "$1")
+    .replaceAll(/~~([^~\n]+)~~/g, "$1")
+    .replaceAll(/(?<![A-Za-z0-9*])\*([^*\n]+)\*(?![A-Za-z0-9*])/g, "$1")
+    .replaceAll(/(?<![A-Za-z0-9_])_([^_\n]+)_(?![A-Za-z0-9_])/g, "$1");
+
+  text = text.replaceAll(/\uE000(\d+)\uE001/g, (_all, idx: string) => codeSpans[Number(idx)] ?? "");
+  text = text.replaceAll(/\s+/g, " ").trim();
+  if (text === "") return undefined;
+
+  const chars = Array.from(text);
+  if (chars.length <= maxChars) return text;
+  if (maxChars === 1) return "…";
+  const prefix = chars.slice(0, maxChars - 1).join("").trimEnd();
+  return `${prefix}…`;
+}

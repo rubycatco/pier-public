@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+
+import type { DraftStorage } from "../messages/drafts.ts";
+import { SESSION_KEY } from "../session.ts";
+import {
+  activeDecisionFor,
+  BOARD_VIEW_FOR_NOT_IN_BUILD,
+  createBoardViewStore,
+  createTaskFormDraftStore,
+  EMPTY_TASK_FORM_DRAFT,
+  INITIAL_BOARD_VIEW,
+  taskFormDraftStorageKey,
+} from "./taskFormDrafts.ts";
+
+function createMemoryStorage(): DraftStorage {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => {
+      map.set(key, value);
+    },
+    removeItem: (key) => {
+      map.delete(key);
+    },
+  };
+}
+
+describe("Task form drafts across sidebar card switches", () => {
+  it("isolates decision notes and closing conclusions per Task reference (case-insensitive)", () => {
+    const store = createTaskFormDraftStore();
+    store.chooseDecision("t-12", "approve", "evt-1");
+    store.writeNote("T-12", "Merge once CI is green.", "evt-1");
+    store.chooseClosing("T-15", "done");
+    store.writeConclusion("t-15", "Shipped in PR #62.");
+
+    expect(activeDecisionFor(store.get("T-12"), "evt-1", true)).toEqual({
+      choice: "approve",
+      note: "Merge once CI is green.",
+    });
+    expect(store.get("T-15").closing).toBe("done");
+    expect(store.get("T-15").conclusion).toBe("Shipped in PR #62.");
+    expect(store.get("T-99")).toBe(EMPTY_TASK_FORM_DRAFT);
+  });
+
+  it("keeps typed text when collapsed with Esc, drops stale drafts when a new waiting request arrives, and clears on submit or sign-out", () => {
+    const store = createTaskFormDraftStore();
+    store.chooseDecision("T-12", "answer", "evt-1");
+    store.writeNote("T-12", "Use #/board?task=T-12.", "evt-1");
+
+    // Collapsed via Esc / "Not yet": hides the form, preserves the typed text for the same request.
+    store.chooseDecision("T-12", undefined, "evt-1");
+    expect(activeDecisionFor(store.get("T-12"), "evt-1", true)).toEqual({
+      choice: undefined,
+      note: "Use #/board?task=T-12.",
+    });
+    store.chooseDecision("T-12", "answer", "evt-1");
+    expect(activeDecisionFor(store.get("T-12"), "evt-1", true)).toEqual({
+      choice: "answer",
+      note: "Use #/board?task=T-12.",
+    });
+
+    // Server moved to a new waiting event: old draft does not apply to the new question.
+    expect(activeDecisionFor(store.get("T-12"), "evt-2", true)).toEqual({
+      choice: undefined,
+      note: "",
+    });
+
+    store.clearDecision("T-12");
+    expect(store.get("T-12")).toBe(EMPTY_TASK_FORM_DRAFT);
+
+    store.chooseClosing("T-12", "canceled");
+    store.writeConclusion("T-12", "Superseded.");
+    store.dispose();
+    expect(store.get("T-12")).toBe(EMPTY_TASK_FORM_DRAFT);
+    store.writeConclusion("T-12", "After sign-out");
+    expect(store.get("T-12")).toBe(EMPTY_TASK_FORM_DRAFT);
+  });
+
+  it("persists Task form notes per actor.id across reload, guards cross-tab sign-out, and clears on sign-out", () => {
+    const storage = createMemoryStorage();
+    storage.setItem(SESSION_KEY, "sk-1");
+
+    const first = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
+    first.chooseDecision("T-53", "approve", "evt-9");
+    first.writeNote("T-53", "Looks good to merge.", "evt-9");
+
+    const reopened = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
+    expect(activeDecisionFor(reopened.get("T-53"), "evt-9", true)).toEqual({
+      choice: "approve",
+      note: "Looks good to merge.",
+    });
+
+    reopened.dispose();
+    expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();
+  });
+});
+
+describe("board view state across card switches and full-page round-trips", () => {
+  it("preserves filters and horizontal/per-column scroll positions until sign-out", () => {
+    const view = createBoardViewStore();
+    view.update({ assignee: "@max", home: "#dev", focus: "waiting_on_me" });
+    view.setHorizontalScroll(420);
+    view.setColumnScroll("waiting", 180);
+    view.setColumnScroll("in_progress", 95);
+
+    expect(view.get()).toEqual({ focus: "waiting_on_me", assignee: "@max", home: "#dev" });
+    expect(view.getHorizontalScroll()).toBe(420);
+    expect(view.getColumnScroll("waiting")).toBe(180);
+    expect(view.getColumnScroll("in_progress")).toBe(95);
+    expect(view.getColumnScroll("todo")).toBe(0);
+
+    // Jumping from the global undeployed count clears assignee and Home filters so the list explains the count.
+    view.update(BOARD_VIEW_FOR_NOT_IN_BUILD);
+    expect(view.get()).toEqual({ focus: "not_in_build", assignee: "all", home: "all" });
+
+    view.dispose();
+    expect(view.get()).toEqual(INITIAL_BOARD_VIEW);
+    expect(view.getHorizontalScroll()).toBe(0);
+    expect(view.getColumnScroll("waiting")).toBe(0);
+  });
+});

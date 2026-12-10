@@ -1,0 +1,12 @@
+**/node_modules
+**/dist
+**/*.test.ts
+.git
+.amp
+.agents
+docs
+tests
+deploy
+*.log
+.env
+.env.*

@@ -1,0 +1,3 @@
+ALTER TABLE "conversations" ADD COLUMN "guide_doc_id" uuid;--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_guide_doc_id_docs_id_fk" FOREIGN KEY ("guide_doc_id") REFERENCES "public"."docs"("id") ON DELETE set null ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_guide_check" CHECK ("conversations"."guide_doc_id" IS NULL OR "conversations"."kind" IN ('channel', 'private'));

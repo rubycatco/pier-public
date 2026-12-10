@@ -1,0 +1,460 @@
+/**
+ * Pure presentation logic for Task status chips under origin messages and
+ * compact, grouped activity rows (`projection` and `event` messages) inside a
+ * conversation timeline.
+ */
+
+import {
+  MAX_ORIGIN_MESSAGES_QUERIED,
+  MAX_TASK_REFS_QUERIED,
+  taskNumberOf,
+  type MessageDto,
+  type TaskDto,
+} from "@pier/shared/protocol";
+
+import { asksAnAgent } from "../tasks/board.ts";
+import { splitWaitingPrompt } from "../tasks/waitingPrompt.ts";
+import {
+  formatDayDivider,
+  formatHourMinute,
+  sameCalendarDay,
+} from "../time.ts";
+import { parseProjection, type ParsedProjection } from "./taskCard.ts";
+
+/** Messages of one sender this close together are shown under one name. */
+export const SAME_BREATH_MS = 5 * 60_000;
+
+/** How many origin Task chips appear beside `ThreadLink` before folding into `+N`. */
+export const MAX_VISIBLE_ORIGIN_TASKS = 3;
+
+export type TaskChipTone = "amber" | "sea" | "emerald" | "neutral";
+
+export interface OriginTaskChip {
+  readonly ref: string;
+  readonly title: string;
+  readonly statusText: string;
+  readonly tone: TaskChipTone;
+  readonly waitingOnMe: boolean;
+  /** Primary one-line prompt when the Task waits on someone, for hover context. */
+  readonly promptHeadline?: string | undefined;
+}
+
+export interface ProjectionEntry {
+  readonly kind: "projection";
+  readonly message: MessageDto;
+  readonly parsed: ParsedProjection;
+  readonly liveTask: TaskDto | undefined;
+  /** Another projection for the same Task appears later in this timeline. */
+  readonly superseded: boolean;
+  /** Latest projection for this Task, and it still matches the human question or approval `liveTask` currently waits on. */
+  readonly activeWaiting: boolean;
+  /** `activeWaiting` is true, and the Task currently waits specifically for `myHandle`. */
+  readonly waitingOnMe: boolean;
+  /** Settled (superseded, or closed): eligible to fold with adjacent activity rows. */
+  readonly settled: boolean;
+}
+
+export interface EventEntry {
+  readonly kind: "event";
+  readonly message: MessageDto;
+}
+
+export type ActivityEntry = ProjectionEntry | EventEntry;
+
+export type TimelineItem =
+  | {
+      readonly kind: "chat";
+      readonly message: MessageDto;
+      readonly startsNew: boolean;
+      readonly continued: boolean;
+      readonly dayDivider?: string | undefined;
+    }
+  | {
+      readonly kind: "activity";
+      readonly entry: ActivityEntry;
+      readonly startsNew: boolean;
+      readonly dayDivider?: string | undefined;
+    }
+  | {
+      readonly kind: "activity_group";
+      readonly id: string;
+      readonly entries: readonly ActivityEntry[];
+      readonly summary: string;
+      readonly latestAt: string;
+      readonly startsNew: boolean;
+      readonly dayDivider?: string | undefined;
+    };
+
+/** True when two `Date` values fall on the same calendar year, month, and day in the display time zone. */
+export function sameLocalDay(one: Date, other: Date, timeZone?: string): boolean {
+  return sameCalendarDay(one, other, timeZone);
+}
+
+export { formatDayDivider, formatHourMinute };
+
+/** True when the Task currently waits for `myHandle` (a person, not another agent). */
+export function waitsForMe(
+  task: Pick<TaskDto, "status" | "waiting_for" | "waiting_for_kind">,
+  myHandle: string,
+): boolean {
+  return task.status === "waiting" && task.waiting_for_kind !== "agent" && task.waiting_for === myHandle;
+}
+
+const isClosedStatus = (status: string | undefined): boolean => status === "done" || status === "canceled";
+
+function originSortTier(task: TaskDto, myHandle: string): number {
+  if (waitsForMe(task, myHandle)) return 0;
+  return isClosedStatus(task.status) ? 2 : 1;
+}
+
+/**
+ * Compact status chips for the Tasks that came from one origin message. Tasks
+ * waiting on the signed-in person come first so `+N` folding never hides them.
+ */
+export function originTaskChips(tasks: readonly TaskDto[], myHandle: string): OriginTaskChip[] {
+  const seen = new Set<string>();
+  const unique: TaskDto[] = [];
+  for (const task of tasks) {
+    const key = task.ref.toUpperCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(task);
+  }
+  const sorted = unique.toSorted((one, other) => {
+    const tier = originSortTier(one, myHandle) - originSortTier(other, myHandle);
+    if (tier !== 0) return tier;
+    return (taskNumberOf(one.ref) ?? 0) - (taskNumberOf(other.ref) ?? 0);
+  });
+
+  return sorted.map((task): OriginTaskChip => {
+    const mine = waitsForMe(task, myHandle);
+    if (mine) {
+      const promptHeadline = splitWaitingPrompt(task.waiting_note).headline?.split("\n")[0] ?? undefined;
+      const statusText =
+        task.waiting_by != null
+          ? task.waiting_on === "approval"
+            ? `@${task.waiting_by} asks approval`
+            : `@${task.waiting_by} asks you`
+          : "Waiting on you";
+      return {
+        ref: task.ref,
+        title: task.title,
+        statusText,
+        tone: "amber",
+        waitingOnMe: true,
+        ...(promptHeadline === undefined ? {} : { promptHeadline }),
+      };
+    }
+    if (asksAnAgent(task)) {
+      return {
+        ref: task.ref,
+        title: task.title,
+        statusText: `Asking @${task.waiting_for ?? "agent"}`,
+        tone: "sea",
+        waitingOnMe: false,
+      };
+    }
+    if (task.status === "waiting") {
+      return {
+        ref: task.ref,
+        title: task.title,
+        statusText: task.waiting_for !== null ? `Waiting on @${task.waiting_for}` : "Waiting",
+        tone: "neutral",
+        waitingOnMe: false,
+      };
+    }
+    if (task.status === "in_progress") {
+      return { ref: task.ref, title: task.title, statusText: "In progress", tone: "sea", waitingOnMe: false };
+    }
+    if (task.status === "done") {
+      return { ref: task.ref, title: task.title, statusText: "Done ✓", tone: "emerald", waitingOnMe: false };
+    }
+    if (task.status === "canceled") {
+      return { ref: task.ref, title: task.title, statusText: "Canceled", tone: "neutral", waitingOnMe: false };
+    }
+    if (task.status === "backlog") {
+      return { ref: task.ref, title: task.title, statusText: "Backlog", tone: "neutral", waitingOnMe: false };
+    }
+    return {
+      ref: task.ref,
+      title: task.title,
+      statusText: task.blocked ? "Blocked" : "To do",
+      tone: "neutral",
+      waitingOnMe: false,
+    };
+  });
+}
+
+/**
+ * Deterministic `conv_seq` buckets of chat message ids to query `GET /api/tasks?origin_message_id=...`.
+ * Bucketing by `conv_seq` keeps earlier pages' query keys stable as new messages arrive or older pages load.
+ */
+export function originMessageBatches(
+  messages: readonly MessageDto[],
+  bucketSize = 50,
+): { readonly bucket: number; readonly ids: readonly string[] }[] {
+  const size = Math.min(Math.max(1, bucketSize), MAX_ORIGIN_MESSAGES_QUERIED);
+  const byBucket = new Map<number, string[]>();
+  for (const message of messages) {
+    if (message.kind !== "chat") continue;
+    const bucket = Math.floor((message.conv_seq - 1) / size);
+    const list = byBucket.get(bucket) ?? [];
+    list.push(message.id);
+    byBucket.set(bucket, list);
+  }
+  return [...byBucket.entries()]
+    .toSorted(([a], [b]) => a - b)
+    .map(([bucket, ids]) => ({ bucket, ids }));
+}
+
+/** Batches of distinct `T-n` references mentioned by projections in `messages`. */
+export function projectedTaskRefBatches(messages: readonly MessageDto[]): (readonly string[])[] {
+  const refs = new Set<string>();
+  for (const message of messages) {
+    if (message.kind !== "projection") continue;
+    const ref = parseProjection(message.content, message.task_ref).ref;
+    if (ref !== undefined) refs.add(ref.toUpperCase());
+  }
+  const all = [...refs].toSorted((a, b) => (taskNumberOf(a) ?? 0) - (taskNumberOf(b) ?? 0));
+  const batches: string[][] = [];
+  for (let index = 0; index < all.length; index += MAX_TASK_REFS_QUERIED) {
+    batches.push(all.slice(index, index + MAX_TASK_REFS_QUERIED));
+  }
+  return batches;
+}
+
+const DOC_EDIT_EVENT = /^Changed (D-[1-9]\d{0,14}) to version (\d+)\b/;
+const DOC_ANY_EVENT = /^(?:Created|Changed|Settled) (D-[1-9]\d{0,14})\b|^(D-[1-9]\d{0,14}) is working again\b|^(?:Resolved|Reopened) comment \[\d+\] on (D-[1-9]\d{0,14})\b/;
+const JOIN_EVENT = /^added (@[A-Za-z0-9][A-Za-z0-9_-]{0,31}(?:, @[A-Za-z0-9][A-Za-z0-9_-]{0,31})*) to #([^\s#]+)$/;
+
+export interface ParsedJoinEvent {
+  readonly handles: readonly string[];
+  readonly channel: string;
+}
+
+/** Parses a channel event written when a person's mention added someone (`added @a, @b to #ch`). */
+export function parseJoinEvent(content: string): ParsedJoinEvent | undefined {
+  const match = JOIN_EVENT.exec(content);
+  if (match?.[1] === undefined || match[2] === undefined) return undefined;
+  return {
+    handles: match[1].split(", ").map((item) => item.slice(1)),
+    channel: match[2],
+  };
+}
+
+function formatRefs(refs: readonly string[], maxShown = 3): string {
+  if (refs.length <= maxShown) return refs.join(", ");
+  return `${refs.slice(0, maxShown).join(", ")} +${refs.length - maxShown}`;
+}
+
+/** Summary line shown on a folded run of 2 or more consecutive activity rows. */
+export function describeActivityGroup(entries: readonly ActivityEntry[]): string {
+  const count = entries.length;
+  const docEdits = entries.map((entry) => (entry.kind === "event" ? DOC_EDIT_EVENT.exec(entry.message.content) : null));
+  if (docEdits.every((match) => match !== null)) {
+    const docRefs = [...new Set(docEdits.map((match) => match[1] ?? ""))].filter((ref) => ref !== "");
+    const firstVersion = docEdits[0]?.[2];
+    const lastVersion = docEdits.at(-1)?.[2];
+    if (docRefs.length === 1 && firstVersion !== undefined && lastVersion !== undefined) {
+      const range = firstVersion === lastVersion ? `v${firstVersion}` : `v${firstVersion}→v${lastVersion}`;
+      return `${count} Doc edits (${range})`;
+    }
+    if (docRefs.length > 0) return `${count} Doc edits · ${formatRefs(docRefs)}`;
+  }
+
+  if (entries.every((entry) => entry.kind === "event" && DOC_ANY_EVENT.test(entry.message.content))) {
+    const versions = docEdits.flatMap((match) => (match?.[2] === undefined ? [] : [match[2]]));
+    if (versions.length >= 2) {
+      return `${count} Doc updates (v${versions[0]}→v${versions.at(-1)})`;
+    }
+    return `${count} Doc updates`;
+  }
+
+  const taskRefs: string[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "projection" && entry.parsed.ref !== undefined && !taskRefs.includes(entry.parsed.ref)) {
+      taskRefs.push(entry.parsed.ref);
+    }
+  }
+
+  if (entries.every((entry) => entry.kind === "projection")) {
+    if (taskRefs.length === 1) {
+      const lastEntry = entries.at(-1);
+      const lastProjection = lastEntry?.kind === "projection" ? lastEntry : undefined;
+      const finalStatus = lastProjection?.liveTask?.status ?? lastProjection?.parsed.projectedStatus;
+      const tail = finalStatus === "done" ? " · Done" : finalStatus === "canceled" ? " · Canceled" : "";
+      return `${count} Task updates · ${taskRefs[0]}${tail}`;
+    }
+    return taskRefs.length > 0 ? `${count} Task updates · ${formatRefs(taskRefs)}` : `${count} Task updates`;
+  }
+
+  if (taskRefs.length > 0) return `${count} updates · ${formatRefs(taskRefs)}`;
+  return `${count} events`;
+}
+
+function projectionMatchesLiveWait(
+  message: MessageDto,
+  parsed: ParsedProjection,
+  liveTask: TaskDto | undefined,
+  superseded: boolean,
+): boolean {
+  if (superseded || parsed.projectedStatus !== "waiting" || liveTask === undefined) return false;
+  if (
+    liveTask.status !== "waiting" ||
+    liveTask.waiting_for_kind === "agent" ||
+    (liveTask.waiting_on !== "answer" && liveTask.waiting_on !== "approval")
+  ) {
+    return false;
+  }
+  if (message.waiting_event_id !== undefined && liveTask.waiting_event_id !== null) {
+    return message.waiting_event_id === liveTask.waiting_event_id;
+  }
+  if (parsed.projectedWaitingOn !== undefined && parsed.projectedWaitingOn !== liveTask.waiting_on) {
+    return false;
+  }
+  if (liveTask.waiting_note !== null) {
+    return (parsed.detail?.trim() ?? "") === liveTask.waiting_note.trim();
+  }
+  return liveTask.waiting_event_id === null || parsed.detail === undefined;
+}
+
+function continuesChat(message: MessageDto, previous: MessageDto | undefined): boolean {
+  return (
+    previous !== undefined &&
+    previous.kind === "chat" &&
+    previous.sender_id === message.sender_id &&
+    Date.parse(message.created_at) - Date.parse(previous.created_at) < SAME_BREATH_MS
+  );
+}
+
+/**
+ * Turns raw timeline messages into display rows: supersedes stale projections of
+ * the same Task, marks live `waitingOnMe` projections, and folds consecutive
+ * runs of ≥2 events or settled projections without ever crossing `newFrom`.
+ */
+export function buildTimelineItems(
+  messages: readonly MessageDto[],
+  options: {
+    readonly newFrom: number | undefined;
+    readonly readSeqAtOpen?: number | undefined;
+    readonly myHandle: string;
+    readonly tasksByRef: ReadonlyMap<string, TaskDto>;
+    readonly now?: Date | undefined;
+    readonly timeZone?: string | undefined;
+  },
+): TimelineItem[] {
+  const now = options.now ?? new Date();
+  const timeZone = options.timeZone;
+  const parsedByMessageId = new Map<string, ParsedProjection>();
+  const latestProjectionSeq = new Map<string, number>();
+
+  for (const message of messages) {
+    if (message.kind !== "projection") continue;
+    const parsed = parseProjection(message.content, message.task_ref);
+    parsedByMessageId.set(message.id, parsed);
+    if (parsed.ref !== undefined) {
+      const prev = latestProjectionSeq.get(parsed.ref) ?? 0;
+      if (message.conv_seq > prev) latestProjectionSeq.set(parsed.ref, message.conv_seq);
+    }
+  }
+
+  const items: TimelineItem[] = [];
+  let pendingGroup: { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined } | undefined;
+
+  const flushGroup = (): void => {
+    if (pendingGroup === undefined) return;
+    const { entries, startsNew, dayDivider } = pendingGroup;
+    pendingGroup = undefined;
+    const first = entries[0];
+    const last = entries.at(-1);
+    if (first === undefined || last === undefined) return;
+    const dayProp = dayDivider === undefined ? {} : { dayDivider };
+    if (entries.length === 1) {
+      items.push({ kind: "activity", entry: first, startsNew, ...dayProp });
+    } else {
+      items.push({
+        kind: "activity_group",
+        id: first.message.id,
+        entries,
+        summary: describeActivityGroup(entries),
+        latestAt: last.message.created_at,
+        startsNew,
+        ...dayProp,
+      });
+    }
+  };
+
+  messages.forEach((message, index) => {
+    const startsNew = options.newFrom !== undefined && message.conv_seq === options.newFrom;
+    const previous = messages[index - 1];
+    const crossesDay =
+      previous !== undefined && !sameLocalDay(new Date(previous.created_at), new Date(message.created_at), timeZone);
+    const dayDivider = crossesDay ? formatDayDivider(message.created_at, now, timeZone) : undefined;
+    const dayProp = dayDivider === undefined ? {} : { dayDivider };
+    const crossesReadCursor =
+      options.readSeqAtOpen !== undefined &&
+      options.readSeqAtOpen > 0 &&
+      previous !== undefined &&
+      previous.conv_seq <= options.readSeqAtOpen &&
+      message.conv_seq > options.readSeqAtOpen;
+    // Never fold across a calendar day, the unread divider, or the read cursor.
+    if (startsNew || crossesReadCursor || crossesDay) flushGroup();
+
+    if (message.kind === "chat") {
+      flushGroup();
+      items.push({
+        kind: "chat",
+        message,
+        startsNew,
+        continued: !startsNew && !crossesDay && continuesChat(message, previous),
+        ...dayProp,
+      });
+      return;
+    }
+
+    if (message.kind === "projection") {
+      const parsed = parsedByMessageId.get(message.id) ?? parseProjection(message.content, message.task_ref);
+      const ref = parsed.ref;
+      const superseded = ref !== undefined && (latestProjectionSeq.get(ref) ?? message.conv_seq) > message.conv_seq;
+      const liveTask = ref === undefined ? undefined : options.tasksByRef.get(ref);
+      const activeWaiting = projectionMatchesLiveWait(message, parsed, liveTask, superseded);
+      const waitingOnMe = activeWaiting && liveTask !== undefined && waitsForMe(liveTask, options.myHandle);
+      const settled =
+        superseded ||
+        isClosedStatus(parsed.projectedStatus) ||
+        (liveTask !== undefined && isClosedStatus(liveTask.status));
+      const entry: ProjectionEntry = {
+        kind: "projection",
+        message,
+        parsed,
+        liveTask,
+        superseded,
+        activeWaiting,
+        waitingOnMe,
+        settled,
+      };
+      if (!settled) {
+        flushGroup();
+        items.push({ kind: "activity", entry, startsNew, ...dayProp });
+        return;
+      }
+      if (pendingGroup === undefined) pendingGroup = { entries: [entry], startsNew, dayDivider };
+      else pendingGroup.entries.push(entry);
+      return;
+    }
+
+    const entry: EventEntry = { kind: "event", message };
+    // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
+    // and so does what the server said went live: it is news, and opening the conversation reads it.
+    if (parseJoinEvent(message.content) !== undefined || message.by_server === true) {
+      flushGroup();
+      items.push({ kind: "activity", entry, startsNew, ...dayProp });
+      return;
+    }
+    if (pendingGroup === undefined) pendingGroup = { entries: [entry], startsNew, dayDivider };
+    else pendingGroup.entries.push(entry);
+  });
+
+  flushGroup();
+  return items;
+}

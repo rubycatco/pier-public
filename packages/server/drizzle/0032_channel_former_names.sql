@@ -1,0 +1,3 @@
+ALTER TABLE "conversations" ADD COLUMN "former_names" text[] DEFAULT '{}'::text[] NOT NULL;--> statement-breakpoint
+CREATE INDEX "idx_open_channel_former_names" ON "conversations" USING gin ("former_names") WHERE "conversations"."kind" IN ('channel', 'private') AND "conversations"."archived_at" IS NULL;--> statement-breakpoint
+ALTER TABLE "conversations" ADD CONSTRAINT "conversations_former_names_check" CHECK (cardinality("conversations"."former_names") = 0 OR "conversations"."kind" IN ('channel', 'private'));

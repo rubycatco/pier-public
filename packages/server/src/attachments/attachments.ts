@@ -1,0 +1,244 @@
+/**
+ * Attachments (docs/DESIGN.md §3): files uploaded to a conversation
+ * and linked from Markdown.
+ *
+ * The bytes are kept first, under their SHA-256, so the same file uploaded
+ * twice is kept once; then a row records who uploaded it where, under what
+ * name and type. A file whose row was never written is only wasted space.
+ * Where the bytes are kept, on disk or in a private bucket, is store.ts's
+ * business: downloads always come through here, after the permission check.
+ * Downloads always come as a download, never as a page (DESIGN §4.3): what
+ * someone uploads cannot run as this site.
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { createWriteStream } from "node:fs";
+import { mkdir, rm } from "node:fs/promises";
+import { join } from "node:path";
+import { Readable, Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+
+import { and, eq } from "drizzle-orm";
+import type { Hono } from "hono";
+
+import {
+  attachmentPath,
+  MAX_ATTACHMENT_BYTES,
+  MAX_ATTACHMENT_NAME_LENGTH,
+  type AttachmentDto,
+  type AttachmentResponse,
+} from "@pier/shared/protocol";
+
+import type { Actor } from "../auth/tokens.ts";
+import { assertNotArchived, ensureDirectConversation, findConversation, isRootOfConversation, parseTarget, root, visibleTo } from "../conversations/access.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
+import { lockConversationsInOrder } from "../db/locks.ts";
+import { attachments, conversations } from "../db/schema.ts";
+import { AttachmentNotFoundError, AttachmentTooLargeError, ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
+import { isUuid } from "../ids.ts";
+import { holdRunLive } from "../runs/liveRun.ts";
+import type { FileStore } from "./store.ts";
+
+type Row = typeof attachments.$inferSelect;
+
+/** A file's bytes as kept. */
+interface Stored {
+  readonly key: string;
+  readonly size: number;
+}
+
+const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif", "image/svg+xml"]);
+
+/** The type sent with an upload, when it looks like one; otherwise bytes of no known type. */
+export function mimeOf(contentType: string | undefined): string {
+  const type = (contentType ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  return /^[a-z0-9][a-z0-9!#$&^_.+-]{0,63}\/[a-z0-9][a-z0-9!#$&^_.+-]{0,126}$/.test(type) ? type : "application/octet-stream";
+}
+
+/** A name to keep: no directories, no control characters, not empty, not too long. */
+export function cleanFilename(name: string | undefined): string {
+  const base = (name ?? "").split(/[/\\]/).at(-1) ?? "";
+  // oxlint-disable-next-line no-control-regex -- control characters are what this removes
+  const cleaned = base.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+  if (cleaned === "" || cleaned === "." || cleaned === "..") return "file";
+  return [...cleaned].slice(0, MAX_ATTACHMENT_NAME_LENGTH).join("");
+}
+
+/** Markdown that shows the attachment: an image for an image, otherwise a link. */
+export function markdownFor(filename: string, mime: string, path: string): string {
+  const label = filename.replace(/[\\[\]]/g, "\\$&");
+  // `(` and `)` are left alone by encodeURIComponent and would end the link early.
+  const target = path.replace(/[()]/g, (character) => `%${character.charCodeAt(0).toString(16).toUpperCase()}`);
+  return `${IMAGE_TYPES.has(mime) ? "!" : ""}[${label}](${target})`;
+}
+
+/** Writes the body to a file of its own, refusing it once it is larger than an attachment may be; its SHA-256 names where it goes. */
+async function receiveBytes(incoming: string, body: ReadableStream<Uint8Array> | null): Promise<Stored & { readonly temporary: string }> {
+  const temporary = join(incoming, randomUUID());
+  await mkdir(incoming, { recursive: true });
+  const hash = createHash("sha256");
+  let size = 0;
+  const count = new Transform({
+    transform(chunk: Buffer, _encoding, done) {
+      size += chunk.length;
+      if (size > MAX_ATTACHMENT_BYTES) {
+        done(new AttachmentTooLargeError(MAX_ATTACHMENT_BYTES));
+        return;
+      }
+      hash.update(chunk);
+      done(null, chunk);
+    },
+  });
+  try {
+    await pipeline(body === null ? Readable.from([]) : Readable.fromWeb(body as import("node:stream/web").ReadableStream), count, createWriteStream(temporary));
+    return { key: hash.digest("hex"), size, temporary };
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+}
+
+function toDto(row: Row): AttachmentDto {
+  const path = attachmentPath(row.id, row.filename);
+  return {
+    id: row.id,
+    filename: row.filename,
+    mime: row.mime,
+    size_bytes: row.sizeBytes,
+    conversation_id: row.conversationId,
+    created_by: row.createdBy,
+    created_at: row.createdAt.toISOString(),
+    path,
+    markdown: markdownFor(row.filename, row.mime, path),
+  };
+}
+
+/** The conversation the uploader may attach a file to, as `to` names it; refused otherwise. */
+async function uploadTarget(tx: DbTx, uploader: Actor, to: string) {
+  if (uploader.run !== undefined) await holdRunLive(tx, uploader.run.id);
+  const target = parseTarget(to);
+  if (target.type === "dm") await ensureDirectConversation(tx, uploader.id, target.handle);
+  const conversation = await findConversation(tx, uploader.id, target);
+  if (conversation === undefined) throw new ConversationNotFoundError(to);
+  if (conversation.archivedAt !== null) throw new ConversationArchivedError(to);
+  return conversation;
+}
+
+/** Records stored bytes as an attachment of the conversation `to` names, which the uploader must be able to see. */
+export async function createAttachment(
+  tx: DbTx,
+  uploader: Actor,
+  upload: { readonly to: string; readonly filename: string; readonly mime: string; readonly stored: Stored },
+): Promise<AttachmentDto> {
+  const conversation = await uploadTarget(tx, uploader, upload.to);
+  await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
+  await assertNotArchived(tx, conversation, upload.to);
+
+  const [row] = await tx
+    .insert(attachments)
+    .values({
+      conversationId: conversation.id,
+      filename: upload.filename,
+      mime: upload.mime,
+      sizeBytes: upload.stored.size,
+      storageKey: upload.stored.key,
+      createdBy: uploader.id,
+    })
+    .returning();
+  if (row === undefined) throw new Error("INSERT ... RETURNING produced no row");
+  return toDto(row);
+}
+
+/** The attachment, when it exists and the actor sees the conversation it belongs to. */
+export async function findAttachment(db: DbPool, actorId: string, id: string): Promise<Row> {
+  if (!isUuid(id)) throw new AttachmentNotFoundError(id);
+  const [row] = await db
+    .select({ attachment: attachments })
+    .from(attachments)
+    .innerJoin(conversations, eq(conversations.id, attachments.conversationId))
+    .innerJoin(root, isRootOfConversation)
+    .where(and(eq(attachments.id, id.toLowerCase()), visibleTo(actorId)))
+    .limit(1);
+  if (row === undefined) throw new AttachmentNotFoundError(id);
+  return row.attachment;
+}
+
+/**
+ * `POST /api/attachments?to=<target>&name=<file name>` with the file as the
+ * body, and `GET /api/attachments/<id>[/<file name>]`. Mounted behind the API's
+ * authentication.
+ */
+export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { db, store }: { db: DbPool; store: FileStore }): void {
+  /** For each file name (its SHA-256), the work on it last queued; each waits for the one before. One server process writes the files. */
+  const locks = new Map<string, Promise<unknown>>();
+  const underLock = <T>(key: string, work: () => Promise<T>): Promise<T> => {
+    const done = (locks.get(key) ?? Promise.resolve()).then(work);
+    const settled = done.catch(() => undefined);
+    locks.set(key, settled);
+    void settled.then(() => {
+      if (locks.get(key) === settled) locks.delete(key);
+    });
+    return done;
+  };
+  app.post("/api/attachments", async (c) => {
+    const to = c.req.query("to");
+    if (to === undefined || to.trim() === "") throw new InvalidRequestError("Say which conversation the file is for with ?to=<#channel, @handle, T-42, D-12 or id>.");
+    const declared = Number(c.req.header("content-length") ?? "0");
+    if (declared > MAX_ATTACHMENT_BYTES) throw new AttachmentTooLargeError(MAX_ATTACHMENT_BYTES);
+
+    // Refused before a byte is kept: a file for a conversation one may not post in is never stored.
+    await db.transaction((tx) => uploadTarget(tx, c.var.actor, to.trim()));
+    const received = await receiveBytes(store.incoming, c.req.raw.body);
+    const stored = { key: received.key, size: received.size };
+    // Putting the file in place, recording it, and taking it away again when that is refused happen for one
+    // upload of these bytes at a time: otherwise one upload's cleanup could remove the file another just recorded.
+    const attachment = await underLock(received.key, async () => {
+      const created = !(await store.has(received.key));
+      if (created) await store.put(received.key, received.temporary, received.size);
+      try {
+        return await db.transaction((tx) =>
+          createAttachment(tx, c.var.actor, {
+            to: to.trim(),
+            filename: cleanFilename(c.req.query("name")),
+            mime: mimeOf(c.req.header("content-type")),
+            stored,
+          }),
+        );
+      } catch (error) {
+        // Refused after all, as when the Run ended meanwhile: a file this upload added, and nothing refers to, goes.
+        if (created) {
+          const [kept] = await db.select({ id: attachments.id }).from(attachments).where(eq(attachments.storageKey, received.key)).limit(1);
+          if (kept === undefined) await store.remove(received.key);
+        }
+        throw error;
+      }
+    }).finally(() => rm(received.temporary, { force: true }));
+    const response: AttachmentResponse = { attachment };
+    return c.json(response, 201);
+  });
+
+  const download = async (c: { var: { actor: Actor }; req: { param(name: "id"): string } }): Promise<Response> => {
+    const id = c.req.param("id");
+    const row = await findAttachment(db, c.var.actor.id, id);
+    const file = await store.get(row.storageKey);
+    if (file === undefined) {
+      console.error(`Attachment ${row.id} has no file under ${row.storageKey}.`);
+      throw new AttachmentNotFoundError(id);
+    }
+    const ascii = row.filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    return new Response(Readable.toWeb(file.body) as ReadableStream, {
+      headers: {
+        "content-type": row.mime,
+        "content-length": String(file.size),
+        "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+        "x-content-type-options": "nosniff",
+        // Should it be opened anyway, it is a page that can do nothing.
+        "content-security-policy": "default-src 'none'; sandbox",
+        // It never changes; only whoever asked for it may keep it.
+        "cache-control": "private, max-age=31536000, immutable",
+      },
+    });
+  };
+  app.get("/api/attachments/:id", download);
+  app.get("/api/attachments/:id/:name", download);
+}

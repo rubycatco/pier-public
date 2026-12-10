@@ -1,0 +1,2 @@
+ALTER TABLE "tasks" ADD COLUMN "waiting_event_id" uuid;--> statement-breakpoint
+ALTER TABLE "tasks" ADD CONSTRAINT "tasks_waiting_event_id_messages_id_fk" FOREIGN KEY ("waiting_event_id") REFERENCES "public"."messages"("id") ON DELETE set null ON UPDATE no action;

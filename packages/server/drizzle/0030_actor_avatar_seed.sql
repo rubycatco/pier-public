@@ -1,0 +1,2 @@
+ALTER TABLE "actors" ADD COLUMN "avatar_seed" text;--> statement-breakpoint
+ALTER TABLE "actors" ADD CONSTRAINT "actors_avatar_seed_check" CHECK ("actors"."avatar_seed" IS NULL OR (char_length("actors"."avatar_seed") BETWEEN 1 AND 64 AND "actors"."avatar_seed" = btrim("actors"."avatar_seed") AND "actors"."avatar_seed" !~ '[[:cntrl:]]'));

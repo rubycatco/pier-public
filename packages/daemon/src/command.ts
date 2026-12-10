@@ -1,0 +1,607 @@
+/**
+ * `pier daemon …`: runs this machine's agents, and installs, inspects and removes the service
+ * that keeps them running. In the npm package the CLI loads this module only for `pier daemon`,
+ * so the commands agents call many times a turn start no faster or slower for it. From a checkout,
+ * `main.ts` calls it, and `pnpm --filter @pier/daemon start` is `run`.
+ */
+
+import { spawn } from "node:child_process";
+import { existsSync } from "node:fs";
+import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
+import { homedir, hostname } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { parseArgs } from "node:util";
+
+import { RUNNER_PROTOCOLS, verbOf, type PierVerb } from "@pier/shared/protocol";
+
+import { currentBuild, type Build } from "./build.ts";
+import { startDaemon } from "./daemon.ts";
+import { login, readSavedRunner, savedRunnerPath } from "./link/login.ts";
+import { LAUNCHD_LABEL, PLIST_MARK, plistEnvironment, plistProgram, readPlist, renderPlist, systemLaunchd, type Launchd } from "./service/launchd.ts";
+import { claimHome, runningDaemon } from "./service/pidFile.ts";
+import { UPGRADE_LIMITS, upgrade, type SelfReport } from "./service/upgrade.ts";
+import { holdingUpgradeLock, realPorts, UpgradeRefusal } from "./service/upgradePorts.ts";
+import { currentEntry, currentVersion, keepVersion, keptVersions, pointCurrent } from "./service/versions.ts";
+
+export const DAEMON_HELP = `Usage: pier daemon <command>
+
+  run                 Run this machine's agents in the foreground; what the service runs. Stop with Ctrl-C:
+                      it stops its agents first
+  login               Add this computer to the server at PIER_URL: shows a link and a code for an owner
+                      to approve in the web page, then keeps the runner token in PIER_HOME
+  install [NAME...]   Keep this version in PIER_HOME/runner/versions, make it the current one, and run it
+                      as a launchd agent (macOS): now, at every login, and again whenever it exits. Takes
+                      this shell's PATH along, which must reach node and the agents' runtimes (claude,
+                      codex, agy), and the variables NAMEd, such as ANTHROPIC_API_KEY; nothing else
+      --no-service      only keep the version and make it current, for running
+                        PIER_HOME/runner/current/dist/pier.js daemon run under a supervisor of your own
+      --replace         replace a service this command did not install, such as one running a checkout.
+                        Its agents are stopped at once, mid-turn or not
+  upgrade             Change to the version the server offers without cutting a turn short: install it beside
+                      this one, pause this computer on the server, wait for the daemon to finish what it is
+                      doing, stop it, start the new version, and resume the computer once that version has
+                      connected. Goes back to the old version when the new one does not connect. Run it in a
+                      terminal; it waits
+      --from <file>     install this package file (npm pack) instead of the server's
+      --wait <minutes>  how long the daemon may take to finish (default 15). Past it, nothing changes, and
+                        what is still running is listed
+  version             What this version is: the version, its commit, and the protocol versions it speaks
+      --json            as JSON
+  uninstall           Stop the service and remove it. The versions kept stay
+  status              The service, the version that is current, and the versions kept
+  logs                The daemon's log, PIER_HOME/daemon.log
+      -n, --lines <n>   the last n lines (default 50)
+      -f, --follow      keep printing what is added
+  doctor              Check what the daemon needs: Node, a runner token, the server, the runtimes, the service
+
+The daemon reads its settings from the environment:
+
+  PIER_URL            The server (default: the one logged in to, else http://127.0.0.1:3000).
+  PIER_HOME           Where the daemon keeps its state and each agent's directory (default ~/.pier).
+  PIER_RUNNER_TOKEN   A runner token, such as \`pier-server bootstrap\` printed. Not needed after login.
+  PIER_MEMORY_TIDY_DAYS
+                      How often each agent is given a turn to tidy its memory, when it has changed
+                      (default 7; 0: never).
+  PIER_IDLE_STOP_MINUTES
+                      Stop an agent's runtime after this many minutes without a turn (default 60,
+                      at most 10080; 0: never). Its next message resumes the conversation.
+
+Agents run as you, with your logins and without asking before they act.`;
+
+export interface DaemonCommandOptions {
+  readonly build?: Build;
+  readonly launchd?: Launchd;
+  readonly platform?: NodeJS.Platform;
+  readonly print?: (line: string) => void;
+  readonly printError?: (line: string) => void;
+}
+
+const EXIT = { done: 0, failed: 1, usage: 2 } as const;
+
+/** Commands that start, stop or replace the daemon: an agent running one would pull the floor from under its own turn. */
+const NOT_IN_A_RUN: ReadonlySet<PierVerb<"daemon">> = new Set(["run", "login", "install", "upgrade", "uninstall"]);
+
+const DEFAULT_URL = "http://127.0.0.1:3000";
+/** A week. Longer waits would also overflow Node's timers, which then fire at once. */
+const MAX_IDLE_STOP_MINUTES = 7 * 24 * 60;
+/** Runtimes the daemon can drive; at least one must be on the service's PATH. */
+const RUNTIME_COMMANDS = ["claude", "codex", "agy"] as const;
+/** Variables install takes along by itself, or must not take from a name. */
+const SET_BY_INSTALL = new Set(["PATH", "PIER_URL", "PIER_RUNNER_TOKEN", "PIER_HOME"]);
+
+class Refusal extends Error {
+  readonly exitCode: number;
+
+  constructor(message: string, exitCode: number = EXIT.failed) {
+    super(message);
+    this.exitCode = exitCode;
+  }
+}
+
+interface Context {
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+  readonly build: Build;
+  readonly pierHome: string;
+  readonly platform: NodeJS.Platform;
+  readonly launchd: () => Launchd;
+  readonly print: (line: string) => void;
+  readonly printError: (line: string) => void;
+}
+
+export async function daemonCommand(args: readonly string[], env: NodeJS.ProcessEnv, options: DaemonCommandOptions = {}): Promise<number> {
+  const print = options.print ?? ((line: string) => process.stdout.write(`${line}\n`));
+  const printError = options.printError ?? ((line: string) => process.stderr.write(`${line}\n`));
+  const [name, ...rest] = args;
+  if (name === undefined || name === "help" || args.includes("--help") || args.includes("-h")) {
+    print(DAEMON_HELP);
+    return EXIT.done;
+  }
+  const verb = verbOf("daemon", name);
+  if (verb === undefined) {
+    printError(`pier daemon: "${name}" is not a daemon command.\nRun \`pier daemon --help\` for usage.`);
+    return EXIT.usage;
+  }
+  if (NOT_IN_A_RUN.has(verb) && env.PIER_RUN_ID !== undefined && env.PIER_RUN_ID !== "") {
+    printError(
+      `pier daemon: ${name} starts, stops or replaces the daemon this Run runs under, which would end the turn that asked. ` +
+        "Ask a person to run it in a terminal of this machine.",
+    );
+    return EXIT.usage;
+  }
+
+  let cachedLaunchd: Launchd | undefined;
+  const context: Context = {
+    args: rest,
+    env,
+    build: options.build ?? currentBuild(),
+    // Absolute: the service runs in another directory.
+    pierHome: resolve(env.PIER_HOME || join(homedir(), ".pier")),
+    platform: options.platform ?? process.platform,
+    launchd: () => (cachedLaunchd ??= options.launchd ?? systemLaunchd()),
+    print,
+    printError,
+  };
+  try {
+    return await COMMANDS[verb](context);
+  } catch (error) {
+    const isUsage = error instanceof TypeError && String((error as { code?: unknown }).code).startsWith("ERR_PARSE_ARGS");
+    const exitCode = error instanceof Refusal ? error.exitCode : isUsage ? EXIT.usage : EXIT.failed;
+    printError(`pier daemon: ${error instanceof Error ? error.message : String(error)}`);
+    return exitCode;
+  }
+}
+
+const COMMANDS: Record<PierVerb<"daemon">, (context: Context) => Promise<number>> = {
+  run,
+  login: loginCommand,
+  install,
+  upgrade: upgradeCommand,
+  version: versionCommand,
+  uninstall,
+  status,
+  logs,
+  doctor,
+};
+
+// --- run and login ---
+
+async function loginCommand({ args, env, pierHome, build, print }: Context): Promise<number> {
+  if (args.length > 0) throw new Refusal(`login takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
+  const serverUrl = (env.PIER_URL || undefined) ?? DEFAULT_URL;
+  const runner = await login({ serverUrl, pierHome, machine: hostname(), show: print });
+  print(`\nThis computer is runner ${runner.runner_name} of ${serverUrl}; its token is in ${savedRunnerPath(pierHome)}.`);
+  print(
+    build.packaged
+      ? "Start the daemon: pier daemon install, or pier daemon run in the foreground."
+      : "Start the daemon: pnpm --filter @pier/daemon start, or deploy/launchd/pier-daemon.sh install on macOS.",
+  );
+  return EXIT.done;
+}
+
+async function run({ args, env, pierHome, build, print }: Context): Promise<number> {
+  if (args.length > 0) throw new Refusal(`run takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
+  const idleStopMinutes = env.PIER_IDLE_STOP_MINUTES?.trim() || undefined;
+  if (idleStopMinutes !== undefined && (!/^\d+(\.\d+)?$/.test(idleStopMinutes) || Number(idleStopMinutes) > MAX_IDLE_STOP_MINUTES)) {
+    throw new Refusal(
+      `PIER_IDLE_STOP_MINUTES must be a number of minutes up to ${MAX_IDLE_STOP_MINUTES}, such as 60, or 0 for never; it is ${idleStopMinutes}.`,
+      EXIT.usage,
+    );
+  }
+  const tidyDays = env.PIER_MEMORY_TIDY_DAYS === undefined || env.PIER_MEMORY_TIDY_DAYS === "" ? undefined : Number(env.PIER_MEMORY_TIDY_DAYS);
+  if (tidyDays !== undefined && !(Number.isFinite(tidyDays) && tidyDays >= 0)) {
+    throw new Refusal(`PIER_MEMORY_TIDY_DAYS must be a number of days, 0 or more, not "${env.PIER_MEMORY_TIDY_DAYS}".`, EXIT.usage);
+  }
+
+  const { serverUrl, runnerToken } = await runnerLogin(env, pierHome, build);
+  if (!existsSync(build.cliEntry)) {
+    throw new Refusal(
+      build.packaged
+        ? `${build.cliEntry} does not exist: this installation of the package is broken. Install it again.`
+        : `${build.cliEntry} does not exist. Build the pier command first: pnpm --filter @pier/cli build`,
+    );
+  }
+  await claimHome(pierHome).catch((error: unknown) => {
+    throw new Refusal(error instanceof Error ? error.message : String(error));
+  });
+
+  const daemon = await startDaemon({
+    serverUrl,
+    runnerToken,
+    pierHome,
+    cliEntry: build.cliEntry,
+    version: build.version,
+    buildSha: build.sha,
+    ...(tidyDays === undefined ? {} : { memoryTidyIntervalMs: tidyDays * 24 * 60 * 60 * 1000 }),
+    ...(idleStopMinutes === undefined ? {} : { idleLimitMs: Math.round(Number(idleStopMinutes) * 60_000) }),
+  });
+  if (daemon.recoveredRunIds.length > 0) {
+    print(`Cleaned up after ${daemon.recoveredRunIds.length} Runs an earlier daemon left behind.`);
+  }
+  print(`Pier daemon ${build.version} started for ${serverUrl}; state in ${pierHome}; its Runs call ${build.cliEntry}.`);
+
+  let stopping = false;
+  const shutDown = (signal: string): void => {
+    if (stopping) return;
+    stopping = true;
+    print(`${signal} received: stopping this machine's Runs.`);
+    // The process must not outlive its welcome: a Run that will not die is left to the next daemon's cleanup.
+    setTimeout(() => process.exit(1), 20_000).unref();
+    void daemon.close().then(() => process.exit(0));
+  };
+  process.on("SIGTERM", () => shutDown("SIGTERM"));
+  process.on("SIGINT", () => shutDown("SIGINT"));
+  // Runs until a signal ends the process.
+  return new Promise<number>(() => {});
+}
+
+/** The server and runner token the daemon uses, from the environment or from login. */
+async function runnerLogin(env: NodeJS.ProcessEnv, pierHome: string, build: Build): Promise<{ serverUrl: string; runnerToken: string }> {
+  const envUrl = env.PIER_URL === "" ? undefined : env.PIER_URL;
+  const saved = env.PIER_RUNNER_TOKEN ? undefined : await readSavedRunner(pierHome);
+  const runnerToken = env.PIER_RUNNER_TOKEN || saved?.runner_token;
+  const howToLogin = build.packaged ? "pier daemon login" : "pnpm --filter @pier/daemon start login";
+  if (runnerToken === undefined) {
+    throw new Refusal(`This computer has no runner token. Run ${howToLogin}, or set PIER_RUNNER_TOKEN to the one pier-server bootstrap printed.`);
+  }
+  if (saved !== undefined && envUrl !== undefined && envUrl !== saved.server_url) {
+    throw new Refusal(`This computer logged in to ${saved.server_url}, not PIER_URL ${envUrl}. Run ${howToLogin} again, or unset PIER_URL.`);
+  }
+  return { serverUrl: envUrl ?? saved?.server_url ?? DEFAULT_URL, runnerToken };
+}
+
+// --- the service ---
+
+function packagedOnly(build: Build, what: string): string {
+  if (build.packaged && build.packageRoot !== undefined) return build.packageRoot;
+  throw new Refusal(`${what} is for the installed package. From a checkout, use deploy/launchd/pier-daemon.sh.`, EXIT.usage);
+}
+
+async function install(context: Context): Promise<number> {
+  const { args, env, pierHome, build, platform, print } = context;
+  const { values, positionals: names } = parseArgs({
+    args: [...args],
+    options: { "no-service": { type: "boolean" }, replace: { type: "boolean" } },
+    allowPositionals: true,
+  });
+  const packageRoot = packagedOnly(build, "install");
+  const withService = values["no-service"] !== true;
+  if (withService && platform !== "darwin") {
+    throw new Refusal(
+      "install sets up a launchd agent, which only macOS has. Use install --no-service, then run " +
+        `${currentEntry(pierHome)} daemon run under a supervisor of your own.`,
+      EXIT.usage,
+    );
+  }
+
+  // Everything that can be wrong is checked before anything changes.
+  const environment: Record<string, string> = { PATH: env.PATH ?? "" };
+  if (withService) {
+    if (env.PIER_RUNNER_TOKEN && !env.PIER_URL) throw new Refusal("Set PIER_URL to the server the runner token is for, such as https://pier.example", EXIT.usage);
+    // What the service's daemon will check when it starts: a token, and a PIER_URL that agrees with the login.
+    await runnerLogin(env, pierHome, build);
+    for (const name of ["PIER_URL", "PIER_RUNNER_TOKEN"]) {
+      const value = env[name];
+      if (value) environment[name] = value;
+    }
+    environment.PIER_HOME = pierHome;
+    for (const name of names) {
+      if (SET_BY_INSTALL.has(name)) continue;
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Refusal(`Not a variable name: ${name}`, EXIT.usage);
+      const value = env[name];
+      if (value === undefined) throw new Refusal(`${name} is not exported in this shell.`);
+      environment[name] = value;
+    }
+  } else if (names.length > 0) {
+    throw new Refusal("--no-service installs no service to take variables to.", EXIT.usage);
+  }
+  const launchd = context.launchd();
+  if (withService) {
+    // A daemon started by hand, or from a checkout, would meet this one on the same home and token.
+    const other = await runningDaemon(pierHome);
+    if (other !== undefined && other !== (await launchd.state())?.pid) {
+      throw new Refusal(`A daemon not run by this service, process ${other}, runs on ${pierHome}. Stop it first, then install.`);
+    }
+    const existing = await readPlist(launchd.plistPath);
+    if (existing !== undefined && !existing.includes(PLIST_MARK) && values.replace !== true) {
+      throw new Refusal(
+        `${launchd.plistPath} is there, written by something else, and runs: ${plistProgram(existing).join(" ")}\n` +
+          "Replacing it stops that daemon and its agents at once, mid-turn or not. Run install again with --replace to do so.",
+      );
+    }
+  }
+
+  const versionDirectory = await keepVersion({ pierHome, version: build.version, packageRoot });
+  await pointCurrent(pierHome, versionDirectory);
+  if (!withService) {
+    print(`Version ${build.version} is current, in ${versionDirectory}.`);
+    print(`Run it with: ${process.execPath} ${currentEntry(pierHome)} daemon run`);
+    return EXIT.done;
+  }
+
+  await writeServicePlist(launchd, pierHome, environment);
+  // Replace a daemon installed before, rather than run two.
+  await launchd.bootout();
+  await launchd.bootstrap();
+  print(`Installed ${LAUNCHD_LABEL} with version ${build.version}: the daemon runs now and at every login, and is restarted when it exits.`);
+  print(`Log: pier daemon logs -f (${join(pierHome, "daemon.log")})`);
+  return EXIT.done;
+}
+
+/** Writes the plist that runs `current` as a launchd agent with these variables, readable by its owner only. */
+async function writeServicePlist(launchd: Launchd, pierHome: string, environment: Readonly<Record<string, string>>): Promise<void> {
+  await mkdir(dirname(launchd.plistPath), { recursive: true });
+  await mkdir(pierHome, { recursive: true, mode: 0o700 });
+  const plist = renderPlist({
+    label: LAUNCHD_LABEL,
+    node: process.execPath,
+    entry: currentEntry(pierHome),
+    pierHome,
+    environment,
+    logFile: join(pierHome, "daemon.log"),
+  });
+  await writeFile(launchd.plistPath, plist, { mode: 0o600 });
+  await chmod(launchd.plistPath, 0o600);
+  await launchd.lint();
+}
+
+// --- upgrade ---
+
+async function versionCommand({ args, build, print }: Context): Promise<number> {
+  const { values, positionals } = parseArgs({ args: [...args], options: { json: { type: "boolean" } }, allowPositionals: true });
+  if (positionals.length > 0) throw new Refusal(`version takes no arguments, not "${positionals.join(" ")}".`, EXIT.usage);
+  const report: SelfReport = { version: build.version, sha: build.sha, protocols: RUNNER_PROTOCOLS };
+  if (values.json === true) print(JSON.stringify(report));
+  else print(`${report.version}${report.sha === undefined ? "" : ` (${report.sha})`}, protocol ${report.protocols.join(", ")}`);
+  return EXIT.done;
+}
+
+/** What became of the old version an upgrade went back to. */
+const wentBack = ({ reconnected, restored }: { readonly reconnected: boolean; readonly restored: boolean }, resumeHint: string): string =>
+  restored
+    ? "The old version has connected again and takes work."
+    : reconnected
+      ? `The old version has connected again, but the server could not be told to lift the pause, so it takes no work yet. ${resumeHint}`
+      : `The old version has not connected again either: start it and look at pier daemon logs. ${resumeHint}`;
+
+/** How long `--wait` may be: a day. */
+const MAX_WAIT_MINUTES = 24 * 60;
+
+async function upgradeCommand(context: Context): Promise<number> {
+  const { args, env, pierHome, build, platform, print, printError } = context;
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    options: { from: { type: "string" }, wait: { type: "string" } },
+    allowPositionals: true,
+  });
+  if (positionals.length > 0) throw new Refusal(`upgrade takes no arguments, not "${positionals.join(" ")}".`, EXIT.usage);
+  if (platform !== "darwin") throw new Refusal("upgrade changes the version launchd runs, which only macOS has.", EXIT.usage);
+  const waitMinutes = values.wait === undefined ? undefined : Number(values.wait);
+  if (waitMinutes !== undefined && !(Number.isFinite(waitMinutes) && waitMinutes > 0 && waitMinutes <= MAX_WAIT_MINUTES)) {
+    throw new Refusal(`--wait takes a number of minutes up to ${MAX_WAIT_MINUTES}, not "${values.wait}".`, EXIT.usage);
+  }
+  const from = values.from === undefined ? undefined : resolve(values.from);
+  if (from !== undefined && !existsSync(from)) throw new Refusal(`${from} does not exist.`, EXIT.usage);
+  const { serverUrl, runnerToken } = await runnerLogin(env, pierHome, build);
+  const launchd = context.launchd();
+  const resumeHint = `Resume it on the Computers page: ${new URL("/#/manage", serverUrl).href}`;
+
+  // Ctrl-C lifts the pause while the old daemon still runs, and leaves the computer as it was. Once it is stopped,
+  // the upgrade runs to its end, which starts a daemon again either way.
+  const calledOff = new AbortController();
+  let firm = false;
+  const callOff = (): void => {
+    if (firm) {
+      printError("The old daemon is stopped: the upgrade cannot be called off now, and ends with a daemon running, the new one or the old.");
+      return;
+    }
+    printError("Calling the upgrade off.");
+    calledOff.abort();
+  };
+  process.on("SIGINT", callOff);
+  process.on("SIGTERM", callOff);
+  try {
+    const outcome = await holdingUpgradeLock(pierHome, () =>
+      upgrade(
+        realPorts({
+          serverUrl,
+          runnerToken,
+          pierHome,
+          from,
+          launchd,
+          signal: calledOff.signal,
+          beyondCallingOff: () => {
+            firm = true;
+          },
+          print,
+          // A first move from a checkout's service, or a daemon started by hand: the variables it had, else this shell's.
+          writeServicePlist: async () => {
+            const before = await readPlist(launchd.plistPath);
+            const kept = before === undefined ? {} : plistEnvironment(before);
+            const environment: Record<string, string> = { PATH: env.PATH ?? "", ...kept, PIER_HOME: pierHome };
+            for (const name of ["PIER_URL", "PIER_RUNNER_TOKEN"]) {
+              const value = env[name];
+              if (value && environment[name] === undefined) environment[name] = value;
+            }
+            await writeServicePlist(launchd, pierHome, environment);
+          },
+        }),
+        { ...UPGRADE_LIMITS, ...(waitMinutes === undefined ? {} : { waitMs: Math.round(waitMinutes * 60_000) }) },
+      ),
+    );
+    switch (outcome.kind) {
+      case "upgraded":
+        if (outcome.stillPaused !== undefined) {
+          printError(`Upgraded from ${outcome.from ?? "a checkout"} to ${outcome.to}, but the server could not be told to lift the pause, so the computer takes no work yet.`);
+          printError(resumeHint);
+          return EXIT.failed;
+        }
+        print(`Upgraded from ${outcome.from ?? "a checkout"} to ${outcome.to}: the server has it, and the computer takes work again.`);
+        return EXIT.done;
+      case "already":
+        print(`${outcome.version} runs already. Nothing changed.`);
+        return EXIT.done;
+      case "refused":
+        throw new Refusal(outcome.reason);
+      case "timed_out":
+        printError(`The daemon did not come to rest in time, so nothing changed:\n${outcome.busy.map((line) => `  ${line}`).join("\n")}`);
+        printError(outcome.stillPaused === undefined ? "It takes work again. Try again later, or with a longer --wait." : `But the pause could not be lifted, so it takes no work yet. ${resumeHint}`);
+        return EXIT.failed;
+      case "not_ended":
+        printError(
+          `The daemon came to rest and stopped its Runs, but the server has not ended these, so nothing changed:\n${outcome.open.map((line) => `  ${line}`).join("\n")}`,
+        );
+        printError(
+          outcome.stillPaused === undefined
+            ? "It takes work again, and their sessions are resumed with the next message. Try again in a while."
+            : `But the pause could not be lifted, so it takes no work yet. ${resumeHint}`,
+        );
+        return EXIT.failed;
+      case "pause_lifted":
+        printError(`The pause was lifted by ${outcome.by} meanwhile, so nothing changed.`);
+        return EXIT.failed;
+      case "rolled_back":
+        printError(`${outcome.reason}: back to the version before.`);
+        printError(wentBack(outcome, resumeHint));
+        return EXIT.failed;
+      case "held_back":
+        printError(`The old daemon went with these still open on the server, so the new version was not started:\n${outcome.open.map((line) => `  ${line}`).join("\n")}`);
+        printError(wentBack(outcome, resumeHint));
+        return EXIT.failed;
+    }
+  } catch (error) {
+    if (error instanceof UpgradeRefusal) throw new Refusal(error.message);
+    if (calledOff.signal.aborted) throw new Refusal("Called off.");
+    throw error;
+  } finally {
+    process.removeListener("SIGINT", callOff);
+    process.removeListener("SIGTERM", callOff);
+  }
+}
+
+async function uninstall({ args, platform, launchd, print }: Context): Promise<number> {
+  if (args.length > 0) throw new Refusal(`uninstall takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
+  if (platform !== "darwin") throw new Refusal("There is no launchd agent to remove: that is on macOS only.", EXIT.usage);
+  const service = launchd();
+  await service.bootout();
+  await rm(service.plistPath, { force: true });
+  print(`Removed ${LAUNCHD_LABEL}; the daemon is stopped. The versions in the runner directory stay.`);
+  return EXIT.done;
+}
+
+async function status({ args, pierHome, build, platform, launchd, print }: Context): Promise<number> {
+  if (args.length > 0) throw new Refusal(`status takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
+  print(`This command:  ${build.version}${build.packaged ? "" : " (from a checkout)"}`);
+  const current = await currentVersion(pierHome);
+  print(`Current:       ${current ?? "none; pier daemon install makes one"}`);
+  const kept = await keptVersions(pierHome);
+  if (kept.length > 0) print(`Kept:          ${kept.join(", ")}`);
+  if (platform === "darwin") {
+    const service = launchd();
+    const plist = await readPlist(service.plistPath);
+    if (plist === undefined) {
+      print("Service:       not installed");
+    } else {
+      const state = await service.state();
+      const how = state === undefined ? "not loaded" : state.running ? `running, pid ${state.pid ?? "unknown"}` : "loaded, not running";
+      print(`Service:       ${how}${plist.includes(PLIST_MARK) ? "" : " (not installed by pier daemon install)"}`);
+      print(`Runs:          ${plistProgram(plist).join(" ")}`);
+    }
+  }
+  print(`Log:           ${join(pierHome, "daemon.log")}`);
+  return EXIT.done;
+}
+
+async function logs({ args, pierHome }: Context): Promise<number> {
+  const { values, positionals } = parseArgs({
+    args: [...args],
+    options: { lines: { type: "string", short: "n", default: "50" }, follow: { type: "boolean", short: "f" } },
+    allowPositionals: true,
+  });
+  if (positionals.length > 0) throw new Refusal(`logs takes no names, not "${positionals.join(" ")}".`, EXIT.usage);
+  if (!/^\d+$/.test(values.lines)) throw new Refusal(`--lines takes a number, not "${values.lines}".`, EXIT.usage);
+  const file = join(pierHome, "daemon.log");
+  if (!existsSync(file)) throw new Refusal(`${file} does not exist: the daemon has not run as a service here.`);
+  const tail = spawn("tail", ["-n", values.lines, ...(values.follow === true ? ["-F"] : []), file], { stdio: "inherit" });
+  return new Promise((done) => {
+    tail.on("error", () => done(EXIT.failed));
+    tail.on("exit", (code) => done(code ?? EXIT.done));
+  });
+}
+
+// --- doctor ---
+
+interface Finding {
+  readonly ok: boolean | "warn";
+  readonly text: string;
+}
+
+async function doctor({ args, env, pierHome, build, platform, launchd, print }: Context): Promise<number> {
+  if (args.length > 0) throw new Refusal(`doctor takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
+  const findings: Finding[] = [];
+  const add = (ok: Finding["ok"], text: string): void => {
+    findings.push({ ok, text });
+  };
+
+  const major = Number(process.versions.node.split(".")[0]);
+  add(major >= 24, `Node ${process.versions.node} at ${process.execPath}${major >= 24 ? "" : ": Pier needs 24 or later"}`);
+  add(existsSync(build.cliEntry), `pier for Runs: ${build.cliEntry}`);
+  const running = await runningDaemon(pierHome);
+  add(running === undefined ? "warn" : true, running === undefined ? `No daemon runs on ${pierHome}` : `A daemon runs on ${pierHome}: process ${running}`);
+
+  let serverUrl: string | undefined;
+  try {
+    ({ serverUrl } = await runnerLogin(env, pierHome, build));
+    add(true, `Runner token for ${serverUrl}`);
+  } catch (error) {
+    add(false, error instanceof Error ? error.message : String(error));
+  }
+  if (serverUrl !== undefined) {
+    try {
+      await fetch(serverUrl, { signal: AbortSignal.timeout(10_000) });
+      add(true, `${serverUrl} answers`);
+    } catch (error) {
+      add(false, `${serverUrl} does not answer: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  // The service's PATH is the one that counts: it is the daemon's, and its agents'.
+  let path = env.PATH ?? "";
+  let pathOf = "this shell's PATH";
+  if (platform === "darwin") {
+    const service = launchd();
+    const plist = await readPlist(service.plistPath);
+    if (plist === undefined) {
+      add("warn", `No service: ${service.plistPath} is not there. pier daemon install sets it up.`);
+    } else {
+      const servicePath = /<key>PATH<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(plist)?.[1];
+      if (servicePath !== undefined) {
+        path = servicePath.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+        pathOf = "the service's PATH";
+      }
+      const state = await service.state();
+      const ours = plist.includes(PLIST_MARK);
+      add(
+        state?.running === true ? (ours ? true : "warn") : false,
+        `Service ${state === undefined ? "not loaded" : state.running ? "running" : "loaded, not running"}: ${plistProgram(plist).join(" ")}` +
+          (ours ? "" : " (not installed by pier daemon install)"),
+      );
+      if (ours) {
+        const current = await currentVersion(pierHome);
+        add(current !== undefined && existsSync(currentEntry(pierHome)), `Current version: ${current ?? "none"}`);
+      }
+    }
+  }
+  const found = RUNTIME_COMMANDS.filter((name) => onPath(name, path));
+  add(found.length > 0, found.length > 0 ? `Runtimes on ${pathOf}: ${found.join(", ")}` : `No runtime on ${pathOf}: none of ${RUNTIME_COMMANDS.join(", ")}`);
+
+  for (const { ok, text } of findings) print(`${ok === true ? "ok  " : ok === "warn" ? "warn" : "FAIL"}  ${text}`);
+  return findings.some((finding) => finding.ok === false) ? EXIT.failed : EXIT.done;
+}
+
+function onPath(command: string, path: string): boolean {
+  return path
+    .split(delimiter)
+    .filter((directory) => directory !== "")
+    .some((directory) => existsSync(join(directory, command)));
+}

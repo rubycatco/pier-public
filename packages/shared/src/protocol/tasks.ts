@@ -1,0 +1,509 @@
+/**
+ * Tasks: commitments with a number (`T-42`), a state, dependencies and a
+ * workroom conversation (docs/DESIGN.md §4.2).
+ */
+
+import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
+import type { NotWoken } from "./wakes.ts";
+
+/**
+ * What is stored about how far a Task is. Only intent is stored: whether a
+ * Task is held up by another one is worked out from its dependencies, and
+ * whether an agent is at work on it right now from its Runs.
+ *
+ * - `backlog`: not to be picked up yet.
+ * - `todo`: may be picked up.
+ * - `in_progress`: its assignee is on it.
+ * - `waiting`: its assignee keeps it, and waits for what `waiting_on` names.
+ * - `done`, `canceled`: closed.
+ */
+export const TASK_STATUSES = ["backlog", "todo", "in_progress", "waiting", "done", "canceled"] as const;
+export type TaskStatus = (typeof TASK_STATUSES)[number];
+
+/** Statuses of a Task that is not closed. */
+export const OPEN_TASK_STATUSES = ["backlog", "todo", "in_progress", "waiting"] as const satisfies readonly TaskStatus[];
+
+/** Statuses in which a Task has someone responsible for it. */
+export const HELD_TASK_STATUSES = ["in_progress", "waiting"] as const satisfies readonly TaskStatus[];
+
+/**
+ * What a waiting Task waits for: an answer to a question, from a person or
+ * another agent; a person's approval; or something outside Pier such as a CI run.
+ */
+export const TASK_WAITING_ON = ["answer", "approval", "external"] as const;
+export type TaskWaitingOn = (typeof TASK_WAITING_ON)[number];
+
+/** Which status may follow which. Staying in a status is always allowed. */
+export const TASK_TRANSITIONS: Readonly<Record<TaskStatus, readonly TaskStatus[]>> = {
+  backlog: ["todo", "canceled"],
+  todo: ["backlog", "in_progress", "canceled"],
+  in_progress: ["todo", "waiting", "done", "canceled"],
+  waiting: ["todo", "in_progress", "done", "canceled"],
+  // Reopening.
+  done: ["todo"],
+  canceled: ["todo"],
+};
+
+/** `T-42`, in either case. */
+export const TASK_REF_PATTERN = /^T-([1-9]\d{0,14})$/i;
+
+export const taskRef = (number: number): string => `T-${number}`;
+
+/** The number in `T-42`, or undefined when the text is not a Task reference. */
+export function taskNumberOf(text: string): number | undefined {
+  const digits = TASK_REF_PATTERN.exec(text)?.[1];
+  return digits === undefined ? undefined : Number(digits);
+}
+
+export const MAX_TASK_TITLE_LENGTH = 300;
+export const MAX_TASK_NOTE_LENGTH = 2_000;
+export const MAX_TASK_RESULT_LENGTH = 20_000;
+/** How many origin message ids or Task references `GET /api/tasks` takes in one request. */
+export const MAX_ORIGIN_MESSAGES_QUERIED = 100;
+export const MAX_TASK_REFS_QUERIED = 100;
+export const MAX_TASK_DEPENDENCIES = 50;
+export const MAX_TASK_LABELS = 20;
+/** Label names: what `--label name=value` takes before the `=`. */
+export const TASK_LABEL_NAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,39}$/;
+export const MAX_TASK_LABEL_VALUE_LENGTH = 100;
+
+/**
+ * The last line of what a Task that waits for a person says where it was asked
+ * for: where to answer. The server writes it and the page tells it from the
+ * question above it, so both take it from here.
+ */
+export const whereToAnswer = (ref: string): string => `Its conversation is ${ref}.`;
+
+/** The conclusion of a closed Task. More fields may join `summary`. */
+export interface TaskResult {
+  readonly summary: string;
+}
+
+/** Another Task, as one Task's list of dependencies shows it. */
+export interface TaskLinkDto {
+  readonly ref: string;
+  /** Null when the caller cannot see that Task. */
+  readonly title: string | null;
+  readonly status: TaskStatus;
+}
+
+/** A git worktree made for a Task, on the machine that runs the Task's sessions. */
+export interface TaskWorkspaceDto {
+  /** Top-level directory of the repository's main checkout. */
+  readonly repo_path: string;
+  /** Where the worktree is. */
+  readonly path: string;
+  /** The branch checked out there, `pier/T-42`. It outlives the worktree. */
+  readonly branch: string;
+}
+
+/** The branch a Task's worktrees are on. */
+export const taskBranch = (ref: string): string => `pier/${ref.toUpperCase()}`;
+
+/** What a person may answer a Task that waits for their approval. */
+export const TASK_DECISIONS = ["approved", "declined"] as const;
+export type TaskDecision = (typeof TASK_DECISIONS)[number];
+
+/**
+ * A ready answer offered with what a Task waits for: whoever is asked chooses it with one tap, or writes
+ * their own. Kept on the workroom event that asked, so it belongs to that one question.
+ */
+export interface TaskWaitingOption {
+  /** What it says, and what the answer is when it is chosen: word for word. */
+  readonly text: string;
+  /**
+   * Only with an approval, and then always: what choosing it decides. Its text goes with the decision as its note.
+   * Without it, choosing it answers with its text.
+   */
+  readonly decision?: TaskDecision | undefined;
+}
+
+/**
+ * What an admin agent may ask an owner to approve, for the server to do once approved (docs/DESIGN.md §4.5, item 6):
+ * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause.
+ */
+export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner"] as const;
+export type TaskWaitingActionKind = (typeof TASK_WAITING_ACTION_KINDS)[number];
+
+/**
+ * An admin agent's request, given with `status: waiting` and `waiting_on: approval` (`UpdateTaskBody.waiting_action`).
+ * The server fixes every value as it is asked (the runner and channels a new agent gets, what an agent has now, which
+ * Runs a move ends) and writes them out as the request's note: approving it approves those values, and only an owner
+ * approves. Asked again with other values, it is a new request, and approving the old one is refused.
+ */
+export type TaskWaitingActionRequest =
+  | {
+      readonly kind: "create_agent";
+      readonly handle: string;
+      readonly runtime: string;
+      readonly model?: string | undefined;
+      readonly effort?: string | undefined;
+      /** By name; may be left out when there is only one. */
+      readonly runner?: string | undefined;
+      /** Public channels by name; left out: `#general`, when there is one. */
+      readonly channels?: readonly string[] | undefined;
+    }
+  | {
+      readonly kind: "update_agent";
+      readonly handle: string;
+      /** null leaves it to the runtime. */
+      readonly model?: string | null | undefined;
+      /** null leaves it to the runtime. */
+      readonly effort?: string | null | undefined;
+      /** By name: moves the agent there. */
+      readonly runner?: string | undefined;
+    }
+  | { readonly kind: "pause_runner"; readonly runner: string; readonly reason?: string | undefined }
+  | { readonly kind: "resume_runner"; readonly runner: string };
+
+/** What approving the request a Task waits for has the server do, when it does anything: its note says it in full. */
+export interface TaskWaitingActionDto {
+  readonly kind: TaskWaitingActionKind;
+}
+
+/** At most this many options with an answer; an approval has one to approve and one to decline at most. */
+export const MAX_TASK_WAITING_OPTIONS = 6;
+export const MAX_TASK_WAITING_OPTION_LENGTH = 80;
+
+/** A person's approval, or refusal, of what a Task waited for. */
+export interface TaskDecisionDto {
+  readonly decision: TaskDecision;
+  /** What was asked, word for word as the Task's waiting note had it. */
+  readonly request: string | null;
+  /** Handle of who asked: whoever had the Task. */
+  readonly requested_by: string | null;
+  /** Handle of who decided. */
+  readonly decided_by: string;
+  readonly decided_at: string;
+  /** What they added: a condition, or why not. */
+  readonly note: string | null;
+}
+
+/** A Run at work in a Task's workroom right now. */
+export interface TaskActiveRunDto {
+  readonly id: string;
+  readonly agent_handle: string;
+  readonly status: "starting" | "running";
+  readonly activity: string | null;
+  readonly last_activity_at: string | null;
+  readonly started_at: string;
+}
+
+/** Something in a Task's workroom needs an agent, and it got no Run in the server's last pass. */
+export interface TaskQueuedWakeDto {
+  readonly agent_handle: string;
+  readonly reason: WakeWaitReason;
+  /** When the oldest message that needs the agent there was sent. */
+  readonly since: string;
+  /** For `backoff`: when the agent is tried again. */
+  readonly until: string | null;
+}
+
+export interface TaskDto {
+  readonly id: string;
+  /** `T-42`. Also the target that addresses the Task's workroom: `pier read T-42`. */
+  readonly ref: string;
+  readonly title: string;
+  readonly status: TaskStatus;
+  /** Set exactly when the status is `waiting`. */
+  readonly waiting_on: TaskWaitingOn | null;
+  readonly waiting_note: string | null;
+  /** Handle of whom a Task waiting for an answer or approval waits for; otherwise null. */
+  readonly waiting_for: string | null;
+  /** Whether `waiting_for` is a person or an agent. Only an answer is ever asked of an agent. */
+  readonly waiting_for_kind: ActorKind | null;
+  /**
+   * The workroom event that asked what the Task waits for now. Each time it starts to wait, or waits
+   * for something else or someone else, this changes: an answer names the one it answers.
+   */
+  readonly waiting_event_id: string | null;
+  /** When that was asked. */
+  readonly waiting_since: string | null;
+  /**
+   * Handle of who asked what the Task waits for now (the sender of `waiting_event_id`); null when not
+   * waiting, and absent from older servers.
+   */
+  readonly waiting_by?: string | null | undefined;
+  /**
+   * Ready answers offered with what the Task waits for now, in the order given: empty when none were,
+   * and absent from older servers.
+   */
+  readonly waiting_options?: readonly TaskWaitingOption[] | undefined;
+  /**
+   * What approving the request it waits for has the server do (an admin agent's request; only an owner approves it,
+   * and only on what it saw: `waiting_event_id`). Null when approving does nothing but record the decision; absent
+   * from older servers.
+   */
+  readonly waiting_action?: TaskWaitingActionDto | null | undefined;
+  /** Who approved or declined what the Task waited for, oldest first. */
+  readonly decisions: readonly TaskDecisionDto[];
+  /** Handle of who is responsible for the Task. */
+  readonly assignee: string | null;
+  /** Handle of who created it. */
+  readonly created_by: string;
+  /**
+   * The conversation whose audience is the Task's audience: whoever sees it
+   * sees the Task and its workroom. Null for a Task everyone sees.
+   */
+  readonly home: ConversationDto | null;
+  readonly workroom_conversation_id: string;
+  /** The message the Task came from. */
+  readonly origin_message_id: string | null;
+  readonly labels: Readonly<Record<string, string>>;
+  readonly result: TaskResult | null;
+  /** Ascending by number. */
+  readonly depends_on: readonly TaskLinkDto[];
+  /** A Task it depends on is not done. Derived each time it is read, never stored. */
+  readonly blocked: boolean;
+  /** Where its code is worked on, one worktree per repository. */
+  readonly workspaces: readonly TaskWorkspaceDto[];
+  /**
+   * Its pull requests found merged when it became done, by repository and number; kept when it is reopened and added
+   * to when it is done again. Empty for a Task done without any, or before they were recorded; absent from
+   * older servers.
+   */
+  readonly merged_prs?: readonly TaskMergedPrDto[] | undefined;
+  /** A Run at work in the Task's workroom right now, when there is one; absent from older servers. */
+  readonly active_run?: TaskActiveRunDto | null | undefined;
+  /** Its workroom needs an agent that has no Run there yet, and why; absent from older servers. */
+  readonly queued_wake?: TaskQueuedWakeDto | null | undefined;
+  readonly created_at: string;
+  readonly updated_at: string;
+}
+
+/** `POST /api/tasks` */
+export interface CreateTaskBody {
+  readonly title: string;
+  /**
+   * Target of the Home conversation, such as `#backend`; null for a Task everyone sees. Left out, the Home is
+   * where `from_message` is; or else, when a Run makes the Task, the Home of the conversation the Run is in;
+   * or else none.
+   */
+  readonly home?: string | null | undefined;
+  /** The message the Task comes from: the conversation it is in, and its number there. */
+  readonly from_message?: { readonly target: string; readonly seq: number } | undefined;
+  /** References of the Tasks that must be done first. */
+  readonly depends_on?: readonly string[] | undefined;
+  /** Handle of who is responsible. */
+  readonly assignee?: string | undefined;
+  /** Start in `backlog` instead of `todo`. */
+  readonly backlog?: boolean | undefined;
+  readonly labels?: Readonly<Record<string, string>> | undefined;
+  /**
+   * What whoever takes the Task needs to know beyond its title: said in the workroom as the maker's message,
+   * in the same transaction as the Task is made, so the Task's session is given it with the Task.
+   */
+  readonly brief?: string | undefined;
+}
+
+/** `PATCH /api/tasks/:ref`. Fields that are left out stay as they are. */
+export interface UpdateTaskBody {
+  readonly title?: string | undefined;
+  readonly status?: TaskStatus | undefined;
+  /** Required when the status becomes `waiting`. */
+  readonly waiting_on?: TaskWaitingOn | undefined;
+  readonly waiting_note?: string | undefined;
+  /**
+   * Handle of whom to wait for, with an answer or approval. An answer may be asked of an agent other
+   * than the one that has the Task; an approval only of a person. By default whoever made the Task,
+   * or, when an agent made it, the workspace's owner.
+   */
+  readonly waiting_for?: string | undefined;
+  /**
+   * Ready answers to offer with what it waits for, with status `waiting`: for an answer, up to six with no
+   * `decision`; for an approval, at most one that approves and one that declines; none for something outside
+   * Pier. Left out when what it waits for is said anew, it offers none. Different options are a new question.
+   */
+  readonly waiting_options?: readonly TaskWaitingOption[] | undefined;
+  /**
+   * With `waiting_on: approval`, by an admin agent: what the server is to do once an owner approves. The server writes
+   * the request's note from it (`waiting_note`, when given, is added as why) and the options to tap; `waiting_for`, when
+   * given, must be an owner.
+   */
+  readonly waiting_action?: TaskWaitingActionRequest | undefined;
+  /** Summary of the conclusion; only with status `done` or `canceled`. */
+  readonly result?: string | undefined;
+  /** A handle, or null to leave the Task to nobody. */
+  readonly assignee?: string | null | undefined;
+  readonly add_dependencies?: readonly string[] | undefined;
+  readonly remove_dependencies?: readonly string[] | undefined;
+  /** Merged into the labels the Task has; null removes a label. */
+  readonly labels?: Readonly<Record<string, string | null>> | undefined;
+}
+
+/**
+ * `POST /api/tasks/:ref/approve` and `POST /api/tasks/:ref/decline`: a person approves, or declines,
+ * what a Task waits for. The decision is recorded, and the Task goes back to in progress, which wakes
+ * whoever has it to go on, or to find another way. Answers `TaskResponse`.
+ */
+export interface TaskDecisionBody {
+  /** A condition with an approval; why not, with a refusal. */
+  readonly note?: string | undefined;
+  /**
+   * The request decided on: the `waiting_event_id` the one deciding saw. When the Task has been asked again
+   * since, the decision is refused. Left out, it is about what the Task waits for now.
+   */
+  readonly waiting_event_id?: string | undefined;
+}
+
+/**
+ * `POST /api/tasks/:ref/answer`: whom a Task waits for answers it. The answer is recorded in the
+ * workroom and the Task goes back to in progress, which wakes whoever has it. Answers `TaskResponse`.
+ * Only for the one it waits for, person or agent; an owner does not answer for someone else.
+ */
+export interface TaskAnswerBody {
+  readonly answer: string;
+  /**
+   * The question answered: the `waiting_event_id` the one answering saw. When the Task has been
+   * asked again since, the answer is refused. Left out, an agent's answer is held to what its Run
+   * has seen of the workroom, and refused while it has not seen the question.
+   */
+  readonly waiting_event_id?: string | undefined;
+}
+
+/**
+ * `POST /api/tasks/:ref/reopen`: puts a Task that is done or canceled back to todo and says in its workroom
+ * what is asked now, both or neither. That wakes whoever has the Task. Answers `TaskResponse`.
+ */
+export interface ReopenTaskBody {
+  /** What is to be done now. */
+  readonly note: string;
+}
+
+export interface TaskResponse {
+  readonly task: TaskDto;
+  /** Agents that what was done to the Task would have woken, had the limit on agents waking agents not been reached. */
+  readonly not_woken?: NotWoken | undefined;
+}
+
+/** `GET /api/tasks`: newest first. */
+export interface TasksResponse {
+  readonly tasks: readonly TaskDto[];
+  /** True when there are more Tasks than `tasks` holds. */
+  readonly truncated: boolean;
+  /**
+   * True when the server runs from a release manifest that names its repository, so `merged_prs[].deployed` and
+   * `?undeployed=true` can compare merged pull requests against this server build. Absent from older servers.
+   */
+  readonly release_tracked?: boolean | undefined;
+}
+
+/** Body of the 409 `TASK_BLOCKED`: the Task cannot be started before these are done. */
+export interface TaskBlockedResponse extends ApiErrorResponse {
+  readonly blocked_by: readonly TaskLinkDto[];
+}
+
+// --- A Task's pull requests (T-39) ---
+
+/**
+ * A pull request that is a Task's own work and is not merged yet, as the daemon that holds the Task's worktree
+ * read it from GitHub. Nothing about it is stored: it is read when the Task is about to be done.
+ */
+export interface TaskPullRequestDto {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly number: number;
+  readonly url: string;
+  readonly draft: boolean;
+  /** GitHub's word for it: `MERGEABLE`, `CONFLICTING` or `UNKNOWN`; null when it did not say. */
+  readonly mergeable: string | null;
+  readonly head_ref: string;
+  /**
+   * Why it is the Task's: its head is the Task's branch or what that branch is pushed to (`branch`), one of its
+   * commits says `Pier-Task: T-n` (`trailer`), or its head is the commit the Task's branch is at (`commit`).
+   */
+  readonly matched_by: "branch" | "trailer" | "commit";
+}
+
+/**
+ * A pull request of the Task's that is merged (T-108), recorded when the Task becomes done. It is the Task's by
+ * the same rules as an open one (`TaskPullRequestDto.matched_by`). `merge_commit` names it across repositories
+ * and releases: another repository has its own #106.
+ */
+export interface TaskMergedPrDto {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly number: number;
+  readonly url: string;
+  /** The commit GitHub made or used for the merge, in full. */
+  readonly merge_commit: string;
+  /**
+   * Whether this pull request (`repo`, `number`, and `merge_commit`) is listed in the running server's release
+   * manifest (`true` = on this server, `false` = not listed in this build). Derived on read, never stored; omitted
+   * when the server has no release manifest with a repository, or when `repo` is another repository.
+   */
+  readonly deployed?: boolean | undefined;
+}
+
+/** The GitHub pull requests a text links to, once each, in the order they first appear. */
+export function pullRequestLinks(text: string): { readonly repo: string; readonly number: number; readonly url: string }[] {
+  const found = new Map<string, { repo: string; number: number; url: string }>();
+  for (const match of text.matchAll(/https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/pull\/(\d+)/gi)) {
+    const repo = `${match[1]}/${match[2]}`;
+    const number = Number(match[3]);
+    const key = `${repo.toLowerCase()}#${number}`;
+    if (!found.has(key)) found.set(key, { repo, number, url: match[0] });
+  }
+  return [...found.values()];
+}
+
+/** Body of the 409 `PR_NOT_MERGED`: the Task is done once these are merged (or closed on GitHub). */
+export interface PrNotMergedResponse extends ApiErrorResponse {
+  readonly open_prs: readonly TaskPullRequestDto[];
+}
+
+// --- A Task's workspace (docs/DESIGN.md §4.2) ---
+
+export const MAX_PATH_LENGTH = 4_000;
+
+/**
+ * `PUT /api/tasks/:ref/workspaces`: a daemon says for the Task's own Run where
+ * the worktree it made for the Task is. Answers `TaskResponse`.
+ */
+export type RecordTaskWorkspaceBody = TaskWorkspaceDto;
+
+/**
+ * `POST` to this path on the daemon's loopback proxy is `pier task workspace`.
+ * The daemon answers it itself, because the worktree is on its machine; it is
+ * not a route of the server.
+ */
+export const LOCAL_TASK_WORKSPACE_PATH = "/local/task/workspace";
+
+export interface TaskWorkspaceRequest {
+  /** A directory in the repository to work on, as an absolute path. */
+  readonly path: string;
+}
+
+/** Where the branch of a worktree made just now starts, or continues. */
+export interface WorktreeStartDto {
+  /**
+   * `remote`: at the default branch of the repository's remote, fetched just now. `local`: where the main
+   * checkout's HEAD is. `branch`: the Task's branch was there already, and the worktree continues on it.
+   */
+  readonly from: "remote" | "local" | "branch";
+  /** What that is called: `origin/main`, `HEAD`, `pier/T-42`. */
+  readonly name: string;
+  readonly commit: string;
+  /** The first line of that commit's message. */
+  readonly subject: string;
+  /** Why the branch starts at the local HEAD although the repository has a remote; null otherwise. */
+  readonly remote_skipped: string | null;
+  /** Commits the main checkout's HEAD has that the branch does not start with; 0 unless it starts at the remote's branch. */
+  readonly local_ahead: number;
+}
+
+export interface TaskWorkspaceResponse {
+  readonly task_ref: string;
+  readonly workspace: TaskWorkspaceDto;
+  /** False when the Task already had this worktree. */
+  readonly created: boolean;
+  /**
+   * Why the repository's `.pier/worktree-setup` was not run in the new worktree although it is there: the one
+   * the branch starts with is not the one in the main checkout. Absent from a daemon that does not say.
+   */
+  readonly setup_skipped?: string | null | undefined;
+  /** Where the new worktree's branch starts. Null when the Task had the worktree; absent from a daemon that does not say. */
+  readonly started_from?: WorktreeStartDto | null | undefined;
+  /** How the repository's `.pier/worktree-setup` went in the new worktree. Null when it was not run. */
+  readonly setup: { readonly exit_code: number | null; readonly output: string } | null;
+}

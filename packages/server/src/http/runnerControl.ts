@@ -1,0 +1,86 @@
+/**
+ * What a runner's own daemon asks of the server by its runner token, outside any Run: what the server knows of
+ * the runner (its version, its pause, its live Runs), and pausing it while it changes version (`pier daemon
+ * upgrade`, runs/runnerPause.ts). An owner sees and lifts the same pauses on the Computers page (`/api/runners/:id/pause`).
+ *
+ * These routes come before the `/api/*` sign-in, which knows actors and not runners.
+ */
+
+import type { Context, Env, Hono } from "hono";
+
+import { parseWith, runnerPauseBodySchema } from "@pier/shared/core";
+import type { ApiErrorCode, ApiErrorResponse, RunnerPauseDto, RunnerPauseResponse, RunnerResumeResponse } from "@pier/shared/protocol";
+
+import { describeRunner, type RunnerLiveness } from "../admin.ts";
+import { authenticateRunner } from "../auth/tokens.ts";
+import type { DbPool } from "../db/client.ts";
+import { InvalidRequestError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
+import type { Orchestrator } from "../runs/orchestrator.ts";
+import type { LiftOutcome, PauseOutcome } from "../runs/runnerPause.ts";
+
+/** The orchestrator's part in pausing: it applies a pause between the frames it sends. */
+export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork">;
+
+export interface RunnerControlOptions {
+  readonly db: DbPool;
+  readonly liveness: RunnerLiveness;
+  readonly pauses: RunnerPauses | undefined;
+  readonly readJson: (c: Context) => Promise<unknown>;
+}
+
+const errorBody = (code: ApiErrorCode, message: string): ApiErrorResponse => ({ error: { code, message } });
+
+/** The answer to a pause request, or the error it came to. */
+export function pauseAnswer(c: Context, outcome: PauseOutcome): Response {
+  if (outcome.kind === "no_runner") throw new RunnerNotFoundError("No such computer.");
+  if (outcome.kind === "paused_by_another") return pausedByAnother(c, outcome.pause);
+  const body: RunnerPauseResponse = { pause: outcome.pause };
+  return c.json(body);
+}
+
+/** The answer to a request to lift a pause, or the error it came to. */
+export function resumeAnswer(c: Context, outcome: LiftOutcome): Response {
+  if (outcome.kind === "no_runner") throw new RunnerNotFoundError("No such computer.");
+  if (outcome.kind === "paused_by_another") return pausedByAnother(c, outcome.pause);
+  const body: RunnerResumeResponse = { lifted: outcome.kind === "lifted" };
+  return c.json(body);
+}
+
+function pausedByAnother(c: Context, pause: RunnerPauseDto): Response {
+  const who = pause.by === "owner" ? "an owner" : "another upgrade";
+  return c.json({ ...errorBody("RUNNER_PAUSED", `This computer is paused by ${who} since ${pause.since}: ${pause.reason || "no reason given"}.`), pause }, 409);
+}
+
+export function serveRunnerControl<E extends Env>(app: Hono<E>, { db, liveness, pauses, readJson }: RunnerControlOptions): void {
+  const runnerOf = async (c: Context): Promise<string | Response> => {
+    const runnerId = await authenticateRunner(db, c.req.header("authorization"));
+    if (runnerId !== undefined) return runnerId;
+    c.header("WWW-Authenticate", "Bearer");
+    return c.json(errorBody("UNAUTHENTICATED", "Send this computer's runner token as `Authorization: Bearer <token>`."), 401);
+  };
+  const needPauses = (): RunnerPauses => {
+    if (pauses === undefined) throw new RunnerUnavailableError("This server pauses no computers.");
+    return pauses;
+  };
+
+  app.get("/api/runner", async (c) => {
+    const runnerId = await runnerOf(c);
+    if (typeof runnerId !== "string") return runnerId;
+    return c.json(await describeRunner(db, runnerId, liveness));
+  });
+
+  app.post("/api/runner/pause", async (c) => {
+    const runnerId = await runnerOf(c);
+    if (typeof runnerId !== "string") return runnerId;
+    const body = parseWith(runnerPauseBodySchema, await readJson(c));
+    if (!body.ok) throw new InvalidRequestError(body.message);
+    if (body.value.id === undefined) throw new InvalidRequestError("Name the pause with `id`, so that the same request can lift it.");
+    return pauseAnswer(c, await needPauses().pauseRunner(runnerId, { id: body.value.id, by: "upgrade", reason: body.value.reason ?? "" }));
+  });
+
+  app.delete("/api/runner/pause/:id", async (c) => {
+    const runnerId = await runnerOf(c);
+    if (typeof runnerId !== "string") return runnerId;
+    return resumeAnswer(c, await needPauses().resumeRunner(runnerId, { id: c.req.param("id"), by: "upgrade" }));
+  });
+}

@@ -1,0 +1,1 @@
+ALTER TABLE "runners" ADD CONSTRAINT "runners_token_hash_unique" UNIQUE("token_hash");

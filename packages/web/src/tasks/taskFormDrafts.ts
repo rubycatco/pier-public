@@ -1,0 +1,384 @@
+/**
+ * Session-scoped stores for Task action forms (approval, decline, answer and
+ * closing notes, isolated per Task reference and persisted per `actor.id`
+ * until sign-out) and for the board's active filters and scroll positions
+ * across card switches and full-page round-trips.
+ */
+
+import type { TaskStatus } from "@pier/shared/protocol";
+
+import type { DisposeDraftStoreOptions, DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
+import { SESSION_KEY } from "../session.ts";
+import {
+  DEFAULT_BOARD_FILTERS,
+  type AssigneeFilterValue,
+  type BoardColumnId,
+  type BoardFocus,
+  type HomeFilterValue,
+} from "./board.ts";
+
+export type TaskReplyChoice = "answer" | "approve" | "decline";
+
+export interface TaskFormDraft {
+  readonly decision?: { readonly choice: TaskReplyChoice; readonly request: string | null } | undefined;
+  readonly noteRequest?: string | null | undefined;
+  readonly note: string;
+  readonly closing?: TaskStatus | undefined;
+  readonly conclusion: string;
+}
+
+export const EMPTY_TASK_FORM_DRAFT: TaskFormDraft = {
+  decision: undefined,
+  noteRequest: undefined,
+  note: "",
+  closing: undefined,
+  conclusion: "",
+};
+
+const isEmptyDraft = (draft: TaskFormDraft): boolean =>
+  draft.decision === undefined &&
+  draft.note === "" &&
+  draft.closing === undefined &&
+  draft.conclusion === "";
+
+export const TASK_FORM_DRAFT_STORAGE_PREFIX = "pier.taskFormDrafts.";
+export const taskFormDraftStorageKey = (actorId: string): string => `${TASK_FORM_DRAFT_STORAGE_PREFIX}${actorId}`;
+
+const defaultBrowserStorage = (): DraftStorage | undefined =>
+  typeof localStorage === "undefined" ? undefined : localStorage;
+
+export function clearPersistedTaskFormDrafts(
+  actorId: string,
+  storage: DraftStorage | undefined = defaultBrowserStorage(),
+): void {
+  if (storage === undefined || actorId === "") return;
+  try {
+    storage.removeItem(taskFormDraftStorageKey(actorId));
+  } catch {
+    // Storage unavailable.
+  }
+}
+
+const isReplyChoice = (value: unknown): value is TaskReplyChoice =>
+  value === "answer" || value === "approve" || value === "decline";
+
+const isTaskStatus = (value: unknown): value is TaskStatus =>
+  value === "backlog" ||
+  value === "todo" ||
+  value === "in_progress" ||
+  value === "waiting" ||
+  value === "done" ||
+  value === "canceled";
+
+function parsePersistedTaskDrafts(raw: string | null): Map<string, TaskFormDraft> {
+  const loaded = new Map<string, TaskFormDraft>();
+  if (raw === null || raw === "") return loaded;
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (typeof parsed !== "object" || parsed === null) return loaded;
+    for (const [rawKey, value] of Object.entries(parsed as Record<string, unknown>)) {
+      const key = rawKey.toUpperCase();
+      if (key === "" || typeof value !== "object" || value === null) continue;
+      const entry = value as Partial<TaskFormDraft>;
+      const rawDecision = entry.decision as { choice?: unknown; request?: unknown } | undefined;
+      const decision =
+        typeof rawDecision === "object" &&
+        rawDecision !== null &&
+        isReplyChoice(rawDecision.choice) &&
+        (typeof rawDecision.request === "string" || rawDecision.request === null)
+          ? { choice: rawDecision.choice, request: rawDecision.request }
+          : undefined;
+      const noteRequest =
+        typeof entry.noteRequest === "string" || entry.noteRequest === null ? entry.noteRequest : undefined;
+      const note = typeof entry.note === "string" ? entry.note : "";
+      const closing = isTaskStatus(entry.closing) ? entry.closing : undefined;
+      const conclusion = typeof entry.conclusion === "string" ? entry.conclusion : "";
+      const draft: TaskFormDraft = { decision, noteRequest, note, closing, conclusion };
+      if (!isEmptyDraft(draft)) loaded.set(key, draft);
+    }
+  } catch {
+    // Ignore malformed payload.
+  }
+  return loaded;
+}
+
+function serializeTaskDrafts(held: ReadonlyMap<string, TaskFormDraft>): string | undefined {
+  const entries: Record<string, TaskFormDraft> = {};
+  let count = 0;
+  for (const [key, draft] of held) {
+    if (isEmptyDraft(draft)) continue;
+    entries[key] = draft;
+    count += 1;
+  }
+  return count === 0 ? undefined : JSON.stringify(entries);
+}
+
+export interface TaskFormDraftStore {
+  get(taskRef: string): TaskFormDraft;
+  /** Opens or collapses (`choice = undefined`) the reply box for `request`, keeping any unsent note written for `request`. */
+  chooseDecision(taskRef: string, choice: TaskReplyChoice | undefined, request: string | null): void;
+  writeNote(taskRef: string, note: string, request: string | null): void;
+  clearDecision(taskRef: string): void;
+  /** Opens or collapses (`status = undefined`) a closing move, keeping any unsent conclusion. */
+  chooseClosing(taskRef: string, status: TaskStatus | undefined): void;
+  writeConclusion(taskRef: string, conclusion: string): void;
+  clearClosing(taskRef: string): void;
+  subscribe(taskRef: string, listener: () => void): () => void;
+  reloadFromStorage(): void;
+  dispose(options?: DisposeDraftStoreOptions): void;
+}
+
+const keyOf = (taskRef: string): string => taskRef.toUpperCase();
+
+export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskFormDraftStore {
+  const actorId = options.actorId !== undefined && options.actorId !== "" ? options.actorId : undefined;
+  const sessionKey = options.sessionKey !== undefined && options.sessionKey !== "" ? options.sessionKey : undefined;
+  const storage = actorId === undefined ? undefined : (options.storage ?? defaultBrowserStorage());
+  const storageKey = actorId === undefined ? undefined : taskFormDraftStorageKey(actorId);
+
+  const readStoredMap = (): Map<string, TaskFormDraft> => {
+    if (storage === undefined || storageKey === undefined) return new Map();
+    try {
+      return parsePersistedTaskDrafts(storage.getItem(storageKey));
+    } catch {
+      return new Map();
+    }
+  };
+
+  const held = readStoredMap();
+  const listeners = new Map<string, Set<() => void>>();
+  let disposed = false;
+
+  const notify = (key: string): void => {
+    const set = listeners.get(key);
+    if (set !== undefined) for (const listener of set) listener();
+  };
+
+  const sessionStillMatches = (): boolean => {
+    if (sessionKey === undefined || storage === undefined) return true;
+    try {
+      return storage.getItem(SESSION_KEY) === sessionKey;
+    } catch {
+      return false;
+    }
+  };
+
+  const detachAfterExternalSignOut = (): void => {
+    disposed = true;
+    const keys = [...held.keys()];
+    held.clear();
+    for (const key of keys) notify(key);
+  };
+
+  const persist = (): void => {
+    if (storage === undefined || storageKey === undefined) return;
+    if (!sessionStillMatches()) {
+      detachAfterExternalSignOut();
+      return;
+    }
+    const serialized = serializeTaskDrafts(held);
+    try {
+      if (serialized === undefined) {
+        storage.removeItem(storageKey);
+      } else {
+        storage.setItem(storageKey, serialized);
+      }
+    } catch {
+      // Storage unavailable.
+    }
+  };
+
+  const put = (key: string, next: TaskFormDraft): void => {
+    if (!sessionStillMatches()) {
+      detachAfterExternalSignOut();
+      return;
+    }
+    if (isEmptyDraft(next)) {
+      if (held.delete(key)) {
+        persist();
+        notify(key);
+      }
+    } else {
+      held.set(key, next);
+      persist();
+      notify(key);
+    }
+  };
+
+  return {
+    get: (taskRef) => held.get(keyOf(taskRef)) ?? EMPTY_TASK_FORM_DRAFT,
+    chooseDecision(taskRef, choice, request) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
+      const sameNote = current.note !== "" && current.noteRequest === request;
+      put(key, {
+        ...current,
+        decision: choice === undefined ? undefined : { choice, request },
+        note: sameNote ? current.note : "",
+        noteRequest: sameNote ? request : choice === undefined ? undefined : request,
+      });
+    },
+    writeNote(taskRef, note, request) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
+      put(key, { ...current, note, noteRequest: note === "" && current.decision === undefined ? undefined : request });
+    },
+    clearDecision(taskRef) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key);
+      if (current === undefined) return;
+      put(key, { ...current, decision: undefined, noteRequest: undefined, note: "" });
+    },
+    chooseClosing(taskRef, status) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
+      put(key, { ...current, closing: status });
+    },
+    writeConclusion(taskRef, conclusion) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
+      put(key, { ...current, conclusion });
+    },
+    clearClosing(taskRef) {
+      if (disposed) return;
+      const key = keyOf(taskRef);
+      const current = held.get(key);
+      if (current === undefined) return;
+      put(key, { ...current, closing: undefined, conclusion: "" });
+    },
+    subscribe(taskRef, listener) {
+      const key = keyOf(taskRef);
+      let set = listeners.get(key);
+      if (set === undefined) {
+        set = new Set();
+        listeners.set(key, set);
+      }
+      set.add(listener);
+      return () => {
+        set.delete(listener);
+        if (set.size === 0) listeners.delete(key);
+      };
+    },
+    reloadFromStorage() {
+      if (disposed || storage === undefined || storageKey === undefined) return;
+      if (!sessionStillMatches()) {
+        detachAfterExternalSignOut();
+        return;
+      }
+      const fresh = readStoredMap();
+      const affected = new Set<string>([...held.keys(), ...fresh.keys()]);
+      held.clear();
+      for (const [key, value] of fresh) held.set(key, value);
+      for (const key of affected) notify(key);
+    },
+    dispose({ clearPersisted = true }: DisposeDraftStoreOptions = {}) {
+      disposed = true;
+      const keys = [...held.keys()];
+      held.clear();
+      if (clearPersisted && storage !== undefined && storageKey !== undefined) {
+        try {
+          storage.removeItem(storageKey);
+        } catch {
+          // Storage unavailable.
+        }
+      }
+      for (const key of keys) notify(key);
+    },
+  };
+}
+
+/** Resolved active decision choice and note for the Task's current waiting `request`. */
+export function activeDecisionFor(
+  draft: TaskFormDraft,
+  request: string | null,
+  allowed: boolean,
+): { readonly choice: TaskReplyChoice | undefined; readonly note: string } {
+  if (!allowed) return { choice: undefined, note: "" };
+  return {
+    choice: draft.decision?.request === request ? draft.decision.choice : undefined,
+    note: draft.noteRequest === request ? draft.note : "",
+  };
+}
+
+export interface BoardViewState {
+  readonly focus: BoardFocus;
+  readonly assignee: AssigneeFilterValue;
+  readonly home: HomeFilterValue;
+}
+
+export const INITIAL_BOARD_VIEW: BoardViewState = {
+  focus: "all",
+  assignee: DEFAULT_BOARD_FILTERS.assignee,
+  home: DEFAULT_BOARD_FILTERS.home,
+};
+
+/**
+ * Board filter state when jumping from the global "not listed in this build" count:
+ * focuses on `not_in_build` and clears `assignee` and `home` so the Board lists every
+ * visible done Task contributing to that count.
+ */
+export const BOARD_VIEW_FOR_NOT_IN_BUILD: BoardViewState = {
+  focus: "not_in_build",
+  assignee: "all",
+  home: "all",
+};
+
+export interface BoardViewStore {
+  get(): BoardViewState;
+  update(patch: Partial<BoardViewState>): void;
+  subscribe(listener: () => void): () => void;
+  getHorizontalScroll(): number;
+  setHorizontalScroll(left: number): void;
+  getColumnScroll(columnId: BoardColumnId): number;
+  setColumnScroll(columnId: BoardColumnId, top: number): void;
+  dispose(): void;
+}
+
+export function createBoardViewStore(): BoardViewStore {
+  let state: BoardViewState = INITIAL_BOARD_VIEW;
+  let horizontalScroll = 0;
+  const columnScroll = new Map<BoardColumnId, number>();
+  const listeners = new Set<() => void>();
+  let disposed = false;
+
+  const notify = (): void => {
+    for (const listener of listeners) listener();
+  };
+
+  return {
+    get: () => state,
+    update(patch) {
+      if (disposed) return;
+      const next: BoardViewState = { ...state, ...patch };
+      if (next.focus === state.focus && next.assignee === state.assignee && next.home === state.home) return;
+      state = next;
+      notify();
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    getHorizontalScroll: () => horizontalScroll,
+    setHorizontalScroll(left) {
+      if (!disposed) horizontalScroll = left;
+    },
+    getColumnScroll: (columnId) => columnScroll.get(columnId) ?? 0,
+    setColumnScroll(columnId, top) {
+      if (!disposed) columnScroll.set(columnId, top);
+    },
+    dispose() {
+      disposed = true;
+      state = INITIAL_BOARD_VIEW;
+      horizontalScroll = 0;
+      columnScroll.clear();
+      notify();
+    },
+  };
+}

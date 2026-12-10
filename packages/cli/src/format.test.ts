@@ -1,0 +1,608 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  formatMinute,
+  type CredentialLimitDto,
+  type MessageDto,
+  type QueuedWakeDto,
+  type ReadMessagesResponse,
+  type RunDto,
+  type TaskDto,
+  type TaskWorkspaceResponse,
+  type WakeDto,
+} from "@pier/shared/protocol";
+
+import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, withJoined, withNotWoken } from "./format.ts";
+
+const answer = (changes: Partial<TaskWorkspaceResponse> = {}): TaskWorkspaceResponse => ({
+  task_ref: "T-42",
+  workspace: { repo_path: "/code/app", path: "/home/luo/.pier/worktrees/T-42/app", branch: "pier/T-42" },
+  created: true,
+  setup: null,
+  ...changes,
+});
+const WHERE = "T-42 works in /home/luo/.pier/worktrees/T-42/app\n  branch      pier/T-42\n  repository  /code/app\n\n";
+const FRESH =
+  "It is a new checkout: it holds what git tracks and nothing else, so no installed dependencies and no untracked files such as .env.";
+
+describe("what pier task workspace prints", () => {
+  it("names the directory first, and says of a new worktree that nothing is installed in it", () => {
+    expect(formatTaskWorkspace(answer())).toBe(WHERE + FRESH);
+  });
+
+  it("says of a worktree the Task had that it is as it was left, and nothing about setup", () => {
+    expect(formatTaskWorkspace(answer({ created: false }))).toBe(`${WHERE}T-42 had this worktree already. It is as it was left.`);
+  });
+
+  it("says that the repository's setup ran, and shows what it printed only when it did not succeed", () => {
+    expect(formatTaskWorkspace(answer({ setup: { exit_code: 0, output: "added 312 packages" } }))).toBe(
+      `${WHERE}${FRESH}\nThe repository's .pier/worktree-setup ran in it and succeeded.`,
+    );
+    expect(formatTaskWorkspace(answer({ setup: { exit_code: 7, output: "starting\nno network" } }))).toBe(
+      `${WHERE}${FRESH}\nThe repository's .pier/worktree-setup ran in it and failed with exit status 7. The worktree is there all the same.\nIts output ended with:\n  │ starting\n  │ no network`,
+    );
+    expect(formatTaskWorkspace(answer({ setup: { exit_code: null, output: "" } }))).toBe(
+      `${WHERE}${FRESH}\nThe repository's .pier/worktree-setup ran in it and was stopped before it finished. The worktree is there all the same.`,
+    );
+  });
+});
+
+const message = (seq: number, changes: Partial<MessageDto> = {}): MessageDto => ({
+  id: `00000000-0000-4000-8000-00000000000${seq}`,
+  conversation_id: "11111111-1111-4111-8111-111111111111",
+  conv_seq: seq,
+  sender_id: "22222222-2222-4222-8222-222222222222",
+  sender_handle: "luo",
+  kind: "chat",
+  content: `message ${seq}`,
+  mentions: [],
+  created_at: "2026-12-06T13:42:00.000Z",
+  ...changes,
+});
+const page = (conversation: ReadMessagesResponse["conversation"], messages: MessageDto[]): ReadMessagesResponse => ({
+  conversation,
+  messages,
+  last_seq: messages.length,
+  last_read_seq: messages.length,
+});
+const DEV = { id: "11111111-1111-4111-8111-111111111111", kind: "channel", name: "dev", target: "#dev" } as const;
+
+describe("threads in what pier prints", () => {
+  it("says under a channel's message how many replies its thread has, and how to read them", () => {
+    expect(formatMessages(page(DEV, [message(1, { thread_replies: 3 }), message(2, { thread_replies: 1 }), message(3)]))).toBe(
+      [
+        "#dev: messages 1 to 3 of 3",
+        "",
+        "[1] @luo  2026-12-06 13:42 UTC\n  │ message 1\n  └ 3 replies in thread: pier read '#dev:1'",
+        "",
+        "[2] @luo  2026-12-06 13:42 UTC\n  │ message 2\n  └ 1 reply in thread: pier read '#dev:2'",
+        "",
+        "[3] @luo  2026-12-06 13:42 UTC\n  │ message 3",
+      ].join("\n"),
+    );
+  });
+
+  it("names a thread by its target, in a page of it and in the inbox", () => {
+    const thread = { id: "33333333-3333-4333-8333-333333333333", kind: "thread", name: null, target: "#dev:1" } as const;
+    expect(formatMessages(page(thread, [message(1)])).split("\n")[0]).toBe("#dev:1: message 1 of 1");
+    expect(formatInbox({ entries: [{ conversation: thread, unread: 2, unread_capped: false, mentioned: false, last_chat_at: "2026-12-06T13:42:00.000Z" }] })).toBe(
+      "thread #dev:1  2 unread",
+    );
+  });
+});
+
+const NOW = new Date("2026-12-06T10:00:00.000Z");
+const wake = (changes: Partial<WakeDto> = {}): WakeDto => ({
+  number: 12,
+  agent_handle: "keel",
+  conversation: { id: "c0000000-0000-4000-8000-000000000001", kind: "task", name: null, target: "T-42" },
+  due_at: "2026-12-06T10:10:00.000Z",
+  reason: "look at the review",
+  created_at: NOW.toISOString(),
+  ...changes,
+});
+const DUE = formatMinute("2026-12-06T10:10:00.000Z");
+
+describe("what pier wake prints", () => {
+  it("says of a wake that was set where and when, that nothing is to be waited for, and how to call it off", () => {
+    const receipt =
+      `Set wake 12: you are woken in T-42 at ${DUE}, in 10 min, and given your reason back.\n` +
+      "There is nothing to wait for: end your turn when you are done. pier wake cancel 12 calls it off.";
+    expect(formatWakeSet({ wake: wake() })).toBe(receipt);
+    expect(formatWakeSet({ wake: wake(), others: [] })).toBe(receipt);
+  });
+
+  it("lists after it the other wakes still to come in the same conversation, each with the command that calls it off", () => {
+    const sooner = wake({ number: 9, due_at: "2026-12-06T10:05:00.000Z", reason: "is PR #3 green" });
+    const later = wake({ number: 11, due_at: "2026-12-06T12:00:00.000Z", reason: "two\nlines" });
+    const receipt = (others: WakeDto[]): string[] => formatWakeSet({ wake: wake(), others }).split("\n").slice(2);
+    expect(receipt([sooner])).toEqual([
+      "",
+      "You also have this wake still to come in T-42. Call off any you no longer need:",
+      `wake 9 at ${formatMinute(sooner.due_at)}, in 5 min: pier wake cancel 9 calls it off`,
+      "  │ is PR #3 green",
+    ]);
+    expect(receipt([sooner, later])).toEqual([
+      "",
+      "You also have these wakes still to come in T-42. Call off any you no longer need:",
+      `wake 9 at ${formatMinute(sooner.due_at)}, in 5 min: pier wake cancel 9 calls it off`,
+      "  │ is PR #3 green",
+      `wake 11 at ${formatMinute(later.due_at)}, in 2 h: pier wake cancel 11 calls it off`,
+      "  │ two",
+      "  │ lines",
+    ]);
+  });
+
+  it("says of one that was called off whose it was", () => {
+    expect(formatWakeCanceled(wake())).toBe(`Called off wake 12: @keel is not woken in T-42 at ${DUE}.`);
+  });
+
+  it("lists the wakes still to come with their reasons set off, and says so when there are none", () => {
+    const late = wake({ number: 13, due_at: "2026-12-06T09:59:59.000Z", reason: "two\nlines" });
+    expect(formatWakes({ wakes: [late, wake()] }, NOW)).toBe(
+      `13  @keel in T-42 at ${formatMinute(late.due_at)}, due now\n  │ two\n  │ lines\n12  @keel in T-42 at ${DUE}, in 10 min\n  │ look at the review`,
+    );
+    expect(formatWakes({ wakes: [] }, NOW)).toBe("No wakes are set.");
+  });
+});
+
+describe("a receipt for what woke nobody", () => {
+  it("has a second line that says who was not woken and why, and none otherwise", () => {
+    expect(withNotWoken("Sent as message 7 in #general.", {})).toBe("Sent as message 7 in #general.");
+    expect(withNotWoken("Sent as message 7 in #general.", { not_woken: { handles: ["keel"], hop: 4, limit: 4 } })).toBe(
+      "Sent as message 7 in #general.\n@keel is not woken by it: this is hop 4 since a person's message, and from hop 4 on agents wake no agents. A person's message starts the count over.",
+    );
+  });
+
+  it("says which limit held, once changes to Tasks have one of their own", () => {
+    expect(withNotWoken("Sent as message 7 in T-3.", { not_woken: { handles: ["keel"], hop: 5, limit: 4, task_limit: 16 } })).toBe(
+      "Sent as message 7 in T-3.\n@keel is not woken by it: this is hop 5 since a person's message, and from hop 4 on what agents say wakes no agents; " +
+        "changes to Tasks (giving one, asking, answering, reopening) still do below hop 16. A person's message starts the count over.",
+    );
+    expect(withNotWoken("Answered T-3.", { not_woken: { handles: ["keel", "sam"], hop: 16, limit: 16, task_limit: 16 } })).toBe(
+      "Answered T-3.\n@keel, @sam are not woken by it: this is hop 16 since a person's message, and from hop 16 on nothing agents do wakes an agent, " +
+        "changes to Tasks included. A person's message starts the count over.",
+    );
+  });
+});
+
+describe("a receipt for a mention that put someone in the channel", () => {
+  it("names those it put there, and says nothing otherwise", () => {
+    expect(withJoined("Sent to #dev as message 7.", {})).toBe("Sent to #dev as message 7.");
+    expect(withJoined("Sent to #dev:3 as message 2.", { joined: { channel: "dev", handles: ["keel", "v50"] } })).toBe(
+      "Sent to #dev:3 as message 2.\nAdded @keel, @v50 to #dev: mentioned there, and not in it until now.",
+    );
+  });
+});
+
+describe("where pier task workspace says a new branch starts", () => {
+  const remote = { from: "remote", name: "origin/main", commit: "4f2a9c1e88b0d3", subject: "Merge pull request #29", remote_skipped: null, local_ahead: 0 } as const;
+
+  it("names the commit, and that the remote was fetched just now", () => {
+    expect(formatTaskWorkspace(answer({ started_from: remote }))).toBe(
+      `${WHERE.replace("\n\n", "\n")}  starts at   origin/main, fetched just now: 4f2a9c1e88 Merge pull request #29\n\n${FRESH}`,
+    );
+  });
+
+  it("says what the main checkout has that the branch lacks", () => {
+    expect(formatTaskWorkspace(answer({ started_from: { ...remote, local_ahead: 2 } }))).toContain(
+      "The main checkout has 2 commits that origin/main does not have. They are not in this branch.",
+    );
+  });
+
+  it("says why it starts at the main checkout instead, so that whoever works there checks", () => {
+    const local = { from: "local", name: "HEAD", commit: "e1a5b5f0a1", subject: "Older work", remote_skipped: "origin could not be fetched (no answer within 20 s)", local_ahead: 0 } as const;
+    expect(formatTaskWorkspace(answer({ started_from: local }))).toBe(
+      [
+        "T-42 works in /home/luo/.pier/worktrees/T-42/app",
+        "  branch      pier/T-42",
+        "  repository  /code/app",
+        "  starts at   the main checkout's HEAD: e1a5b5f0a1 Older work",
+        "",
+        "The branch does not start at the remote's default branch: origin could not be fetched (no answer within 20 s). The main checkout may be behind the remote: compare before you build on it.",
+        FRESH,
+      ].join("\n"),
+    );
+  });
+
+  it("says of a branch that was there that the worktree continues on it", () => {
+    const branch = { from: "branch", name: "pier/T-42", commit: "77aa00bb11cc", subject: "Fix the clock", remote_skipped: null, local_ahead: 0 } as const;
+    expect(formatTaskWorkspace(answer({ started_from: branch }))).toContain("  continues   at 77aa00bb11 Fix the clock: the branch was there already, and is as it was left\n");
+  });
+
+  it("says when the repository's setup was not run, and why", () => {
+    expect(formatTaskWorkspace(answer({ started_from: remote, setup_skipped: "its .pier/worktree-setup is not the one in the main checkout. Read it, then run it yourself if it is safe" }))).toMatch(
+      /\nThe repository's setup was not run: its \.pier\/worktree-setup is not the one in the main checkout\. Read it, then run it yourself if it is safe\.$/,
+    );
+  });
+
+  it("prints as before for a daemon that does not say", () => {
+    expect(formatTaskWorkspace(answer({ started_from: undefined }))).toBe(WHERE + FRESH);
+  });
+});
+
+describe("who is here, and who is in a channel", () => {
+  it("lists people and agents in columns, with what runs an agent and what it is for set off below it", () => {
+    expect(
+      formatActors({
+        actors: [
+          { id: "1", handle: "marlow", kind: "human", display_name: "Ann Tam", description: null, runtime: null },
+          { id: "2", handle: "scout", kind: "agent", display_name: "scout", description: "Works on Pier itself.\nAsk it about the daemon.", runtime: "claude" },
+          { id: "3", handle: "tibo", kind: "agent", display_name: "tibo", description: "", runtime: "codex" },
+        ],
+      }),
+    ).toBe(
+      [
+        "@marlow  person  Ann Tam",
+        "@scout   agent   scout    claude",
+        "  │ Works on Pier itself.",
+        "  │ Ask it about the daemon.",
+        "@tibo    agent   tibo     codex",
+      ].join("\n"),
+    );
+  });
+
+  it("marks owners and admin agents, who can help with channels, and says nothing of roles an older server does not send", () => {
+    expect(
+      formatActors({
+        actors: [
+          { id: "1", handle: "marlow", kind: "human", display_name: "Ann Tam", description: null, runtime: null, role: "owner" },
+          { id: "2", handle: "pick", kind: "agent", display_name: "pick", description: null, runtime: "claude", role: "admin" },
+          { id: "3", handle: "scout", kind: "agent", display_name: "scout", description: null, runtime: "claude", role: "member" },
+          { id: "4", handle: "tibo", kind: "agent", display_name: "tibo", description: null, runtime: "codex" },
+        ],
+      }),
+    ).toBe(
+      [
+        "@marlow  person  Ann Tam          owner",
+        "@pick    agent   pick     claude  admin",
+        "@scout   agent   scout    claude",
+        "@tibo    agent   tibo     codex",
+      ].join("\n"),
+    );
+  });
+
+  it("says what making a channel, and putting people in it or taking them out, changed", () => {
+    expect(formatCreatedChannel({ channel: { name: "ops", private: true, members: ["marlow", "pick"] } })).toBe(
+      "Created private #ops, with @marlow, @pick in it.",
+    );
+    expect(formatMembership({ channel: "#ops", added: ["scout"], already_in: ["pick"], members: [] })).toBe(
+      "Added @scout to #ops.\nAlready in #ops: @pick.",
+    );
+    expect(formatMembership({ channel: "#ops", removed: "scout", members: [] })).toBe("@scout is no longer in #ops.");
+    expect(formatMembership({ channel: "#ops", removed: "pick", members: null })).toBe("@pick is no longer in #ops.\nYou no longer see who is in #ops.");
+    // An older server says only who is in it.
+    expect(formatMembership({ members: [{ handle: "marlow", kind: "human", display_name: "Ann Tam", role: "admin" }] })).toBe("@marlow  person  Ann Tam  admin");
+  });
+
+  it("lists a channel's members, marking its admins", () => {
+    expect(
+      formatMembers({
+        members: [
+          { handle: "marlow", kind: "human", display_name: "Ann Tam", role: "admin" },
+          { handle: "scout", kind: "agent", display_name: "scout", role: "member" },
+        ],
+      }),
+    ).toBe("@marlow  person  Ann Tam  admin\n@scout   agent   scout");
+  });
+});
+
+/** A Home as the server answers with it. */
+const home = (kind: "channel" | "private" | "dm", target: string) => ({ id: "c", kind, name: null, target });
+
+const channel = (name: string, extra: object) => ({ id: name, kind: "channel" as const, name, target: `#${name}`, member: true, ...extra });
+
+describe("which agents watch a channel", () => {
+  it("counts them beside each channel, with those on standby, and says nothing where no agent is in it or a server older than watching says nothing", () => {
+    expect(
+      formatChannels({
+        channels: [
+          channel("dev", { watching_count: 1, standby_count: 5 }),
+          channel("general", { watching_count: 0, standby_count: 0 }),
+          channel("old", {}),
+        ],
+      }),
+    ).toBe(["#dev        joined  1 watching, 5 on standby", "#general    joined", "#old        joined"].join("\n"));
+  });
+
+  it("says after pier watch what wakes the one it was for now, in a channel and in a thread", () => {
+    expect(formatWatch({ target: "#dev", handle: "pick", watching: true })).toBe("@pick watches #dev: a person's new message there wakes it.");
+    expect(formatWatch({ target: "#dev", handle: "pick", watching: false })).toBe(
+      "@pick is on standby in #dev: a mention, a Task, or a reply in a thread it follows wakes it there.",
+    );
+    expect(formatWatch({ target: "#dev:12", handle: "max", watching: false })).toBe(
+      "@max no longer follows #dev:12: only a mention there wakes an agent. A mention, or writing there, follows it again.",
+    );
+    expect(formatWatch({ target: "#dev:12", handle: "max", watching: true })).toBe(
+      "@max follows #dev:12: its replies wake an agent, and reach the inbox.",
+    );
+  });
+
+  it("lists each channel's guide, and says after pier guide which one it has now", () => {
+    expect(formatChannels({ channels: [channel("dev", { watching_count: 1, standby_count: 0, guide: { doc: "D-2", title: "How we work", version: 8 } })] })).toBe(
+      "#dev    joined  1 watching, 0 on standby  guide D-2",
+    );
+    expect(formatGuide({ channel: "#dev", guide: { doc: "D-2", title: "How we work", version: 8 } })).toBe(
+      "#dev has D-2 (version 8) as its guide: an agent's new session there is shown it.\n  │ How we work",
+    );
+    expect(formatGuide({ channel: "#dev", guide: null })).toBe("#dev has no guide.");
+  });
+
+  it("says after pier channels rename what the channel is called now, and that the old name still names it", () => {
+    expect(formatRenamed({ channel: { name: "pier-dev", private: false, former_names: ["devs", "dev"] } })).toBe(
+      "#dev is #pier-dev now. '#dev' and '#dev:<number>' still name it while it is open.",
+    );
+  });
+});
+
+describe("who sees a new Task or Doc", () => {
+
+  it("is said from the Home the server gave it", () => {
+    expect(audienceOf(null)).toBe("Everyone here sees it.");
+    expect(audienceOf(home("dm", "@marlow"))).toBe("Only you and @marlow see it.");
+    expect(audienceOf(home("private", "#design"))).toBe("Only those in #design see it.");
+    expect(audienceOf(home("channel", "#general"))).toBe("Everyone here sees it: its Home, #general, is a public channel.");
+  });
+
+  it("says where a Home nobody named came from, and how to choose another", () => {
+    expect(formatAudience("Task", home("dm", "@marlow"), true)).toBe(
+      "Only you and @marlow see it. A Task made in a session gets the Home of the conversation the session is in; --home <target> names another, --everyone none.",
+    );
+    expect(formatAudience("Doc", home("dm", "@marlow"), false)).toBe("Only you and @marlow see it.");
+    // Nothing inherited when the session's conversation is seen by everyone: no Home to explain.
+    expect(formatAudience("Task", null, true)).toBe("Everyone here sees it.");
+  });
+});
+
+describe("live Run activity in pier runs and pier task show", () => {
+  const baseTask: TaskDto = {
+    id: "t-27",
+    ref: "T-27",
+    title: "Show live Run step",
+    status: "in_progress",
+    waiting_on: null,
+    waiting_note: null,
+    waiting_for: null,
+    waiting_for_kind: null,
+    waiting_event_id: null,
+    waiting_since: null,
+    decisions: [],
+    assignee: "max",
+    created_by: "pick",
+    home: { id: "c2", kind: "channel", name: "dev", target: "#dev" },
+    workroom_conversation_id: "c1",
+    origin_message_id: null,
+    labels: {},
+    result: null,
+    depends_on: [],
+    blocked: false,
+    workspaces: [],
+    active_run: {
+      id: "r-active",
+      agent_handle: "max",
+      status: "running",
+      activity: "Editing packages/server/src/runs/orchestrator.ts",
+      last_activity_at: "2026-12-06T17:07:30.000Z",
+      started_at: "2026-12-06T17:05:00.000Z",
+    },
+    created_at: "2026-12-06T17:00:00.000Z",
+    updated_at: "2026-12-06T17:05:00.000Z",
+  };
+
+  const clock = new Date("2026-12-06T17:10:00.000Z");
+
+  it("indents a line under each working Run in a visible conversation and omits idle or unseen ones", () => {
+    expect(
+      formatRuns(
+        {
+          runs: [
+            {
+              id: "r-active",
+              agent_handle: "max",
+              runner_id: "runner-macbook",
+              runner_name: "macbook",
+              runtime: "claude",
+              for_task: true,
+              status: "running",
+              conversation: { id: "c1", kind: "task", name: null, target: "T-27" },
+              started_at: "2026-12-06T17:05:00.000Z",
+              side_question: { available: true },
+              activity: "Running pnpm test",
+              last_activity_at: "2026-12-06T17:09:48.000Z",
+            },
+            {
+              id: "r-quiet",
+              agent_handle: "scout",
+              runner_id: "runner-macbook",
+              runner_name: "macbook",
+              runtime: "claude",
+              for_task: false,
+              status: "running",
+              conversation: { id: "c2", kind: "channel", name: "dev", target: "#dev" },
+              started_at: "2026-12-06T17:00:00.000Z",
+              side_question: { available: true },
+              activity: "Thinking…",
+              last_activity_at: "2026-12-06T17:06:00.000Z",
+            },
+            {
+              id: "r-idle",
+              agent_handle: "pick",
+              runner_id: "runner-macbook",
+              runner_name: "macbook",
+              runtime: "claude",
+              for_task: false,
+              status: "idle",
+              conversation: { id: "c2", kind: "channel", name: "dev", target: "#dev" },
+              started_at: "2026-12-06T17:00:00.000Z",
+              side_question: { available: true },
+              activity: "Should not appear",
+              last_activity_at: "2026-12-06T17:05:00.000Z",
+            },
+            {
+              id: "r-hidden",
+              agent_handle: "tibo",
+              runner_id: "runner-macbook",
+              runner_name: "macbook",
+              runtime: "codex",
+              for_task: true,
+              status: "running",
+              conversation: null,
+              started_at: "2026-12-06T17:08:00.000Z",
+              side_question: { available: false, allowed: false, reason: "hidden" },
+              activity: "pier send '#secret'",
+              last_activity_at: "2026-12-06T17:09:55.000Z",
+            },
+          ],
+        },
+        clock,
+      ),
+    ).toBe(
+      [
+        "@max    running  in T-27                          on macbook  since 2026-12-06 17:05 UTC  r-active",
+        "  Running pnpm test (12 s ago)",
+        "@scout  running  in #dev                          on macbook  since 2026-12-06 17:00 UTC  r-quiet",
+        "  Thinking… (no activity for 4 min)",
+        "@pick   idle     in #dev                          on macbook  since 2026-12-06 17:00 UTC  r-idle",
+        "@tibo   running  (a conversation you cannot see)  on macbook  since 2026-12-06 17:08 UTC  r-hidden",
+      ].join("\n"),
+    );
+  });
+
+  it("uses the same summary and quiet-duration format in pier task show", () => {
+
+    expect(formatTask(baseTask, clock)).toContain("  now         Editing packages/server/src/runs/orchestrator.ts (no activity for 2 min)\n");
+
+    const askingPeer: TaskDto = {
+      ...baseTask,
+      status: "waiting",
+      waiting_on: "answer",
+      waiting_for: "tibo",
+      waiting_for_kind: "agent",
+      active_run: {
+        id: "r-peer",
+        agent_handle: "tibo",
+        status: "running",
+        activity: "Reading packages/daemon/src/daemon.ts",
+        last_activity_at: "2026-12-06T17:09:55.000Z",
+        started_at: "2026-12-06T17:09:50.000Z",
+      },
+    };
+    expect(formatTask(askingPeer, clock)).toContain("  now         @tibo: Reading packages/daemon/src/daemon.ts (5 s ago)\n");
+
+    const queued: TaskDto = {
+      ...baseTask,
+      active_run: null,
+      queued_wake: { agent_handle: "max", reason: "no_task_slot", since: "2026-12-06T17:01:00.000Z", until: null },
+    };
+    expect(formatTask(queued, clock)).toContain(
+      "  now         @max waits for a Run since 2026-12-06 17:01 UTC: no slot for Tasks is free on its machine\n",
+    );
+  });
+
+  it("lists the pull requests a done Task merged, each with its merge commit", () => {
+    const done: TaskDto = {
+      ...baseTask,
+      status: "done",
+      active_run: null,
+      result: { summary: "Merged." },
+      merged_prs: [
+        { repo: "rubycatco/pier", number: 113, url: "https://github.com/rubycatco/pier/pull/113", merge_commit: "cfc9d0a59325029132984b6d53db9582547c12d5" },
+        { repo: "rubycatco/pier", number: 117, url: "https://github.com/rubycatco/pier/pull/117", merge_commit: "18c54176f9bdca39f5a9d5e5c74c81301a60c5af" },
+      ],
+    };
+    expect(formatTask(done, clock)).toContain(
+      [
+        "  │ Merged.",
+        "  merged      rubycatco/pier#113 cfc9d0a https://github.com/rubycatco/pier/pull/113",
+        "  merged      rubycatco/pier#117 18c5417 https://github.com/rubycatco/pier/pull/117",
+      ].join("\n"),
+    );
+  });
+});
+
+describe("what pier runs prints about accounts waiting for a limit", () => {
+  const limit: CredentialLimitDto = {
+    runner_id: "5e000000-0000-4000-8000-000000000001",
+    runner_name: "mini",
+    runtime: "claude",
+    failure: "quota",
+    limit_type: "five_hour",
+    reason: "You've hit your limit",
+    reset_reported: true,
+    until: "2026-12-06T14:00:00.000Z",
+    since: "2026-12-06T11:00:00.000Z",
+  };
+
+  it("says them after the Runs, telling a reported reset from Pier's own guess and a rate limit from a usage limit", () => {
+    expect(
+      formatRuns({
+        runs: [],
+        limits: [
+          limit,
+          { ...limit, runtime: "codex", limit_type: null, reset_reported: false },
+          { ...limit, runner_name: "desktop", failure: "rate_limited", limit_type: null, reset_reported: false },
+        ],
+      }),
+    ).toBe(
+      [
+        "No agent is at work.",
+        "claude on mini: usage limit reached (five_hour). claude reports that it resets at 2026-12-06 14:00 UTC; its agents there may start turns again after that.",
+        "codex on mini: usage limit reached. codex did not say when it resets; Pier tries again after 2026-12-06 14:00 UTC.",
+        "claude on desktop: rate limited for now. Its agents there may start turns again after 2026-12-06 14:00 UTC.",
+      ].join("\n"),
+    );
+  });
+
+  it("says nothing of them for a server that does not list them", () => {
+    expect(formatRuns({ runs: [] })).toBe("No agent is at work.");
+  });
+});
+
+const runOf = (id: string, handle: string, target: string | null): RunDto => ({
+  id,
+  agent_handle: handle,
+  runner_id: "runner-mini",
+  runner_name: "mini",
+  runtime: "claude",
+  for_task: true,
+  status: "running",
+  conversation: target === null ? null : { id: `c-${id}`, kind: "task", name: null, target },
+  started_at: "2026-12-06T13:46:00.000Z",
+  side_question: { available: true },
+});
+const queuedWake = (changes: Partial<QueuedWakeDto>): QueuedWakeDto => ({
+  agent_handle: "pick",
+  runner_id: "runner-mini",
+  runner_name: "mini",
+  runtime: "claude",
+  for_task: true,
+  conversation: { id: "c-8", kind: "task", name: null, target: "T-8" },
+  reason: "no_task_slot",
+  since: "2026-12-06T13:54:00.000Z",
+  until: null,
+  held_by: [],
+  ...changes,
+});
+
+describe("what pier runs says of what waits for a Run (T-11)", () => {
+  it("lists each after the Runs, with why it waits and which Runs it waits for", () => {
+    expect(
+      formatRuns({
+        runs: [runOf("r9", "pick", "T-9"), runOf("r10", "pick", null)],
+        queued: [
+          queuedWake({ held_by: ["r9", "r10", "r-gone"] }),
+          queuedWake({ agent_handle: "max", conversation: null, reason: "backoff", until: "2026-12-06T14:10:00.000Z" }),
+          queuedWake({ agent_handle: "tibo", conversation: { id: "c-dm", kind: "dm", name: null, target: "@marlow" }, reason: "busy", held_by: ["r9"] }),
+          queuedWake({ agent_handle: "scout", reason: "runner_offline" }),
+        ],
+      }).split("\n").slice(2),
+    ).toEqual([
+      "",
+      "Waiting for a Run:",
+      "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  no slot for Tasks is free on mini (at work: @pick in T-9, @pick in a conversation you cannot see)",
+      "@max    queued  (a conversation you cannot see)  since 2026-12-06 13:54 UTC  its Runs kept failing; it is tried again at 2026-12-06 14:10 UTC",
+      "@tibo   queued  in @marlow                       since 2026-12-06 13:54 UTC  its Run is at work in T-9 and comes here when that turn ends",
+      "@scout  queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is not connected",
+    ]);
+  });
+});

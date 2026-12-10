@@ -1,0 +1,817 @@
+/**
+ * The only file that talks to OAR (the @botiverse/oar package), the library
+ * that drives Claude Code, Codex and Antigravity (`agy`). It turns an OAR
+ * runtime into Pier's `RuntimeDriver`; no OAR type or value leaves this file,
+ * and tests/architecture.test.ts keeps the import inside this directory.
+ *
+ * OAR is pinned to an exact version and must run as plain Node modules: its
+ * process watchdog does not survive being bundled into a single executable.
+ */
+
+import type {
+  AccountUsageSnapshot,
+  ControlOutcome,
+  DeliverResult,
+  Event,
+  FailedTurn,
+  LimitResetResult,
+  RawEvent,
+  RejectionCode,
+  Runtime,
+  SessionUsage,
+  TokenTotals,
+  UtcInstant,
+} from "@botiverse/oar/browser";
+
+import {
+  REDEEMABLE_RUNTIMES,
+  RUN_LOG_LIMITS,
+  RUNTIME_USAGE_LIMITS,
+  type RunLogEntry,
+  type RuntimeCatalogDto,
+  type RuntimeLimitResetDto,
+  type RuntimeUsageDto,
+  type RuntimeUsageWindowDto,
+} from "@pier/shared/protocol";
+
+import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
+import { deniedTools } from "./deniedTools.ts";
+import {
+  ResumeTargetMissingError,
+  RuntimeRefusedError,
+  RuntimeUnavailableError,
+  type InputResult,
+  type LimitResetAnswer,
+  type LimitResetOptions,
+  type LiveActivity,
+  type ModelUsage,
+  type RunUsage,
+  type RuntimeDriver,
+  type RuntimeEvent,
+  type RuntimeKind,
+  type SideAnswer,
+  type SideQuestionOptions,
+} from "./runtimeSession.ts";
+
+/**
+ * Loads the adapter for one runtime, and nothing for the others: each pulls in
+ * its vendor's protocol code, and most daemons run only one.
+ */
+export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDriver> {
+  switch (kind) {
+    case "claude":
+      return oarDriver((await import("@botiverse/oar/runtimes/claude")).claudeRuntime);
+    case "codex":
+      return oarDriver((await import("@botiverse/oar/runtimes/codex")).codexRuntime);
+    case "antigravity":
+      return oarDriver((await import("@botiverse/oar/runtimes/antigravity")).antigravityRuntime);
+  }
+}
+
+/**
+ * Rejections a new session cannot cure: the session works, and this input at
+ * this moment was the problem.
+ */
+const REJECTED_FOR_THE_INPUT: ReadonlySet<RejectionCode> = new Set<RejectionCode>([
+  "aborted",
+  "busy",
+  "no_active_turn",
+  "not_queued",
+  "unsupported",
+]);
+
+const refused = (code: RejectionCode, reason: string): InputResult => ({
+  accepted: false,
+  code,
+  reason,
+  reopenMayHelp: !REJECTED_FOR_THE_INPUT.has(code),
+});
+
+const promptResult = (outcome: ControlOutcome): InputResult =>
+  outcome.kind === "rejected" ? refused(outcome.code, outcome.reason) : { accepted: true, landed: "new_turn" };
+
+const LANDED = { prompted: "new_turn", steered: "running_turn", queued: "queued" } as const;
+
+const deliverResult = (result: DeliverResult): InputResult =>
+  result.landed === "rejected" ? refused(result.code, result.reason) : { accepted: true, landed: LANDED[result.landed] };
+
+/** OAR counts cache reads and writes as parts of `input`, and leaves out a count the runtime did not report. */
+export function usageFromTotals(totals: Pick<TokenTotals, "input" | "output" | "cacheRead" | "cacheWrite">): RunUsage {
+  return {
+    input: totals.input,
+    cacheRead: totals.cacheRead ?? null,
+    cacheWrite: totals.cacheWrite ?? null,
+    output: totals.output,
+  };
+}
+
+/**
+ * The root agent's share of a session's usage, under the model the runtime last named: the share of `byAgent` with
+ * the empty path, or all of `total` when no other agent reported and none of it is unattributed. Sub-agents and
+ * derived sessions may run another model, and OAR does not say which.
+ */
+export function usageByModelOf(usage: SessionUsage, model: string | null): ModelUsage[] {
+  if (model === null || usage.total === null) return [];
+  const root = usage.byAgent === undefined ? usage.total : usage.byAgent.find((share) => share.agentPath.length === 0)?.tokens;
+  return root === undefined ? [] : [{ model, usage: usageFromTotals(root) }];
+}
+
+/** A count the server accepts, or null: a runtime that estimates may report a fraction, and a frame it refuses is lost whole. */
+export const wholeTokens = (tokens: number | null | undefined): number | null =>
+  typeof tokens === "number" && Number.isFinite(tokens) ? Math.max(0, Math.round(tokens)) : null;
+
+/** An OAR event as Pier's, for the events that decide a session's state; undefined for the rest. Exported for tests. */
+export function runtimeEvent(event: Event): RuntimeEvent | undefined {
+  // Sub-agents report their own turns and compactions; only the root agent's decide the session's state.
+  if (event.agentPath.length > 0) return undefined;
+  switch (event.kind) {
+    case "turn_ended": {
+      const { outcome } = event;
+      if (outcome.kind !== "failed") return { kind: "turn_ended", outcome: { kind: outcome.kind } };
+      const limit =
+        outcome.failure === "quota"
+          ? {
+              ...(outcome.resetsAt === undefined ? {} : { resetsAt: outcome.resetsAt }),
+              ...(outcome.rateLimitType === undefined ? {} : { limitType: outcome.rateLimitType }),
+            }
+          : {};
+      return { kind: "turn_ended", outcome: { kind: "failed", failure: outcome.failure, reason: outcome.reason, ...limit } };
+    }
+    case "compaction_ended":
+      return { kind: "compaction_ended" };
+    case "exited":
+      return { kind: "exited", code: event.code };
+    default:
+      return undefined;
+  }
+}
+
+const ACP_METADATA_FRAMES: ReadonlySet<string> = new Set([
+  "session_info_update",
+  "config_option_update",
+  "available_commands_update",
+  "current_mode_update",
+]);
+
+const ACP_TOKEN_KEYS: ReadonlySet<string> = new Set(["totalTokens", "inputTokens", "outputTokens", "cachedReadTokens", "cachedWriteTokens", "thoughtTokens"]);
+
+/** OAR's reading of agy's quota notice (`runtimes/antigravity/quota.js`), which agy may follow with more words. */
+const ANTIGRAVITY_QUOTA = /^Individual quota reached\. Please upgrade your subscription to increase your limits\. Resets in (?=\d)(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?\./u;
+
+/** Longest text taken for such a notice; agy's are a line or two. */
+const NOTICE_MAX_LENGTH = 1_024;
+
+const plainRecord = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+
+/** Whether an ACP `session/prompt` answer reports tokens spent: true for any `usage` it cannot read as all zero. */
+function spentTokens(response: Record<string, unknown>): boolean {
+  if (response.usage === undefined || response.usage === null) return false;
+  const usage = plainRecord(response.usage);
+  if (usage === undefined) return true;
+  let zero = false;
+  for (const [key, value] of Object.entries(usage)) {
+    if (value === undefined || value === null) continue;
+    if (!ACP_TOKEN_KEYS.has(key) || value !== 0) return true;
+    zero = true;
+  }
+  return !zero;
+}
+
+/** agy's first `usage_update` of a session, before any text: the context window, with nothing used yet. */
+function emptyContextUpdate(native: unknown): boolean {
+  const envelope = plainRecord(native);
+  const update = plainRecord(envelope?.update) ?? envelope;
+  return update?.used === 0;
+}
+
+/**
+ * Antigravity (`agy`) answers some provider errors, such as a region the API refuses, not with an ACP error but
+ * with a reply of its own, `\n⚠ <the error>\n`, and an `end_turn`; OAR then reports the turn `completed`. Given a
+ * session's records and the seq of a root `turn_ended` OAR reported completed, this is the turn as failed when it
+ * was only such a notice, else undefined. It is such a
+ * notice when the answer reports no tokens; the turn holds no tool call, reasoning, request to the application or
+ * `usage_update` (but agy's empty one before any text), only message text and metadata; and the text is short and
+ * begins with ⚠. A model's own reply spends tokens, so one that begins with ⚠ is never taken for a notice.
+ * agy's quota notice with words after it, which OAR's exact match misses, is a quota failure with its reset:
+ * the account waits for it, where any other failure would be given up after a few quick tries. Exported for tests.
+ */
+export function antigravityNotice(records: readonly RawEvent[], turnEndSeq: number): FailedTurn | undefined {
+  let end = records.length - 1;
+  while (end >= 0 && records[end]?.seq !== turnEndSeq) end -= 1;
+  const ending = records[end];
+  if (ending?.kind !== "frame" || ending.agentPath.length > 0 || ending.body.type !== "session/prompt") return undefined;
+  const response = plainRecord(ending.body.native);
+  if (response?.stopReason !== "end_turn" || spentTokens(response)) return undefined;
+
+  // The turn begins after the root's last turn end, or after the accepted prompt that began it: not with the
+  // frames that opened the session and chose its model.
+  const ofRoot = (record: RawEvent): boolean => record.sessionId === ending.sessionId && record.agentPath.length === 0;
+  const accepted = new Map<string, number>();
+  let start = 0;
+  for (let index = end - 1; index >= 0; index -= 1) {
+    const record = records[index];
+    if (record === undefined || !ofRoot(record)) continue;
+    if (record.kind === "frame" && record.body.events.some((event) => event.kind === "turn_ended")) {
+      start = index + 1;
+      break;
+    }
+    if (record.kind === "response" && record.body.kind === "accepted" && !("queued" in record.body && record.body.queued === "adapter")) {
+      accepted.set(record.requestId, index);
+    }
+    const answered = record.kind === "request" ? accepted.get(record.id) : undefined;
+    if (record.kind === "request" && record.direction === "toRuntime" && record.body.kind === "prompt" && answered !== undefined) {
+      start = answered + 1;
+      break;
+    }
+  }
+
+  let text = "";
+  let textAt = ending.receivedAt;
+  for (let index = start; index < end; index += 1) {
+    const record = records[index];
+    if (record === undefined || !ofRoot(record)) continue;
+    if (record.kind === "request" && record.direction === "toApp") return undefined;
+    if (record.kind !== "frame" || ACP_METADATA_FRAMES.has(record.body.type)) continue;
+    if (record.body.type === "usage_update") {
+      if (text === "" && emptyContextUpdate(record.body.native)) continue;
+      return undefined;
+    }
+    if (record.body.type !== "agent_message_chunk") return undefined;
+    const chunk = record.body.events.find((event) => event.kind === "text_delta");
+    if (chunk?.kind !== "text_delta" || text.length + chunk.text.length > NOTICE_MAX_LENGTH) return undefined;
+    text += chunk.text;
+    textAt = record.receivedAt;
+  }
+  const notice = text.trim();
+  if (!notice.startsWith("⚠")) return undefined;
+  // The error itself: a failure's reason is read by its first line.
+  const reason = notice.slice(1).trim() || notice;
+  const quota = ANTIGRAVITY_QUOTA.exec(reason);
+  if (quota === null) return { kind: "failed", failure: "unknown", reason };
+  const seconds = Number(quota[1] ?? 0) * 3_600 + Number(quota[2] ?? 0) * 60 + Number(quota[3] ?? 0);
+  return { kind: "failed", failure: "quota", reason, resetsAt: new Date(textAt + seconds * 1_000).toISOString() as UtcInstant };
+}
+
+/** A text as a transcript keeps it: at most `RUN_LOG_LIMITS.textLength` characters, and how many it left out. */
+export function clip(text: string): string {
+  const over = text.length - RUN_LOG_LIMITS.textLength;
+  return over <= 0 ? text : `${text.slice(0, RUN_LOG_LIMITS.textLength)}\n… (${over} more characters)`;
+}
+
+type ToolCall = { readonly tool: string; input?: string | undefined };
+
+/**
+ * The transcript's account of an event, or nothing for one it does not keep. A tool call is written once,
+ * when it ends, with what it was given and gave back; `calls` holds those still running.
+ */
+function logEntry(event: Event, calls: Map<string, ToolCall>): RunLogEntry | undefined {
+  const at = new Date(event.receivedAt).toISOString();
+  const by = event.agentPath.length === 0 ? {} : { sub_agent: event.agentPath.join("/") };
+  const callKey = (callId: string): string => `${event.agentPath.join("/")}\u0000${callId}`;
+  switch (event.kind) {
+    case "turn_started":
+      return { at, ...by, kind: "input", text: clip(event.input) };
+    case "control_rejected":
+      return event.action === "prompt" ? { at, ...by, kind: "turn_ended", outcome: "refused", reason: clip(event.reason) } : undefined;
+    case "text_delta":
+      return event.text.trim() === "" ? undefined : { at, ...by, kind: "text", text: clip(event.text) };
+    case "reasoning":
+      return event.content.kind === "text" && event.content.text.trim() !== "" ? { at, ...by, kind: "reasoning", text: clip(event.content.text) } : undefined;
+    case "tool_call_started":
+      calls.set(callKey(event.callId), { tool: event.toolName ?? event.tool, input: event.input });
+      return undefined;
+    case "tool_call_input": {
+      const call = calls.get(callKey(event.callId));
+      if (call !== undefined) call.input = event.input;
+      return undefined;
+    }
+    case "tool_call_ended": {
+      const call = calls.get(callKey(event.callId));
+      calls.delete(callKey(event.callId));
+      const output = event.content?.map((part) => (part.type === "text" ? part.text : `[${part.type === "image" ? part.mediaType : "other"} output]`)).join("\n");
+      return {
+        at,
+        ...by,
+        kind: "tool",
+        tool: call?.tool ?? "unknown",
+        ...(call?.input === undefined || call.input === "" ? {} : { input: clip(call.input) }),
+        ...(output === undefined || output === "" ? {} : { output: clip(output) }),
+        ...(event.result === undefined ? {} : { ok: event.result === "ok" }),
+        ...(event.exitCode === undefined ? {} : { exit_code: event.exitCode }),
+      };
+    }
+    case "turn_ended": {
+      const { outcome } = event;
+      return { at, ...by, kind: "turn_ended", outcome: outcome.kind, ...(outcome.kind === "failed" ? { reason: clip(outcome.reason) } : {}) };
+    }
+    case "compaction_ended":
+      return { at, ...by, kind: "compacted" };
+    case "exited":
+      return event.agentPath.length > 0 ? undefined : { at, kind: "exited", code: event.code };
+    default:
+      return undefined;
+  }
+}
+
+/** The tasks a session reported, by session and id: a sub-agent that is a session of its own numbers its tasks on its own. */
+interface TaskTally {
+  /** Tasks that are not the runtime's own upkeep. */
+  readonly counted: Set<string>;
+  readonly unfinished: Set<string>;
+}
+
+const ENDED_TASK_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "stopped"]);
+
+/**
+ * Keeps the tally up to date with one event. Status follows the latest report: a Codex subagent that completed
+ * and is given more work runs again. The root process ending ends every task it ran.
+ */
+function trackTask({ counted, unfinished }: TaskTally, event: Event): void {
+  switch (event.kind) {
+    case "task_started": {
+      const key = `${event.sessionId}\u0000${event.taskId}`;
+      if (event.ambient === true) return;
+      counted.add(key);
+      unfinished.add(key);
+      return;
+    }
+    case "task_updated": {
+      const key = `${event.sessionId}\u0000${event.taskId}`;
+      if (event.status === undefined || !counted.has(key)) return;
+      if (ENDED_TASK_STATUSES.has(event.status)) unfinished.delete(key);
+      else unfinished.add(key);
+      return;
+    }
+    case "task_ended":
+      unfinished.delete(`${event.sessionId}\u0000${event.taskId}`);
+      return;
+    case "exited":
+      if (event.agentPath.length === 0) unfinished.clear();
+      return;
+    default:
+      return;
+  }
+}
+
+/** Exported for tests, which pass OAR's scripted runtime; the daemon uses `loadRuntimeDriver`. */
+/** Asks the runtime what it would run now, in Pier's words. */
+async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatalogDto> {
+  const env = runtime.id === "claude" ? { CLAUDE_CODE_ENTRYPOINT: "pier" } : {};
+  try {
+    const installation = await runtime.installation?.({ env });
+    if (installation === undefined) return { status: "unavailable", reason: "It cannot report whether it is installed." };
+    if (installation.kind === "not_found") return { status: "unavailable", reason: "It is not installed on this machine." };
+    if (installation.kind !== "available") return { status: "unavailable", reason: installation.reason };
+    if (runtime.listModels === undefined) return { status: "unavailable", reason: "It cannot list its models." };
+    const listed = await runtime.listModels(installation, { cwd, env });
+    if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine." };
+    if (listed.kind === "unsupported") return { status: "unavailable", reason: listed.reason };
+    return {
+      status: "ok",
+      models: listed.models
+        .filter((model) => model.disabled === undefined)
+        .map((model) => ({
+          id: model.id,
+          ...(model.displayName === undefined ? {} : { display_name: model.displayName }),
+          ...(model.effortLevels === undefined ? {} : { effort_levels: [...model.effortLevels] }),
+          ...(model.defaultEffort === undefined ? {} : { default_effort: model.defaultEffort }),
+          ...(model.default === true ? { default: true } : {}),
+        })),
+      ...(canAskSideQuestions(runtime, installation) ? { side_question: true } : {}),
+    };
+  } catch (error) {
+    return { status: "unavailable", reason: clip(error instanceof Error ? error.message : String(error)) };
+  }
+}
+
+type Installation = NonNullable<Awaited<ReturnType<NonNullable<Runtime["installation"]>>>>;
+
+/** OAR implements side questions for this runtime, and the installed version supports them. */
+function canAskSideQuestions(runtime: Runtime, installation: Installation & { kind: "available" }): boolean {
+  return runtime.sideQuestion !== undefined && runtime.sessionCapabilities?.(installation).sideQuestion === true;
+}
+
+/** What a runtime's processes are given: Claude Code is told that Pier runs it. */
+function runtimeEnv(runtime: Runtime, env: Readonly<Record<string, string | null>>): Readonly<Record<string, string | null>> {
+  // Requests labeled sdk-* use up a subscription's 5-hour limit faster (docs/DESIGN.md §8).
+  return runtime.id === "claude" ? { ...env, CLAUDE_CODE_ENTRYPOINT: "pier" } : env;
+}
+
+async function askSideQuestion(runtime: Runtime, options: SideQuestionOptions): Promise<SideAnswer> {
+  const env = runtimeEnv(runtime, options.env);
+  try {
+    const installation = await runtime.installation?.({ env });
+    if (installation?.kind !== "available") {
+      return { ok: false, failure: "unsupported", reason: `The ${runtime.id} runtime is not available on this machine.`, usage: null };
+    }
+    if (runtime.sideQuestion === undefined || !canAskSideQuestions(runtime, installation)) {
+      return { ok: false, failure: "unsupported", reason: `This version of the ${runtime.id} runtime cannot answer side questions.`, usage: null };
+    }
+    const result = await runtime.sideQuestion(installation, {
+      sessionId: options.sessionId,
+      cwd: options.cwd,
+      question: options.question,
+      env,
+      timeoutMs: options.timeoutMs,
+      ...(options.model === undefined ? {} : { model: options.model }),
+      ...(options.signal === undefined ? {} : { signal: options.signal }),
+    });
+    // What the fork spent, whether or not it answered.
+    const usage = result.usage === undefined ? null : usageFromTotals(result.usage);
+    return result.kind === "ok" ? { ok: true, answer: result.answer, usage } : { ok: false, failure: "failed", reason: clip(result.reason), usage };
+  } catch (error) {
+    // OAR rejects only before the runtime ran or when it was cut off: nothing it spent is known.
+    if (error instanceof Error && error.name === "TimeoutError") {
+      return { ok: false, failure: "timed_out", reason: "The agent took too long to answer.", usage: null };
+    }
+    return { ok: false, failure: "failed", reason: clip(error instanceof Error ? error.message : String(error)), usage: null };
+  }
+}
+
+/** An instant the runtime gave, as an ISO string, or nothing for one that does not parse. */
+const instant = (value: string | undefined): string | undefined => {
+  if (value === undefined) return undefined;
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? new Date(at).toISOString() : undefined;
+};
+
+const trimmed = (text: string | undefined, length: number = RUNTIME_USAGE_LIMITS.text): string | undefined =>
+  text === undefined || text === "" ? undefined : text.slice(0, length);
+
+/**
+ * OAR's account snapshot in Pier's words, trimmed to what the server takes: the windows, resets and texts of
+ * one runtime share a frame, so one odd entry must not get the whole answer refused. Exported for tests.
+ */
+export function usageDto(runtimeId: string, snapshot: AccountUsageSnapshot): RuntimeUsageDto {
+  switch (snapshot.kind) {
+    case "available": {
+      const windows = snapshot.windows
+        .filter((window) => Number.isFinite(window.usedRatio))
+        .slice(0, RUNTIME_USAGE_LIMITS.windows)
+        .map((window): RuntimeUsageWindowDto => {
+          const resetsAt = instant(window.resetsAt);
+          const scope = window.scope;
+          return {
+            ...(window.id === undefined || window.id.length > RUNTIME_USAGE_LIMITS.id ? {} : { id: window.id }),
+            label: window.label.slice(0, RUNTIME_USAGE_LIMITS.label),
+            used_ratio: Math.min(1, Math.max(0, window.usedRatio)),
+            ...(resetsAt === undefined ? {} : { resets_at: resetsAt }),
+            ...(window.durationMs !== undefined && Number.isFinite(window.durationMs) && window.durationMs >= 0 ? { duration_ms: window.durationMs } : {}),
+            ...(scope === undefined
+              ? {}
+              : { scope: scope.kind === "account" ? { kind: "account" } : { kind: scope.kind, name: scope.name.slice(0, RUNTIME_USAGE_LIMITS.label) } }),
+          };
+        });
+      const resets = snapshot.limitResets?.resets
+        ?.filter((reset) => reset.id !== "" && reset.id.length <= RUNTIME_USAGE_LIMITS.id)
+        .slice(0, RUNTIME_USAGE_LIMITS.resets)
+        .map((reset): RuntimeLimitResetDto => {
+          const grantedAt = instant(reset.grantedAt);
+          const expiresAt = instant(reset.expiresAt);
+          const title = trimmed(reset.title);
+          const description = trimmed(reset.description);
+          return {
+            id: reset.id,
+            status: reset.status,
+            ...(grantedAt === undefined ? {} : { granted_at: grantedAt }),
+            ...(expiresAt === undefined ? {} : { expires_at: expiresAt }),
+            ...(title === undefined ? {} : { title }),
+            ...(description === undefined ? {} : { description }),
+          };
+        });
+      const plan = trimmed(snapshot.plan);
+      const account = trimmed(snapshot.email ?? snapshot.displayName);
+      const { credits, limitResets } = snapshot;
+      const balance = trimmed(credits?.balance, 100);
+      return {
+        status: "available",
+        ...(plan === undefined ? {} : { plan }),
+        ...(account === undefined ? {} : { account }),
+        rate_limited: snapshot.rateLimited,
+        windows,
+        ...(credits === undefined
+          ? {}
+          : {
+              credits: {
+                available: credits.available,
+                ...(credits.unlimited === undefined ? {} : { unlimited: credits.unlimited }),
+                ...(balance === undefined ? {} : { balance }),
+              },
+            }),
+        ...(limitResets === undefined
+          ? {}
+          : {
+              limit_resets: {
+                available: Number.isSafeInteger(limitResets.available) ? Math.max(0, limitResets.available) : 0,
+                ...(resets === undefined ? {} : { resets }),
+              },
+            }),
+      };
+    }
+    case "unavailable": {
+      const reason: string = snapshot.reason;
+      return {
+        status: "unavailable",
+        reason:
+          reason === "access_token_expired"
+            ? `Its login's access token has expired; ${runtimeId} renews it the next time it runs on this machine.`
+            : `It cannot report its usage now (${reason.replaceAll("_", " ")}).`,
+      };
+    }
+    case "reauth_required":
+      return {
+        status: "reauth_required",
+        reason: `Log in to ${runtimeId} again on this machine${snapshot.reason === undefined ? "" : ` (${snapshot.reason.replaceAll("_", " ")})`}.`,
+      };
+    case "unsupported": {
+      const versions =
+        snapshot.installedVersion !== undefined && snapshot.requiredVersion !== undefined
+          ? `: version ${snapshot.installedVersion} is installed, and ${snapshot.requiredVersion} or later can`
+          : snapshot.reason === undefined
+            ? ""
+            : ` (${snapshot.reason.replaceAll("_", " ")})`;
+      return { status: "unsupported", reason: `It cannot report its usage here${versions}.`.slice(0, RUNTIME_USAGE_LIMITS.reason) };
+    }
+  }
+}
+
+/** Why a runtime that cannot be used here has no answer, or undefined when it can be. */
+function notInstalled(installation: Installation | undefined): string | undefined {
+  if (installation === undefined) return "It cannot report whether it is installed.";
+  if (installation.kind === "not_found") return "It is not installed on this machine.";
+  if (installation.kind !== "available") return clip(installation.reason).slice(0, RUNTIME_USAGE_LIMITS.reason);
+  return undefined;
+}
+
+async function readAccountUsage(runtime: Runtime, timeoutMs: number): Promise<RuntimeUsageDto> {
+  const env = runtimeEnv(runtime, {});
+  try {
+    const installation = await runtime.installation?.({ env });
+    const why = notInstalled(installation);
+    if (why !== undefined || installation?.kind !== "available") return { status: "unavailable", reason: why ?? "It is not available." };
+    if (runtime.accountUsage === undefined) return { status: "unsupported", reason: "It cannot report its usage." };
+    // A runtime that reports each reset asks its backend once more for them; the page shows them, so ask.
+    return usageDto(runtime.id, await runtime.accountUsage(installation, { env, timeoutMs, limitResetDetails: true }));
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    const reason = timedOut ? "It did not report its usage in time." : clip(error instanceof Error ? error.message : String(error));
+    return { status: "unavailable", reason: reason.slice(0, RUNTIME_USAGE_LIMITS.reason) };
+  }
+}
+
+const RESET_REASON: Partial<Record<LimitResetResult["kind"], (result: LimitResetResult) => string | undefined>> = {
+  reauth_required: (result) => ("reason" in result ? `log in again (${String(result.reason).replaceAll("_", " ")})` : undefined),
+  unsupported: (result) => ("reason" in result ? String(result.reason).replaceAll("_", " ") : undefined),
+  not_attempted: (result) => ("reason" in result ? String(result.reason).replaceAll("_", " ") : undefined),
+};
+
+/**
+ * Spends one of the account's limit resets. A rejection leaves unknown whether one was spent (OAR's contract), so
+ * it is `unknown`, never a failure that invites a new attempt: only the same key may try again.
+ */
+async function spendLimitReset(runtime: Runtime, options: LimitResetOptions): Promise<LimitResetAnswer> {
+  const env = runtimeEnv(runtime, {});
+  let installation: Installation | undefined;
+  try {
+    installation = await runtime.installation?.({ env });
+  } catch (error) {
+    return { outcome: "not_attempted", reason: clip(error instanceof Error ? error.message : String(error)).slice(0, RUNTIME_USAGE_LIMITS.reason) };
+  }
+  const why = notInstalled(installation);
+  if (why !== undefined || installation?.kind !== "available") return { outcome: "not_attempted", reason: why ?? "It is not available." };
+  if (runtime.redeemLimitReset === undefined) return { outcome: "unsupported", reason: "It cannot spend limit resets." };
+  try {
+    const result = await runtime.redeemLimitReset(installation, {
+      idempotencyKey: options.idempotencyKey,
+      ...(options.resetId === undefined ? {} : { resetId: options.resetId }),
+      env,
+      timeoutMs: options.timeoutMs,
+    });
+    const reason = RESET_REASON[result.kind]?.(result);
+    return { outcome: result.kind, ...(reason === undefined ? {} : { reason: reason.slice(0, RUNTIME_USAGE_LIMITS.reason) }) };
+  } catch (error) {
+    const timedOut = error instanceof Error && (error.name === "TimeoutError" || error.name === "AbortError");
+    const reason = timedOut ? "The runtime did not answer in time." : clip(error instanceof Error ? error.message : String(error));
+    return { outcome: "unknown", reason: reason.slice(0, RUNTIME_USAGE_LIMITS.reason) };
+  }
+}
+
+export function oarDriver(runtime: Runtime): RuntimeDriver {
+  return {
+    listModels: (cwd) => listModelsOf(runtime, cwd),
+    ...(runtime.sideQuestion === undefined ? {} : { sideQuestion: (options: SideQuestionOptions) => askSideQuestion(runtime, options) }),
+    ...(runtime.accountUsage === undefined ? {} : { accountUsage: ({ timeoutMs }: { readonly timeoutMs: number }) => readAccountUsage(runtime, timeoutMs) }),
+    // Only where Pier spends resets: Claude's opens Claude Code's interactive UI, which costs a request and on
+    // its older program can spend the five-hour reset unasked, and works on Linux alone.
+    ...(runtime.redeemLimitReset === undefined || !REDEEMABLE_RUNTIMES.includes(runtime.id)
+      ? {}
+      : { redeemLimitReset: (options: LimitResetOptions) => spendLimitReset(runtime, options) }),
+    async open(options, onEvent) {
+      const installation = await runtime.installation?.({ env: options.env });
+      if (installation?.kind !== "available") {
+        const why =
+          installation === undefined
+            ? "it cannot report whether it is installed"
+            : installation.kind === "not_found"
+              ? "it is not installed on this machine"
+              : installation.reason;
+        throw new RuntimeUnavailableError(`The ${runtime.id} runtime cannot start: ${why}.`);
+      }
+
+      const refusedOptions = {
+        ...runtime.refusedSessionOptions,
+        ...runtime.sessionCapabilities?.(installation).refusedSessionOptions,
+      };
+      // Keep the machine owner's personal instructions and MCP servers out of
+      // agent sessions; logins and settings stay. Codex and Antigravity cannot do this yet.
+      const excludesOwnerConfiguration =
+        refusedOptions.userConfiguration === undefined && refusedOptions.partialUserConfiguration === undefined;
+      // Given on every open: a resumed session has only the tools turned off that this open names.
+      const denied = refusedOptions.disallowedTools === undefined ? deniedTools(runtime.id) : [];
+
+      const session = await runtime
+        .session(installation, {
+          cwd: options.cwd,
+          env: runtimeEnv(runtime, options.env),
+          appendSystemPrompt: options.systemPrompt,
+          ...(excludesOwnerConfiguration ? { userConfiguration: { exclude: ["instructions", "mcp"] } } : {}),
+          ...(denied.length === 0 ? {} : { disallowedTools: denied }),
+          ...(options.model === undefined ? {} : { model: options.model }),
+          ...(options.effort === undefined ? {} : { effort: options.effort }),
+          ...(options.resume === undefined ? {} : { resume: options.resume }),
+        })
+        .catch((error: unknown) => {
+          if (error instanceof Error && error.name === "SessionNotFoundError") {
+            throw new ResumeTargetMissingError(error.message, { cause: error });
+          }
+          // Refused before any turn, for a cause a failed turn would carry, such as a used-up limit.
+          if (error instanceof Error && error.name === "RuntimeFailureError" && "failure" in error && typeof error.failure === "string") {
+            throw new RuntimeRefusedError(error.failure, error.message, { cause: error });
+          }
+          throw error;
+        });
+
+      let lastActivityAt = Date.now();
+      let turnOpen = false;
+      let activitySummary: string | null = null;
+      let lastRuntimeEventAt: number | null = null;
+      const activeRootTools = new Map<string, ToolCall>();
+      const activeRootToolOrder: string[] = [];
+      const activityContext = (): ActivityContext => ({
+        cwd: options.cwd,
+        worktreesRoot: options.worktreesRoot,
+        visibleTarget: options.visibleTarget?.(),
+        taskRef: options.taskRef,
+      });
+      const touchTurn = (receivedAt: number): void => {
+        lastRuntimeEventAt = Math.max(lastRuntimeEventAt ?? 0, receivedAt);
+      };
+      const clearTurnActivity = (): void => {
+        turnOpen = false;
+        activeRootTools.clear();
+        activeRootToolOrder.length = 0;
+        activitySummary = null;
+        lastRuntimeEventAt = null;
+      };
+
+      /** Tasks of the root agent and its sub-agents. */
+      const tasks: TaskTally = { counted: new Set(), unfinished: new Set() };
+      // Each event stream below sees a turn's end; the records are read once for it.
+      let notice: { readonly seq: number; readonly outcome: FailedTurn | undefined } | undefined;
+      const asReported = (event: Event): Event => {
+        if (runtime.id !== "antigravity" || event.kind !== "turn_ended" || event.agentPath.length > 0 || event.outcome.kind !== "completed") return event;
+        if (notice?.seq !== event.seq) notice = { seq: event.seq, outcome: antigravityNotice(session.records(), event.seq) };
+        return notice.outcome === undefined ? event : { ...event, outcome: notice.outcome };
+      };
+      session.events((received) => {
+        const event = asReported(received);
+        lastActivityAt = Date.now();
+        trackTask(tasks, event);
+        const previousSummary = activitySummary;
+        if (event.agentPath.length > 0) {
+          // Sub-agent events do not replace the root summary, while real progress still advances the turn's clock.
+          if (turnOpen) touchTurn(event.receivedAt);
+        } else {
+          switch (event.kind) {
+            case "turn_started":
+              turnOpen = true;
+              activeRootTools.clear();
+              activeRootToolOrder.length = 0;
+              activitySummary = "Thinking…";
+              touchTurn(event.receivedAt);
+              break;
+            case "control_rejected":
+              if (event.action === "prompt") clearTurnActivity();
+              break;
+            case "turn_active":
+              turnOpen = true;
+              activitySummary ??= "Thinking…";
+              touchTurn(event.receivedAt);
+              break;
+            case "reasoning":
+              turnOpen = true;
+              activitySummary = "Thinking…";
+              touchTurn(event.receivedAt);
+              break;
+            case "text_delta":
+              if (event.text.trim() !== "") {
+                turnOpen = true;
+                activitySummary = "Writing reply…";
+                touchTurn(event.receivedAt);
+              }
+              break;
+            case "compaction_started":
+              activitySummary = "Compacting context…";
+              touchTurn(event.receivedAt);
+              break;
+            case "compaction_ended":
+              if (activitySummary === "Compacting context…") activitySummary = turnOpen ? "Thinking…" : null;
+              if (turnOpen) touchTurn(event.receivedAt);
+              break;
+            case "tool_call_started": {
+              turnOpen = true;
+              const tool = event.toolName ?? event.tool;
+              activeRootTools.set(event.callId, { tool, input: event.input });
+              if (!activeRootToolOrder.includes(event.callId)) activeRootToolOrder.push(event.callId);
+              activitySummary = summarizeToolCall(tool, event.input, activityContext());
+              touchTurn(event.receivedAt);
+              break;
+            }
+            case "tool_call_input": {
+              const call = activeRootTools.get(event.callId);
+              if (call !== undefined) {
+                call.input = event.input;
+                if (activeRootToolOrder.at(-1) === event.callId) {
+                  activitySummary = summarizeToolCall(call.tool, call.input, activityContext());
+                }
+              }
+              if (turnOpen) touchTurn(event.receivedAt);
+              break;
+            }
+            case "tool_call_ended": {
+              activeRootTools.delete(event.callId);
+              const index = activeRootToolOrder.indexOf(event.callId);
+              if (index !== -1) activeRootToolOrder.splice(index, 1);
+              const nextId = activeRootToolOrder.at(-1);
+              const nextCall = nextId === undefined ? undefined : activeRootTools.get(nextId);
+              activitySummary =
+                nextCall !== undefined ? summarizeToolCall(nextCall.tool, nextCall.input, activityContext()) : turnOpen ? "Thinking…" : null;
+              if (turnOpen) touchTurn(event.receivedAt);
+              break;
+            }
+            case "turn_ended":
+            case "exited":
+              clearTurnActivity();
+              break;
+            default:
+              if (turnOpen) touchTurn(event.receivedAt);
+              break;
+          }
+        }
+        if (activitySummary !== previousSummary) options.onActivityChanged?.();
+        const mapped = runtimeEvent(event);
+        if (mapped !== undefined) onEvent(mapped);
+      });
+      const { onLog } = options;
+      if (onLog !== undefined) {
+        const calls = new Map<string, ToolCall>();
+        // Text in whole pieces, not in the fragments the runtime streams it in.
+        session.events(
+          (event) => {
+            const entry = logEntry(asReported(event), calls);
+            if (entry !== undefined) onLog(entry);
+          },
+          { coalesceText: true },
+        );
+      }
+      // A prompt is written down when the runtime records it (`turn_started`); input handed into a running turn,
+      // or queued behind it, has no event of its own.
+      const logSteered = (input: string, result: InputResult): InputResult => {
+        if (result.accepted && result.landed !== "new_turn") onLog?.({ at: new Date().toISOString(), kind: "input", text: clip(input) });
+        return result;
+      };
+
+      return {
+        id: session.id,
+        prompt: async (input) => promptResult(await session.prompt(input)),
+        deliverNow: async (input) => logSteered(input, deliverResult(await session.deliver(input, { when: "now" }))),
+        state() {
+          const status = session.status().value;
+          return status.kind === "idle" ? "idle" : status.phase === "compacting" ? "compacting" : "running";
+        },
+        lastActivityAt: () => lastActivityAt,
+        currentActivity: (): LiveActivity => ({ summary: activitySummary, lastEventAt: lastRuntimeEventAt }),
+        unfinishedTasks: () => tasks.unfinished.size,
+        usage() {
+          // `withChildren` adds sessions the agent derived from this one; they spend on the same account.
+          const { total, withChildren } = session.usage().value;
+          return total === null ? null : usageFromTotals(withChildren ?? total);
+        },
+        usageByModel: () => usageByModelOf(session.usage().value, session.model().value),
+        contextTokens: () => wholeTokens(session.contextUsage().value?.tokens),
+        dispose: () => session.dispose(),
+      };
+    },
+  };
+}

@@ -1,0 +1,27 @@
+{
+  "name": "pier",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "packageManager": "pnpm@12.0.0",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "api:generate": "node packages/server/src/http/openapi.ts",
+    "typecheck": "pnpm -r typecheck && tsc -p tsconfig.json",
+    "lint": "oxlint && knip",
+    "test": "vitest run",
+    "test:pg": "vitest run --config vitest.realpg.config.ts",
+    "check": "pnpm typecheck && pnpm lint && pnpm test && pnpm test:pg",
+    "dev:smoke": "node tests/e2e/smoke.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^24.19.4",
+    "knip": "^6.53.0",
+    "oxlint": "^1.96.0",
+    "playwright": "^1.65.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.2"
+  }
+}
