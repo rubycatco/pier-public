@@ -110,10 +110,10 @@ export function formatMessages(response: ReadMessagesResponse): string {
   return `${conversation.target}: ${range} of ${lastSeq}\n\n${shown.join("\n\n")}${unreadLeft}`;
 }
 
-/** Under a channel's message that has a thread: how many replies, and how to read them. */
+/** Under the message of a channel or a direct conversation that has a thread: how many replies, and how to read them. */
 function threadLine(conversation: ReadMessagesResponse["conversation"], message: MessageDto): string {
   const replies = message.thread_replies;
-  if (replies === undefined || (conversation.kind !== "channel" && conversation.kind !== "private")) return "";
+  if (replies === undefined || (conversation.kind !== "channel" && conversation.kind !== "private" && conversation.kind !== "dm")) return "";
   return `\n  └ ${replies} ${replies === 1 ? "reply" : "replies"} in thread: pier read '${conversation.target}:${message.conv_seq}'`;
 }
 

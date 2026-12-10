@@ -6,16 +6,16 @@ import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { conversations, messages } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
-import { findConversation, parseTarget } from "./access.ts";
+import { findConversation, isThreadParent, parseTarget } from "./access.ts";
 
 /** `GET /api/conversations/:target/threads` lists at most this many, under the newest messages. */
 const MAX_THREADS_LISTED = 500;
 
-/** The threads under a channel's messages, with total entries and real `chat` reply counts for each. */
+/** The threads under the messages of a channel or a direct conversation, with total entries and real `chat` reply counts for each. */
 export async function listThreads(db: DbPool, actor: Actor, targetText: string): Promise<ThreadsResponse> {
   const conversation = await findConversation(db, actor.id, parseTarget(targetText));
   if (conversation === undefined) throw new ConversationNotFoundError(targetText);
-  if (conversation.kind !== "channel" && conversation.kind !== "private") return { threads: [] };
+  if (!isThreadParent(conversation.kind)) return { threads: [] };
 
   const page = db.$with("thread_page").as(
     db.select({ id: conversations.id, seq: messages.convSeq, replies: conversations.lastSeq })

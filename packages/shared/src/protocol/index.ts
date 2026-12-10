@@ -151,7 +151,8 @@ export interface ConversationDto {
   /**
    * How the caller addresses this conversation: `#name` for an open channel, `@handle`
    * of the other participant for a DM, `T-42` for a Task's workroom, `#name:12`
-   * for the thread under message 12 of an open channel, the id for anything else
+   * for the thread under message 12 of an open channel, `@handle:12` (the other
+   * participant again) for the thread under message 12 of a DM, the id for anything else
    * (including archived channels and threads under archived channels).
    */
   readonly target: string;
@@ -185,7 +186,7 @@ export interface MessageDto {
   readonly created_at: string;
   /**
    * How many replies the thread under this message has, when it has one. The
-   * thread's target is the message's own conversation and `conv_seq`, such as `#general:12`.
+   * thread's target is the message's own conversation and `conv_seq`, such as `#general:12` or `@keel:12`.
    */
   readonly thread_replies?: number | undefined;
   /**
@@ -196,18 +197,18 @@ export interface MessageDto {
   readonly thread_chat_replies?: number | undefined;
   /**
    * On a message a person wrote: how far each actor it was meant for has got with it. The actors are fixed
-   * when it is sent: those it mentions, the other person in a direct conversation, and whoever had the Task
+   * when it is sent: those it mentions, the other person in a direct conversation or a thread under one, and whoever had the Task
    * then, in a Task's conversation. Absent on any other message.
    */
   readonly receipts?: readonly ReceiptDto[] | undefined;
 }
 
-/** `GET /api/conversations/:target/threads`: the threads under a channel's messages, newest message first. */
+/** `GET /api/conversations/:target/threads`: the threads under the messages of a channel or a DM, newest message first. */
 export interface ThreadsResponse {
   readonly threads: readonly {
     /** The `conv_seq` of the message the thread is under. */
     readonly seq: number;
-    /** `#general:12` for an open channel, or the thread's conversation id when its channel is archived. */
+    /** `#general:12` for an open channel, `@keel:12` for a DM, or the thread's conversation id when its channel is archived. */
     readonly target: string;
     readonly replies: number;
     /** How many of the thread's entries are `chat` replies (`0` when all are Task projections or events). Absent from an older server. */

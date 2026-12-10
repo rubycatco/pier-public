@@ -4,44 +4,116 @@ import type { ActorDto, MentionableActorDto } from "@pier/shared/protocol";
 
 import {
   buildMentionSections,
+  channelCompletionName,
   channelMentionNotice,
+  completionAt,
   formatHandleList,
-  insertMention,
+  insertCompletion,
   matchActors,
-  mentionAt,
+  matchChannels,
   mentionedHandles,
   mentionRowBadge,
 } from "./mention.ts";
 
 const at = (withCaret: string) => {
   const caret = withCaret.indexOf("|");
-  return mentionAt(withCaret.replace("|", ""), caret);
+  return completionAt(withCaret.replace("|", ""), caret);
 };
 
-describe("mentionAt", () => {
-  it("finds the mention the caret ends", () => {
-    expect(at("@|")).toEqual({ start: 0, query: "" });
-    expect(at("hi @ti|")).toEqual({ start: 3, query: "ti" });
-    expect(at("hi @ti| there")).toEqual({ start: 3, query: "ti" });
-    expect(at("line\n@k|")).toEqual({ start: 5, query: "k" });
+describe("completionAt", () => {
+  it("finds the @ mention the caret ends", () => {
+    expect(at("@|")).toEqual({ kind: "mention", start: 0, query: "" });
+    expect(at("hi @ti|")).toEqual({ kind: "mention", start: 3, query: "ti" });
+    expect(at("hi @ti| there")).toEqual({ kind: "mention", start: 3, query: "ti" });
+    expect(at("line\n@k|")).toEqual({ kind: "mention", start: 5, query: "k" });
   });
 
-  it("counts where the server counts: after CJK text or punctuation, not inside an address", () => {
-    expect(at("请@ti|")).toEqual({ start: 1, query: "ti" });
-    expect(at("(@ti|")).toEqual({ start: 1, query: "ti" });
-    expect(at("「@ti|")).toEqual({ start: 1, query: "ti" });
+  it("keeps @ boundaries matching the server: after CJK text or punctuation, not inside an address", () => {
+    expect(at("请@ti|")).toEqual({ kind: "mention", start: 1, query: "ti" });
+    expect(at("(@ti|")).toEqual({ kind: "mention", start: 1, query: "ti" });
+    expect(at("「@ti|")).toEqual({ kind: "mention", start: 1, query: "ti" });
     expect(at("mail a@b|")).toBeUndefined();
     expect(at("x.@b|")).toBeUndefined();
     expect(at("@@b|")).toBeUndefined();
     expect(at("me-@b|")).toBeUndefined();
   });
 
-  it("is nothing away from a mention, past a space, or with a range selected", () => {
+  it("finds # channel queries at line start, after whitespace, or after prose punctuation", () => {
+    expect(at("#|")).toEqual({ kind: "channel", start: 0, query: "" });
+    expect(at("#dev|")).toEqual({ kind: "channel", start: 0, query: "dev" });
+    expect(at("#Dev|")).toEqual({ kind: "channel", start: 0, query: "Dev" });
+    expect(at("#123|")).toEqual({ kind: "channel", start: 0, query: "123" });
+    expect(at("line\n#|")).toEqual({ kind: "channel", start: 5, query: "" });
+    expect(at("line\n#de|")).toEqual({ kind: "channel", start: 5, query: "de" });
+    expect(at("hi #de|")).toEqual({ kind: "channel", start: 3, query: "de" });
+    expect(at("hi #| there")).toEqual({ kind: "channel", start: 3, query: "" });
+    expect(at("见：#dev|")).toEqual({ kind: "channel", start: 2, query: "dev" });
+    expect(at("见，#dev|")).toEqual({ kind: "channel", start: 2, query: "dev" });
+    expect(at("（#dev|")).toEqual({ kind: "channel", start: 1, query: "dev" });
+    expect(at("「#dev|")).toEqual({ kind: "channel", start: 1, query: "dev" });
+    expect(at("(#dev|")).toEqual({ kind: "channel", start: 1, query: "dev" });
+    expect(at("[#dev|")).toEqual({ kind: "channel", start: 1, query: "dev" });
+    expect(at(",#dev|")).toEqual({ kind: "channel", start: 1, query: "dev" });
+    expect(at("see\t#ops-2|")).toEqual({ kind: "channel", start: 4, query: "ops-2" });
+  });
+
+  it("ignores # in headings, glued to CJK/words/Task/Doc refs, or inside URLs and code", () => {
+    expect(at("# |")).toBeUndefined();
+    expect(at("# 标题|")).toBeUndefined();
+    expect(at("#| 标题")).toBeUndefined();
+    expect(at("line\n#| 标题")).toBeUndefined();
+    expect(at("  #| Heading")).toBeUndefined();
+    expect(at("##|")).toBeUndefined();
+    expect(at("###|")).toBeUndefined();
+    expect(at("##dev|")).toBeUndefined();
+    expect(at("见#dev|")).toBeUndefined();
+    expect(at("hello#dev|")).toBeUndefined();
+    expect(at("T-12#dev|")).toBeUndefined();
+    expect(at("D-4#dev|")).toBeUndefined();
+    expect(at("https://example.com/#dev|")).toBeUndefined();
+    expect(at("/docs/#dev|")).toBeUndefined();
+    expect(at("file.ts#L12|")).toBeUndefined();
+    expect(at("foo.#dev|")).toBeUndefined();
+    expect(at("?ch=#dev|")).toBeUndefined();
+    expect(at("https://example.com/?#dev|")).toBeUndefined();
+    expect(at("a&#dev|")).toBeUndefined();
+    expect(at("foo:#dev|")).toBeUndefined();
+    expect(at("@#dev|")).toBeUndefined();
+    expect(at("a_#dev|")).toBeUndefined();
+    expect(at("a-#dev|")).toBeUndefined();
+    expect(at("\\#dev|")).toBeUndefined();
+    expect(at("`#dev|")).toBeUndefined();
+    expect(at("`echo #dev|")).toBeUndefined();
+    expect(at("`echo #dev|`")).toBeUndefined();
+    expect(at("``echo ` #dev|``")).toBeUndefined();
+    expect(at("```sh\necho #dev|")).toBeUndefined();
+    expect(at("```sh\necho #dev|\n```")).toBeUndefined();
+    expect(at("~~~bash\n#dev|")).toBeUndefined();
+    expect(at("````md\n```\necho #dev|")).toBeUndefined();
+  });
+
+  it("resumes # channel completion after closed inline code, closed fences, blank lines, or escaped backticks", () => {
+    expect(at("run `echo hi` in #dev|")).toEqual({ kind: "channel", start: 17, query: "dev" });
+    expect(at("``a ` b`` #dev|")).toEqual({ kind: "channel", start: 10, query: "dev" });
+    expect(at("`foo\\` #dev|")).toEqual({ kind: "channel", start: 7, query: "dev" });
+    expect(at("```sh\necho hi\n```\nsee #dev|")).toEqual({ kind: "channel", start: 22, query: "dev" });
+    expect(at("~~~sh\necho hi\n~~~\nsee #dev|")).toEqual({ kind: "channel", start: 22, query: "dev" });
+    expect(at("```inline```\nsee #dev|")).toEqual({ kind: "channel", start: 17, query: "dev" });
+    expect(at("stray ` typo\n\nsee #dev|")).toEqual({ kind: "channel", start: 18, query: "dev" });
+    expect(at("escaped \\` tick #dev|")).toEqual({ kind: "channel", start: 16, query: "dev" });
+  });
+
+  it("is nothing away from a completion, past a space, with invalid prefixes/length, or with a range selected", () => {
     expect(at("hello|")).toBeUndefined();
     expect(at("@tibo |")).toBeUndefined();
+    expect(at("#dev |")).toBeUndefined();
     expect(at("@_x|")).toBeUndefined();
+    expect(at("#_x|")).toBeUndefined();
+    expect(at("#-x|")).toBeUndefined();
     expect(at(`@${"a".repeat(33)}|`)).toBeUndefined();
-    expect(mentionAt("@ti", 3, 1)).toBeUndefined();
+    expect(at(`#${"a".repeat(33)}|`)).toBeUndefined();
+    expect(completionAt("@ti", 3, 1)).toBeUndefined();
+    expect(completionAt("#dev", 4, 1)).toBeUndefined();
   });
 });
 
@@ -175,24 +247,92 @@ describe("buildMentionSections and mentionRowBadge", () => {
   });
 });
 
-describe("insertMention", () => {
-  it("replaces the query with the handle and a space, and puts the caret after them", () => {
-    expect(insertMention("hi @ti", { start: 3, query: "ti" }, "tibo")).toEqual({ text: "hi @tibo ", caret: 9 });
-    expect(insertMention("@", { start: 0, query: "" }, "pick")).toEqual({ text: "@pick ", caret: 6 });
+describe("matchChannels and channelCompletionName", () => {
+  const channels = [
+    { kind: "channel" as const, name: "dev", target: "#dev", member: false },
+    { kind: "channel" as const, name: "general", target: "#general", member: true },
+    { kind: "private" as const, name: "pier-dev", target: "#pier-dev", member: true },
+    { kind: "channel" as const, name: "123", target: "#123", member: false },
+    { kind: "channel" as const, name: "alpha-123", target: "#alpha-123", member: true },
+    { kind: "channel" as const, name: "old-ops", target: "00000000-0000-0000-0000-000000000001", member: true, archived_at: "2026-12-09T00:00:00Z" },
+    { kind: "channel" as const, name: null, target: "#fallback", member: false },
+  ];
+  const names = (query: string, limit?: number) =>
+    matchChannels(channels, query, limit).map((entry) => channelCompletionName(entry));
+
+  it("ranks joined channels ahead of unjoined ones, prefix ahead of substring, alphabetical, ignoring case", () => {
+    expect(names("")).toEqual(["alpha-123", "general", "pier-dev", "123", "dev", "fallback"]);
+    // Joined substring (`pier-dev`) still ranks ahead of unjoined prefix (`dev`).
+    expect(names("dev")).toEqual(["pier-dev", "dev"]);
+    expect(names("DEV")).toEqual(["pier-dev", "dev"]);
+    // Pure numeric visible channel names remain completable.
+    expect(names("123")).toEqual(["alpha-123", "123"]);
+    expect(names("fall")).toEqual(["fallback"]);
+    expect(names("missing")).toEqual([]);
+    expect(names("", 2)).toEqual(["alpha-123", "general"]);
   });
 
-  it("keeps the rest of the sentence when the caret is mid-text", () => {
-    const text = "ask @ti about it";
-    const done = insertMention(text, { start: 4, query: "ti" }, "tibo");
-    expect(done).toEqual({ text: "ask @tibo about it", caret: 10 });
-    expect(done.text.slice(done.caret)).toBe("about it");
+  it("ranks prefix matches ahead of substring matches within the same membership group", () => {
+    const joined = [
+      { kind: "channel" as const, name: "pier-dev", target: "#pier-dev", member: true },
+      { kind: "channel" as const, name: "dev-ops", target: "#dev-ops", member: true },
+      { kind: "channel" as const, name: "dev", target: "#dev", member: true },
+    ];
+    expect(matchChannels(joined, "dev").map((entry) => entry.name)).toEqual(["dev", "dev-ops", "pier-dev"]);
+  });
+});
 
-    const glued = insertMention("请@ti看一下", { start: 1, query: "ti" }, "tibo");
-    expect(glued).toEqual({ text: "请@tibo 看一下", caret: 7 });
+describe("insertCompletion", () => {
+  it("replaces @ and # queries with the chosen value and a space, and puts the caret after them", () => {
+    expect(insertCompletion("hi @ti", { kind: "mention", start: 3, query: "ti" }, "tibo")).toEqual({
+      text: "hi @tibo ",
+      caret: 9,
+    });
+    expect(insertCompletion("@", { kind: "mention", start: 0, query: "" }, "pick")).toEqual({
+      text: "@pick ",
+      caret: 6,
+    });
+    expect(insertCompletion("see #de", { kind: "channel", start: 4, query: "de" }, "dev")).toEqual({
+      text: "see #dev ",
+      caret: 9,
+    });
+    expect(insertCompletion("#", { kind: "channel", start: 0, query: "" }, "general")).toEqual({
+      text: "#general ",
+      caret: 9,
+    });
+    expect(insertCompletion("#12", { kind: "channel", start: 0, query: "12" }, "123")).toEqual({
+      text: "#123 ",
+      caret: 5,
+    });
   });
 
-  it("replaces the rest of a handle the caret was inside", () => {
-    expect(insertMention("@tixyz rest", { start: 0, query: "ti" }, "tibo")).toEqual({ text: "@tibo rest", caret: 6 });
+  it("keeps the rest of the sentence when the caret is mid-text and preserves line breaks", () => {
+    const mentionDone = insertCompletion("ask @ti about it", { kind: "mention", start: 4, query: "ti" }, "tibo");
+    expect(mentionDone).toEqual({ text: "ask @tibo about it", caret: 10 });
+    expect(mentionDone.text.slice(mentionDone.caret)).toBe("about it");
+
+    const gluedMention = insertCompletion("请@ti看一下", { kind: "mention", start: 1, query: "ti" }, "tibo");
+    expect(gluedMention).toEqual({ text: "请@tibo 看一下", caret: 7 });
+
+    const channelMid = insertCompletion("see #de about it", { kind: "channel", start: 4, query: "de" }, "dev");
+    expect(channelMid).toEqual({ text: "see #dev about it", caret: 9 });
+
+    const channelCjk = insertCompletion("见：#de看一下", { kind: "channel", start: 2, query: "de" }, "dev");
+    expect(channelCjk).toEqual({ text: "见：#dev 看一下", caret: 7 });
+
+    const beforeNewline = insertCompletion("see #de\nnext line", { kind: "channel", start: 4, query: "de" }, "dev");
+    expect(beforeNewline).toEqual({ text: "see #dev \nnext line", caret: 9 });
+  });
+
+  it("replaces the rest of an identifier the caret was inside", () => {
+    expect(insertCompletion("@tixyz rest", { kind: "mention", start: 0, query: "ti" }, "tibo")).toEqual({
+      text: "@tibo rest",
+      caret: 6,
+    });
+    expect(insertCompletion("#dexyz rest", { kind: "channel", start: 0, query: "de" }, "dev")).toEqual({
+      text: "#dev rest",
+      caret: 5,
+    });
   });
 });
 

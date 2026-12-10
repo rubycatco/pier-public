@@ -5,12 +5,13 @@ import { DOC_REF_PATTERN, TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/pr
 import { UsageError } from "./api.ts";
 
 /**
- * A conversation as the server names it: `#general`, `#general:12`, `@handle`,
- * `T-4`, `D-12` and a conversation id as they are, and a bare name as the
+ * A conversation as the server names it: `#general`, `#general:12`, `@handle`, `@handle:12`,
+ * `T-4`, `D-12`, a conversation id and `<conversation id>:12` as they are, and a bare name as the
  * channel it names, so `general` is `#general`.
  */
 export function conversationTarget(text: string): string {
-  const explicit = /^[#@]/.test(text) || TASK_REF_PATTERN.test(text) || DOC_REF_PATTERN.test(text) || UUID_PATTERN.test(text);
+  const explicit =
+    /^[#@]/.test(text) || TASK_REF_PATTERN.test(text) || DOC_REF_PATTERN.test(text) || UUID_PATTERN.test(text.replace(/:\d+$/, ""));
   return explicit ? text : `#${text}`;
 }
 

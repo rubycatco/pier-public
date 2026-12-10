@@ -63,7 +63,7 @@ const print = (text: string): void => {
 function targetFrom(argument: string | undefined): string {
   if (argument === undefined || argument === "") {
     throw new UsageError(
-      "Name a conversation: a channel (general or '#general'), '#general:12' for a thread, @handle, T-<number>, D-<number>, or a conversation id.\n" +
+      "Name a conversation: a channel (general or '#general'), '#general:12' for a thread, @handle, @handle:12 for a thread there, T-<number>, D-<number>, or a conversation id.\n" +
         "In a shell an unquoted #general is a comment, so quote it or leave the # out.",
     );
   }
@@ -160,7 +160,7 @@ async function guide({ client, show }: Context, args: string[]): Promise<number>
 
 async function watch({ client, show }: Context, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { off: { type: "boolean", default: false } } });
-  const usage = "Name the channel or thread, and the agent unless it is you: pier watch '#general' [@handle] [--off], or pier watch '#general:12' --off.";
+  const usage = "Name the channel or thread, and the agent unless it is you: pier watch '#general' [@handle] [--off], or pier watch '#general:12' --off (@handle:12 for a thread in a direct conversation).";
   if (positionals.length === 0 || positionals.length > 2) throw new UsageError(usage);
   const target = targetFrom(positionals[0]);
   const handle = positionals[1]?.replace(/^@/, "");

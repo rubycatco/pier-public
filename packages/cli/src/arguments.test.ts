@@ -6,7 +6,9 @@ import { atMost, conversationTarget, noArguments } from "./arguments.ts";
 describe("conversationTarget", () => {
   it("takes channels, threads, direct conversations, Tasks, Docs and ids as they are, and a bare name as a channel", () => {
     const id = "0b9c1d6e-2f3a-4b5c-8d7e-9f0a1b2c3d4e";
-    for (const target of ["#dev", "#dev:12", "@keel", "T-5", "t-5", "D-12", "d-12", id]) expect(conversationTarget(target)).toBe(target);
+    for (const target of ["#dev", "#dev:12", "@keel", "@keel:12", "T-5", "t-5", "D-12", "d-12", id, `${id}:12`]) {
+      expect(conversationTarget(target)).toBe(target);
+    }
     expect(conversationTarget("dev")).toBe("#dev");
     // Only a real reference is one: these are channel names.
     expect(conversationTarget("T-0")).toBe("#T-0");

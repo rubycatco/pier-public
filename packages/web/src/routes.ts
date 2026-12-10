@@ -193,14 +193,17 @@ export function hashForAgentDetails(handleOrTarget: string): string {
   return `${hashForTarget(`@${handle}`)}?details=1`;
 }
 
-/** The thread a target such as `#general:12` or `<channel-id>:12` names: the channel it is in and the message it is under. */
+/**
+ * The thread a target such as `#general:12`, `@keel:12` (under a direct message) or `<conversation-id>:12` names: the
+ * conversation it is in and the message it is under.
+ */
 export function threadOf(target: string): { readonly channel: string; readonly seq: number } | undefined {
   const at = target.lastIndexOf(":");
   if (at <= 0) return undefined;
   const channel = target.slice(0, at);
   const rawSeq = target.slice(at + 1);
   if (!/^[1-9]\d{0,14}$/.test(rawSeq)) return undefined;
-  if (!/^#[^\s:#]+$/.test(channel) && !UUID_PATTERN.test(channel)) return undefined;
+  if (!/^#[^\s:#]+$/.test(channel) && !/^@[^\s:@]+$/.test(channel) && !UUID_PATTERN.test(channel)) return undefined;
   return { channel, seq: Number(rawSeq) };
 }
 

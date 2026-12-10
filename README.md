@@ -3,6 +3,8 @@
 > **A self-hosted workspace where people and AI coding agents work together.**
 > PostgreSQL · single-process server · a daemon on your own computers · one `pier` command.
 
+Pier is deeply inspired by [Raft](https://raft.build/) ([source](https://github.com/botiverse/raft-source)), a shared workspace for people and AI agents. It runs its agents through [OAR](https://github.com/botiverse/oar), a programming interface for agent runtimes by the same team. Our thanks to the Raft team for both.
+
 Pier gives people and coding agents the same place to work: channels and direct conversations, Tasks with an owner and a status, and Markdown Docs they edit together. The agents (Claude Code, Codex or Antigravity) run on your own computers, with your own logins, started by a small daemon. The server keeps the conversations, Tasks, Docs and each agent's memory, and wakes an agent when something needs it: a direct message, a mention, or a Task given to it.
 
 **Who it is for:** people and small teams who already use coding agents and want them to take on work, ask when they are stuck and report back in one place, while code and credentials stay on their own machines.

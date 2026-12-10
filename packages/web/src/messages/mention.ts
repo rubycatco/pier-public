@@ -1,18 +1,24 @@
 /**
- * Completing `@handle` while writing: where a mention is being typed, who it
- * could be, and the text once one is picked. The boundaries match the server's
- * MENTION pattern (packages/server/src/messages/mentions.ts), so a pick here
- * is a mention there: `请@ti` and `(@ti` count, `a@b.com` does not.
+ * Completing `@handle` and `#channel` while writing: where a token is being typed,
+ * who or which channel it could be, and the text once one is picked. `@` boundaries
+ * match the server's MENTION pattern (packages/server/src/messages/mentions.ts), so
+ * `请@ti` and `(@ti` count while `a@b.com` does not. `#` opens only at line start,
+ * after whitespace, or after prose punctuation (so `# Title`, `##`, URLs, `T-12#`,
+ * and `见#dev` do not pop up).
  */
 
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import type { ActorDto, ActorKind, MentionableActorDto } from "@pier/shared/protocol";
+import type { ActorDto, ActorKind, ChannelsResponse, MentionableActorDto } from "@pier/shared/protocol";
 
 /** Characters that continue a word, an address or a handle: none may stand right before the `@`. */
 const BEFORE_AT = /[A-Za-z0-9_.@-]/;
+/** `#` triggers channel completion only at line start, after whitespace, or after prose punctuation. */
+const BEFORE_HASH_ALLOWED = /[\s\p{P}]/u;
+/** ASCII punctuation that introduces URLs, paths, escapes, headings or sigils rather than prose before `#`. */
+const BEFORE_HASH_BLOCKED = /[_/@#.:?&%\\-]/;
 const HANDLE_CHAR = /[A-Za-z0-9_-]/;
 const MAX_HANDLE_LENGTH = 32;
 
@@ -23,23 +29,109 @@ export const MENTION_PATTERN_SOURCE =
 /** Matches the server's `MENTION` boundary pattern (`packages/server/src/messages/mentions.ts`). */
 const MENTION = new RegExp(MENTION_PATTERN_SOURCE, "g");
 
-/** A mention being typed: the `@` at `start`, and what follows it up to the caret. */
-export interface MentionQuery {
+export type CompletionKind = "mention" | "channel";
+
+/** A `@handle` or `#channel` being typed: the sigil at `start`, and what follows it up to the caret. */
+export interface CompletionQuery {
+  readonly kind: CompletionKind;
   readonly start: number;
   readonly query: string;
 }
 
-/** The mention the caret is in, if any; nothing when a range is selected. */
-export function mentionAt(text: string, caret: number, selectionEnd = caret): MentionQuery | undefined {
+/**
+ * Whether `offset` sits inside a Markdown fenced code block (``` or ~~~,
+ * closed or still being typed) or an inline code span (backtick run, closed or
+ * unclosed within the current paragraph).
+ */
+function isInsideMarkdownCode(text: string, offset: number): boolean {
+  let fenceChar: "`" | "~" | undefined;
+  let fenceLength = 0;
+  let inlineTicks = 0;
+  let index = 0;
+
+  while (index < offset) {
+    const lineEnd = text.indexOf("\n", index);
+    const segmentEnd = lineEnd === -1 ? offset : Math.min(lineEnd, offset);
+    const line = text.slice(index, segmentEnd);
+
+    if (fenceChar !== undefined) {
+      // A closing fence only ends the block once its full line finishes before `offset`.
+      if (lineEnd !== -1 && lineEnd < offset) {
+        const closeMatch = /^[ ]{0,3}(`{3,}|~{3,})[ \t]*\r?$/.exec(line);
+        if (closeMatch?.[1]?.[0] === fenceChar && closeMatch[1].length >= fenceLength) {
+          fenceChar = undefined;
+          fenceLength = 0;
+        }
+      }
+    } else if (lineEnd !== -1 && lineEnd < offset && /^[ \t]*\r?$/.test(line)) {
+      // Blank lines end any unclosed inline code span (CommonMark spans cannot cross paragraphs).
+      inlineTicks = 0;
+    } else {
+      const openMatch =
+        inlineTicks === 0 && lineEnd !== -1 && lineEnd < offset
+          ? /^[ ]{0,3}(`{3,}|~{3,})([^\r]*)\r?$/.exec(line)
+          : null;
+      const marker = openMatch?.[1];
+      const info = openMatch?.[2] ?? "";
+      if (marker !== undefined && (marker[0] === "~" || !info.includes("`"))) {
+        fenceChar = marker[0] === "~" ? "~" : "`";
+        fenceLength = marker.length;
+      } else {
+        let cursor = 0;
+        while (cursor < line.length) {
+          if (inlineTicks === 0 && line[cursor] === "\\" && cursor + 1 < line.length) {
+            cursor += 2;
+            continue;
+          }
+          if (line[cursor] !== "`") {
+            cursor += 1;
+            continue;
+          }
+          let runEnd = cursor + 1;
+          while (runEnd < line.length && line[runEnd] === "`") runEnd += 1;
+          const runLength = runEnd - cursor;
+          if (inlineTicks === 0) {
+            inlineTicks = runLength;
+          } else if (inlineTicks === runLength) {
+            inlineTicks = 0;
+          }
+          cursor = runEnd;
+        }
+      }
+    }
+
+    if (lineEnd === -1 || lineEnd >= offset) break;
+    index = lineEnd + 1;
+  }
+
+  return fenceChar !== undefined || inlineTicks > 0;
+}
+
+/** The `@` mention or `#` channel the caret is in, if any; nothing when a range is selected. */
+export function completionAt(text: string, caret: number, selectionEnd = caret): CompletionQuery | undefined {
   if (selectionEnd !== caret) return undefined;
   let at = caret;
   while (at > 0 && HANDLE_CHAR.test(text.charAt(at - 1))) at -= 1;
-  if (text.charAt(at - 1) !== "@") return undefined;
+  const sigil = text.charAt(at - 1);
+  if (sigil !== "@" && sigil !== "#") return undefined;
   const start = at - 1;
-  if (start > 0 && BEFORE_AT.test(text.charAt(start - 1))) return undefined;
   const query = text.slice(at, caret);
   if (query.length > MAX_HANDLE_LENGTH || /^[_-]/.test(query)) return undefined;
-  return { start, query };
+
+  if (sigil === "@") {
+    if (start > 0 && BEFORE_AT.test(text.charAt(start - 1))) return undefined;
+    return { kind: "mention", start, query };
+  }
+
+  if (start > 0) {
+    const prev = text.charAt(start - 1);
+    if (!BEFORE_HASH_ALLOWED.test(prev) || BEFORE_HASH_BLOCKED.test(prev)) return undefined;
+  }
+  const lineStart = text.lastIndexOf("\n", start - 1) + 1;
+  const onlyIndentBeforeHash = start === 0 || /^[ \t]*$/.test(text.slice(lineStart, start));
+  if (onlyIndentBeforeHash && query === "" && /[ \t]/.test(text.charAt(caret))) return undefined;
+  if (isInsideMarkdownCode(text, start)) return undefined;
+  return { kind: "channel", start, query };
 }
 
 type Candidate = Pick<MentionableActorDto, "handle" | "display_name" | "in_channel">;
@@ -166,17 +258,81 @@ export function buildMentionSections<T extends SectionCandidate>(
   ];
 }
 
+type ChannelCandidate = Pick<
+  ChannelsResponse["channels"][number],
+  "kind" | "name" | "target" | "member" | "archived_at"
+>;
+
+/** Bare channel name (without `#`) used for matching and inserting `#name` completions. */
+export function channelCompletionName(
+  channel: Pick<ChannelsResponse["channels"][number], "name" | "target">,
+): string | undefined {
+  const raw =
+    channel.name !== null && channel.name !== ""
+      ? channel.name
+      : channel.target.startsWith("#")
+        ? channel.target.slice(1)
+        : undefined;
+  return raw === undefined || raw === "" ? undefined : raw;
+}
+
 /**
- * The text with the mention at `start` replaced by `@handle`, and where the caret
- * goes: right after it and one space. The handle's characters after the caret
- * are replaced too, and an existing space is reused rather than doubled.
+ * Visible open channels matching the query: joined channels (`member === true`)
+ * always come ahead of unjoined ones; within each group, prefix matches precede
+ * substring matches, each alphabetical by channel name. Case does not matter.
  */
-export function insertMention(text: string, mention: MentionQuery, handle: string): { text: string; caret: number } {
-  let end = mention.start + 1 + mention.query.length;
+export function matchChannels<T extends ChannelCandidate>(
+  channels: readonly T[],
+  query: string,
+  limit?: number,
+): T[] {
+  const wanted = query.toLowerCase();
+  const joinedByPrefix: T[] = [];
+  const joinedBySubstring: T[] = [];
+  const otherByPrefix: T[] = [];
+  const otherBySubstring: T[] = [];
+
+  for (const channel of channels) {
+    if (channel.archived_at != null) continue;
+    if (channel.kind !== "channel" && channel.kind !== "private") continue;
+    const name = channelCompletionName(channel);
+    if (name === undefined) continue;
+    const lower = name.toLowerCase();
+    if (lower.startsWith(wanted)) {
+      (channel.member ? joinedByPrefix : otherByPrefix).push(channel);
+    } else if (wanted !== "" && lower.includes(wanted)) {
+      (channel.member ? joinedBySubstring : otherBySubstring).push(channel);
+    }
+  }
+
+  const alphabetical = (a: T, b: T): number =>
+    (channelCompletionName(a) ?? "").localeCompare(channelCompletionName(b) ?? "");
+  const ordered = [
+    ...joinedByPrefix.toSorted(alphabetical),
+    ...joinedBySubstring.toSorted(alphabetical),
+    ...otherByPrefix.toSorted(alphabetical),
+    ...otherBySubstring.toSorted(alphabetical),
+  ];
+  return limit === undefined ? ordered : ordered.slice(0, limit);
+}
+
+/**
+ * The text with the completion at `start` replaced by `@handle` or `#name`, and
+ * where the caret goes: right after it and one space. Remaining identifier
+ * characters after the caret are replaced too, and an existing inline space is
+ * reused rather than doubled.
+ */
+export function insertCompletion(
+  text: string,
+  completion: CompletionQuery,
+  value: string,
+): { text: string; caret: number } {
+  let end = completion.start + 1 + completion.query.length;
   while (end < text.length && HANDLE_CHAR.test(text.charAt(end))) end += 1;
   const after = text.slice(end);
-  const spaced = /^\s/.test(after) ? after : ` ${after}`;
-  const before = `${text.slice(0, mention.start)}@${handle}`;
+  const spaced = /^[ \t]/.test(after) ? after : ` ${after}`;
+  const sigil = completion.kind === "channel" ? "#" : "@";
+  const before = `${text.slice(0, completion.start)}${sigil}${value}`;
   return { text: before + spaced, caret: before.length + 1 };
 }
 

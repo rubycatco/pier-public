@@ -222,9 +222,13 @@ describe("threads", () => {
     expect(placeFromHash("#/c/general:12")).toEqual({ kind: "conversation", target: "#general:12" });
     expect(placeFromHash("#/c/general%3A12")).toEqual({ kind: "conversation", target: "#general:12" });
     expect(placeFromHash("#/c/%E5%8F%91%E5%B8%83:3")).toEqual({ kind: "conversation", target: "#发布:3" });
+    // Under a direct message, the thread opens beside the direct conversation.
+    expect(threadOf("@keel:3")).toEqual({ channel: "@keel", seq: 3 });
+    expect(streamOf("@keel:3")).toBe("@keel");
+    expect(placeFromHash("#/dm/keel%3A3")).toEqual({ kind: "conversation", target: "@keel:3" });
   });
 
-  it.each(["#general", "@keel:3", "#general:0", "#general:x", "T-4:2", "#:3"])("are not what %s names", (target) => {
+  it.each(["#general", "@keel", "@:3", "#general:0", "#general:x", "T-4:2", "#:3"])("are not what %s names", (target) => {
     expect(threadOf(target)).toBeUndefined();
   });
 

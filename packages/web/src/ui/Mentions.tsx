@@ -15,13 +15,16 @@ import {
 
 import {
   buildMentionSections,
-  insertMention,
+  channelCompletionName,
+  completionAt,
+  insertCompletion,
   matchActors,
-  mentionAt,
-  type MentionQuery,
+  matchChannels,
+  type CompletionKind,
+  type CompletionQuery,
 } from "../messages/mention.ts";
 import { computeMentionListMaxHeightPx } from "../pwa/viewport.ts";
-import { AgentTag, Avatar, CHIP, TONE } from "./bits.tsx";
+import { AgentTag, Avatar, ChannelIcon, CHIP, TONE } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { useActorsIn, useChannels, useKeyboardViewport, useSession } from "./session.ts";
 
@@ -47,13 +50,14 @@ export interface Mentions {
   onChange(event: ChangeEvent<Field>): void;
   /** Call first in the field's onKeyDown; true when it handled the key, and the field must not. */
   onKeyDown(event: KeyboardEvent<Field>): boolean;
-  /** The list of whom to mention; put it in a `relative` box around the field. It opens above. */
+  /** The list of `@` or `#` candidates; put it in a `relative` box around the field. It opens above. */
   readonly list: ReactNode;
 }
 
 /**
- * `@` completion for a field that writes to `target`: offers those a mention
- * there reaches, and puts `@handle ` in when one is picked. While `readOnly`
+ * `@` and `#` completion for a field that writes to `target`: `@` offers those
+ * a mention there reaches and puts `@handle ` in when one is picked; `#` offers
+ * visible open channels (joined first) and puts `#name ` in. While `readOnly`
  * (the field's text is being sent), it offers nothing and changes nothing:
  * the send would clear what it put in.
  */
@@ -71,8 +75,8 @@ export function useMentions(
   const composition = useCompositionTracker();
   /** The option picked out, for the query it was picked out in: a new query starts again from the top. */
   const [active, setActive] = useState<{ query: string; index: number }>();
-  /** Where the mention Esc closed starts; it stays closed until the caret leaves it. */
-  const [dismissed, setDismissed] = useState<number>();
+  /** Where the completion Esc closed starts; it stays closed until the caret leaves it. */
+  const [dismissed, setDismissed] = useState<{ kind: CompletionKind; start: number }>();
   const placeCaret = useRef<number | undefined>(undefined);
   const listRef = useRef<HTMLUListElement>(null);
   const scrollChoice = useRef<number | undefined>(undefined);
@@ -85,17 +89,29 @@ export function useMentions(
       : { target: found.target, kind: (found.kind === "private" ? "private" : "channel") as "channel" | "private" };
   }, [channels, target]);
 
-  const mention: MentionQuery | undefined =
-    caret === undefined || composition.composing ? undefined : mentionAt(text, caret.start, caret.end);
-  const actors = useActorsIn(target, mention !== undefined);
+  const completion: CompletionQuery | undefined =
+    caret === undefined || composition.composing ? undefined : completionAt(text, caret.start, caret.end);
+  const isMention = completion?.kind === "mention";
+  const isChannel = completion?.kind === "channel";
+  const actors = useActorsIn(target, isMention);
   const others = (actors.data?.actors ?? []).filter((actor) => actor.id !== me.id);
-  const matches = mention === undefined ? [] : matchActors(others, mention.query);
-  const open = !readOnly && mention !== undefined && mention.start !== dismissed && matches.length > 0;
-  const queryKey = mention === undefined ? "" : `${mention.start}:${mention.query}`;
-  const chosen = active?.query === queryKey ? Math.min(active.index, matches.length - 1) : 0;
-  const sections = useMemo(() => (open ? buildMentionSections(matches, channel) : []), [open, matches, channel]);
+  const actorMatches = isMention ? matchActors(others, completion.query) : [];
+  const channelMatches = useMemo(
+    () => (completion?.kind === "channel" ? matchChannels(channels ?? [], completion.query) : []),
+    [channels, completion],
+  );
+  const matchCount = isChannel ? channelMatches.length : actorMatches.length;
+  const isDismissed =
+    completion !== undefined && dismissed?.kind === completion.kind && dismissed.start === completion.start;
+  const open = !readOnly && completion !== undefined && !isDismissed && matchCount > 0;
+  const queryKey = completion === undefined ? "" : `${completion.kind}:${completion.start}:${completion.query}`;
+  const chosen = active?.query === queryKey ? Math.min(active.index, matchCount - 1) : 0;
+  const sections = useMemo(
+    () => (open && isMention ? buildMentionSections(actorMatches, channel) : []),
+    [open, isMention, actorMatches, channel],
+  );
 
-  const outside = mention === undefined;
+  const outside = completion === undefined;
   useEffect(() => {
     if (outside) setDismissed(undefined);
   }, [outside]);
@@ -103,7 +119,7 @@ export function useMentions(
   useEscapeLayer(
     open,
     () => {
-      if (mention !== undefined) setDismissed(mention.start);
+      if (completion !== undefined) setDismissed({ kind: completion.kind, start: completion.start });
       field.current?.focus({ preventScroll: true });
     },
     "overlay",
@@ -158,9 +174,9 @@ export function useMentions(
     setCaret({ start: element.selectionStart ?? 0, end: element.selectionEnd ?? 0 });
   };
 
-  const pick = (handle: string): void => {
-    if (readOnly || mention === undefined) return;
-    const done = insertMention(text, mention, handle);
+  const pick = (value: string): void => {
+    if (readOnly || completion === undefined) return;
+    const done = insertCompletion(text, completion, value);
     setText(done.text);
     setCaret({ start: done.caret, end: done.caret });
     placeCaret.current = done.caret;
@@ -188,19 +204,30 @@ export function useMentions(
     onChange: (event) => track(event.currentTarget),
     onKeyDown: (event) => {
       // While an input method is composing, its keys pick its candidates.
-      if (!open || composition.isComposingKey(event.nativeEvent)) return false;
+      if (!open || completion === undefined || composition.isComposingKey(event.nativeEvent)) return false;
       const { key } = event;
       if (key === "ArrowDown" || key === "ArrowUp") {
         const step = key === "ArrowDown" ? 1 : -1;
-        const next = (chosen + step + matches.length) % matches.length;
+        const next = (chosen + step + matchCount) % matchCount;
         scrollChoice.current = next;
         setActive({ query: queryKey, index: next });
-      } else if ((key === "Enter" && !event.shiftKey) || (key === "Tab" && !event.shiftKey)) {
-        const handle = matches[chosen]?.handle;
-        if (handle === undefined) return false;
-        pick(handle);
+      } else if (
+        !event.metaKey &&
+        !event.ctrlKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (key === "Enter" || key === "Tab")
+      ) {
+        const selectedChannel = channelMatches[chosen];
+        const picked = isChannel
+          ? selectedChannel === undefined
+            ? undefined
+            : channelCompletionName(selectedChannel)
+          : actorMatches[chosen]?.handle;
+        if (picked === undefined) return false;
+        pick(picked);
       } else if (key === "Escape") {
-        setDismissed(mention.start);
+        setDismissed({ kind: completion.kind, start: completion.start });
       } else {
         return false;
       }
@@ -212,11 +239,41 @@ export function useMentions(
         ref={listRef}
         id={listId}
         role="listbox"
-        aria-label="Mention"
+        aria-label={isChannel ? "Channel" : "Mention"}
+        data-completion-kind={open ? completion.kind : undefined}
         hidden={!open}
         className="absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900"
       >
         {open &&
+          isChannel &&
+          channelMatches.map((entry, index) => {
+            const name = channelCompletionName(entry);
+            if (name === undefined) return null;
+            const kind = entry.kind === "private" ? "private" : "channel";
+            const selected = index === chosen;
+            return (
+              <li
+                key={entry.id}
+                id={optionId(index)}
+                role="option"
+                aria-selected={selected}
+                data-channel-option={name}
+                // Keep the focus, and with it the caret, in the field.
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => pick(name)}
+                onMouseEnter={() => setActive({ query: queryKey, index })}
+                className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm ${
+                  selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/50"
+                }`}
+              >
+                <ChannelIcon kind={kind} className="size-4 shrink-0 text-ink-400 dark:text-ink-500" />
+                <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
+                {kind === "private" && <span className="sr-only"> (private channel)</span>}
+              </li>
+            );
+          })}
+        {open &&
+          isMention &&
           sections.map((section) => (
             <Fragment key={section.key}>
               {section.heading !== undefined && (

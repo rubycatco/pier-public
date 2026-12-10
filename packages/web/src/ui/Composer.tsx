@@ -289,8 +289,8 @@ export function Composer({
       {/* Only while writing: the rest of the time it is noise. */}
       <p className="mt-1 hidden h-4 truncate px-1 text-[11px] text-ink-400 opacity-0 transition-opacity group-focus-within:opacity-100 sm:block dark:text-ink-500">
         {coarsePointer
-          ? "Tap Send to post; Return starts a new line. Type @ to mention someone."
-          : "Enter sends, Shift+Enter starts a new line. Type @ to mention someone. Markdown works; paste or drop files to attach them."}
+          ? "Tap Send to post; Return starts a new line. Type @ to mention someone or # for a channel."
+          : "Enter sends, Shift+Enter starts a new line. Type @ to mention someone or # for a channel. Markdown works; paste or drop files to attach them."}
       </p>
     </div>
   );

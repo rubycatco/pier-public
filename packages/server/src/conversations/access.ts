@@ -120,21 +120,33 @@ export type Target =
   | { readonly type: "task"; readonly number: number }
   /** The conversation of Doc `D-<number>`. */
   | { readonly type: "doc"; readonly number: number }
-  /** The thread under message `seq` of channel `#name` (`#name:<seq>`) or channel id (`<uuid>:<seq>`). */
-  | { readonly type: "thread"; readonly channel?: string; readonly channelId?: string; readonly seq: number };
+  /**
+   * The thread under message `seq` of channel `#name` (`#name:<seq>`), of the caller's direct conversation with
+   * `@handle` (`@handle:<seq>`), or of the channel or direct conversation with that id (`<uuid>:<seq>`).
+   */
+  | { readonly type: "thread"; readonly channel?: string; readonly handle?: string; readonly parentId?: string; readonly seq: number };
 
 /** `#name:<seq>`: the thread under an open channel's message. */
 const THREAD_TARGET = /^#([^\s:#]+):([1-9]\d{0,14})$/;
-/** `<uuid>:<seq>`: the thread under a channel addressed by its immutable id. */
+/** `@handle:<seq>`: the thread under a message of the caller's direct conversation with `@handle`. */
+const DM_THREAD_TARGET = /^@([^\s:@]+):([1-9]\d{0,14})$/;
+/** `<uuid>:<seq>`: the thread under a channel's or a direct conversation's message, the conversation named by its immutable id. */
 const THREAD_BY_ID_TARGET = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}):([1-9]\d{0,14})$/i;
+
+/** The kinds of conversation whose messages have threads. */
+const THREAD_PARENT_KINDS = ["channel", "private", "dm"] as const;
 
 export function parseTarget(text: string): Target {
   if (isUuid(text)) return { type: "id", id: text.toLowerCase() };
   const thread = THREAD_TARGET.exec(text);
   if (thread?.[1] !== undefined && thread[2] !== undefined) return { type: "thread", channel: thread[1], seq: Number(thread[2]) };
+  const dmThread = DM_THREAD_TARGET.exec(text);
+  if (dmThread?.[1] !== undefined && dmThread[2] !== undefined && HANDLE_PATTERN.test(dmThread[1].toLowerCase())) {
+    return { type: "thread", handle: dmThread[1].toLowerCase(), seq: Number(dmThread[2]) };
+  }
   const threadById = THREAD_BY_ID_TARGET.exec(text);
   if (threadById?.[1] !== undefined && threadById[2] !== undefined) {
-    return { type: "thread", channelId: threadById[1].toLowerCase(), seq: Number(threadById[2]) };
+    return { type: "thread", parentId: threadById[1].toLowerCase(), seq: Number(threadById[2]) };
   }
   const taskNumber = taskNumberOf(text);
   if (taskNumber !== undefined) return { type: "task", number: taskNumber };
@@ -146,13 +158,21 @@ export function parseTarget(text: string): Target {
     if (HANDLE_PATTERN.test(handle)) return { type: "dm", handle };
   }
   throw new InvalidRequestError(
-    `"${text}" does not name a conversation. Use #channel, #channel:<number> for the thread under a message, @handle, T-<number> for a Task's workroom, D-<number> for a Doc's conversation, or a conversation id.`,
+    `"${text}" does not name a conversation. Use #channel, #channel:<number> for the thread under a message, @handle, @handle:<number> for the thread under a direct message, T-<number> for a Task's workroom, D-<number> for a Doc's conversation, or a conversation id.`,
   );
+}
+
+/** The conversation whose message a thread target's thread is under, as a target of its own, and as the caller wrote it. */
+export function threadParentOf(target: Extract<Target, { type: "thread" }>): { readonly target: Target; readonly text: string } {
+  if (target.parentId !== undefined) return { target: { type: "id", id: target.parentId }, text: target.parentId };
+  if (target.handle !== undefined) return { target: { type: "dm", handle: target.handle }, text: `@${target.handle}` };
+  return { target: { type: "channel", name: target.channel ?? "" }, text: `#${target.channel ?? ""}` };
 }
 
 /**
  * `ConversationDto.target` for the conversation in scope as `conversations`: what
- * this actor types to address it. Written as literal SQL, because it is used in
+ * this actor types to address it. A thread under a direct message is `@<the other one>:<seq>`, so the same thread
+ * reads differently to each of the two: each writes to it as it is shown to them. Written as literal SQL, because it is used in
  * select lists, where Drizzle drops table qualifiers from interpolated columns.
  *
  * Archived channels — and threads under archived channels — release their `#name`
@@ -176,10 +196,17 @@ export function targetFor(actorId: string): SQL<string> {
       SELECT "docs"."doc_number" FROM "docs"
        WHERE "docs"."conversation_id" = "conversations"."id"), "conversations"."id"::text)
     WHEN "conversations"."kind" = 'thread' THEN coalesce((
-      SELECT '#' || "thread_parent"."name" || ':' || "thread_root"."conv_seq" FROM "conversations" AS "thread_parent"
+      SELECT CASE WHEN "thread_parent"."kind" = 'dm' THEN '@' || (
+                 SELECT "actors"."handle" FROM "conversation_members"
+                   JOIN "actors" ON "actors"."id" = "conversation_members"."actor_id"
+                  WHERE "conversation_members"."conversation_id" = "thread_parent"."id"
+                    AND "conversation_members"."actor_id" <> ${actorId}
+                  LIMIT 1)
+               ELSE '#' || "thread_parent"."name" END || ':' || "thread_root"."conv_seq"
+        FROM "conversations" AS "thread_parent"
         JOIN "messages" AS "thread_root" ON "thread_root"."id" = "conversations"."parent_message_id"
        WHERE "thread_parent"."id" = "conversations"."parent_conversation_id"
-         AND "thread_parent"."kind" IN ('channel', 'private')
+         AND "thread_parent"."kind" IN ('channel', 'private', 'dm')
          AND "thread_parent"."archived_at" IS NULL), "conversations"."id"::text)
     ELSE "conversations"."id"::text
   END`;
@@ -209,10 +236,17 @@ export async function findConversation(
   } else if (target.type === "doc") {
     named = inArray(conversations.id, db.select({ id: docs.conversationId }).from(docs).where(eq(docs.docNumber, target.number)));
   } else if (target.type === "thread") {
-    const parentMatch =
-      target.channelId !== undefined
-        ? and(eq(threadParent.id, target.channelId), inArray(threadParent.kind, ["channel", "private"]))
-        : channelNamed(target.channel ?? "", threadParent);
+    let parentMatch: SQL | undefined;
+    if (target.parentId !== undefined) {
+      parentMatch = and(eq(threadParent.id, target.parentId), inArray(threadParent.kind, [...THREAD_PARENT_KINDS]));
+    } else if (target.handle !== undefined) {
+      // Only the caller's own direct conversation with `@handle`: another's is no business of this target.
+      const otherId = await findActorId(db, target.handle);
+      if (otherId === undefined) return undefined;
+      parentMatch = and(eq(threadParent.kind, "dm"), eq(threadParent.dmKey, dmKey(actorId, otherId)));
+    } else {
+      parentMatch = channelNamed(target.channel ?? "", threadParent);
+    }
     named = and(
       eq(conversations.kind, "thread"),
       inArray(
@@ -256,20 +290,20 @@ export async function findConversation(
 const threadParent = alias(conversations, "thread_parent");
 
 /**
- * The id of the thread under `message` of `channelId`, made if it has none yet.
- * Whoever wrote the message, and whoever it named, follow the thread from its
- * start, so replies and Task reports under it reach them. Only when it is made:
- * one who stopped following it later stays so. Safe to race (`uq_thread_per_message`).
+ * The id of the thread under `message` of `parentId` (a channel or a direct conversation), made if it has none yet.
+ * Whoever wrote the message, and whoever it named, follow the thread from its start, and under a direct message
+ * both of its two, so replies and Task reports under it reach them. Only when it is made: one who stopped following
+ * it later stays so. Safe to race (`uq_thread_per_message`).
  */
 export async function ensureThreadForMessage(
   tx: DbTx,
-  channelId: string,
+  parentId: string,
   message: { readonly id: string; readonly senderId: string },
   options: { readonly deferFollow?: boolean } = {},
 ): Promise<{ readonly id: string; readonly created: boolean }> {
   const [made] = await tx
     .insert(conversations)
-    .values({ kind: "thread", parentConversationId: channelId, parentMessageId: message.id })
+    .values({ kind: "thread", parentConversationId: parentId, parentMessageId: message.id })
     .onConflictDoNothing()
     .returning({ id: conversations.id });
   if (made !== undefined) {
@@ -286,24 +320,33 @@ export async function ensureThreadForMessage(
   return { id: existing.id, created: false };
 }
 
-/** Subscribes the root message's author and anyone it named to a newly created thread. */
+/**
+ * Subscribes the root message's author and anyone it named to a newly created thread, and under a direct message
+ * both of its two: what either says there reaches the other, as it does in the direct conversation itself.
+ */
 export async function followNewThread(
   tx: DbTx,
   threadId: string,
   message: { readonly id: string; readonly senderId: string },
 ): Promise<void> {
   const [named] = await tx.select({ mentions: messages.mentions }).from(messages).where(eq(messages.id, message.id));
-  await follow(tx, [...new Set([message.senderId, ...(named?.mentions ?? [])])], threadId);
+  const inDirect = await tx
+    .select({ actorId: conversationMembers.actorId })
+    .from(conversations)
+    .innerJoin(threadParent, and(eq(threadParent.id, conversations.parentConversationId), eq(threadParent.kind, "dm")))
+    .innerJoin(conversationMembers, eq(conversationMembers.conversationId, threadParent.id))
+    .where(eq(conversations.id, threadId));
+  await follow(tx, [...new Set([message.senderId, ...(named?.mentions ?? []), ...inDirect.map((row) => row.actorId)])], threadId);
 }
 
 /**
- * The thread `#name:<seq>` names, made if the message has none yet. Only a
- * channel's message has a thread: a direct conversation is already a thread of
- * its own, and a Task's or a Doc's conversation is one too.
+ * The thread `#name:<seq>` or `@handle:<seq>` names, made if the message has none yet. Only the message of a
+ * channel or of a direct conversation has a thread: a Task's or a Doc's conversation is one already, and a thread
+ * has none of its own.
  *
  * Whoever wrote the message, and whoever it named, follow the thread from its
- * start, so replies to it reach them, and wake them when they are an agent,
- * without a mention.
+ * start, and under a direct message both of its two, so replies to it reach them, and wake them when they are an
+ * agent, without a mention.
  * Safe to race: a message has at most one thread (`uq_thread_per_message`), and
  * the loser of the race uses the winner's.
  */
@@ -312,24 +355,23 @@ export async function ensureThread(
   actorId: string,
   target: Extract<Target, { type: "thread" }>,
 ): Promise<void> {
-  const channelText = target.channelId !== undefined ? target.channelId : `#${target.channel}`;
-  const channel = await findConversation(
-    tx,
-    actorId,
-    target.channelId !== undefined ? { type: "id", id: target.channelId } : { type: "channel", name: target.channel ?? "" },
-  );
-  if (channel === undefined || (channel.kind !== "channel" && channel.kind !== "private")) {
-    throw new ConversationNotFoundError(channelText);
-  }
-  if (channel.archivedAt !== null) throw new ConversationArchivedError(channelText);
+  const { target: parentTarget, text: parentText } = threadParentOf(target);
+  const parent = await findConversation(tx, actorId, parentTarget);
+  if (parent === undefined || !isThreadParent(parent.kind)) throw new ConversationNotFoundError(parentText);
+  if (parent.archivedAt !== null) throw new ConversationArchivedError(parentText);
 
   const [message] = await tx
     .select({ id: messages.id, senderId: messages.senderId })
     .from(messages)
-    .where(and(eq(messages.conversationId, channel.id), eq(messages.convSeq, target.seq)));
-  if (message === undefined) throw new InvalidRequestError(`${channelText} has no message ${target.seq}.`);
+    .where(and(eq(messages.conversationId, parent.id), eq(messages.convSeq, target.seq)));
+  if (message === undefined) throw new InvalidRequestError(`${parentText} has no message ${target.seq}.`);
 
-  await ensureThreadForMessage(tx, channel.id, message);
+  await ensureThreadForMessage(tx, parent.id, message);
+}
+
+/** True for a kind of conversation whose messages have threads: a channel, private or not, or a direct conversation. */
+export function isThreadParent(kind: string): boolean {
+  return (THREAD_PARENT_KINDS as readonly string[]).includes(kind);
 }
 
 /**

@@ -14,7 +14,7 @@ import { isAdminAgent, isOwnerOrAdminAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { actors, conversationMembers, conversations, readStates } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, readStates } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, InvalidRequestError } from "../errors.ts";
 import { assertNotArchived, ensureThread, findConversation, parseTarget } from "./access.ts";
 import { holdCaller, recordChannelChange } from "./channelAdmin.ts";
@@ -69,9 +69,13 @@ export async function setWatching(
   if (asAdmin && target.type === "thread") throw adminInChannelsOnly();
   // As the one it is for sees it: an owner manages an agent's channels, private ones it is not in among them, and
   // stops it following only where it can follow. An admin agent, only where it sees too: elsewhere, as if the channel
-  // did not exist.
-  if (target.type === "thread") await ensureThread(tx, subject.id, target);
-  const conversation = await findConversation(tx, subject.id, target);
+  // did not exist. But `@handle:<seq>` is the caller's own direct conversation with `@handle`, whoever it is done for:
+  // the agent's with the same `@handle` may have a message of that number too. The agent's own is named by its id.
+  const resolver = target.type === "thread" && target.handle !== undefined ? caller : subject;
+  if (target.type === "thread") await ensureThread(tx, resolver.id, target);
+  const named = await findConversation(tx, resolver.id, target);
+  const conversation =
+    named === undefined || resolver.id === subject.id ? named : await findConversation(tx, subject.id, { type: "id", id: named.id });
   if (conversation === undefined) throw new ConversationNotFoundError(options.target);
   if (asAdmin && (await findConversation(tx, caller.id, target))?.id !== conversation.id) throw new ConversationNotFoundError(options.target);
   // Named by its id, a thread passes the check on the target above: the conversation it resolved to decides.
@@ -132,5 +136,23 @@ export async function setWatching(
     .select({ following: readStates.following })
     .from(readStates)
     .where(and(eq(readStates.actorId, subject.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversation.id)));
-  return { target: conversation.target, handle: subject.handle, watching: state?.following ?? false };
+  // A thread under a direct message reads differently to each of its two (`@<the other one>:<seq>`), and the agent's
+  // `@owner:60` is the owner's own conversation when the owner sends it back: told to the caller as the caller
+  // addresses it, or, when the caller does not see it, by its parent's id and the message's number, which names it for
+  // the agent when sent back. A channel's thread reads the same to everyone who sees it.
+  const perReader = forAnother && conversation.target.startsWith("@");
+  const told = perReader
+    ? ((await findConversation(tx, caller.id, { type: "id", id: conversation.id }))?.target ?? (await immutableThreadTarget(tx, conversation.id)))
+    : conversation.target;
+  return { target: told, handle: subject.handle, watching: state?.following ?? false };
+}
+
+/** `<parent id>:<seq>` for a thread: what names it for whoever sees it, however its parent is called. */
+async function immutableThreadTarget(tx: DbTx, threadId: string): Promise<string> {
+  const [row] = await tx
+    .select({ parentId: conversations.parentConversationId, seq: messages.convSeq })
+    .from(conversations)
+    .innerJoin(messages, eq(messages.id, conversations.parentMessageId))
+    .where(eq(conversations.id, threadId));
+  return row?.parentId == null ? threadId : `${row.parentId}:${row.seq}`;
 }

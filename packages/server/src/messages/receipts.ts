@@ -18,7 +18,7 @@ import type { ConversationKind, ReceiptDto, ReceiptState, ReceiptsResponse } fro
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, parseTarget } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, conversationMembers, messageReceipts, messages, readStates, tasks } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messageReceipts, messages, readStates, tasks } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
 
 /** The conversations whose receipts a transaction changed, to tell the pages that show them once it commits. */
@@ -26,19 +26,21 @@ export type ReceiptChanges = Set<string>;
 
 /**
  * Records who a message a person just sent is meant for: the actors it mentions, the other person in a direct
- * conversation, and whoever has the Task whose conversation it is. Never the sender.
+ * conversation or in a thread under one of its messages, and whoever has the Task whose conversation it is. Never the sender.
  */
 export async function recordRecipients(
   tx: DbTx,
   message: { readonly id: string; readonly senderId: string; readonly mentions: readonly string[] },
-  conversation: { readonly id: string; readonly kind: ConversationKind },
+  conversation: { readonly id: string; readonly kind: ConversationKind; readonly rootId: string },
 ): Promise<void> {
   const recipients = new Set(message.mentions);
-  if (conversation.kind === "dm") {
+  if (conversation.kind === "dm" || conversation.kind === "thread") {
+    // A thread under a direct message is for the other one as much as the direct conversation is.
     const members = await tx
       .select({ actorId: conversationMembers.actorId })
       .from(conversationMembers)
-      .where(eq(conversationMembers.conversationId, conversation.id));
+      .innerJoin(conversations, and(eq(conversations.id, conversationMembers.conversationId), eq(conversations.kind, "dm")))
+      .where(eq(conversationMembers.conversationId, conversation.kind === "dm" ? conversation.id : conversation.rootId));
     for (const member of members) recipients.add(member.actorId);
   }
   if (conversation.kind === "task") {

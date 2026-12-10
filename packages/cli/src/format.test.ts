@@ -82,6 +82,13 @@ describe("threads in what pier prints", () => {
     );
   });
 
+  it("says the same under a direct message, with the thread as the reader addresses it", () => {
+    const direct = { id: "44444444-4444-4444-8444-444444444444", kind: "dm", name: null, target: "@pick" } as const;
+    expect(formatMessages(page(direct, [message(1, { conv_seq: 60, thread_replies: 2 })])).split("\n").at(-1)).toBe(
+      "  └ 2 replies in thread: pier read '@pick:60'",
+    );
+  });
+
   it("names a thread by its target, in a page of it and in the inbox", () => {
     const thread = { id: "33333333-3333-4333-8333-333333333333", kind: "thread", name: null, target: "#dev:1" } as const;
     expect(formatMessages(page(thread, [message(1)])).split("\n")[0]).toBe("#dev:1: message 1 of 1");

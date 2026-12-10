@@ -4,7 +4,7 @@ import type { ReadMessagesQuery } from "@pier/shared/core";
 import type { ReadMessagesResponse } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { findConversation, parseTarget, type Target } from "../conversations/access.ts";
+import { findConversation, isThreadParent, parseTarget, threadParentOf, type Target } from "../conversations/access.ts";
 import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { messages } from "../db/schema.ts";
@@ -91,20 +91,17 @@ export async function readMessages(
  */
 async function notFound(tx: DbTx, reader: Actor, target: Target, targetText: string): Promise<ConversationNotFoundError> {
   if (target.type !== "thread") return new ConversationNotFoundError(targetText);
-  const channel = await findConversation(
-    tx,
-    reader.id,
-    target.channelId !== undefined ? { type: "id", id: target.channelId } : { type: "channel", name: target.channel ?? "" },
-  );
-  if (channel === undefined || (channel.kind !== "channel" && channel.kind !== "private")) return new ConversationNotFoundError(targetText);
+  const named = threadParentOf(target);
+  const parent = await findConversation(tx, reader.id, named.target);
+  if (parent === undefined || !isThreadParent(parent.kind)) return new ConversationNotFoundError(targetText);
   const [message] = await tx
     .select({ id: messages.id })
     .from(messages)
-    .where(and(eq(messages.conversationId, channel.id), eq(messages.convSeq, target.seq)));
+    .where(and(eq(messages.conversationId, parent.id), eq(messages.convSeq, target.seq)));
   if (message === undefined) return new ConversationNotFoundError(targetText);
-  const channelLabel = target.channel !== undefined ? `#${target.channel}` : channel.target;
+  const parentLabel = target.parentId === undefined ? named.text : parent.target;
   return new ConversationNotFoundError(
     targetText,
-    `Message ${target.seq} of ${channelLabel} has no replies yet, so ${targetText} has nothing to read. Send to ${targetText} to start its thread.`,
+    `Message ${target.seq} of ${parentLabel} has no replies yet, so ${targetText} has nothing to read. Send to ${targetText} to start its thread.`,
   );
 }
