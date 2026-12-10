@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { WakeDto } from "@pier/shared/protocol";
 
-import { summarizeWakes } from "./wakesSummary.ts";
+import { repeatingWakes, sortWakesSoonestFirst, summarizeWakes, thenEvery } from "./wakesSummary.ts";
 
 function makeWake(number: number, agentHandle: string, dueAt: string, reason: string): WakeDto {
   return {
@@ -64,5 +64,30 @@ describe("summarizeWakes", () => {
       headline: "2 scheduled returns · next @max at 21:10",
       detail: "First CI check",
     });
+  });
+
+  it("orders wakes soonest first, breaking equal due_at ties by wake number and putting invalid timestamps last", () => {
+    const tieHigh = makeWake(30, "max", "2026-12-07T21:10:00.000Z", "Later number");
+    const tieLow = makeWake(25, "max", "2026-12-07T21:10:00.000Z", "Earlier number");
+    const badDate = makeWake(1, "max", "not-a-date", "Malformed");
+
+    expect(sortWakesSoonestFirst([badDate, tieHigh, tieLow]).map((wake) => wake.number)).toEqual([25, 30, 1]);
+  });
+});
+
+describe("wakes that come back by a rule", () => {
+  const daily = { ...makeWake(20, "pick", "2026-12-08T00:20:00.000Z", "Post the merge list"), every: "day@00:20" };
+  const hourly = { ...makeWake(21, "max", "2026-12-07T21:00:00.000Z", "Look at the build"), every: "1h" };
+  const once = makeWake(22, "max", "2026-12-07T20:30:00.000Z", "Check CI");
+
+  it("say after the next time the rule they come back by", () => {
+    expect(summarizeWakes([daily], formatIsoSlice)?.headline).toBe("@pick comes back at 00:20, then every day at 00:20 UTC");
+    expect(thenEvery(once)).toBe("");
+    expect(thenEvery({ every: null })).toBe("");
+  });
+
+  it("are listed for Manage by agent, then soonest first, without those that come due once", () => {
+    const later = { ...hourly, number: 23, due_at: "2026-12-07T22:00:00.000Z" };
+    expect(repeatingWakes([daily, once, later, hourly]).map((wake) => wake.number)).toEqual([21, 23, 20]);
   });
 });

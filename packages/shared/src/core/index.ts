@@ -16,6 +16,7 @@ import {
   MAX_TASK_REFS_QUERIED,
   MAX_TASK_SLOTS,
   MODEL_USAGE_LIMIT,
+  MACHINE_DISK_PATH_LIMIT,
   RUNTIME_CATALOG_LIMITS,
   SIDE_QUESTION_MAX_WAIT_SECONDS,
   type AddChannelMembersBody,
@@ -290,11 +291,17 @@ export const markAllReadBodySchema: z.ZodType<MarkAllReadBody> = z.strictObject(
 
 // --- An agent's own wake ---
 
-export const setWakeBodySchema: z.ZodType<SetWakeBody> = z.strictObject({
-  // How long at most is the server's to say: it is a setting there.
-  in_seconds: z.number().int().min(1).max(1_000_000_000),
-  reason: z.string().trim().min(1, "Say what to come back for.").max(MAX_WAKE_REASON_LENGTH),
-});
+export const setWakeBodySchema: z.ZodType<SetWakeBody> = z
+  .strictObject({
+    // How long at most is the server's to say: it is a setting there.
+    in_seconds: z.number().int().min(1).max(1_000_000_000).optional(),
+    // What the rule may be is `parseEvery`'s to say, so that its message reaches the agent.
+    every: z.string().trim().min(1).max(100).optional(),
+    reason: z.string().trim().min(1, "Say what to come back for.").max(MAX_WAKE_REASON_LENGTH),
+  })
+  .refine((body) => (body.in_seconds === undefined) !== (body.every === undefined), {
+    message: "Say either in how long to come back (in_seconds) or by which rule (every), not both.",
+  });
 /** `POST /api/debug/report`. */
 export const debugReportBodySchema: z.ZodType<DebugReportBody> = z.strictObject({ about: z.string().trim().min(1).max(300).optional() });
 export const listWakesQuerySchema = z.strictObject({ conversation: z.string().trim().min(1).optional() });
@@ -616,6 +623,7 @@ const runLogEntrySchema = z.intersection(
     z.object({ kind: z.literal("exited"), code: z.number().int().nullable() }),
   ]),
 );
+const machineBytes = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const pingSchema = z.object({ type: z.literal("ping") });
 const pongSchema = z.object({ type: z.literal("pong") });
 const runActivitySummary = z.string().min(1).max(MAX_RUN_ACTIVITY_LENGTH).nullable();
@@ -805,6 +813,22 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     runtime: runtimeName,
     outcome: z.enum(LIMIT_RESET_OUTCOMES),
     reason: z.string().max(RUNTIME_USAGE_LIMITS.reason).optional(),
+  }),
+  z.object({
+    type: z.literal("runner:machine"),
+    memory: z
+      .object({ total: machineBytes, available: machineBytes })
+      .refine((memory) => memory.available <= memory.total, "Memory available exceeds the total.")
+      .nullable(),
+    disk: z
+      .object({
+        path: z.string().min(1).max(MACHINE_DISK_PATH_LIMIT),
+        total: machineBytes,
+        used: machineBytes,
+        free: machineBytes,
+      })
+      .refine((disk) => disk.used + disk.free <= disk.total, "Disk used and free exceed the total.")
+      .nullable(),
   }),
   z.object({
     type: z.literal("runner:models"),

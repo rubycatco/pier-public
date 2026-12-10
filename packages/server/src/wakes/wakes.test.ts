@@ -21,7 +21,7 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { createOrchestrator, DEFAULT_ORCHESTRATOR_CONFIG, type Orchestrator } from "../runs/orchestrator.ts";
-import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "./wakes.ts";
+import { DEFAULT_WAKE_LIMITS, fireDueWakes, fireWake, type WakeLimits } from "./wakes.ts";
 
 const NO_USAGE: TokenUsage = { input_new: 0, cache_read: 0, cache_write: 0, output: 0 };
 const MINUTE = 60_000;
@@ -141,6 +141,7 @@ describe("setting a wake", () => {
       due_at: "2026-12-05T12:10:00.000Z",
       reason: "see whether the build is green",
       created_at: "2026-12-05T12:00:00.000Z",
+      every: null,
     });
     expect(await lastLine(run.conversationId)).toBe(
       `@${workspace.agent.handle} (event) will come back here at 2026-12-05 12:10 UTC, in 10 min (wake ${set.body.wake.number}): see whether the build is green`,
@@ -181,6 +182,7 @@ describe("setting a wake", () => {
       due_at: "2026-12-05T12:10:00.000Z",
       reason: "look at the build",
       created_at: "2026-12-05T12:00:00.000Z",
+      every: null,
     });
   });
 
@@ -621,5 +623,171 @@ describe("the wakes still to come", () => {
     expect(await numbers(workspace.owner, `?conversation=${encodeURIComponent(`#${workspace.channelName}`)}`)).toEqual([inChannel]);
     expect(await numbers(workspace.owner, `?conversation=${encodeURIComponent(dm)}`)).toEqual([sooner, later]);
     expect((await api.wakes(stranger, `?conversation=${run.conversationId}`)).error?.code).toBe("CONVERSATION_NOT_FOUND");
+  });
+});
+
+const DAY = 24 * HOUR;
+/** `now` starts at 2026-12-05 12:00 UTC: `day@13:00` comes due an hour later, and every day after. */
+async function setEvery(runId: string, every = "day@13:00", reason = "post the list of pull requests to merge"): Promise<number> {
+  const set = await api.setWake(asRunOf(runId), { every, reason });
+  expect(set.status, JSON.stringify(set.body)).toBe(201);
+  return set.body.wake.number;
+}
+const backLines = async (conversationId: string) => (await lines(conversationId)).filter((line) => line.includes("is back"));
+/** Lets the next time come, and answers with the depth of the Run it woke; the turn is then over. */
+async function nextReturn(runId: string, wait = DAY): Promise<number> {
+  // The daemon reports on its Run all the while, as it would over a day.
+  await database.db.update(runs).set({ leaseExpiresAt: new Date(now.getTime() + wait + HOUR) }).where(eq(runs.id, runId));
+  advance(wait);
+  await orchestrator.reconcile();
+  const run = (await runsOf(database.db)).find((candidate) => candidate.id === runId);
+  await turnEnds(runId);
+  return run?.wakeDepth ?? -1;
+}
+
+describe("a wake that comes back by a rule", () => {
+  it("says when it comes back and by which rule, and is listed with it", async () => {
+    const run = await runAtRest();
+    const set = await api.setWake(asRunOf(run.id), { every: " Day@13:00 ", reason: "post the list" });
+
+    expect(set.status, JSON.stringify(set.body)).toBe(201);
+    expect(set.body.wake).toMatchObject({ due_at: "2026-12-05T13:00:00.000Z", every: "day@13:00" });
+    expect(await lastLine(run.conversationId)).toBe(
+      `@${workspace.agent.handle} (event) will come back here every day at 13:00 UTC, first at 2026-12-05 13:00 UTC (wake ${set.body.wake.number}): post the list`,
+    );
+    expect((await api.wakes(workspace.owner)).body.wakes).toMatchObject([{ number: set.body.wake.number, every: "day@13:00" }]);
+  });
+
+  it("is refused for a rule that is not one, and for a time and a rule together", async () => {
+    const run = await runAtRest();
+    const bad = await api.setWake(asRunOf(run.id), { every: "daily@08:30", reason: "x" });
+    expect([bad.status, bad.error?.code, bad.error?.message]).toEqual([400, "INVALID_REQUEST", expect.stringContaining('"daily" is not a day')]);
+    const often = await api.setWake(asRunOf(run.id), { every: "30m", reason: "x" });
+    expect([often.status, often.error?.message]).toEqual([400, expect.stringContaining("every 1 h at the most often")]);
+    const both = await api.setWake(asRunOf(run.id), { in_seconds: 60, every: "6h", reason: "x" });
+    expect(both.status).toBe(400);
+    const neither = await api.setWake(asRunOf(run.id), { reason: "x" });
+    expect(neither.status).toBe(400);
+    expect((await api.wakes(workspace.owner)).body.wakes).toEqual([]);
+  });
+
+  it("wakes the agent each time the rule names, under the same number, until it is called off", async () => {
+    const run = await runAtRest();
+    const number = await setEvery(run.id);
+
+    await nextReturn(run.id, HOUR);
+    expect(await wakeRow(number)).toMatchObject({ firedAt: null, canceledAt: null, dueAt: new Date("2026-12-06T13:00:00Z") });
+    // The delivery lists it still to come, with its next time.
+    expect(deliveries().at(-1)?.text).toContain(`wake ${number} at 2026-12-06 13:00 UTC, then every day at 13:00 UTC`);
+
+    await nextReturn(run.id);
+    expect(await backLines(run.conversationId)).toEqual([
+      `@${workspace.agent.handle} (event) is back, as it comes every day at 13:00 UTC (wake ${number}): post the list of pull requests to merge`,
+      `@${workspace.agent.handle} (event) is back, as it comes every day at 13:00 UTC (wake ${number}): post the list of pull requests to merge`,
+    ]);
+    expect(deliveries()).toHaveLength(2);
+
+    expect((await api.cancelWake(workspace.owner, number)).status).toBe(200);
+    expect(await lastLine(run.conversationId)).toBe(
+      `@${workspace.owner.handle} (event) called off @${workspace.agent.handle}'s return every day at 13:00 UTC (wake ${number})`,
+    );
+    await nextReturn(run.id);
+    expect(await backLines(run.conversationId)).toHaveLength(2);
+    expect(deliveries()).toHaveLength(2);
+  });
+
+  it("comes back at the hop it was set at, every time: set straight after a person's message, hop 1", async () => {
+    const run = await runAtRest();
+    await setEvery(run.id);
+    expect([await nextReturn(run.id, HOUR), await nextReturn(run.id), await nextReturn(run.id)]).toEqual([1, 1, 1]);
+  });
+
+  it("comes back at the hop it was set at, every time: set at hop 3, hop 4, until a person speaks there", async () => {
+    const run = await runAtRest();
+    expect([await comeBack(run.id), await comeBack(run.id), await comeBack(run.id)]).toEqual([1, 2, 3]);
+    // Set three minutes on: due at 13:00 still.
+    await setEvery(run.id);
+    expect([await nextReturn(run.id, HOUR - 3 * MINUTE), await nextReturn(run.id)]).toEqual([4, 4]);
+
+    await say(dm, "thanks, carry on");
+    await turnEnds(run.id);
+    expect([await nextReturn(run.id), await nextReturn(run.id)]).toEqual([1, 1]);
+  });
+
+  it("is posted once for each time that comes due, however many passes find it", async () => {
+    const run = await runAtRest();
+    const number = await setEvery(run.id);
+    advance(HOUR);
+
+    const posted = await Promise.all([fireDueWakes(database.db, now), fireDueWakes(database.db, now)]);
+
+    expect(posted.flat()).toEqual([run.conversationId]);
+    expect(await backLines(run.conversationId)).toHaveLength(1);
+    expect(await wakeRow(number)).toMatchObject({ dueAt: new Date("2026-12-06T13:00:00Z") });
+  });
+
+  it("is not posted again by a pass that found it due before another pass moved it on", async () => {
+    const run = await runAtRest();
+    const number = await setEvery(run.id);
+    const id = (await wakeRow(number))?.id ?? "";
+    advance(HOUR);
+    await orchestrator.reconcile();
+    // The agent was given that return: only the time it is due keeps a late pass from posting it again.
+    await turnEnds(run.id);
+
+    expect(await database.db.transaction((tx) => fireWake(tx, id, now))).toBeUndefined();
+    expect(await backLines(run.conversationId)).toHaveLength(1);
+  });
+
+  it("comes back once for the times that came while it could not be given to the agent", async () => {
+    const run = await runAtRest();
+    const number = await setEvery(run.id);
+    await database.db.update(runs).set({ status: "stopped", endedAt: now }).where(eq(runs.id, run.id));
+    connected = false;
+    orchestrator.runnerDisconnected(workspace.runnerId);
+
+    // Three days with the daemon away: the first time is posted, the next two only move it on.
+    advance(HOUR);
+    await orchestrator.reconcile();
+    advance(DAY);
+    announced = [];
+    await orchestrator.reconcile();
+    // The pages that show when it comes back next hear that it moved on.
+    expect(announced).toEqual([run.conversationId]);
+    advance(DAY);
+    await orchestrator.reconcile();
+    expect(await backLines(run.conversationId)).toHaveLength(1);
+    expect(await wakeRow(number)).toMatchObject({ canceledAt: null, dueAt: new Date("2026-12-08T13:00:00Z") });
+
+    connected = true;
+    await ready();
+    await orchestrator.reconcile();
+    expect(starts()).toHaveLength(1);
+    const [back] = await runsOf(database.db).then((all) => all.filter((candidate) => candidate.status !== "stopped"));
+    await turnEnds(back?.id ?? "");
+
+    // Given to the agent now: the next time is posted again.
+    advance(DAY);
+    await orchestrator.reconcile();
+    expect(await backLines(run.conversationId)).toHaveLength(2);
+  });
+
+  it("ends when the Task whose workroom it is was closed, and says so there", async () => {
+    const created = await api.createTask(workspace.owner, { title: "Watch the nightly build", assignee: workspace.agent.handle });
+    await orchestrator.reconcile();
+    const taskRun = (await runsOf(database.db)).find((candidate) => candidate.taskId === created.body.task.id)?.id ?? "";
+    const number = await setEvery(taskRun, "6h", "look at the nightly build");
+    await turnEnds(taskRun);
+    expect(await nextReturn(taskRun, 6 * HOUR)).toBe(1);
+
+    expect((await api.updateTask(workspace.owner, created.body.task.ref, { status: "canceled" })).status).toBe(200);
+    await orchestrator.reconcile();
+    advance(6 * HOUR);
+    await orchestrator.reconcile();
+
+    expect(await lastLine(created.body.task.workroom_conversation_id)).toBe(
+      `@${workspace.agent.handle} (event) does not come back as it said (wake ${number}): the Task is closed`,
+    );
+    expect(await wakeRow(number)).toMatchObject({ firedAt: null, canceledAt: now });
   });
 });

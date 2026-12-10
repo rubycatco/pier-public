@@ -1,9 +1,11 @@
 import type { RunLogsRequestFrame, ServerFrame } from "@pier/shared/protocol";
+import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Actor } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
+import { runners } from "../db/schema.ts";
+import { createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { ForbiddenError, RunNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import { createRunLogs } from "./runLogs.ts";
 
@@ -58,16 +60,17 @@ describe("reading a Run's transcript", () => {
     expect(await reading).toEqual({ run_id: runId, first: 3, entries: [ENTRY], total: 4 });
   });
 
-  it("is for the person whose machine it ran on, or an admin, and never an agent", async () => {
-    const { logs, asked } = logsWith([workspace.runnerId]);
-    const member = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+  it("is for the owner, whoever the machine's row names, and never an agent", async () => {
+    const { logs, asked, sent } = logsWith([workspace.runnerId]);
+    const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
 
-    await expect(logs.read(person(member.id, "member"), runId, undefined)).rejects.toBeInstanceOf(ForbiddenError);
-    await expect(logs.read({ id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" }, runId, undefined)).rejects.toBeInstanceOf(
-      ForbiddenError,
-    );
+    await expect(logs.read(agent, runId, undefined)).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(logs.read({ ...agent, role: "admin" }, runId, undefined)).rejects.toBeInstanceOf(ForbiddenError);
+    expect(sent).toHaveLength(0);
 
-    const reading = logs.read(person(member.id, "admin"), runId, undefined);
+    // runners.owner_actor_id is still written, but no check reads it.
+    await database.db.update(runners).set({ ownerActorId: workspace.agentId }).where(eq(runners.id, workspace.runnerId));
+    const reading = logs.read(person(workspace.ownerId, "owner"), runId, undefined);
     const { frame } = await asked();
     logs.answered(workspace.runnerId, { type: "run:logs", request_id: frame.request_id, first: 0, entries: [], total: 0 });
     expect((await reading).total).toBe(0);

@@ -157,6 +157,25 @@ describe("dynamic beacon favicon", () => {
       }),
     ).toBe("attention");
 
+    // Unread DM thread (`@max:12`) triggers attention just like a DM main-stream reply, even without `@mention`.
+    expect(
+      deriveBeaconFaviconState({
+        inbox: {
+          ...routineInbox,
+          entries: [
+            {
+              conversation: { id: "dm-thread-1", kind: "thread", name: null, target: "@max:12" },
+              unread: 1,
+              unread_capped: false,
+              mentioned: false,
+              last_chat_at: "2026-12-09T12:00:00.000Z",
+            },
+          ],
+        },
+        runs: [{ status: "running" }],
+      }),
+    ).toBe("attention");
+
     // A `Waiting on me` Task (from inbox board summary or direct waiting-on-me query) triggers attention.
     expect(
       deriveBeaconFaviconState({

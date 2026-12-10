@@ -129,7 +129,7 @@ describe("a request", () => {
 
 describe("downloading the CLI", () => {
   const sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
-  const target = { version: "1.0.0", gitSha: "a".repeat(40), protocols: [1], sha256, url: `/api/runner/package/${sha256}.tgz` };
+  const target = { version: "1.0.0", gitSha: "a".repeat(40), protocols: [1], sha256, url: `/api/runner/package/${sha256}.tgz`, installScript: false };
 
   it("checks the bytes before offering them to save", async () => {
     const api = createApi("t", { fetch: answering(200, "abc") });
@@ -404,5 +404,16 @@ describe("a request about the running server's release", () => {
       method: "POST",
       body: JSON.stringify({ name: "ops-restored" }),
     });
+  });
+
+  it("lists pending wakes across all visible conversations or for one target via /api/wakes", async () => {
+    const fetchMock = answering(200, { wakes: [] });
+    const api = createApi("t", { fetch: fetchMock });
+
+    await api.wakes();
+    await api.wakes("T-201");
+
+    expect(requestOf(fetchMock, 0)).toMatchObject({ path: "/api/wakes", method: "GET" });
+    expect(requestOf(fetchMock, 1)).toMatchObject({ path: "/api/wakes?conversation=T-201", method: "GET" });
   });
 });

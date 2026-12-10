@@ -23,5 +23,6 @@ const [packed] = JSON.parse(execFileSync("npm", ["pack", "--json", "--pack-desti
 const file = join(destination, "pier.tgz");
 await rename(join(destination, packed.filename), file);
 const sha256 = createHash("sha256").update(await readFile(file)).digest("hex");
-await writeFile(join(destination, "manifest.json"), JSON.stringify({ version, gitSha, sha256 }) + "\n");
+// installScript: this package's daemon installs and upgrades the service on macOS and Linux as /install.sh expects.
+await writeFile(join(destination, "manifest.json"), JSON.stringify({ version, gitSha, sha256, installScript: true }) + "\n");
 console.log(`@rubycatco/pier ${version} (${gitSha}) sha256 ${sha256}`);

@@ -67,36 +67,16 @@ export interface DebugProps {
   readonly filters: DebugFilters;
 }
 
-/**
- * Owners-only wake trace stream (`GET /api/debug/traces`), filterable by agent,
- * conversation and Run, refreshed live on `trace:new`, with cursor pagination
- * and an optional right-hand sidebar for inspecting any source event's timeline.
- */
-export function Debug({ filters }: DebugProps) {
-  const { me } = useSession();
-  const isOwner = me.kind === "human" && me.role === "owner";
-
-  if (!isOwner) {
-    return (
-      <>
-        <header className={HEADER}>
-          <BackLink />
-          <h1 className="text-[15px] font-semibold">Debug</h1>
-          <span className="text-sm text-ink-400">Wake traces</span>
-        </header>
-        <p className="p-4 text-sm text-ink-500">Only an owner can view wake traces.</p>
-      </>
-    );
-  }
-
-  return <OwnerDebug filters={filters} />;
-}
-
 const setFilters = (next: DebugFilters): void => {
   location.hash = hashForDebug(next);
 };
 
-function OwnerDebug({ filters }: DebugProps) {
+/**
+ * Wake trace stream (`GET /api/debug/traces`), filterable by agent,
+ * conversation and Run, refreshed live on `trace:new`, with cursor pagination
+ * and an optional right-hand sidebar for inspecting any source event's timeline.
+ */
+export function Debug({ filters }: DebugProps) {
   const { api } = useSession();
   const queries = useQueryClient();
   const actors = useActors().data?.actors ?? [];

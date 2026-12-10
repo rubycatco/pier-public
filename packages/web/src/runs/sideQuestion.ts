@@ -10,7 +10,7 @@ import { SIDE_QUESTION_MAX_WAIT_SECONDS, type RunDto, type SideQuestionAvailabil
 
 /** How the way to ask shows for one Run. */
 export type AskEntry =
-  /** The caller may never ask this Run (only its machine's owner and the workspace's owners and admins may). */
+  /** The caller may never ask this Run (only the person may, never an agent). */
   | { readonly kind: "hidden" }
   | { readonly kind: "ready" }
   | { readonly kind: "unavailable"; readonly reason: string };

@@ -85,7 +85,7 @@ async function accessTo(db: DbPool, authorization: string | undefined, handle: s
   }
   return caller !== undefined && canAccessMemory(caller, agent.id)
     ? { allowed: true, agentId: agent.id, as: `@${caller.handle}` }
-    : { allowed: false, status: 403, reason: `The memory of @${handle} is for the agent itself and for the workspace's owner and admins.` };
+    : { allowed: false, status: 403, reason: `The memory of @${handle} is for the agent itself and for the workspace's owner.` };
 }
 
 /** git kept from the configuration of whoever runs the server: no hooks from templates, no settings that change what a push may do. */

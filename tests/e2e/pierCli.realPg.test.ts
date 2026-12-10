@@ -538,6 +538,26 @@ describe("pier, used by an agent inside a Run", () => {
     expect((await asOwner(["doc", "show", ref])).stdout).not.toContain("Open comments");
   });
 
+  it("reads a Doc a section at a time, and still holds back a change to text with comments it has not seen (T-203)", async () => {
+    const created = await asAgent(["doc", "create", "Runbook"], "# Runbook\n\nRed lines first.\n\n## Deploy\n\nAll at once.\n\n### Rollback\n\nBy hand.\n\n## Merge\n\nWatch the graphs.\n");
+    const ref = /Created (D-\d+)/.exec(created.stdout)?.[1] ?? "";
+    await asOwner(["doc", "comment", ref, "--quote", "All at once", "Too risky."]);
+    const later = /\[(\d+)\]/.exec((await asOwner(["doc", "comment", ref, "--quote", "Watch the graphs", "Which ones?"])).stdout)?.[1] ?? "";
+
+    const outline = await asAgent(["doc", "show", ref, "--outline"]);
+    expect(outline.stdout).toContain("│ Red lines first.\n\nSections, one at a time with pier doc show");
+    expect(outline.stdout).toContain("§1  ## Deploy  (7 lines)\n§2    ### Rollback  (3 lines)\n§3  ## Merge  (3 lines)");
+    expect(outline.stdout).toContain(`2 open comment threads on this Doc: pier doc comments ${ref}`);
+    const deploy = await asAgent(["doc", "show", ref, "--section", "deploy"]);
+    expect(deploy.stdout).toContain("§1 of 3\n\n│ ## Deploy\n│ \n│ All at once.\n│ \n│ ### Rollback\n│ \n│ By hand.\n\n2 open");
+    expect(deploy.stdout).not.toContain("Too risky");
+    expect(await asAgent(["doc", "show", ref, "--section", "Nowhere"])).toMatchObject({ code: 2, stderr: expect.stringContaining(`${ref} has no section "Nowhere"`) });
+
+    const held = await asAgent(["doc", "edit", ref, "--old", "Watch the graphs.", "--new", "Watch the error rate."]);
+    expect(held.code).toBe(1);
+    expect(held.stdout).toContain(`you had not seen [${later}] on the text you are changing`);
+  });
+
   it("attaches files and downloads them, byte for byte, through the daemon's proxy", async () => {
     // Larger than any JSON body the proxy takes, and not text.
     const shot = randomBytes(3 * 1024 * 1024);

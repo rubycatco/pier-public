@@ -13,7 +13,6 @@
 import {
   formatWakeWait,
   isRunAtWork,
-  type ActorKind,
   type BackgroundProcessesResponse,
   type ConversationDto,
   type CredentialLimitDto,
@@ -303,15 +302,13 @@ function parseMsOrZero(iso: string): number {
 
 function toLiveItemView(
   run: RunDto,
-  actorKind: ActorKind,
   nowMs: number,
   taskTitleFor: (conversation: ConversationDto | null) => string | null,
 ): RunsLiveItemView {
   const statusLabel = run.status === "running" ? "working" : run.status;
   const statusTone = run.status === "running" ? "sea" : run.status === "starting" ? "amber" : "neutral";
   const sideQuestion = (run as { readonly side_question?: RunDto["side_question"] | undefined }).side_question;
-  const canManage =
-    actorKind === "human" && (sideQuestion === undefined || sideQuestion.available || sideQuestion.allowed);
+  const canManage = sideQuestion === undefined || sideQuestion.available || sideQuestion.allowed;
 
   return {
     run,
@@ -333,14 +330,12 @@ export function buildRunsPageModel({
   runsResponse,
   processes = [],
   openTasks = [],
-  actorKind = "human",
   nowMs = Date.now(),
   formatAt,
 }: {
   readonly runsResponse: RunsResponse | undefined;
   readonly processes?: readonly BackgroundProcessItem[] | undefined;
   readonly openTasks?: readonly Pick<TaskDto, "ref" | "title" | "workroom_conversation_id">[] | undefined;
-  readonly actorKind?: ActorKind | undefined;
   readonly nowMs?: number | undefined;
   readonly formatAt: (iso: string) => string;
 }): RunsPageModel {
@@ -376,7 +371,7 @@ export function buildRunsPageModel({
 
   const atWork = rawRuns
     .filter((run) => isRunAtWork(run.status))
-    .map((run) => toLiveItemView(run, actorKind, nowMs, taskTitleFor))
+    .map((run) => toLiveItemView(run, nowMs, taskTitleFor))
     .toSorted((a, b) => {
       const aStale = a.activity?.stale === true;
       const bStale = b.activity?.stale === true;
@@ -391,7 +386,7 @@ export function buildRunsPageModel({
 
   const idle = rawRuns
     .filter((run) => !isRunAtWork(run.status))
-    .map((run) => toLiveItemView(run, actorKind, nowMs, taskTitleFor))
+    .map((run) => toLiveItemView(run, nowMs, taskTitleFor))
     .toSorted((a, b) => {
       const startDiff = parseMsOrZero(a.run.started_at) - parseMsOrZero(b.run.started_at);
       return startDiff !== 0 ? startDiff : a.run.id.localeCompare(b.run.id);

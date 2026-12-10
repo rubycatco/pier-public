@@ -20,20 +20,21 @@ import {
   RUNNER_PROTOCOLS,
   taskRef,
   type RunnerDto,
+  type RunnerMachineFrame,
   type RunnerResponse,
   type RunnerSelfResponse,
   type RunnersResponse,
   type RuntimeCatalogDto,
 } from "@pier/shared/protocol";
 
-import { isAdminAgent, isOwner, isOwnerOrChannelMember, ownerRoleRows, requireOwner, requireOwnerOrAdminAgent } from "./auth/permissions.ts";
+import { humanOwnerRows, isAdminAgent, isOwner, isOwnerOrChannelMember, ownerRoleRows, requireOwner, requireOwnerOrAdminAgent } from "./auth/permissions.ts";
 import { generateToken, hashToken, type Actor } from "./auth/tokens.ts";
 import type { DbPool, DbTx } from "./db/client.ts";
 import { lockConversationsInOrder } from "./db/locks.ts";
 import { channelNamed, isRootOfConversation, root } from "./conversations/access.ts";
 import { holdCaller, managedVisibility, recordChannelChange } from "./conversations/channelAdmin.ts";
 import { claimChannelName, lockChannelNames } from "./conversations/channelNames.ts";
-import { actors, conversationMembers, conversations, runners, runs, sideQuestions, tasks } from "./db/schema.ts";
+import { actors, conversationMembers, conversations, runners, runs, sideQuestions, tasks, type RunnerMachineReading } from "./db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./errors.ts";
 import { listLimits } from "./runs/credentialLimits.ts";
 import { taskSlotsOfConfig } from "./runs/orchestrator.ts";
@@ -270,7 +271,7 @@ export interface CreateChannelOptions {
   readonly name: string;
   /** Seen only by its members, instead of by everyone. */
   readonly private: boolean;
-  /** Handles to put in it besides the owners, who join every channel made this way as its admins. */
+  /** Handles to put in it besides the owner, who joins every channel made this way as its admin. */
   readonly members: readonly string[];
 }
 
@@ -290,17 +291,22 @@ export async function createChannel(tx: DbTx, caller: ChannelManager | typeof se
   await lockChannelNames(tx);
   await claimChannelName(tx, name, creator === undefined ? {} : { viewerId: creator.id });
 
-  const owners = await tx.select({ id: actors.id, handle: actors.handle }).from(actors).where(ownerRoleRows);
+  // The owner joins every channel: the caller, when it is the owner. There is none before bootstrap.
+  const owner = await tx
+    .select({ id: actors.id, handle: actors.handle })
+    .from(actors)
+    .where(creator !== undefined && isOwner(creator) ? eq(actors.id, creator.id) : humanOwnerRows)
+    .limit(1);
   // An agent that makes a channel is in it: it could not see a private one it made otherwise.
   const asked = [...(creator?.kind === "agent" ? await actorsByIds(tx, [creator.id]) : []), ...(await actorsByHandle(tx, options.members.map(bare)))];
-  const others = asked.filter((actor, at) => !owners.some((o) => o.id === actor.id) && asked.findIndex((a) => a.id === actor.id) === at);
+  const others = asked.filter((actor, at) => !owner.some((o) => o.id === actor.id) && asked.findIndex((a) => a.id === actor.id) === at);
   const [channel] = await tx
     .insert(conversations)
     .values({ kind: options.private ? "private" : "channel", name })
     .returning({ id: conversations.id });
   if (channel === undefined) throw new Error("Creating the channel returned no row");
   await tx.insert(conversationMembers).values([
-    ...owners.map((owner) => ({ conversationId: channel.id, actorId: owner.id, role: "admin" as const })),
+    ...owner.map((row) => ({ conversationId: channel.id, actorId: row.id, role: "admin" as const })),
     ...others.map((actor) => ({ conversationId: channel.id, actorId: actor.id })),
   ]);
   const named = others.filter((actor) => actor.id !== creator?.id).map((actor) => `@${actor.handle}`);
@@ -314,7 +320,7 @@ export async function createChannel(tx: DbTx, caller: ChannelManager | typeof se
           `created #${name}${options.private ? " (private)" : ""}${named.length === 0 ? "" : ` with ${named.join(", ")}`}`,
           wakeDepth,
         );
-  return { name, private: options.private, members: [...owners, ...others].map((actor) => actor.handle), event };
+  return { name, private: options.private, members: [...owner, ...others].map((actor) => actor.handle), event };
 }
 
 /**
@@ -682,6 +688,7 @@ const runnerColumns = {
   connectedAt: runners.lastSeenAt,
   createdAt: runners.createdAt,
   runtimes: runners.runtimeModels,
+  machine: runners.machine,
   version: runners.version,
   buildSha: runners.buildSha,
   protocols: runners.protocols,
@@ -706,6 +713,7 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     pause: pauseOf(row) ?? null,
     accepts_work: liveness.acceptsWork(row.id),
     task_slots: taskSlotsOfConfig(row.config, liveness.defaultTaskSlots ?? DEFAULT_TASK_SLOTS),
+    machine: { memory: row.machine?.memory ?? null, disk: row.machine?.disk ?? null },
   };
 }
 
@@ -812,6 +820,25 @@ export async function updateRunner(
       liveness,
     ),
   };
+}
+
+/**
+ * Keeps a computer's memory and disk from `runner:machine`, stamped with the server's clock. A reading that failed
+ * (null) leaves the last one that did not, with its own time.
+ */
+export async function recordRunnerMachine(db: DbPool, runnerId: string, frame: RunnerMachineFrame, now: Date = new Date()): Promise<void> {
+  const readAt = now.toISOString();
+  const reading: RunnerMachineReading = {
+    ...(frame.memory === null ? {} : { memory: { total: frame.memory.total, available: frame.memory.available, read_at: readAt } }),
+    ...(frame.disk === null
+      ? {}
+      : { disk: { path: frame.disk.path, total: frame.disk.total, used: frame.disk.used, free: frame.disk.free, read_at: readAt } }),
+  };
+  if (reading.memory === undefined && reading.disk === undefined) return;
+  await db
+    .update(runners)
+    .set({ machine: sql`coalesce(${runners.machine}, '{}'::jsonb) || ${JSON.stringify(reading)}::jsonb` })
+    .where(eq(runners.id, runnerId));
 }
 
 /** Keeps what the runner's daemon says its runtimes offer, for choosing an agent's model and effort. */

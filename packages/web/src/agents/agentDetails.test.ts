@@ -3,14 +3,13 @@ import { describe, expect, it } from "vitest";
 import type { CredentialLimitDto } from "@pier/shared/protocol";
 
 import {
-  agentDetailTabs,
+  AGENT_DETAIL_TABS,
   compactCount,
   describeAgentHealth,
   exactCount,
   inputTokens,
   lasted,
   limitNote,
-  resolveAgentDetailTab,
   runtimeName,
   stepAgentDetailTab,
   usageInFull,
@@ -91,22 +90,13 @@ describe("an account waiting for a limit", () => {
 });
 
 describe("Agent Details section tabs and roving keyboard navigation", () => {
-  it("includes Memory only when the viewer may read memory and falls back safely", () => {
-    expect(agentDetailTabs(true)).toEqual(["overview", "runs", "usage", "memory"]);
-    expect(agentDetailTabs(false)).toEqual(["overview", "runs", "usage"]);
-    expect(resolveAgentDetailTab("memory", true)).toBe("memory");
-    expect(resolveAgentDetailTab("memory", false)).toBe("overview");
-    expect(resolveAgentDetailTab("runs", false)).toBe("runs");
-  });
-
   it("wraps around on ArrowRight and ArrowLeft and jumps on Home and End", () => {
-    const tabs = agentDetailTabs(true);
-    expect(stepAgentDetailTab(tabs, "overview", "ArrowRight")).toBe("runs");
-    expect(stepAgentDetailTab(tabs, "memory", "ArrowRight")).toBe("overview");
-    expect(stepAgentDetailTab(tabs, "overview", "ArrowLeft")).toBe("memory");
-    expect(stepAgentDetailTab(tabs, "usage", "Home")).toBe("overview");
-    expect(stepAgentDetailTab(tabs, "overview", "End")).toBe("memory");
-    expect(stepAgentDetailTab(tabs, "overview", "Enter")).toBeUndefined();
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "ArrowRight")).toBe("runs");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "memory", "ArrowRight")).toBe("overview");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "ArrowLeft")).toBe("memory");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "usage", "Home")).toBe("overview");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "End")).toBe("memory");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "Enter")).toBeUndefined();
   });
 });
 

@@ -13,7 +13,7 @@ import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
 import { createDaemonHub } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
-import { recordRuntimeModels } from "./admin.ts";
+import { recordRunnerMachine, recordRuntimeModels } from "./admin.ts";
 import { createBackgroundRegistry } from "./background/backgroundRegistry.ts";
 import { loadRelease, type RuntimeRelease } from "./release.ts";
 import type { RunnerPackage } from "./http/runnerPackage.ts";
@@ -88,6 +88,12 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       if (frame.type === "runner:models") {
         recordRuntimeModels(options.db, runnerId, frame.runtimes).catch((error: unknown) => {
           console.error(`Recording the models of runner ${runnerId} failed:`, error);
+        });
+        return;
+      }
+      if (frame.type === "runner:machine") {
+        recordRunnerMachine(options.db, runnerId, frame).catch((error: unknown) => {
+          console.error(`Recording the memory and disk of runner ${runnerId} failed:`, error);
         });
         return;
       }

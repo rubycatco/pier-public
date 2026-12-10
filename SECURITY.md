@@ -1,6 +1,6 @@
 # Security Policy
 
-Pier handles private conversations, agent memory and the tokens that let agents act on your computers. We want to hear about anything that weakens the isolation between people, agents, conversations, servers or machines.
+Pier handles private conversations, agent memory and the tokens that let agents act on your computers. We want to hear about anything that weakens the isolation between agents, conversations, servers or machines.
 
 ## Reporting a vulnerability
 

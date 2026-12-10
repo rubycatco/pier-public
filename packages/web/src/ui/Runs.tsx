@@ -84,12 +84,8 @@ function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
  * and `pier bg` background processes behind single-line count bars.
  */
 export function Runs() {
-  const { me } = useSession();
-  const isOwner = me.kind === "human" && me.role === "owner";
-  const isHuman = me.kind === "human";
-
   const runs = useRuns();
-  const background = useBackground(isHuman);
+  const background = useBackground();
   const openTasks = useTasks("open").data?.tasks;
 
   const limits = runs.data?.limits ?? [];
@@ -109,11 +105,10 @@ export function Runs() {
         runsResponse: runs.data,
         processes,
         openTasks,
-        actorKind: me.kind,
         nowMs,
         formatAt: (iso) => formatTime(iso, undefined, displayTimeZone),
       }),
-    [runs.data, processes, openTasks, me.kind, nowMs, displayTimeZone],
+    [runs.data, processes, openTasks, nowMs, displayTimeZone],
   );
 
   const [openPanels, setOpenPanels] = useState<Readonly<Record<string, RunRowPanelState>>>({});
@@ -243,7 +238,7 @@ export function Runs() {
               {model.limits.length > 0 && (
                 <div className="space-y-2">
                   {model.limits.map((item) => (
-                    <CompactLimitBanner key={item.key} item={item} isOwner={isOwner} />
+                    <CompactLimitBanner key={item.key} item={item} />
                   ))}
                 </div>
               )}
@@ -299,7 +294,7 @@ export function Runs() {
                 />
               )}
 
-              {isHuman && background.data === undefined && background.error !== null && (
+              {background.data === undefined && background.error !== null && (
                 <p role="alert" className={ALERT}>
                   {messageOf(background.error)}
                 </p>
@@ -351,10 +346,8 @@ export function LimitNotice({ limit, className = "" }: { readonly limit: Credent
 
 function CompactLimitBanner({
   item,
-  isOwner,
 }: {
   readonly item: RunsLimitView;
-  readonly isOwner: boolean;
 }) {
   const [detailsOpen, setDetailsOpen] = useState(false);
   const { limit } = item;
@@ -370,11 +363,9 @@ function CompactLimitBanner({
           <span className="min-w-0">{item.headline}</span>
         </p>
         <div className="flex shrink-0 items-center gap-2">
-          {isOwner && (
-            <a href={MANAGE_HASH} className={`${LINK} text-xs`}>
-              Manage
-            </a>
-          )}
+          <a href={MANAGE_HASH} className={`${LINK} text-xs`}>
+            Manage
+          </a>
           <button
             type="button"
             aria-expanded={detailsOpen}

@@ -147,11 +147,14 @@ export function useRuns() {
   const { api } = useSession();
   return useQuery({ queryKey: ["runs"], queryFn: () => api.runs() });
 }
-// Agents' own wakes still to come in a conversation. Under `wakes`: each change to one leaves a line in the
-// conversation, and the server announces that.
-export function useWakes(target: string) {
+// Agents' own wakes still to come (all visible conversations when `target` is omitted, or one conversation).
+// Under `wakes`: each change to one leaves a line in the conversation, and the server announces that.
+export function useWakes(target?: string) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["wakes", target], queryFn: () => api.wakes(target) });
+  return useQuery({
+    queryKey: target === undefined ? ["wakes", "all"] : ["wakes", target],
+    queryFn: () => api.wakes(target),
+  });
 }
 // Under `runs`: the server announces a change to either as a Run's.
 export function useBackground(enabled = true) {

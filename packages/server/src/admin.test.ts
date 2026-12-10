@@ -1,7 +1,7 @@
 import { eq } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { addToChannel, createAgent, createChannel, createRunner, moveAgent, recordRuntimeModels, serverCommand } from "./admin.ts";
+import { addToChannel, createAgent, createChannel, createRunner, moveAgent, recordRunnerMachine, recordRuntimeModels, serverCommand } from "./admin.ts";
 import {
   DEFAULT_TASK_SLOTS,
   MAX_TASK_SLOTS,
@@ -225,6 +225,29 @@ describe("managing computers, agents and channels from the web page", () => {
     expect(again.find((r) => r.name === "local")?.runtimes).toEqual(offered);
     const notOwner = await inTx((tx) => issueActorToken(tx, scoutId()));
     expect((await online.call(notOwner, "GET", "/api/runners")).status).toBe(403);
+  });
+
+  it("keeps each computer's latest memory and disk, a failed reading leaving the last good one with its time", async () => {
+    const [local] = await database.db.select({ id: runners.id }).from(runners).where(eq(runners.name, "local"));
+    const offline = apiClient(createApp({ db: database.db, isDraining: () => false, isRunnerOnline: () => false }));
+    const machineOf = async (name: string) =>
+      (await offline.call<RunnersResponse>(owner(), "GET", "/api/runners")).body.runners.find((r) => r.name === name)?.machine;
+    // A daemon too old to report them.
+    expect(await machineOf("local")).toEqual({ memory: null, disk: null });
+
+    const memory = { total: 16 * 1024 ** 3, available: 7 * 1024 ** 3 };
+    const disk = { path: "~/.pier", total: 500e9, used: 200e9, free: 300e9 };
+    // 10:00 both are read; 10:01 only the disk, the memory reading failed; then the computer goes away.
+    await recordRunnerMachine(database.db, local!.id, { type: "runner:machine", memory, disk }, new Date("2026-12-10T10:00:00.000Z"));
+    await recordRunnerMachine(database.db, local!.id, { type: "runner:machine", memory: null, disk: { ...disk, used: 201e9, free: 299e9 } }, new Date("2026-12-10T10:01:00.000Z"));
+    await recordRunnerMachine(database.db, local!.id, { type: "runner:machine", memory: null, disk: null }, new Date("2026-12-10T10:02:00.000Z"));
+
+    // Read back from the database, as after the server restarts while the computer is offline.
+    expect(await machineOf("local")).toEqual({
+      memory: { ...memory, read_at: "2026-12-10T10:00:00.000Z" },
+      disk: { ...disk, used: 201e9, free: 299e9, read_at: "2026-12-10T10:01:00.000Z" },
+    });
+    expect(await machineOf("studio")).toEqual({ memory: null, disk: null });
   });
 
   it("adds an agent, changes its model, and moves it to another computer", async () => {

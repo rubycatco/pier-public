@@ -141,7 +141,15 @@ describe("asking an owner to approve what the server is to do", () => {
 
     expect((await ask(admin, createAgent(handle), { waiting_options: [{ text: "Yes", decision: "approved" }] })).status).toBe(400);
     expect((await ask(admin, createAgent(handle), { waiting_on: "answer" })).status).toBe(400);
-    expect((await ask(admin, createAgent(handle), { waiting_for: member.handle })).error?.message).toContain("is not an owner");
+    expect((await ask(admin, createAgent(handle), { waiting_for: member.handle })).error?.message).toContain("is an agent. Only a person approves");
+    // Only an owner who sees the Task can find the request: in a room without them, it is asked nowhere.
+    const room = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [admin.id]));
+    const unseenTask = (await api.createTask(admin, { title: "Out of sight", home: `#${room.name}`, assignee: admin.handle })).body.task;
+    await api.updateTask(admin, unseenTask.ref, { status: "in_progress" });
+    for (const extra of [{}, { waiting_for: workspace.owner.handle }]) {
+      const asked = await api.updateTask(admin, unseenTask.ref, { status: "waiting", waiting_on: "approval", waiting_action: createAgent(handle), ...extra });
+      expect([asked.status, asked.error?.message]).toEqual([400, `The owner does not see ${unseenTask.ref}, so cannot approve it here. Ask in a Task they see.`]);
+    }
 
     const asked = await ask(admin, createAgent(handle, { model: "gpt-5", effort: "high" }), { waiting_note: "To review the web page.", waiting_for: workspace.owner.handle });
     expect(asked.status).toBe(200);

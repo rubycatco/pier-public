@@ -6,7 +6,13 @@
  */
 
 import {
+  docStructure,
   formatCredentialLimit,
+  describeStoredEvery,
+  formatSectionLine,
+  lengthWithinTokens,
+  topLevelOf,
+  type DocSection,
   formatDuration,
   formatMessage,
   formatMinute as minute,
@@ -65,31 +71,44 @@ const fromNow = (wake: WakeDto, now: Date): string => {
   return seconds < 1 ? "due now" : `in ${formatDuration(seconds)}`;
 };
 
+/** After the next time a wake comes due: the rule it comes back by, if it has one. */
+const thenEvery = (wake: WakeDto): string => (wake.every === undefined || wake.every === null ? "" : `, then ${describeStoredEvery(wake.every)}`);
+
 /**
- * What `pier wake --in` answers: what will happen, and that there is nothing to wait for; then the agent's other
- * wakes still to come in the same conversation, each with the command that calls it off.
+ * What `pier wake --in` and `--every` answer: what will happen, and that there is nothing to wait for; then the
+ * agent's other wakes still to come in the same conversation, each with the command that calls it off.
  */
 export function formatWakeSet({ wake, others = [] }: WakeResponse): string {
   // The time asked for, as the server took it: not what is left of it once the answer is here.
   const ahead = formatDuration((Date.parse(wake.due_at) - Date.parse(wake.created_at)) / 1_000);
-  const set = `Set wake ${wake.number}: you are woken in ${wake.conversation.target} at ${minute(wake.due_at)}, in ${ahead}, and given your reason back.
+  const when =
+    wake.every === undefined || wake.every === null
+      ? `at ${minute(wake.due_at)}, in ${ahead}, and given your reason back`
+      : `${describeStoredEvery(wake.every)}, first at ${minute(wake.due_at)}, and given your reason back each time, until it is called off`;
+  const set = `Set wake ${wake.number}: you are woken in ${wake.conversation.target} ${when}.
 There is nothing to wait for: end your turn when you are done. pier wake cancel ${wake.number} calls it off.`;
   if (others.length === 0) return set;
   const listed = others.map(
     (other) =>
-      `wake ${other.number} at ${minute(other.due_at)}, ${fromNow(other, new Date(wake.created_at))}: pier wake cancel ${other.number} calls it off\n${gutter(other.reason)}`,
+      `wake ${other.number} at ${minute(other.due_at)}, ${fromNow(other, new Date(wake.created_at))}${thenEvery(other)}: pier wake cancel ${other.number} calls it off\n${gutter(other.reason)}`,
   );
   return `${set}\n\nYou also have ${others.length === 1 ? "this wake" : "these wakes"} still to come in ${wake.conversation.target}. Call off any you no longer need:\n${listed.join("\n")}`;
 }
 
 export function formatWakeCanceled(wake: WakeDto): string {
+  if (wake.every !== undefined && wake.every !== null) {
+    return `Called off wake ${wake.number}: @${wake.agent_handle} is no longer woken in ${wake.conversation.target} ${describeStoredEvery(wake.every)}.`;
+  }
   return `Called off wake ${wake.number}: @${wake.agent_handle} is not woken in ${wake.conversation.target} at ${minute(wake.due_at)}.`;
 }
 
 export function formatWakes({ wakes }: WakesResponse, now: Date): string {
   if (wakes.length === 0) return "No wakes are set.";
   return wakes
-    .map((wake) => `${wake.number}  @${wake.agent_handle} in ${wake.conversation.target} at ${minute(wake.due_at)}, ${fromNow(wake, now)}\n${gutter(wake.reason)}`)
+    .map(
+      (wake) =>
+        `${wake.number}  @${wake.agent_handle} in ${wake.conversation.target} at ${minute(wake.due_at)}, ${fromNow(wake, now)}${thenEvery(wake)}\n${gutter(wake.reason)}`,
+    )
     .join("\n");
 }
 
@@ -535,20 +554,89 @@ export function formatDocs(response: DocsResponse): string {
 }
 
 /** A Doc's text, each line in a gutter; with `blame`, each block's gutter names who last changed it. */
-export function formatDoc({ doc, content, blocks }: DocContentResponse, blame: boolean): string {
-  const header = `${doc.ref}  ${doc.title}  (version ${doc.version}, ${doc.status}${doc.home === null ? "" : `, home ${doc.home.target}`})`;
-  if (content === "") return `${header}\n\nThe Doc is empty.`;
-  if (!blame) return `${header}\n\n${content.split("\n").map((line) => `│ ${line}`).join("\n")}`;
-  const width = Math.max(...blocks.map((block) => `@${block.author} v${block.version}`.length));
-  const lines = blocks.flatMap((block) => {
+const docHeader = ({ doc }: DocContentResponse): string =>
+  `${doc.ref}  ${doc.title}  (version ${doc.version}, ${doc.status}${doc.home === null ? "" : `, home ${doc.home.target}`})`;
+
+const docGutter = (text: string): string => text.split("\n").map((line) => `│ ${line}`).join("\n");
+
+/** The Doc's text from `start` to `end` with a gutter, or with who last changed each block in front of it. */
+function docText({ content, blocks }: DocContentResponse, blame: boolean, start = 0, end = content.length): string {
+  const whole = start === 0 && end === content.length;
+  if (!blame) return docGutter(whole ? content : content.slice(start, end).trimEnd());
+  const shown = blocks.filter((block) => block.start < end && block.end > start);
+  const width = Math.max(...shown.map((block) => `@${block.author} v${block.version}`.length));
+  const lines = shown.flatMap((block) => {
     const who = `@${block.author} v${block.version}`;
     return content
-      .slice(block.start, block.end)
+      .slice(Math.max(block.start, start), Math.min(block.end, end))
       .replace(/\n$/, "")
       .split("\n")
       .map((line, index) => `${(index === 0 ? who : "").padEnd(width)} │ ${line}`);
   });
-  return `${header}\n\n${lines.join("\n")}`;
+  // Blank lines that end the part are no part of what is read.
+  if (!whole) while (lines.length > 0 && /^\s*│ \s*$/.test(lines.at(-1)!)) lines.pop();
+  return lines.join("\n");
+}
+
+export function formatDoc(response: DocContentResponse, blame: boolean): string {
+  if (response.content === "") return `${docHeader(response)}\n\nThe Doc is empty.`;
+  return `${docHeader(response)}\n\n${docText(response, blame)}`;
+}
+
+/** How much of a Doc's opening `pier doc show --outline` prints: about 1,500 bytes of Chinese, 4,000 of English. */
+export const OUTLINE_OPENING_TOKEN_LIMIT = 1_000;
+
+/** The longest prefix of the text within the allowance, ending at a line end when one is in it. */
+function openingWithin(text: string, tokenLimit: number): string {
+  const end = lengthWithinTokens(text, tokenLimit);
+  if (end >= text.length) return text;
+  const lineEnd = text.lastIndexOf("\n", end);
+  return text.slice(0, lineEnd > 0 ? lineEnd : end).trimEnd();
+}
+
+const threadsLine = (ref: string, threads: number): string[] =>
+  threads === 0 ? [] : ["", `${threads} open comment ${threads === 1 ? "thread" : "threads"} on this Doc: pier doc comments ${ref}`];
+
+/**
+ * `pier doc show D-n --outline`: the opening and the numbered sections. A Doc without sections is its opening
+ * whole: only its first paragraph is printed, and where to read the rest.
+ */
+export function formatDocOutline(response: DocContentResponse, threads: number): string {
+  const { doc, content } = response;
+  if (content.trim() === "") return `${docHeader(response)}\n\nThe Doc is empty.`;
+  const { opening, sections } = docStructure(content);
+  const lines = [docHeader(response), ""];
+  if (sections.length === 0) {
+    const paragraph = openingWithin(opening.split(/\n[ \t]*\n/)[0] ?? "", OUTLINE_OPENING_TOKEN_LIMIT);
+    const total = content.trimEnd().split("\n").length;
+    lines.push(docGutter(paragraph), "", `No sections: pier doc show ${doc.ref} prints it whole (${total} ${total === 1 ? "line" : "lines"}).`);
+    return [...lines, ...threadsLine(doc.ref, threads)].join("\n");
+  }
+  if (opening !== "") {
+    const shown = openingWithin(opening, OUTLINE_OPENING_TOKEN_LIMIT);
+    lines.push(docGutter(shown), ...(shown.length < opening.length ? [`[The opening goes on: pier doc show ${doc.ref}]`] : []), "");
+  }
+  const top = topLevelOf(sections);
+  lines.push(`Sections, one at a time with pier doc show ${doc.ref} --section <n>:`, ...sections.map((section) => formatSectionLine(section, top)));
+  return [...lines, ...threadsLine(doc.ref, threads)].join("\n");
+}
+
+/** `pier doc show D-n --section <n>`: where the section is, then its text as it is in the Doc, subsections included. */
+export function formatDocSection(response: DocContentResponse, section: DocSection, blame: boolean, threads: number): string {
+  const { sections } = docStructure(response.content);
+  const within = sections.filter((outer) => outer.start < section.start && outer.end >= section.end && outer.level < section.level);
+  const where = [`§${section.number} of ${sections.length}`, ...within.map((outer) => `in §${outer.number} ${outer.heading}`)].join(", ");
+  return [docHeader(response), where, "", docText(response, blame, section.start, section.end), ...threadsLine(response.doc.ref, threads)].join("\n");
+}
+
+/** What a reader is told when no one section has the name they gave: the candidates, or the whole outline. */
+export function formatSectionNotFound(ref: string, name: string, content: string, candidates: readonly DocSection[]): string {
+  const { sections } = docStructure(content);
+  if (sections.length === 0) return `${ref} has no sections: pier doc show ${ref} prints it whole.`;
+  const top = topLevelOf(sections);
+  const listed = candidates.length > 0 ? candidates : sections;
+  const said = candidates.length > 0 ? `"${name}" names more than one section of ${ref}; give its number:` : `${ref} has no section "${name}". Its sections:`;
+  return [said, ...listed.map((section) => formatSectionLine(section, top))].join("\n");
 }
 
 const REFUSAL: Record<RefusedDocEdit["reason"], string> = {

@@ -46,7 +46,7 @@ const USAGE = `Usage: pier-server <command>
                Asks for it twice at a terminal, otherwise reads it from standard input.
   agent create <handle>
                Add an agent, working on the only runner, in #general.
-               --runtime <name>  claude (default), codex or antigravity
+               --runtime <name>  claude (default), codex, antigravity or pi
                --model <name>    the runtime's own name of a model (default: the runtime's default)
                --effort <name>   the runtime's own name of a reasoning effort, such as high (default: the runtime's default)
                --runner <name>   when there is more than one
@@ -57,7 +57,7 @@ const USAGE = `Usage: pier-server <command>
   runner create <name>
                Add a runner for another machine and print its token, once, for that machine's daemon.
   channel create <name> [@handle...]
-               Add a channel with the owners, as its admins, and the people and agents named.
+               Add a channel with the owner, as its admin, and the people and agents named.
                --private         seen only by its members
   channel add <channel> <@handle...>
                Put people and agents in a channel.

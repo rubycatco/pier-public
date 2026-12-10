@@ -6,7 +6,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Actor } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import { actors, runners, runs, sideQuestions } from "../db/schema.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
+import { createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { ForbiddenError, InvalidRequestError, RunNotFoundError, RunnerUnavailableError, SideQuestionNotFoundError, SideQuestionUnavailableError } from "../errors.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
@@ -156,20 +156,21 @@ describe("asking a Run's agent a side question", () => {
     expect(await database.db.select().from(sideQuestions).where(eq(sideQuestions.runId, runId))).toHaveLength(0);
   });
 
-  it("is for the person whose machine the Run is on, or an admin, and never an agent", async () => {
+  it("is for the owner, whoever the machine's row names, and never an agent", async () => {
     const { questions, sent } = questionsWith();
-    const member = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
 
-    await expect(questions.ask(person(member.id, "member"), runId, "Hi?")).rejects.toBeInstanceOf(ForbiddenError);
     await expect(questions.ask(agent, runId, "Hi?")).rejects.toBeInstanceOf(ForbiddenError);
+    await expect(questions.ask({ ...agent, role: "admin" }, runId, "Hi?")).rejects.toBeInstanceOf(ForbiddenError);
     expect(sent).toHaveLength(0);
 
-    const asked = await questions.ask(person(member.id, "admin"), runId, "Hi?");
+    // runners.owner_actor_id is still written, but no check reads it.
+    await database.db.update(runners).set({ ownerActorId: workspace.agentId }).where(eq(runners.id, workspace.runnerId));
+    const asked = await questions.ask(owner, runId, "Hi?");
     expect(sent).toHaveLength(1);
     // Only the one who asked reads the answer; to anyone else there is no such question.
     await questions.answered(workspace.runnerId, { type: "run:side_answer", request_id: asked.id, outcome: "answered", answer: "Hello.", truncated: false });
-    await expect(questions.read(owner, asked.id, 0)).rejects.toBeInstanceOf(SideQuestionNotFoundError);
+    await expect(questions.read(agent, asked.id, 0)).rejects.toBeInstanceOf(SideQuestionNotFoundError);
     await expect(questions.read(owner, "not-an-id", 0)).rejects.toBeInstanceOf(SideQuestionNotFoundError);
   });
 
@@ -309,9 +310,9 @@ describe("whether a live Run can be asked", () => {
     const offline = await listLiveRuns(database.db, owner, { localOnly: false });
     expect(offline.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: true, reason: "The machine the Run is on is not connected." });
 
-    const member = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
-    const forMember = await listLiveRuns(database.db, person(member.id, "member"), { localOnly: false, isRunnerOnline: () => true });
-    expect(forMember.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: false, reason: expect.stringMatching(/paid from that machine's account/) });
+    const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
+    const forAgent = await listLiveRuns(database.db, agent, { localOnly: false, isRunnerOnline: () => true });
+    expect(forAgent.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: false, reason: "Only a person can ask a side question." });
   });
 });
 
@@ -329,10 +330,9 @@ describe("over HTTP", () => {
     const read = await api.call<SideQuestionDto>(asOwner.token, "GET", `/api/side-questions/${asked.body.id}?wait=1`);
     expect([read.status, read.body.answer]).toEqual([200, "Testing."]);
 
-    const stranger = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
-    const theirs = await api.call(stranger.token, "GET", `/api/side-questions/${asked.body.id}`);
+    const theirs = await api.call(workspace.agent.token, "GET", `/api/side-questions/${asked.body.id}`);
     expect([theirs.status, theirs.error?.code]).toEqual([404, "SIDE_QUESTION_NOT_FOUND"]);
-    const forbidden = await api.call(stranger.token, "POST", `/api/runs/${runId}/side-questions`, { body: { question: "Hi?" } });
+    const forbidden = await api.call(workspace.agent.token, "POST", `/api/runs/${runId}/side-questions`, { body: { question: "Hi?" } });
     expect([forbidden.status, forbidden.error?.code]).toEqual([403, "FORBIDDEN"]);
 
     const long = await api.call(asOwner.token, "POST", `/api/runs/${runId}/side-questions`, { body: { question: "?".repeat(SIDE_QUESTION_LIMITS.questionLength + 1) } });

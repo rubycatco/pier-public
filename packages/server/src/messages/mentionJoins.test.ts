@@ -28,7 +28,7 @@ beforeEach(() => {
 });
 
 const inTx = <T>(work: (tx: DbTx) => Promise<T>): Promise<T> => database.db.transaction(work);
-const person = (values: { role?: "owner" | "member" } = {}) => inTx((tx) => createActor(tx, "human", values));
+const person = () => inTx((tx) => createActor(tx, "human"));
 const agent = () => inTx((tx) => createActor(tx, "agent", { runtime: "claude" }));
 
 async function inChannel(channelId: string): Promise<string[]> {
@@ -88,18 +88,16 @@ describe("a mention in a public channel", () => {
     expect(await needing(outsider.id, world.channelId)).toEqual([sent.body.message.conv_seq]);
   });
 
-  it("puts in the channel whom any person names, not only an owner", async () => {
-    const member = await person();
-    const outsider = await person();
+  it("does not put the owner in the channel by writing there, even naming itself", async () => {
+    await database.db
+      .delete(conversationMembers)
+      .where(and(eq(conversationMembers.conversationId, world.channelId), eq(conversationMembers.actorId, world.ownerId)));
 
-    const sent = await api.send(member, `#${world.channelName}`, `cc @${outsider.handle}`);
+    const sent = await api.send(world.owner, `#${world.channelName}`, `me, @${world.owner.handle}`);
 
-    expect(sent.body.joined?.handles).toEqual([outsider.handle]);
-    expect(await inChannel(world.channelId)).toContain(outsider.handle);
-    // The sender itself is not put in the channel by writing there, even naming itself.
-    expect(await inChannel(world.channelId)).not.toContain(member.handle);
-    await api.send(member, `#${world.channelName}`, `me, @${member.handle}`);
-    expect(await inChannel(world.channelId)).not.toContain(member.handle);
+    expect(sent.status).toBe(201);
+    expect(sent.body.joined).toBeUndefined();
+    expect(await inChannel(world.channelId)).not.toContain(world.owner.handle);
   });
 
   it("leaves the channel as it is when an agent names someone, who is still woken", async () => {
@@ -161,15 +159,14 @@ describe("a mention in a public channel", () => {
 });
 
 describe("a mention in a private channel", () => {
-  it("lets only an owner's put someone in it", async () => {
+  it("lets only the owner's put someone in it", async () => {
     const world = await inTx(seedWorkspace);
-    const member = await person();
-    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [world.ownerId, world.agentId, member.id]));
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [world.ownerId, world.agentId]));
     const name = room.name ?? "";
-    const [x, y, z] = [await person(), await person(), await agent()];
+    const [x, y] = [await person(), await agent()];
     await api.send(world.owner, `#${name}`, "history from before");
 
-    // An owner names X: X is in the room, can read what was said before, and is mentioned.
+    // The owner names X: X is in the room, can read what was said before, and is mentioned.
     const byOwner = await api.send(world.owner, `#${name}`, `@${x.handle} join us`);
     expect(byOwner.body.joined).toEqual({ channel: name, handles: [x.handle] });
     expect(byOwner.body.message.mentions).toEqual([x.id]);
@@ -183,16 +180,9 @@ describe("a mention in a private channel", () => {
     expect(byAgent.body.joined).toBeUndefined();
     expect(byAgent.body.message.mentions).toEqual([]);
     expect((await api.read(y, `#${name}`)).status).toBe(404);
+    expect(await needing(y.id, room.id)).toEqual([]);
 
-    // A person in the room who is no owner names Z: Z stays out too, and the message is sent all the same.
-    const byMember = await api.send(member, `#${name}`, `@${z.handle} you too`);
-    expect(byMember.status).toBe(201);
-    expect(byMember.body.joined).toBeUndefined();
-    expect(byMember.body.message.mentions).toEqual([]);
-    expect((await api.read(z, `#${name}`)).status).toBe(404);
-    expect(await needing(z.id, room.id)).toEqual([]);
-
-    expect(await inChannel(room.id)).toEqual([world.owner.handle, world.agent.handle, member.handle, x.handle].toSorted());
+    expect(await inChannel(room.id)).toEqual([world.owner.handle, world.agent.handle, x.handle].toSorted());
     expect((await joinEvents(room.id)).map((event) => event.content)).toEqual([`added @${x.handle} to #${name}`]);
   });
 
@@ -277,8 +267,8 @@ describe("a handle in code or a quote (T-79)", () => {
 describe("listing whom to mention", () => {
   it("says who is in the channel and whom the caller's mention puts there", async () => {
     const world = await inTx(seedWorkspace);
-    const member = await person();
-    const outsider = await person();
+    const member = await agent();
+    const outsider = await agent();
     const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [world.ownerId, member.id]));
     const listed = async (caller: TestActor, target: string) => {
       const response = await api.actors(caller, target);
@@ -287,18 +277,17 @@ describe("listing whom to mention", () => {
     };
 
     await inTx((tx) => joinConversation(tx, world.channelId, member.id));
-    const open = await listed(member, `#${world.channelName}`);
-    expect(open.get(world.agent.handle)).toEqual([true, false]);
-    expect(open.get(outsider.handle)).toEqual([false, true]);
-    expect(open.get(member.handle)).toEqual([true, false]);
+    const byOwnerOpen = await listed(world.owner, `#${world.channelName}`);
+    expect(byOwnerOpen.get(world.agent.handle)).toEqual([true, false]);
+    expect(byOwnerOpen.get(outsider.handle)).toEqual([false, true]);
+    expect(byOwnerOpen.get(world.owner.handle)).toEqual([true, false]);
     await api.send(world.owner, `#${world.channelName}`, "a topic");
     await api.send(world.owner, `#${world.channelName}:1`, "a reply");
-    expect((await listed(member, `#${world.channelName}:1`)).get(outsider.handle)).toEqual([false, true]);
-    expect((await listed(world.agent, `#${world.channelName}`)).get(outsider.handle)).toEqual([false, false]);
-
-    // An owner is told, in it or not.
-    const otherOwner = await person({ role: "owner" });
-    expect((await listed(otherOwner, `#${world.channelName}`)).get(outsider.handle)).toEqual([false, true]);
+    expect((await listed(world.owner, `#${world.channelName}:1`)).get(outsider.handle)).toEqual([false, true]);
+    // An agent in it is told who is in it, and that its mention puts no one there.
+    const byAgentOpen = await listed(member, `#${world.channelName}`);
+    expect(byAgentOpen.get(world.agent.handle)).toEqual([true, false]);
+    expect(byAgentOpen.get(outsider.handle)).toEqual([false, false]);
 
     // Someone not in a public channel is offered the same people, in the same order, and told nothing of who
     // has joined; in the channel and in a thread under it alike.
@@ -322,5 +311,13 @@ describe("listing whom to mention", () => {
     expect(inTask).toBeDefined();
     expect(inTask?.in_channel).toBeUndefined();
     expect(inTask?.joins_on_mention).toBeUndefined();
+
+    // The owner is told in a public channel it has left too.
+    await database.db
+      .delete(conversationMembers)
+      .where(and(eq(conversationMembers.conversationId, world.channelId), eq(conversationMembers.actorId, world.ownerId)));
+    const left = await listed(world.owner, `#${world.channelName}`);
+    expect(left.get(outsider.handle)).toEqual([false, true]);
+    expect(left.get(world.owner.handle)).toEqual([false, false]);
   });
 });

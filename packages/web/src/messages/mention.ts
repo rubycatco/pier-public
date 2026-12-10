@@ -11,7 +11,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import type { ActorDto, ActorKind, ChannelsResponse, MentionableActorDto } from "@pier/shared/protocol";
+import type { ActorDto, ChannelsResponse, MentionableActorDto } from "@pier/shared/protocol";
 
 /** Characters that continue a word, an address or a handle: none may stand right before the `@`. */
 const BEFORE_AT = /[A-Za-z0-9_.@-]/;
@@ -418,7 +418,6 @@ export interface ChannelMentionContext {
   readonly channelTarget: string;
   readonly channelKind: "channel" | "private";
   readonly myHandle: string;
-  readonly myKind: ActorKind;
   /** `GET /api/actors?target=<channel>` once loaded; `undefined` while loading. */
   readonly channelActors: readonly MentionableActorDto[] | undefined;
   /** `GET /api/actors` (workspace-wide) once loaded; `undefined` while loading. */
@@ -428,9 +427,7 @@ export interface ChannelMentionContext {
 /**
  * What to tell the writer above a channel's or thread's composer before sending:
  * - who will be added to the channel (with a full-history warning when private);
- * - in a private channel where the writer cannot invite, who is outside it and will not see the message;
- * - in a public channel where the writer has not joined and is not an owner (so the server withholds per-actor
- *   membership), a conditional note when a real workspace actor is mentioned.
+ * - in a private channel where the writer cannot invite, who is outside it and will not see the message.
  */
 export function channelMentionNotice(draftHandles: readonly string[], context: ChannelMentionContext): MentionNotice | undefined {
   const me = context.myHandle.toLowerCase();
@@ -441,49 +438,37 @@ export function channelMentionNotice(draftHandles: readonly string[], context: C
   const hasExplicitMembership = context.channelActors.some(
     (actor) => typeof actor.in_channel === "boolean" && typeof actor.joins_on_mention === "boolean",
   );
+  if (!hasExplicitMembership) return undefined;
 
-  if (hasExplicitMembership) {
-    const joining: string[] = [];
-    const unreached: string[] = [];
-    const byAllHandle =
-      context.allActors === undefined ? undefined : new Map(context.allActors.map((actor) => [actor.handle.toLowerCase(), actor]));
+  const joining: string[] = [];
+  const unreached: string[] = [];
+  const byAllHandle =
+    context.allActors === undefined ? undefined : new Map(context.allActors.map((actor) => [actor.handle.toLowerCase(), actor]));
 
-    for (const handle of handles) {
-      const listed = byChannelHandle.get(handle);
-      if (listed !== undefined) {
-        if (listed.in_channel === false && listed.joins_on_mention === true) {
-          joining.push(listed.handle);
-        } else if (context.channelKind === "private" && listed.in_channel === false && listed.joins_on_mention === false) {
-          unreached.push(listed.handle);
-        }
-      } else if (context.channelKind === "private") {
-        const known = byAllHandle?.get(handle);
-        if (known !== undefined) unreached.push(known.handle);
+  for (const handle of handles) {
+    const listed = byChannelHandle.get(handle);
+    if (listed !== undefined) {
+      if (listed.in_channel === false && listed.joins_on_mention === true) {
+        joining.push(listed.handle);
+      } else if (context.channelKind === "private" && listed.in_channel === false && listed.joins_on_mention === false) {
+        unreached.push(listed.handle);
       }
+    } else if (context.channelKind === "private") {
+      const known = byAllHandle?.get(handle);
+      if (known !== undefined) unreached.push(known.handle);
     }
-
-    if (joining.length > 0) {
-      const who = formatHandleList(joining);
-      return context.channelKind === "private"
-        ? { tone: "amber", text: `Sending this adds ${who} to ${context.channelTarget}, where they can read its full history.` }
-        : { tone: "amber", text: `Sending this adds ${who} to ${context.channelTarget}.` };
-    }
-    if (unreached.length > 0) {
-      const who = formatHandleList(unreached);
-      const verb = unreached.length === 1 ? "is" : "are";
-      return { tone: "amber", text: `${who} ${verb} not in ${context.channelTarget} and will not see this message.` };
-    }
-    return undefined;
   }
 
-  if (
-    context.channelKind === "channel" &&
-    context.myKind === "human" &&
-    context.channelActors.length > 0 &&
-    context.channelActors.every((actor) => actor.in_channel === undefined && actor.joins_on_mention === undefined) &&
-    handles.some((handle) => byChannelHandle.has(handle))
-  ) {
-    return { tone: "amber", text: `Sending adds anyone you mention who hasn't joined ${context.channelTarget} yet.` };
+  if (joining.length > 0) {
+    const who = formatHandleList(joining);
+    return context.channelKind === "private"
+      ? { tone: "amber", text: `Sending this adds ${who} to ${context.channelTarget}, where they can read its full history.` }
+      : { tone: "amber", text: `Sending this adds ${who} to ${context.channelTarget}.` };
+  }
+  if (unreached.length > 0) {
+    const who = formatHandleList(unreached);
+    const verb = unreached.length === 1 ? "is" : "are";
+    return { tone: "amber", text: `${who} ${verb} not in ${context.channelTarget} and will not see this message.` };
   }
   return undefined;
 }

@@ -7,7 +7,9 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Build } from "./build.ts";
 import { daemonCommand, type DaemonCommandOptions } from "./command.ts";
-import { PLIST_MARK, plistProgram, renderPlist, type Launchd } from "./service/launchd.ts";
+import { PLIST_MARK, plistProgram, renderPlist } from "./service/launchd.ts";
+import type { ServiceManager } from "./service/serviceManager.ts";
+import { environmentFileOf, parseEnvironmentFile, renderEnvironmentFile, renderUnit, unitProgram } from "./service/systemd.ts";
 import { startMarkOf } from "./background/backgroundProcesses.ts";
 import { claimHome, pidPath, runningDaemon } from "./service/pidFile.ts";
 import { currentEntry, currentLink, currentVersion, keepVersion, keptVersions, pointCurrent } from "./service/versions.ts";
@@ -43,11 +45,16 @@ const packagedBuild = (packageRoot: string, version = "0.1.0+aaaaaaaaaaaa"): Bui
   packageRoot,
 });
 
-function fakeLaunchd(plistPath: string): Launchd & { calls: string[] } {
+function fakeLaunchd(plistPath: string, kind: ServiceManager["kind"] = "launchd", caveats: string[] = []): ServiceManager & { calls: string[]; plistPath: string } {
   const calls: string[] = [];
   return {
     calls,
+    kind,
+    label: kind === "launchd" ? "com.example.pier" : "pier-daemon.service",
+    path: plistPath,
     plistPath,
+    unavailable: async () => undefined,
+    caveats: async () => caveats,
     bootstrap: async () => {
       calls.push("bootstrap");
     },
@@ -167,6 +174,28 @@ describe("the daemon's pid file", () => {
   });
 });
 
+describe("the systemd unit", () => {
+  it("quotes the command line, and takes %, $ and quotes literally", () => {
+    const unit = renderUnit({
+      node: "/opt/node 24%/bin/node",
+      entry: '/home/a$b/"x"/.pier/runner/current/dist/pier.js',
+      pierHome: "/home/a$b/.pier",
+      environment: {},
+      environmentFile: "/home/a$b/.config/systemd/user/pier-daemon.env",
+      logFile: "/home/a$b/.pier/daemon.log",
+    });
+    expect(unit).toContain("# Written by pier daemon install.");
+    expect(unit).toContain('ExecStart="/opt/node 24%%/bin/node" "/home/a$$b/\\"x\\"/.pier/runner/current/dist/pier.js" "daemon" "run"');
+    expect(unitProgram(unit)).toEqual(["/opt/node 24%/bin/node", '/home/a$b/"x"/.pier/runner/current/dist/pier.js', "daemon", "run"]);
+  });
+
+  it("keeps variables as written, and refuses a line break", () => {
+    const environment = { PATH: "/a b:/c", QUOTED: 'say "hi" \\ there', DOLLAR: "$HOME" };
+    expect(parseEnvironmentFile(renderEnvironmentFile(environment))).toEqual(environment);
+    expect(() => renderEnvironmentFile({ BAD: "a\nb" })).toThrow(/line break/);
+  });
+});
+
 describe("the launchd plist", () => {
   it("runs the current version's CLI with the environment it is given, quoted", () => {
     const plist = renderPlist({
@@ -185,7 +214,7 @@ describe("the launchd plist", () => {
 
 describe("pier daemon", () => {
   it("refuses what would stop its own daemon inside a Run, and allows what only looks", async () => {
-    const options = { build: packagedBuild(root), platform: "darwin" as const, launchd: fakeLaunchd(join(root, "agent.plist")) };
+    const options = { build: packagedBuild(root), platform: "darwin" as const, service: fakeLaunchd(join(root, "agent.plist")) };
     for (const command of ["run", "login", "install", "upgrade", "uninstall"]) {
       const result = await runCommand([command], { PIER_RUN_ID: "x", PIER_HOME: join(root, "home") }, options);
       expect(result.code, command).toBe(2);
@@ -202,10 +231,13 @@ describe("pier daemon", () => {
     expect(JSON.parse(result.out)).toEqual({ version: "0.1.0+aaaaaaaaaaaa", sha: "a".repeat(40), protocols: [1] });
   });
 
-  it("upgrades only on macOS, with a runner token, and a wait it can keep to", async () => {
-    const options = { build: packagedBuild(root), platform: "darwin" as const, launchd: fakeLaunchd(join(root, "agent.plist")) };
-    expect((await runCommand(["upgrade"], { PIER_HOME: join(root, "home") }, { ...options, platform: "linux" })).code).toBe(2);
+  it("upgrades only where there is a service, with a runner token, and a wait it can keep to", async () => {
+    const options = { build: packagedBuild(root), platform: "darwin" as const, service: fakeLaunchd(join(root, "agent.plist")) };
+    expect((await runCommand(["upgrade"], { PIER_HOME: join(root, "home") }, { ...options, platform: "win32", service: null })).code).toBe(2);
     expect((await runCommand(["upgrade", "--wait", "0"], { PIER_HOME: join(root, "home") }, options)).code).toBe(2);
+    // Variables for a service it would set up are checked before anything changes, as install checks them.
+    expect((await runCommand(["upgrade", "1BAD"], { PIER_HOME: join(root, "home") }, options)).err).toMatch(/Not a variable name/);
+    expect((await runCommand(["upgrade", "NOT_SET"], { PIER_HOME: join(root, "home") }, options)).err).toMatch(/NOT_SET is not exported/);
     expect((await runCommand(["upgrade", "--from", join(root, "nowhere.tgz")], { PIER_HOME: join(root, "home") }, options)).code).toBe(2);
     const loggedOut = await runCommand(["upgrade"], { PIER_HOME: join(root, "home") }, options);
     expect(loggedOut.code).toBe(1);
@@ -216,7 +248,7 @@ describe("pier daemon", () => {
     const result = await runCommand(["install"], { PIER_HOME: join(root, "home") }, {
       build: { version: "0.0.0", sha: undefined, packaged: false, cliEntry: join(root, "pier.js"), packageRoot: undefined },
       platform: "darwin",
-      launchd: fakeLaunchd(join(root, "agent.plist")),
+      service: fakeLaunchd(join(root, "agent.plist")),
     });
     expect(result.code).toBe(2);
     expect(result.err).toMatch(/pier-daemon\.sh/);
@@ -230,7 +262,7 @@ describe("pier daemon", () => {
     const launchd = fakeLaunchd(join(root, "LaunchAgents", "agent.plist"));
     const env = { PIER_HOME: pierHome, PATH: "/bin:/opt/node/bin", ANTHROPIC_API_KEY: "sk-test", SECRET: "not taken" };
 
-    const result = await runCommand(["install", "ANTHROPIC_API_KEY"], env, { build: packagedBuild(installed), platform: "darwin", launchd });
+    const result = await runCommand(["install", "ANTHROPIC_API_KEY"], env, { build: packagedBuild(installed), platform: "darwin", service: launchd });
     expect(result.err).toBe("");
     expect(result.code).toBe(0);
     expect(launchd.calls).toEqual(["lint", "bootout", "bootstrap"]);
@@ -253,7 +285,7 @@ describe("pier daemon", () => {
       launchd.plistPath,
       "<plist><dict><key>ProgramArguments</key><array><string>/bin/node</string><string>/src/pier/packages/daemon/src/main.ts</string></array></dict></plist>",
     );
-    const options = { build: packagedBuild(installed), platform: "darwin" as const, launchd };
+    const options = { build: packagedBuild(installed), platform: "darwin" as const, service: launchd };
 
     const refused = await runCommand(["install"], { PIER_HOME: pierHome }, options);
     expect(refused.code).toBe(1);
@@ -276,7 +308,7 @@ describe("pier daemon", () => {
     const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
     const launchd = fakeLaunchd(join(root, "agent.plist"));
 
-    const result = await runCommand(["install"], { PIER_HOME: pierHome }, { build: packagedBuild(installed), platform: "darwin", launchd });
+    const result = await runCommand(["install"], { PIER_HOME: pierHome }, { build: packagedBuild(installed), platform: "darwin", service: launchd });
     expect(result.code).toBe(1);
     expect(result.err).toContain(`process ${process.ppid}`);
     expect(launchd.calls).toEqual([]);
@@ -286,7 +318,7 @@ describe("pier daemon", () => {
     const pierHome = join(root, "home");
     const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
     const launchd = fakeLaunchd(join(root, "agent.plist"));
-    const options = { build: packagedBuild(installed), platform: "darwin" as const, launchd };
+    const options = { build: packagedBuild(installed), platform: "darwin" as const, service: launchd };
 
     expect((await runCommand(["install"], { PIER_HOME: pierHome }, options)).err).toMatch(/no runner token/);
     await mkdir(pierHome, { recursive: true });
@@ -308,9 +340,9 @@ describe("pier daemon", () => {
     const pierHome = join(root, "home");
     const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
     const launchd = fakeLaunchd(join(root, "agent.plist"));
-    const options = { build: packagedBuild(installed), platform: "linux" as const, launchd };
+    const options = { build: packagedBuild(installed), platform: "win32" as const, service: null };
 
-    expect((await runCommand(["install"], { PIER_HOME: pierHome }, options)).err).toMatch(/only macOS has/);
+    expect((await runCommand(["install"], { PIER_HOME: pierHome }, options)).err).toMatch(/not on win32/);
     const result = await runCommand(["install", "--no-service"], { PIER_HOME: pierHome }, options);
     expect(result.code).toBe(0);
     expect(result.out).toContain(currentEntry(pierHome));
@@ -322,7 +354,7 @@ describe("pier daemon", () => {
     const pierHome = join(root, "home");
     const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
     const launchd = fakeLaunchd(join(root, "agent.plist"));
-    const options = { build: packagedBuild(installed), platform: "darwin" as const, launchd };
+    const options = { build: packagedBuild(installed), platform: "darwin" as const, service: launchd };
     await runCommand(["install", "--no-service"], { PIER_HOME: pierHome }, options);
     await writeFile(launchd.plistPath, `<!-- ${PLIST_MARK} -->`);
 
@@ -333,8 +365,51 @@ describe("pier daemon", () => {
     expect(await currentVersion(pierHome)).toBe("0.1.0+aaaaaaaaaaaa");
   });
 
+  it("install on Linux writes a systemd unit, its variables in a file of the owner's, and says when lingering is off", async () => {
+    const pierHome = join(root, "home");
+    await mkdir(pierHome);
+    await writeFile(join(pierHome, "runner.json"), SAVED_RUNNER);
+    const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
+    const systemd = fakeLaunchd(join(root, "systemd", "user", "pier-daemon.service"), "systemd", ["Lingering is off for a"]);
+    const env = { PIER_HOME: pierHome, PATH: "/bin:/opt/node/bin", ANTHROPIC_API_KEY: 'sk-"test"', SECRET: "not taken" };
+
+    const result = await runCommand(["install", "ANTHROPIC_API_KEY"], env, { build: packagedBuild(installed), platform: "linux", service: systemd });
+    expect(result.err).toBe("");
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("Lingering is off for a");
+    expect(systemd.calls).toEqual(["lint", "bootout", "bootstrap"]);
+    const unit = await readFile(systemd.path, "utf8");
+    expect(unitProgram(unit)).toEqual([process.execPath, join(pierHome, "runner", "current", "dist", "pier.js"), "daemon", "run"]);
+    expect(unit).toContain(`EnvironmentFile=${environmentFileOf(systemd.path)}`);
+    expect(unit).toContain("KillMode=process");
+    expect(unit).not.toContain("sk-");
+    const variables = await readFile(environmentFileOf(systemd.path), "utf8");
+    expect(parseEnvironmentFile(variables)).toEqual({ PATH: "/bin:/opt/node/bin", PIER_HOME: pierHome, ANTHROPIC_API_KEY: 'sk-"test"' });
+    expect((await stat(environmentFileOf(systemd.path))).mode & 0o777).toBe(0o600);
+
+    const status = await runCommand(["status"], env, { build: packagedBuild(installed), platform: "linux", service: systemd });
+    expect(status.out).toMatch(/Service: +pier-daemon\.service, running, pid 42/);
+
+    const removed = await runCommand(["uninstall"], env, { build: packagedBuild(installed), platform: "linux", service: systemd });
+    expect(removed.code).toBe(0);
+    await expect(stat(systemd.path)).rejects.toThrow();
+    await expect(stat(environmentFileOf(systemd.path))).rejects.toThrow();
+  });
+
+  it("install says why there can be no service, such as no systemd user session, before it changes anything", async () => {
+    const pierHome = join(root, "home");
+    await mkdir(pierHome);
+    await writeFile(join(pierHome, "runner.json"), SAVED_RUNNER);
+    const installed = await fakePackage(join(root, "global", "pier"), "0.1.0");
+    const systemd = { ...fakeLaunchd(join(root, "pier-daemon.service"), "systemd"), unavailable: async () => "systemctl --user cannot reach it" };
+    const result = await runCommand(["install"], { PIER_HOME: pierHome }, { build: packagedBuild(installed), platform: "linux", service: systemd });
+    expect(result.code).toBe(1);
+    expect(result.err).toContain("systemctl --user cannot reach it");
+    expect(await currentVersion(pierHome)).toBeUndefined();
+  });
+
   it("says which command it does not know, and prints its help", async () => {
-    const options = { build: packagedBuild(root), platform: "darwin" as const, launchd: fakeLaunchd(join(root, "agent.plist")) };
+    const options = { build: packagedBuild(root), platform: "darwin" as const, service: fakeLaunchd(join(root, "agent.plist")) };
     expect(await runCommand(["reboot"], {}, options)).toMatchObject({ code: 2, err: expect.stringContaining('"reboot" is not a daemon command') });
     expect(await runCommand(["--help"], {}, options)).toMatchObject({ code: 0, out: expect.stringContaining("Usage: pier daemon <command>") });
   });

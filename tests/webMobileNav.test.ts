@@ -138,12 +138,12 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       expect(await sidebar.locator('a[href="#/docs"]').isVisible()).toBe(false);
       await assertMobileFit("Explicit #/ conversation list");
 
-      // 4. Non-owner member's More menu includes Runs (with live count) and excludes owner-only Debug & Manage.
+      // 4. More menu includes Runs (with live count), Debug, and Manage.
       await bottomNav.getByRole("button", { name: /^More\b/ }).click();
       await page.getByRole("menu").waitFor();
       await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
-      expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
-      expect(await page.getByRole("menuitem", { name: "Manage", exact: true }).count()).toBe(0);
+      await page.getByRole("menuitem", { name: "Debug", exact: true }).waitFor();
+      await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
       await page.keyboard.press("Escape");
 
       // 5. Owner mentions member in `#general` (Channels badge turns red `@1`) AND blocks a Task on member (`/` now lands on `#/activity`).

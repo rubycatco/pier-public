@@ -220,17 +220,17 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         if (person === workspace.owner) {
           await page.waitForURL(`**/#/board?task=${task.ref}`);
           await page.getByText("Review the proposal", { exact: true }).first().waitFor();
+          await page
+            .locator('nav[aria-label="Conversations"]')
+            .getByRole("button", { name: `@${workspace.owner.handle}` })
+            .click();
+          await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
+          await page.getByRole("menuitem", { name: "Debug", exact: true }).waitFor();
+          await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
+          await page.keyboard.press("Escape");
         } else {
           await page.getByRole("heading", { name: "Activity" }).waitFor();
           expect(new URL(page.url()).hash).toBe("#/inbox");
-          // Non-owner members see Runs in the bottom menu, never owner-only Debug or Manage (T-111).
-          await page
-            .locator('nav[aria-label="Conversations"]')
-            .getByRole("button", { name: "@bob" })
-            .click();
-          await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
-          expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
-          expect(await page.getByRole("menuitem", { name: "Manage", exact: true }).count()).toBe(0);
         }
       } finally {
         await context.close();

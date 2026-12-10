@@ -9,26 +9,19 @@
  */
 
 import { execFile } from "node:child_process";
-import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
+import { SERVICE_MARK, type ServiceManager, type ServiceSpec } from "./serviceManager.ts";
+
 export const LAUNCHD_LABEL = "com.rubycatco.pier.daemon";
 
 /** In every plist `pier daemon install` writes: one without it came from elsewhere, such as the script for checkouts. */
-export const PLIST_MARK = "Written by pier daemon install.";
+export const PLIST_MARK = SERVICE_MARK;
 
-export interface PlistSpec {
+export interface PlistSpec extends ServiceSpec {
   readonly label: string;
-  /** The node binary that runs the daemon. */
-  readonly node: string;
-  /** The CLI to start, through the `current` link. */
-  readonly entry: string;
-  readonly pierHome: string;
-  /** Every variable the daemon is given, PATH and PIER_HOME included. */
-  readonly environment: Readonly<Record<string, string>>;
-  readonly logFile: string;
 }
 
 const xml = (text: string): string => text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
@@ -65,28 +58,16 @@ ${environment}  </dict>
 `;
 }
 
-/** What install, uninstall and status need of launchd; tests give a fake. */
-export interface Launchd {
-  /** Where the plist goes: `~/Library/LaunchAgents/<label>.plist`. */
-  readonly plistPath: string;
-  /** Loads the plist: the daemon starts. */
-  bootstrap(): Promise<void>;
-  /** Unloads the service, stopping the daemon; nothing when it is not loaded. */
-  bootout(): Promise<void>;
-  /** The service as launchd has it, or undefined when it is not loaded. */
-  state(): Promise<{ readonly running: boolean; readonly pid: number | undefined } | undefined>;
-  /** Checks the plist's syntax. */
-  lint(): Promise<void>;
-}
-
 const run = promisify(execFile);
 
-export function systemLaunchd(label = LAUNCHD_LABEL): Launchd {
+export function systemLaunchd(label = LAUNCHD_LABEL): ServiceManager {
   const domain = `gui/${process.getuid?.() ?? 0}`;
   const service = `${domain}/${label}`;
   const plistPath = join(homedir(), "Library", "LaunchAgents", `${label}.plist`);
   return {
-    plistPath,
+    kind: "launchd",
+    label,
+    path: plistPath,
     async bootstrap() {
       await run("launchctl", ["bootstrap", domain, plistPath]);
     },
@@ -106,16 +87,10 @@ export function systemLaunchd(label = LAUNCHD_LABEL): Launchd {
     async lint() {
       await run("plutil", ["-lint", plistPath]);
     },
+    // A login session's launchd is there whenever a person is logged in to this Mac.
+    unavailable: async () => undefined,
+    caveats: async () => [],
   };
-}
-
-/** The plist that is there, or undefined. */
-export async function readPlist(path: string): Promise<string | undefined> {
-  try {
-    return await readFile(path, "utf8");
-  } catch {
-    return undefined;
-  }
 }
 
 /** The program a plist runs: its ProgramArguments, read loosely; enough to say what is installed. */

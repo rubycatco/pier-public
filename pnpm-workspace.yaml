@@ -5,16 +5,18 @@ packages:
 # esbuild (pulled in by drizzle-kit) verifies its platform binary.
 allowBuilds:
   esbuild: true
+  # Pulled in by the Pi packages (@google/genai); its script only checks versions.
+  protobufjs: false
 
 # pnpm holds back versions published in the last day. Pier pins this exact
 # version on purpose (docs/SUBSTRATE_AND_STACK.md §1.2).
 minimumReleaseAgeExclude:
   - '@botiverse/oar@0.147.0'
 
-# @botiverse/oar declares three optional dependencies Pier never loads (the
-# Bottega and Pi runtimes). `ignoredOptionalDependencies` has no effect on
-# pnpm 12.0.0; overriding each to "-" removes it (25 packages instead of ~400).
+# @botiverse/oar declares three optional dependencies. Pier never loads
+# Bottega, so it is removed: `ignoredOptionalDependencies` has no effect on
+# pnpm 12.0.0, while overriding it to "-" does. The two Pi packages stay: the
+# Pi runtime drives the `pi` CLI, and OAR reads Pi's session files with them
+# in the daemon (115 packages, 165 MB; docs/SUBSTRATE_AND_STACK.md §1.2).
 overrides:
   "@botiverse/oar>@botiverse/bottega": "-"
-  "@botiverse/oar>@earendil-works/pi-coding-agent": "-"
-  "@botiverse/oar>@earendil-works/pi-ai": "-"

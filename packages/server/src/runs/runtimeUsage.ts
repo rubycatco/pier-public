@@ -1,6 +1,6 @@
 /**
  * Runtime account usage (T-19): how much of its account's limits each runtime on a machine has used, read from the
- * machine's daemon, and Codex limit resets spent on the machine owner's word.
+ * machine's daemon, and Codex limit resets spent on the owner's word.
  *
  * Each read starts a process of the runtime's on the machine, so it is made only when nobody has read the account
  * yet, or when someone asks to refresh and the last read is more than `RUNTIME_USAGE_TIMING.refreshAfterMs` old (T-51).
@@ -35,7 +35,7 @@ import {
   type ServerFrame,
 } from "@pier/shared/protocol";
 
-import { canManageRunner, ownsRunner } from "../auth/permissions.ts";
+import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { runners, runtimeUsageSnapshots } from "../db/schema.ts";
@@ -49,7 +49,7 @@ export const RESET_ATTEMPT_WINDOW_MS = 60 * 60_000;
 /** How long an attempt's outcome is kept, so that a retry with its key is answered with it. */
 const ATTEMPT_KEPT_MS = 24 * 60 * 60_000;
 
-const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity" };
+const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", pi: "Pi" };
 const nameOf = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;
 
 function checkRuntime(runtime: string): void {
@@ -61,7 +61,7 @@ function checkRuntime(runtime: string): void {
 export interface RuntimeUsage {
   /** The runtime's usage on the machine as last read: read now only when nobody has yet, or on `refresh` when the last read is not very recent. */
   read(actor: Actor, runnerId: string, runtime: string, options: { readonly refresh: boolean }): Promise<RuntimeUsageResponse>;
-  /** Spends one of the account's limit resets, for the machine's owner. */
+  /** Spends one of the account's limit resets, for the person Pier serves. */
   redeem(actor: Actor, runnerId: string, runtime: string, body: LimitResetBody): Promise<LimitResetResponse>;
   /** A daemon's `runtime:usage`. */
   answered(runnerId: string, frame: RuntimeUsageFrame): void;
@@ -95,7 +95,6 @@ interface Outcome {
 interface Runner {
   readonly id: string;
   readonly name: string;
-  readonly ownerId: string;
 }
 
 interface Attempt {
@@ -172,7 +171,7 @@ export function createRuntimeUsage({
   const findRunner = async (runnerId: string): Promise<Runner> => {
     const [row] = isUuid(runnerId)
       ? await db
-          .select({ id: runners.id, name: runners.name, ownerId: runners.ownerActorId })
+          .select({ id: runners.id, name: runners.name })
           .from(runners)
           .where(eq(runners.id, runnerId.toLowerCase()))
       : [];
@@ -299,11 +298,10 @@ export function createRuntimeUsage({
     }
   };
 
-  const respond = async (actor: Actor, runner: Runner, runtime: string, { read, failed }: Outcome): Promise<RuntimeUsageResponse> => {
+  const respond = async (runner: Runner, runtime: string, { read, failed }: Outcome): Promise<RuntimeUsageResponse> => {
     const { usage } = read;
     const held = usage.status === "available" ? (usage.limit_resets?.available ?? 0) : 0;
     const redeemable = REDEEMABLE_RUNTIMES.includes(runtime);
-    const mine = ownsRunner(actor, runner.ownerId);
     const spent = held > 0 && redeemable && read.resetSpentAt !== undefined;
     const note =
       usage.status !== "available"
@@ -312,9 +310,7 @@ export function createRuntimeUsage({
           ? "Claude's limit resets are spent in Claude Code itself, with its /limit-reset command, on this computer."
           : spent
             ? "A limit reset was spent since this was read. Refresh to see what the account holds now."
-            : held > 0 && redeemable && !mine
-              ? `Only the owner of ${runner.name} can spend its limit resets: they are of the owner's account.`
-              : undefined;
+            : undefined;
     // Pier's own record of the account, which its agents' turns keep up to date: no read of the runtime's.
     const limit = (await listLimits(db, new Date(now()), { runnerIds: [runner.id] })).find((each) => each.runtime === runtime);
     return {
@@ -324,7 +320,7 @@ export function createRuntimeUsage({
       read_at: new Date(read.readAt).toISOString(),
       ...(failed === undefined ? {} : { refresh_failed: { status: failed.status, reason: failed.reason, at: new Date(failed.at).toISOString() } }),
       ...(limit === undefined ? {} : { limit }),
-      can_redeem: mine && redeemable && held > 0 && !spent,
+      can_redeem: redeemable && held > 0 && !spent,
       ...(note === undefined ? {} : { redeem_note: note }),
     };
   };
@@ -403,13 +399,10 @@ export function createRuntimeUsage({
 
   return {
     async read(actor, runnerId, runtime, { refresh }) {
-      if (actor.kind !== "human") throw new ForbiddenError("Only a person can read a computer's runtime usage.");
+      // As for a Run's transcript: the person Pier serves, whichever machine it is.
+      if (!isOwner(actor)) throw new ForbiddenError("Only a person can read a computer's runtime usage.");
       checkRuntime(runtime);
       const runner = await findRunner(runnerId);
-      // As for a Run's transcript: the machine's owner, and whoever runs the workspace.
-      if (!canManageRunner(actor, runner.ownerId)) {
-        throw new ForbiddenError(`Only the owner of ${runner.name}, or an admin, can read its runtime usage.`);
-      }
       const kept = await lastRead(runner.id, runtime);
       if (kept !== undefined) {
         const failure = failures.get(credentialKeyOf(runner.id, runtime));
@@ -420,19 +413,16 @@ export function createRuntimeUsage({
         const spentSinceTried = kept.resetSpentAt !== undefined && kept.resetSpentAt > tried;
         const soon = now() - tried < RUNTIME_USAGE_TIMING.refreshAfterMs && !spentSinceTried;
         if (!refresh || soon || !isRunnerOnline(runner.id)) {
-          return respond(actor, runner, runtime, failed === undefined ? { read: kept } : { read: kept, failed });
+          return respond(runner, runtime, failed === undefined ? { read: kept } : { read: kept, failed });
         }
       }
-      return respond(actor, runner, runtime, await readNow(runner, runtime));
+      return respond(runner, runtime, await readNow(runner, runtime));
     },
 
     async redeem(actor, runnerId, runtime, { idempotency_key: given, reset_id: resetId }) {
-      if (actor.kind !== "human") throw new ForbiddenError("Only a person can spend a limit reset.");
+      if (!isOwner(actor)) throw new ForbiddenError("Only a person can spend a limit reset.");
       checkRuntime(runtime);
       const runner = await findRunner(runnerId);
-      if (!ownsRunner(actor, runner.ownerId)) {
-        throw new ForbiddenError(`Only the owner of ${runner.name} can spend its limit resets: they are of the owner's account.`);
-      }
       if (!REDEEMABLE_RUNTIMES.includes(runtime)) {
         throw new LimitResetRefusedError(
           runtime === "claude"

@@ -123,6 +123,8 @@ export interface ThreadControls {
   readonly readOnly?: boolean | undefined;
   /** The fragment URL that opens the thread under `seq`, or undefined when none exists in read-only history. */
   href(seq: number): string | undefined;
+  /** Optional shareable fragment URL for "Copy thread link" (immutable `<dmId>:<seq>` for DMs); defaults to `href(seq)`. */
+  copyHref?(seq: number): string | undefined;
   /** Called when the user clicks a thread link, so another right-hand sidebar yields to the thread. */
   onOpen?(opener: HTMLAnchorElement): void;
 }
@@ -533,12 +535,12 @@ function ProjectionRow({
   );
 
   if (activeWaiting && liveTask !== undefined) {
-    const answerable = me.kind === "human" && mayAnswer(liveTask, me.handle);
-    const mayDecide = mayDecideApproval(liveTask, me);
+    const answerable = mayAnswer(liveTask, me.handle);
+    const mayDecide = mayDecideApproval(liveTask);
     const options = offeredOptions(liveTask, { answerable, mayDecide });
     const actionable = waitingOnMe || answerable || mayDecide;
     const request = requestKeyForTask(liveTask);
-    const heading = waitingHeading(liveTask, me.handle, message.sender_handle);
+    const heading = waitingHeading(liveTask, message.sender_handle);
     const shownPrompt = expanded ? activePrompt.full : activePrompt.headline;
 
     const openReply = (choice: TaskReplyChoice): void => {
@@ -1165,9 +1167,10 @@ function ChatRow({
   const hasPersistentChips =
     hasPersistentThreadLink || (threads !== undefined && threadWorking !== undefined) || hasOriginTasks;
   const hasPersistentFooter = hasPersistentChips || inlineReceipt !== null;
+  const threadCopyHref = threads?.copyHref !== undefined ? threads.copyHref(message.conv_seq) : threadHref;
   const copyLink =
-    threadHref !== undefined
-      ? { hash: threadHref, label: "Copy thread link" }
+    threadCopyHref !== undefined
+      ? { hash: threadCopyHref, label: "Copy thread link" }
       : enclosingThreadHash !== undefined
         ? { hash: enclosingThreadHash, label: "Copy thread link" }
         : undefined;
@@ -1539,7 +1542,7 @@ export interface MessageListProps {
   readonly head?: ReactNode;
   /** Shown at the top of the scrollable stream (even when earlier messages remain), such as a Task's overview in a sidebar. */
   readonly top?: ReactNode;
-  /** Owners only: opens the wake trace sidebar for a message or event. */
+  /** Opens the wake trace sidebar for a message or event. */
   readonly onDebug?: MessageDebugHandler | undefined;
   /** The message whose wake trace sidebar is currently open, if any. */
   readonly debugMessageId?: string | undefined;

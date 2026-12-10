@@ -4,7 +4,10 @@ import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 
 import {
+  docStructure,
   DOC_REF_PATTERN,
+  findSection,
+  sectionText,
   UUID_PATTERN,
   type ApiErrorResponse,
   type CreateDocBody,
@@ -39,10 +42,13 @@ import {
   formatDoc,
   formatDocConflicts,
   formatDocEdit,
+  formatDocOutline,
   formatDocs,
+  formatDocSection,
   formatDocSubmission,
   formatOverwrites,
   formatRefusedEdits,
+  formatSectionNotFound,
   withNotWoken,
 } from "./format.ts";
 
@@ -57,6 +63,8 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
       --home <target>              only those whose Home is this channel or direct conversation
   show <D-n>                     A Doc's text as it is now, and its open comments
       --blame                      who last changed each block, and in which version
+      --outline                    only its opening and its numbered sections
+      --section <n|heading>        only that section, its subsections included, as written
   edit <D-n>                     Change a Doc by quoting the text to replace
       --old <text> --new <text>    one Quote-Replace; repeat both for more, applied in order
       --summary <text>             what the change is, in a line
@@ -143,16 +151,36 @@ async function showOne({ client, show }: DocContext, args: string[]): Promise<nu
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { blame: { type: "boolean", default: false } },
+    options: { blame: { type: "boolean", default: false }, outline: { type: "boolean", default: false }, section: { type: "string" } },
   });
   atMost(1, positionals, "Name one Doc: pier doc show D-<n>.");
+  if (values.outline && values.section !== undefined) throw new UsageError("Use --outline or --section, not both.");
+  if (values.outline && values.blame) throw new UsageError("--blame shows text: use it with --section or on the whole Doc.");
   const path = docPath(positionals[0]);
   const doc = await client.get<DocContentResponse>(path);
-  const { comments } = await client.get<DocCommentsResponse>(`${path}/comments`);
-  show({ ...doc, comments }, (response) => {
-    const open = formatComments(response.comments, { openOnly: true });
-    return open === "" ? formatDoc(response, values.blame) : `${formatDoc(response, values.blame)}\n\n${open}`;
-  });
+  if (!values.outline && values.section === undefined) {
+    const { comments } = await client.get<DocCommentsResponse>(`${path}/comments`);
+    show({ ...doc, comments }, (response) => {
+      const open = formatComments(response.comments, { openOnly: true });
+      return open === "" ? formatDoc(response, values.blame) : `${formatDoc(response, values.blame)}\n\n${open}`;
+    });
+    return EXIT.done;
+  }
+  // A part of the Doc says only how many comment threads are open, and does not fetch them: they stay unseen, so an
+  // edit that touches text with comments not yet read is still held back until they are.
+  const threads = doc.doc.open_comments;
+  const structure = docStructure(doc.content);
+  if (values.outline) {
+    show({ ...doc, outline: structure, open_comment_threads: threads }, (response) => formatDocOutline(response, threads));
+    return EXIT.done;
+  }
+  const name = values.section ?? "";
+  const found = findSection(structure, name);
+  if (found.found === null) throw new UsageError(formatSectionNotFound(doc.doc.ref, name, doc.content, found.candidates));
+  const section = found.found;
+  show({ doc: doc.doc, section, text: sectionText(doc.content, section), open_comment_threads: threads }, () =>
+    formatDocSection(doc, section, values.blame, threads),
+  );
   return EXIT.done;
 }
 

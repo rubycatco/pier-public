@@ -4,6 +4,8 @@
  *
  * `pier wake --in 10m "look at the review"`: once, at that time, the agent is
  * woken in the conversation it set the wake in, and given its reason back.
+ * `pier wake --every day@00:20 "post the merge list"`: the same, at every time
+ * the rule names, until it is called off.
  */
 
 import type { ConversationDto } from "./index.ts";
@@ -18,14 +20,24 @@ export interface WakeDto {
   readonly agent_handle: string;
   /** Where the agent comes back to. */
   readonly conversation: ConversationDto;
+  /** When it comes due next. */
   readonly due_at: string;
   readonly reason: string;
   readonly created_at: string;
+  /**
+   * Set for a wake that comes back again and again: its rule as `parseEvery` writes it, such as `day@00:20`.
+   * Null for a wake that comes due once; absent from an older server.
+   */
+  readonly every?: string | null;
 }
 
-/** `POST /api/wakes`: an agent, from a Run, plans to come back to the conversation that Run is in. */
+/**
+ * `POST /api/wakes`: an agent, from a Run, plans to come back to the conversation that Run is in, once
+ * (`in_seconds`) or at every time a rule names (`every`, see `parseEvery`). Exactly one of the two.
+ */
 export interface SetWakeBody {
-  readonly in_seconds: number;
+  readonly in_seconds?: number | undefined;
+  readonly every?: string | undefined;
   readonly reason: string;
 }
 
@@ -108,4 +120,96 @@ export function hopLimitReason(limit: number, taskLimit: number | undefined): st
 export function formatNotWoken({ handles, hop, limit, task_limit }: NotWoken): string {
   const names = handles.map((handle) => `@${handle}`).join(", ");
   return `${names} ${handles.length === 1 ? "is" : "are"} not woken by it: this is hop ${hop} since a person's message, and ${hopLimitReason(limit, task_limit)}. A person's message starts the count over.`;
+}
+
+// --- Wakes that come back again and again ---
+
+export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;
+export type Weekday = (typeof WEEKDAYS)[number];
+
+/** The shortest and the longest time between two returns of a wake that is set `--every <length of time>`. */
+export const MIN_EVERY_SECONDS = 3_600;
+export const MAX_EVERY_SECONDS = 7 * 86_400;
+
+/**
+ * When a wake comes back, always in UTC: every so long (`6h`), every day at a time (`day@00:20`), or on some
+ * days of the week at a time (`mon,fri@08:30`).
+ */
+export type EveryRule =
+  | { readonly kind: "interval"; readonly seconds: number }
+  | { readonly kind: "daily"; readonly minute: number }
+  | { readonly kind: "weekly"; readonly days: readonly Weekday[]; readonly minute: number };
+
+/** What `pier wake --every` takes, for a message that says what went wrong. */
+export const EVERY_FORMS = "6h (every so long, 1h to 7d), day@00:20 (every day at that time, UTC) or mon,fri@08:30 (those days at that time, UTC)";
+
+const pad = (n: number): string => String(n).padStart(2, "0");
+const clock = (minute: number): string => `${pad(Math.floor(minute / 60))}:${pad(minute % 60)}`;
+
+/** The rule a `--every` value names, or what is wrong with it. Write it back with `everyText` to store it. */
+export function parseEvery(text: string): { readonly rule: EveryRule } | { readonly error: string } {
+  const value = text.trim().toLowerCase();
+  const at = /^([a-z,]+)@(\d{1,2}):(\d{2})$/.exec(value);
+  if (at !== null) {
+    const [, days = "", hours = "", minutes = ""] = at;
+    if (Number(hours) > 23 || Number(minutes) > 59) return { error: `${hours}:${minutes} is not a time of day: write it as 00:00 to 23:59, in UTC.` };
+    const minute = Number(hours) * 60 + Number(minutes);
+    if (days === "day") return { rule: { kind: "daily", minute } };
+    const named = days.split(",");
+    const unknown = named.find((day) => !(WEEKDAYS as readonly string[]).includes(day));
+    if (unknown !== undefined) return { error: `"${unknown}" is not a day: name days as ${WEEKDAYS.join(",")}, or write day@HH:MM for every day.` };
+    return { rule: { kind: "weekly", days: WEEKDAYS.filter((day) => named.includes(day)), minute } };
+  }
+  const seconds = secondsIn(value);
+  if (seconds === undefined || seconds === 0) return { error: `"${text.trim()}" is not a rule. Write ${EVERY_FORMS}.` };
+  if (seconds % 60 !== 0) return { error: "Write the time between returns in whole minutes." };
+  if (seconds < MIN_EVERY_SECONDS || seconds > MAX_EVERY_SECONDS) {
+    return { error: `A wake comes back every ${formatDuration(MIN_EVERY_SECONDS)} at the most often and every ${formatDuration(MAX_EVERY_SECONDS)} at the least.` };
+  }
+  return { rule: { kind: "interval", seconds } };
+}
+
+/** The rule as it is stored and shown to agents: `6h`, `1h30m`, `day@00:20`, `mon,fri@08:30`. */
+export function everyText(rule: EveryRule): string {
+  if (rule.kind === "daily") return `day@${clock(rule.minute)}`;
+  if (rule.kind === "weekly") return `${rule.days.join(",")}@${clock(rule.minute)}`;
+  const days = Math.floor(rule.seconds / UNITS.d);
+  const hours = Math.floor((rule.seconds % UNITS.d) / UNITS.h);
+  const minutes = Math.floor((rule.seconds % UNITS.h) / UNITS.m);
+  return `${days > 0 ? `${days}d` : ""}${hours > 0 ? `${hours}h` : ""}${minutes > 0 ? `${minutes}m` : ""}`;
+}
+
+const DAY_NAMES: Record<Weekday, string> = { sun: "Sun", mon: "Mon", tue: "Tue", wed: "Wed", thu: "Thu", fri: "Fri", sat: "Sat" };
+
+/** The rule in words, after "comes back": `every day at 00:20 UTC`, `every Mon, Fri at 08:30 UTC`, `every 6 h`. */
+export function describeEvery(rule: EveryRule): string {
+  if (rule.kind === "daily") return `every day at ${clock(rule.minute)} UTC`;
+  if (rule.kind === "weekly") return `every ${rule.days.map((day) => DAY_NAMES[day]).join(", ")} at ${clock(rule.minute)} UTC`;
+  return `every ${formatDuration(rule.seconds)}`;
+}
+
+/** `describeEvery` of a stored rule, or the rule as stored when this version cannot read it. */
+export function describeStoredEvery(text: string): string {
+  const parsed = parseEvery(text);
+  return "rule" in parsed ? describeEvery(parsed.rule) : `every ${text}`;
+}
+
+/**
+ * The first time after `now` that the rule names. An interval counts on past the time the wake was last due
+ * (or set), the second argument, so its returns keep their place however late a pass finds them; times missed
+ * meanwhile are skipped, not made up for.
+ */
+export function nextEvery(rule: EveryRule, from: Date, now: Date): Date {
+  if (rule.kind === "interval") {
+    const step = rule.seconds * 1_000;
+    const passed = Math.max(0, Math.floor((now.getTime() - from.getTime()) / step) + 1);
+    return new Date(from.getTime() + passed * step);
+  }
+  const midnight = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  for (let day = 0; day <= 7; day += 1) {
+    const at = new Date(midnight + day * UNITS.d * 1_000 + rule.minute * 60_000);
+    const weekday = WEEKDAYS[at.getUTCDay()];
+    if (at > now && (rule.kind === "daily" || (weekday !== undefined && rule.days.includes(weekday)))) return at;
+  }
+  throw new Error("A weekly rule names no day");
 }

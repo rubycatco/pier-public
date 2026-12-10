@@ -147,10 +147,8 @@ const ask = async (authorization: string | undefined, handle = workspace.agent.h
 const basic = (token: string, user = "pier"): string => `Basic ${Buffer.from(`${user}:${token}`).toString("base64")}`;
 
 describe("who reaches an agent's memory", () => {
-  it("is the agent, the daemon of its machine, and the workspace's owner and admins; with the token as a bearer token or as git's password", async () => {
-    const admin = await database.db.transaction((tx) => createActor(tx, "human", { role: "admin" }));
-
-    for (const token of [workspace.owner.token, admin.token, workspace.agent.token, workspace.runnerToken]) {
+  it("is the agent, the daemon of its machine, and the workspace's owner; with the token as a bearer token or as git's password", async () => {
+    for (const token of [workspace.owner.token, workspace.agent.token, workspace.runnerToken]) {
       expect((await ask(`Bearer ${token}`)).status).toBe(200);
       expect((await ask(basic(token))).status).toBe(200);
       expect((await ask(basic(token), workspace.agent.handle, "git-receive-pack")).status).toBe(200);

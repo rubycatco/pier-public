@@ -8,7 +8,6 @@ import {
   channelActiveTasks,
   channelActiveThreads,
   channelVisibilityCopy,
-  formatChannelAttentionCounts,
   type ChannelWithAttention,
 } from "../channels/channelDetails.ts";
 import type { ThreadWorkingSummary } from "../messages/threadSignals.ts";
@@ -99,16 +98,12 @@ export function ChannelDetailsPane({
 }: ChannelDetailsPaneProps) {
   const { me, boardView } = useSession();
   const { isPinned, togglePin } = useChannelPins();
-  const isOwner = me.kind === "human" && me.role === "owner";
   const channelName = channel.replace(/^#/, "");
   const channelId = conversationId ?? channelInfo?.id;
   const pinned = isPinned(channelId);
   const effectiveKind = channelInfo?.kind === "private" || kind === "private" ? "private" : "channel";
   const visibility = channelVisibilityCopy(effectiveKind);
   const guide: ChannelGuideDto | null = channelInfo?.guide ?? null;
-  const attentionSummary = formatChannelAttentionCounts(channelInfo);
-  // Roster visibility follows `/api/channels/:name/members`: channel members and workspace owners.
-  const mayReadRoster = isOwner || channelInfo === undefined || channelInfo.member === true;
 
   const actions = useChannelSettingsActions(channelName);
   const [editingGuide, setEditingGuide] = useState(false);
@@ -133,10 +128,10 @@ export function ChannelDetailsPane({
         truncated: openTasksQuery.data?.truncated ?? false,
         channelId,
         channelTarget: channel,
-        myHandle: me.kind === "human" ? me.handle : undefined,
+        myHandle: me.handle,
         runs,
       }),
-    [openTasksQuery.data, waitingOnMeQuery.data, channelId, channel, me.kind, me.handle, runs],
+    [openTasksQuery.data, waitingOnMeQuery.data, channelId, channel, me.handle, runs],
   );
 
   const activeDocs = useMemo(
@@ -202,15 +197,13 @@ export function ChannelDetailsPane({
               <span className={`${CHIP} ${TONE.neutral}`}>{visibility.label}</span>
               {channelId !== undefined && (
                 <span className="ml-auto flex shrink-0 items-center gap-1">
-                  {isOwner && (
-                    <button
-                      type="button"
-                      onClick={() => setRenaming(true)}
-                      className={`${QUIET_BUTTON} px-1.5 py-0.5 text-xs`}
-                    >
-                      Rename
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRenaming(true)}
+                    className={`${QUIET_BUTTON} px-1.5 py-0.5 text-xs`}
+                  >
+                    Rename
+                  </button>
                   <button
                     type="button"
                     aria-label={pinned ? `Unpin ${channel}` : `Pin ${channel}`}
@@ -235,7 +228,7 @@ export function ChannelDetailsPane({
         <section className="px-4 py-3.5">
           <div className="flex items-baseline justify-between gap-2">
             <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">Guide</h3>
-            {isOwner && guide !== null && channelId !== undefined && (
+            {guide !== null && channelId !== undefined && (
               <button
                 type="button"
                 aria-expanded={editingGuide}
@@ -246,7 +239,7 @@ export function ChannelDetailsPane({
               </button>
             )}
           </div>
-          {guide !== null ? (
+          {guide !== null && (
             <a
               href={hashForDoc(guide.doc)}
               className="mt-2 flex min-w-0 items-center gap-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2.5 shadow-2xs transition-colors hover:border-ink-300 hover:bg-ink-50 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700 dark:hover:bg-ink-800/50"
@@ -255,19 +248,15 @@ export function ChannelDetailsPane({
               <span className="min-w-0 flex-1 truncate text-sm font-medium">{guide.title}</span>
               <span className="shrink-0 text-xs text-ink-400 tabular-nums">v{guide.version}</span>
             </a>
-          ) : !isOwner ? (
-            <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">No guide Doc is bound to this channel.</p>
-          ) : null}
-          {isOwner && channelId !== undefined && (guide === null || editingGuide) && (
+          )}
+          {channelId !== undefined && (guide === null || editingGuide) && (
             <div className="mt-2">
               <ChannelGuideControl channel={{ id: channelId, name: channelName }} guide={guide} actions={actions} />
             </div>
           )}
-          {(guide !== null || isOwner) && (
-            <p className="mt-1.5 text-[11px] leading-relaxed text-ink-500 dark:text-ink-400">
-              An agent's new session here is shown the guide, and later what changed in it.
-            </p>
-          )}
+          <p className="mt-1.5 text-[11px] leading-relaxed text-ink-500 dark:text-ink-400">
+            An agent's new session here is shown the guide, and later what changed in it.
+          </p>
         </section>
 
         {/* Active & recent discussion Threads in #channel */}
@@ -355,13 +344,11 @@ export function ChannelDetailsPane({
           )}
         </section>
 
-        {/* Joined: Watching agents, On standby agents, People */}
+        {/* Joined: Watching agents, On standby agents, You */}
         <section className="px-4 py-3.5">
           <ChannelJoinedRoster
             channelId={channelId}
             channelName={channelName}
-            mayReadRoster={mayReadRoster}
-            attentionSummary={attentionSummary}
             actions={actions}
           />
         </section>

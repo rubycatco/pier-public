@@ -48,10 +48,18 @@ import {
   TASK_WAITING_ON,
   TASK_DECISIONS,
   WAKE_TRACE_STEPS,
+  type MachineDiskDto,
+  type MachineMemoryDto,
   type RuntimeCatalogDto,
   type TaskMergedPrDto,
   type TaskResult,
 } from "@pier/shared/protocol";
+
+/** `runners.machine`: each of a computer's readings that ever succeeded, the latest of each. */
+export interface RunnerMachineReading {
+  readonly memory?: MachineMemoryDto;
+  readonly disk?: MachineDiskDto;
+}
 
 /**
  * `column IN ('a', 'b')` with the values written into the SQL text: CHECK
@@ -111,6 +119,8 @@ export const runners = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     /** The models each runtime on the machine offered when its daemon last asked them (`runner:models`). */
     runtimeModels: jsonb("runtime_models").$type<Record<string, RuntimeCatalogDto>>(),
+    /** Its memory and disk as its daemon last read each (`runner:machine`); a failed reading leaves the last one. */
+    machine: jsonb("machine").$type<RunnerMachineReading>(),
     /** What its daemon said it is when it last connected (`runner:ready`): package version, commit and protocol versions. */
     version: text("version"),
     buildSha: text("build_sha"),
@@ -694,11 +704,13 @@ export const taskDecisions = pgTable(
 );
 
 /**
- * An agent's plan to come back to a conversation at a later time, once (`pier wake`, docs/DESIGN.md §4.5).
+ * An agent's plan to come back to a conversation at a later time, once or by a rule (`pier wake`,
+ * docs/DESIGN.md §4.5).
  *
  * The one thing Pier keeps about a wake that has not happened yet: nothing in a conversation can say "at
  * 12:10". When the time comes, the server posts an event there and marks the row; from then on the wake is a
- * message like any other, found by the same query as every other message that needs an agent.
+ * message like any other, found by the same query as every other message that needs an agent. A wake with a
+ * rule is not marked: its `due_at` moves on to the next time the rule names, until it is called off.
  */
 export const wakes = pgTable(
   "wakes",
@@ -714,9 +726,17 @@ export const wakes = pgTable(
       .references(() => conversations.id, { onDelete: "cascade" }),
     dueAt: timestamp("due_at", { withTimezone: true }).notNull(),
     reason: text("reason").notNull(),
-    /** `wake_depth` of the event that wakes the agent: one more than that of the Run that set the wake. */
+    /** The rule by which it comes back again and again, such as `day@00:20` (`parseEvery`); NULL for a wake that comes due once. */
+    every: text("every"),
+    /**
+     * `wake_depth` of the event that wakes the agent: one more than that of the Run that set the wake. Every
+     * return of a wake with a rule has it too, until a person speaks there; from then on they have 1.
+     */
     wakeDepth: integer("wake_depth").notNull(),
-    /** The conversation's `last_seq` when the wake was set: a person who speaks there afterwards starts the hops over. */
+    /**
+     * The conversation's `last_seq` when the wake was set, or last came due if it has a rule: a person who speaks
+     * there afterwards starts the hops over.
+     */
     setSeq: bigint("set_seq", { mode: "number" }).notNull(),
     createdAt: createdAt(),
     /** When its event was posted. */

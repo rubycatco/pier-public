@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { changes } from "../testing.ts";
 import { deniedTools } from "./deniedTools.ts";
-import { antigravityNotice, loadRuntimeDriver, oarDriver, runtimeEvent, usageByModelOf, usageDto, usageFromTotals, wholeTokens } from "./oarAdapter.ts";
+import { antigravityNotice, loadRuntimeDriver, oarDriver, piFailedTurn, runtimeEvent, usageByModelOf, usageDto, usageFromTotals, wholeTokens } from "./oarAdapter.ts";
 import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
@@ -1120,5 +1120,57 @@ require("node:readline").createInterface({ input: process.stdin }).on("line", (l
       { kind: "text", text: LOCATION },
       { kind: "turn_ended", outcome: "failed", reason: REASON },
     ]);
+  });
+});
+
+/** A failed turn of pi's as OAR reports it. */
+const piFailed = (failure: "rate_limited" | "invalid_request" | "auth" | "unknown", reason: string, status?: number) =>
+  ({ kind: "failed", failure, reason, ...(status === undefined ? {} : { status }) }) as const;
+
+describe("pi's failures on the Google AI Ultra plan", () => {
+  // pi 1.9's messages (pi-ai `test/google-interactions-errors.test.ts`), each with the class OAR 0.147.0's `piFailure` gives it.
+  const ENDED = Date.parse("2026-12-10T09:00:00.000Z");
+
+  it("takes the monthly allowance for a quota, with the reset pi reports", () => {
+    const google = piFailed(
+      "rate_limited",
+      "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Switch to a Gemini API key (https://aistudio.google.com/apikey) or wait for it to reset. Resets in 12d 3h. Learn more: https://ai.dev/connect",
+      429,
+    );
+    expect(piFailedTurn(google, ENDED)).toEqual({ ...google, failure: "quota", resetsAt: "2026-12-22T12:00:00.000Z" });
+
+    const pis = piFailed("rate_limited", "429 Too many requests. Monthly Google AI Ultra allowance reached (resets in 5h 19m). Use a Gemini API key until then. Learn more: https://ai.dev/connect", 429);
+    expect(piFailedTurn(pis, ENDED)).toEqual({ ...pis, failure: "quota", resetsAt: "2026-12-10T14:19:00.000Z" });
+    const minutes = piFailed("rate_limited", "429 Too many requests. Monthly Google AI Ultra allowance reached (resets in 7m). Use a Gemini API key until then.", 429);
+    expect(piFailedTurn(minutes, ENDED)).toMatchObject({ failure: "quota", resetsAt: "2026-12-10T09:07:00.000Z" });
+  });
+
+  it("leaves the reset to Pier when pi reports none", () => {
+    const google = piFailed("rate_limited", "429 You've reached your monthly Google AI Ultra allowance in third-party apps. Switch to a Gemini API key (https://aistudio.google.com/apikey) or wait for it to reset. Learn more: https://ai.dev/connect", 429);
+    const turn = piFailedTurn(google, ENDED);
+    expect(turn).toEqual({ ...google, failure: "quota" });
+    expect(turn).not.toHaveProperty("resetsAt");
+  });
+
+  it("takes a model the plan does not include for that model's failure, not a limit of the account", () => {
+    const zeroLimit = piFailed("rate_limited", "429 Resource exhausted. gemini-4-hydrogen is not available on the Google AI Ultra plan. Choose another model.", 429);
+    expect(piFailedTurn(zeroLimit, ENDED)).toEqual({ ...zeroLimit, failure: "model_unavailable" });
+    const perUser = piFailed(
+      "invalid_request",
+      "400 Model gemini-4-argon is not supported for per-user quota requests. gemini-4-argon is not available on the Google AI Ultra plan. Choose another model.",
+      400,
+    );
+    expect(piFailedTurn(perUser, ENDED)).toEqual({ ...perUser, failure: "model_unavailable" });
+  });
+
+  it("leaves every other failure as OAR reads it", () => {
+    for (const turn of [
+      piFailed("rate_limited", "429 Too many requests.", 429),
+      piFailed("auth", "401 Request had invalid authentication credentials. Run /login to sign in again.", 401),
+      piFailed("unknown", "Your Google AI Ultra plan sign-in is no longer valid. Run /login to sign in again."),
+      piFailed("invalid_request", "400 User location is not supported for the API use.", 400),
+    ]) {
+      expect(piFailedTurn(turn, ENDED)).toBe(turn);
+    }
   });
 });

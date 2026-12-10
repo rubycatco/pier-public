@@ -179,7 +179,7 @@ export interface MessageDto {
   readonly waiting_event_id?: string | undefined;
   /**
    * Set on a message the server wrote on its own, such as a new build saying which Tasks' pull requests went
-   * live with it. It is shown as Pier server's: `sender_id` is only the actor it is stored under (the first owner),
+   * live with it. It is shown as Pier server's: `sender_id` is only the actor it is stored under (the owner),
    * and the message is news for that actor as well.
    */
   readonly by_server?: true | undefined;
@@ -293,7 +293,7 @@ export interface SendMessageResponse {
   /** Agents the message would have woken, had the limit on agents waking agents not been reached. */
   readonly not_woken?: NotWoken | undefined;
   /**
-   * Those the message mentioned and put in the channel, not in it until then (a person's mention in a channel or a
+   * Those the message mentioned and put in the channel, not in it until then (the owner's mention in a channel or a
    * thread under one; see `ActorDto.joins_on_mention`). Absent when it put no one there, and on a replay.
    */
   readonly joined?: { readonly channel: string; readonly handles: readonly string[] } | undefined;
@@ -714,9 +714,9 @@ export interface MentionableActorDto extends ActorDto {
   /** Whether the actor is in the channel: joined it, as opposed to merely seeing a public one. */
   readonly in_channel?: boolean | undefined;
   /**
-   * Whether the caller's mention of the actor there puts the actor in the channel. True for one not in it yet,
-   * when the caller is a person and the channel is public, or the caller is an owner. In a private channel an
-   * owner is therefore offered everyone, and the one put in it can read its whole history.
+   * Whether the caller's mention of the actor there puts the actor in the channel. True for one not in it yet
+   * when the caller is the owner, in a public channel and a private one alike. In a private channel the owner is
+   * therefore offered everyone, and the one put in it can read its whole history.
    */
   readonly joins_on_mention?: boolean | undefined;
 }
@@ -756,6 +756,7 @@ export * from "./avatar.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";
 export * from "./debugReport.ts";
+export * from "./docOutline.ts";
 export * from "./docs.ts";
 export * from "./manage.ts";
 export * from "./memory.ts";

@@ -1041,18 +1041,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
   }, 30_000);
 
   it("shows who asks, the primary request with PR link, and direct reply controls across Board, TaskPane, and channel projections (T-71)", async ({ web }) => {
-    const { api, browser, database, server, signIn, workspace } = web;
+    const { api, browser, server, signIn, workspace } = web;
     const t48VerbatimReason =
       "PR #81 已就绪，等合并：https://github.com/rubycatco/pier/pull/81 （cf64a33：CI 通过，Codex 代码与安全审查均无问题；真实 Claude 回合门槛已通过）。合并后我关闭 T-48。服务端部署按 D-4 由 @v50 负责；首次从 checkout 迁移需手动停 herdr 里的 daemon，并加 --wait（旧版空闲计时器 1 小时）。";
-
-    const bystander = await database.db.transaction(async (tx) => {
-      const actor = await createActor(tx, "human", { displayName: "Alice", role: "member" });
-      await tx.insert(schema.conversationMembers).values({
-        conversationId: workspace.channelId,
-        actorId: actor.id,
-      });
-      return actor;
-    });
 
     const origin = await api<{ message: { conv_seq: number } }>(
       "POST",
@@ -1150,7 +1141,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await paneBanner.getByRole("button", { name: "Answer", exact: true }).click();
       await expect.poll(async () => await paneBanner.count()).toBe(0);
 
-      // Re-open the thread: the answered projection no longer invites an answer, and asking someone else shows "@agent asks @alice_reviewer".
+      // Re-open the thread: the answered projection no longer invites an answer; a new waiting note defers inline image attachments on Board and thread projections.
       await page.goto(`${server.url}/${hashForTarget(originThread)}`, { waitUntil: "networkidle" });
       await expect.poll(async () => await page.locator(`li[data-projection-waiting="${t48Ref}"]`).count()).toBe(0);
 
@@ -1160,7 +1151,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         {
           status: "waiting",
           waiting_on: "answer",
-          waiting_for: bystander.handle,
+          waiting_for: workspace.owner.handle,
           waiting_note:
             "要我合并 [PR #81](https://github.com/rubycatco/pier/pull/81) 吗？ ![shot](/api/attachments/00000000-0000-4000-8000-000000000001/shot.png) 点 Answer，回『可以合并』即可。",
         },
@@ -1180,11 +1171,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(attachmentFetches).toBe(0);
 
       await page.goto(`${server.url}/${hashForTarget(originThread)}`, { waitUntil: "networkidle" });
-      const otherPersonProjection = page.locator(`li[data-projection-waiting="${t48Ref}"]`);
-      await otherPersonProjection.waitFor();
-      expect(await otherPersonProjection.textContent()).toContain(`@${workspace.agent.handle} asks @${bystander.handle}`);
-      expect(await otherPersonProjection.textContent()).not.toContain("asks you");
-      expect(await otherPersonProjection.getByRole("button", { name: "Answer…" }).count()).toBe(0);
+      const deferredProjection = page.locator(`li[data-projection-waiting="${t48Ref}"]`);
+      await deferredProjection.waitFor();
+      expect(await deferredProjection.textContent()).toContain(`@${workspace.agent.handle} asks you`);
+      expect(await deferredProjection.locator("img").count()).toBe(0);
       expect(attachmentFetches).toBe(0);
     } finally {
       await context.close();

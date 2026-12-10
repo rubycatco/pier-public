@@ -18,17 +18,19 @@ import {
   type ChannelsResponse,
   type MeResponse,
   type MessageDto,
+  type RunDto,
 } from "@pier/shared/protocol";
 
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { BOARD_HASH, hashForBoard, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
-import { describeRunActivity, WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { describeTaskActivity, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import {
   arrangeBoard,
   asksAnAgent,
   buildCreateTaskBody,
   CLOSED_TASKS_FETCHED,
+  describeScheduledTaskWake,
   directionForBoardKey,
   hasBoardCard,
   matchesBoardFilters,
@@ -81,6 +83,7 @@ import {
   messageOf,
   useActors,
   useChannels,
+  useDisplayTimeZone,
   useInbox,
   useNow,
   useRuns,
@@ -88,6 +91,7 @@ import {
   useTasks,
   useTasksUndeployed,
   useTasksWaitingOnMe,
+  useWakes,
 } from "./session.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
@@ -119,7 +123,9 @@ function Card({
   card,
   me,
   agents,
+  runs,
   now,
+  displayTimeZone,
   selected,
   onRegisterCard,
   onSelectCard,
@@ -128,21 +134,34 @@ function Card({
   readonly card: TaskCard;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string>;
+  readonly runs: readonly RunDto[] | undefined;
   readonly now: number;
+  readonly displayTimeZone: string;
   readonly selected: boolean;
   onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
   onSelectCard(ref: string): void;
   onOpenReply(ref: string, choice: TaskReplyChoice, request: string | null): void;
 }) {
-  const { task, inbox, working, activeRun, queued, heldUpBy, waitsOnMe } = card;
+  const { task, inbox, working, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
   const merged = mergedPrsChip(task.merged_prs, task.status);
   const closed = task.status === "done" || task.status === "canceled";
-  const activity = activeRun === undefined ? null : describeRunActivity(activeRun, now);
-  const byOtherAgent = activeRun !== undefined && activeRun.agent_handle !== task.assignee;
+  const liveActivity = working ? describeTaskActivity(task, runs, now) : null;
+  const scheduledWake = useMemo(
+    () =>
+      scheduledWakes.length === 0
+        ? null
+        : describeScheduledTaskWake(
+            scheduledWakes,
+            task.assignee,
+            now,
+            (iso) => formatTime(iso, new Date(now), displayTimeZone),
+          ),
+    [scheduledWakes, task.assignee, now, displayTimeZone],
+  );
   const isWaiting = task.status === "waiting";
   const asking = asksAnAgent(task);
-  const answerable = me.kind === "human" && mayAnswer(task, me.handle);
-  const mayDecide = mayDecideApproval(task, me);
+  const answerable = mayAnswer(task, me.handle);
+  const mayDecide = mayDecideApproval(task);
   const options = isWaiting ? offeredOptions(task, { answerable, mayDecide }) : [];
   const request = requestKeyForTask(task);
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
@@ -151,7 +170,7 @@ function Card({
     () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole: task.waiting_action != null }) : { headline: null, full: null, hasMore: false }),
     [isWaiting, task.waiting_note, task.waiting_action],
   );
-  const heading = isWaiting ? waitingHeading(task, me.handle) : "";
+  const heading = isWaiting ? waitingHeading(task) : "";
   const shownPrompt = expanded ? prompt.full : prompt.headline;
   const showWaitingBox = isWaiting && (shownPrompt !== null || answerable || mayDecide);
 
@@ -159,22 +178,43 @@ function Card({
     ? "border-signal-500 bg-signal-50/40 ring-2 ring-signal-500/25 dark:border-signal-400 dark:bg-signal-950/25 dark:ring-signal-400/25"
     : waitsOnMe
       ? "border-amber-400 bg-amber-50/35 ring-1 ring-amber-400/35 hover:border-amber-500 hover:shadow-sm dark:border-amber-500/70 dark:bg-amber-950/20 dark:ring-amber-500/30 dark:hover:border-amber-400"
-      : "border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm dark:border-ink-800 dark:bg-ink-900 dark:hover:border-ink-700";
+      : unattended
+        ? "border-rose-300 bg-rose-50/30 ring-1 ring-rose-300/35 hover:border-rose-400 hover:shadow-sm dark:border-rose-500/55 dark:bg-rose-950/20 dark:ring-rose-500/25 dark:hover:border-rose-400"
+        : "border-ink-200 bg-white hover:border-ink-300 hover:shadow-sm dark:border-ink-800 dark:bg-ink-900 dark:hover:border-ink-700";
 
   const nonBusyTitle =
     queued !== undefined && queued.reason !== "busy"
-      ? `@${queued.agent_handle}: ${formatWakeWait(queued, queued.heldBy, formatTime)}`
+      ? `@${queued.agent_handle}: ${formatWakeWait(queued, queued.heldBy, (iso) => formatTime(iso, new Date(now), displayTimeZone))}`
       : undefined;
+  const unattendedTitle = unattended
+    ? "In progress with no active Run, queued wake, or scheduled return"
+    : undefined;
+  const cardTitle = nonBusyTitle ?? scheduledWake?.title ?? unattendedTitle;
+  const activityText =
+    liveActivity === null
+      ? null
+      : liveActivity.byOtherAgent
+        ? `@${liveActivity.agentHandle}: ${liveActivity.summary ?? (liveActivity.status === "starting" ? "Starting…" : "Working")}`
+        : (liveActivity.summary ?? (liveActivity.status === "starting" ? "Starting…" : "Working"));
 
   return (
     <li>
       <div
-        title={nonBusyTitle}
+        title={cardTitle}
+        data-task-unattended={unattended ? "true" : undefined}
         className={`relative rounded-lg border px-3 py-2.5 shadow-xs transition has-[[data-task-card]:focus-visible]:border-signal-500 has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500/35 ${borderTone}`}
       >
         <p className="flex h-5 items-center gap-1.5 text-xs text-ink-400">
           <span className={REF}>{task.ref}</span>
-          {working && <Working label={`An agent is working on ${task.ref}`} />}
+          {working && (
+            <Working
+              label={
+                liveActivity !== null
+                  ? `@${liveActivity.agentHandle} is working on ${task.ref}`
+                  : `An agent is working on ${task.ref}`
+              }
+            />
+          )}
           <UnreadBadge
             unread={inbox === undefined ? undefined : { count: inbox.unread, capped: inbox.unread_capped, mentioned: inbox.mentioned }}
             className="ml-auto"
@@ -275,25 +315,63 @@ function Card({
             {task.title}
           </a>
         </p>
-        {activity !== null && (
-          <p className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px] text-ink-600 dark:text-ink-300">
-            {(activity.summary !== null || byOtherAgent) && (
-              <span className="min-w-0 truncate font-mono">
-                {byOtherAgent && activeRun !== undefined
-                  ? `@${activeRun.agent_handle}${activity.summary === null ? "" : `: ${activity.summary}`}`
-                  : activity.summary}
-              </span>
-            )}
-            {activity.age !== null && (
-              <span className={`shrink-0 ${activity.stale ? "font-medium text-amber-700 dark:text-amber-400" : "text-ink-400 dark:text-ink-500"}`}>
-                {activity.summary !== null || byOtherAgent ? `· ${activity.age}` : activity.age}
+        {liveActivity !== null && activityText !== null && (
+          <p
+            data-task-live-state="working"
+            className="mt-1.5 flex min-w-0 items-center gap-1.5 text-[11px] text-ink-600 dark:text-ink-300"
+          >
+            <span
+              className={`min-w-0 truncate ${
+                liveActivity.summary !== null ? "font-mono" : "font-medium text-ink-500 dark:text-ink-400"
+              }`}
+            >
+              {activityText}
+            </span>
+            {liveActivity.age !== null && (
+              <span className={`shrink-0 ${liveActivity.stale ? "font-medium text-amber-700 dark:text-amber-400" : "text-ink-400 dark:text-ink-500"}`}>
+                · {liveActivity.age}
               </span>
             )}
           </p>
         )}
         {queued?.reason === "busy" && (
-          <p className={`mt-1.5 rounded-md px-2 py-1 text-xs leading-snug break-words ${TONE.amber}`}>
+          <p data-task-live-state="queued" className={`mt-1.5 rounded-md px-2 py-1 text-xs leading-snug break-words ${TONE.amber}`}>
             @{queued.agent_handle}: <BusyWaitNote target={queued.busyTarget} linkClassName={`relative z-10 ${LINK}`} />
+          </p>
+        )}
+        {queued !== undefined && queued.reason !== "busy" && (
+          <p data-task-live-state="queued" className="mt-1.5 flex flex-wrap items-center gap-1.5">
+            <span className={`${CHIP} max-w-full break-words ${CHIP_TONE.waiting}`} title={nonBusyTitle}>
+              {WAKE_WAIT_LABEL[queued.reason]}
+            </span>
+          </p>
+        )}
+        {scheduledWake !== null && (
+          <div data-task-live-state="scheduled" title={scheduledWake.title} className="mt-1.5 min-w-0 space-y-0.5">
+            <p className="flex min-w-0 items-center gap-1.5">
+              <span className={`${CHIP} max-w-full gap-1 ${TONE.sea}`}>
+                <Icon name="clock" className="size-3" />
+                <span className="truncate">{scheduledWake.label}</span>
+                {scheduledWake.extraCount > 0 && (
+                  <span className="shrink-0 opacity-75 tabular-nums">+{scheduledWake.extraCount}</span>
+                )}
+              </span>
+            </p>
+            {(scheduledWake.reason !== null || scheduledWake.byOtherAgent) && (
+              <p className="truncate text-[11px] text-ink-500 dark:text-ink-400">
+                {scheduledWake.byOtherAgent
+                  ? `@${scheduledWake.agentHandle}${scheduledWake.reason === null ? "" : `: ${scheduledWake.reason}`}`
+                  : scheduledWake.reason}
+              </p>
+            )}
+          </div>
+        )}
+        {unattended && (
+          <p data-task-live-state="unattended" className="mt-1.5 flex flex-wrap items-center gap-1.5" title={unattendedTitle}>
+            <span className={`${CHIP} max-w-full gap-1 break-words ${TONE.rose}`}>
+              <Icon name="alert" className="size-3" />
+              <span>No active Run or wake</span>
+            </span>
           </p>
         )}
         {/* Card metadata and status chips: assignee, Home, blockers, and the pull requests a done Task merged. */}
@@ -310,11 +388,6 @@ function Card({
           )}
           {isWaiting && !showWaitingBox && (
             <span className={`${CHIP} max-w-full truncate ${asking ? CHIP_TONE.asking : CHIP_TONE.waiting}`}>{statusLabel(task)}</span>
-          )}
-          {queued !== undefined && queued.reason !== "busy" && (
-            <span className={`${CHIP} ${CHIP_TONE.waiting}`} title={nonBusyTitle}>
-              {WAKE_WAIT_LABEL[queued.reason]}
-            </span>
           )}
           {heldUpBy.length > 0 && <span className={`${CHIP} max-w-full break-words ${CHIP_TONE.heldUp}`}>Needs {heldUpBy.join(", ")} first</span>}
           {closed && <span className={`${CHIP} ${CHIP_TONE[task.status]}`}>{statusLabel(task)}</span>}
@@ -334,7 +407,9 @@ function Column({
   singleColumn,
   me,
   agents,
+  runs,
   now,
+  displayTimeZone,
   selectedTaskRef,
   note,
   onRegisterList,
@@ -347,7 +422,9 @@ function Column({
   readonly singleColumn: boolean;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string>;
+  readonly runs: readonly RunDto[] | undefined;
   readonly now: number;
+  readonly displayTimeZone: string;
   readonly selectedTaskRef: string | undefined;
   readonly note?: string | undefined;
   onRegisterList(columnId: BoardColumnId, element: HTMLUListElement | null): void;
@@ -380,7 +457,9 @@ function Column({
             card={card}
             me={me}
             agents={agents}
+            runs={runs}
             now={now}
+            displayTimeZone={displayTimeZone}
             selected={selectedTaskRef === card.task.ref}
             onRegisterCard={onRegisterCard}
             onSelectCard={onSelectCard}
@@ -556,7 +635,7 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   const channels = useChannels().data?.channels ?? [];
   const inboxResponse = useInbox().data;
   const inbox = inboxResponse?.entries ?? [];
-  const hasUnreadTasks = me.kind === "human" && inboxResponse?.board?.has_unread === true;
+  const hasUnreadTasks = inboxResponse?.board?.has_unread === true;
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const [creatingTask, setCreatingTask] = useState(false);
   const newTaskButtonRef = useRef<HTMLButtonElement>(null);
@@ -573,11 +652,20 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
       setMarkingAllRead(false);
     }
   };
-  const runsResponse = useRuns().data;
-  const runs = runsResponse?.runs ?? [];
-  const now = useNow(runs.some((run) => run.status !== "idle" && run.last_activity_at != null));
-  const actors = useActors().data?.actors ?? [];
+  const runsQuery = useRuns();
+  const runs = runsQuery.isError ? undefined : runsQuery.data?.runs;
+  const queued = runsQuery.isError ? undefined : runsQuery.data?.queued;
+  const wakesQuery = useWakes();
+  const wakes = wakesQuery.isError ? undefined : wakesQuery.data?.wakes;
+  const { effective: displayTimeZone } = useDisplayTimeZone();
+  const hasTimedState =
+    (runs?.some((run) => run.status !== "idle" && run.last_activity_at != null) ?? false) ||
+    (wakes?.some((wake) => wake.conversation.kind === "task") ?? false);
+  const now = useNow(hasTimedState);
+  const actorsQuery = useActors();
+  const actors = actorsQuery.data?.actors ?? [];
   const agents = useMemo(() => new Set(actors.filter((actor) => actor.kind === "agent").map((actor) => actor.handle)), [actors]);
+  const knownAgents = actorsQuery.isError || actorsQuery.data === undefined ? undefined : agents;
   // What waits for the user's answer or approval, however old: the open list holds only the newest.
   const waitingOnMe = useTasksWaitingOnMe().data?.tasks ?? [];
   const undeployed = useTasksUndeployed();
@@ -589,7 +677,6 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
   const onlyMine = effectiveFocus === "waiting_on_me";
   const onlyNotInBuild = effectiveFocus === "not_in_build";
   const failure = open.error ?? closed.error ?? (onlyNotInBuild ? undeployed.error : null);
-  const isOwner = me.kind === "human" && me.role === "owner";
 
   const allOpenTasks = useMemo(
     () => (open.data === undefined ? undefined : mergeTasksById(open.data.tasks, waitingOnMe)),
@@ -654,7 +741,11 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
       closed: sourceClosed,
       inbox,
       runs,
-      queued: runsResponse?.queued,
+      queued,
+      wakes,
+      agents: knownAgents,
+      viewerKind: me.kind,
+      tasksFresh: !open.isError,
       me: me.handle,
     });
   }, [
@@ -669,7 +760,11 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
     home,
     inbox,
     runs,
-    runsResponse?.queued,
+    queued,
+    wakes,
+    knownAgents,
+    me.kind,
+    open.isError,
     me.handle,
   ]);
 
@@ -882,17 +977,15 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
 
   const onDebugWorkroom = useMemo(
     () =>
-      isOwner
-        ? (message: MessageDto, where: string, opener?: HTMLElement | null): void => {
-            debugOpenerRef.current = opener ?? null;
-            setDebugTarget({
-              messageId: message.id,
-              preview: message,
-              conversationHint: { conversationId: message.conversation_id, target: where },
-            });
-          }
-        : undefined,
-    [isOwner],
+      (message: MessageDto, where: string, opener?: HTMLElement | null): void => {
+        debugOpenerRef.current = opener ?? null;
+        setDebugTarget({
+          messageId: message.id,
+          preview: message,
+          conversationHint: { conversationId: message.conversation_id, target: where },
+        });
+      },
+    [],
   );
 
   const hasDropdownFilters = assignee !== "all" || home !== "all";
@@ -1009,7 +1102,9 @@ export function Board({ taskRef }: { readonly taskRef?: string | undefined }) {
                     singleColumn={displayedColumns.length === 1}
                     me={me}
                     agents={agents}
+                    runs={runs}
                     now={now}
+                    displayTimeZone={displayTimeZone}
                     selectedTaskRef={openTaskRef}
                     note={
                       column.id === "closed"

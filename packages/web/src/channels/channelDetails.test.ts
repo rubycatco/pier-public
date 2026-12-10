@@ -271,7 +271,7 @@ describe("agent live status and member partitioning", () => {
       description: "Web UI specialist",
       status: { working: { label: "Working on T-60", target: "T-60" }, usageLimit: null, pausedUntil: null },
     });
-    expect(grouped.people).toEqual([{ handle: "marlow", displayName: "Ann Tam", role: "admin", avatarSeed: null }]);
+    expect(grouped.people).toEqual([{ handle: "marlow", displayName: "Ann Tam", avatarSeed: null }]);
   });
 });
 

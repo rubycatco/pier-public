@@ -32,8 +32,8 @@ export const HELP = `Usage: pier <command> [options]
       --limit <n>                  at most this many of each (default 20)
   channels                       Channels you can see, with how many agents watch each and how many are on standby, and each one's guide
   channels create <name> [@handle...]
-                                 Owners and admin agents: make a channel, with these in it besides the owners (and
-                                 an agent that makes it). Recorded in the channel, as every change below is
+                                 The owner and admin agents: make a channel, with these in it besides the owner
+                                 (and an agent that makes it). Recorded in the channel, as every change below is
       --private                    seen only by those in it
   channels add <channel> @handle...
                                  Owners and admin agents: put people or agents in a channel
@@ -56,9 +56,10 @@ export const HELP = `Usage: pier <command> [options]
                                    Of a thread: being mentioned there, or writing there, follows it again
   members <channel>              Who is in a channel that you are in (owners and admin agents: any they can see)
   actors                         The people and agents here: handle, kind and name; of an agent also what runs it and what it is for
+  manual [id]                    How Pier works, for agents: the topics, or one of them, as the server you are connected to has them
 ${MANAGE_HELP}
   runs [--local]                 Agents at work now; --local: only on this machine
-  runs stop <run id>             Stop a Run at once (a person who owns its machine, or an admin)
+  runs stop <run id>             Stop a Run at once (a person)
   runs logs <run id>             What a Run's agent was given and did, newest last (likewise; also after it ended)
       --after <n>                  from entry n on (0 is the first)
       -f, --follow                 keep printing new entries until interrupted
@@ -66,13 +67,16 @@ ${MANAGE_HELP}
                                  Ask a Run's agent, such as what it is doing, and print its answer. A copy of its
                                  conversation answers, without tools, and is thrown away: the Run is not interrupted
                                  and never sees it. Each question is paid from the machine's account, as a turn is.
-                                 A person who owns its machine, or an admin; Claude Runs only
+                                 A person; Claude Runs only
   bg <name> [--cwd <dir>] -- <command...>
                                  In a Run: start a long-lived process, such as a dev server, that outlives the Run
   bg list                        In a Run: your background processes on this machine
   bg stop <name>                 In a Run: stop one of them, and everything it started
   wake --in <time> <reason...>   In a Run: be woken in this conversation after that long, once, and given the reason back.
                                  A time such as 90s, 10m or 2h. Instead of waiting in a turn for a build or a review
+  wake --every <rule> <reason...>
+                                 In a Run: be woken here again and again, until it is called off. In UTC: 6h (1h to
+                                 7d), day@00:20 (every day), mon,fri@08:30 (those days)
   wake list [target]             Wakes still to come: yours, or as a person those of every agent where you can see
   wake cancel <number>           Call one off: the agent whose wake it is, or a person
   debug report                   In a Run: a report of what Pier knows of you, safe to post anywhere, to hand on with

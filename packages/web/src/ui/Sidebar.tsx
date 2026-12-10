@@ -17,10 +17,11 @@ import {
   streamOf,
   type Place,
 } from "../routes.ts";
-import { buildDmWorkingLabels } from "../mobileSidebar.ts";
+import { buildDmWorkingLabels, type MobileInboxLookupEntry } from "../mobileSidebar.ts";
 import {
   activeSidebarFooterPlace,
   buildChannelWorkingLabels,
+  buildDmInboxSummaryByTarget,
   buildPinnedSidebarEntries,
   channelBareName,
   sidebarFooterPlaces,
@@ -71,8 +72,12 @@ export const LIVENESS: Record<Liveness, { readonly label: string; readonly dot: 
 
 type ListedChannel = ChannelsResponse["channels"][number];
 
-const unreadOf = (entry: InboxEntry | undefined): Unread | undefined =>
-  entry === undefined ? undefined : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
+const unreadOf = (
+  entry: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined,
+): Unread | undefined =>
+  entry === undefined || entry.unread <= 0
+    ? undefined
+    : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
 
 const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
   open
@@ -215,26 +220,27 @@ function DocSidebarItem({
 function DirectMessageSidebarItem({
   actor,
   open,
+  current,
   pinned,
   working,
-  unread: all,
+  unread,
   onTogglePin,
 }: {
   readonly actor: ActorDto;
   readonly open: boolean;
+  readonly current: boolean;
   readonly pinned: boolean;
   readonly working: string | undefined;
   readonly unread: Unread | undefined;
   onTogglePin(actor: ActorDto): void;
 }) {
-  const unread = open ? undefined : all;
   const hasAttention = (unread?.count ?? 0) > 0;
   const isAgent = actor.kind === "agent";
   return (
     <li className="group relative flex items-center">
       <a
         href={hashForTarget(`@${actor.handle}`)}
-        aria-current={open ? "page" : undefined}
+        aria-current={current ? "page" : undefined}
         className={`flex min-w-0 flex-1 items-center gap-2 rounded-md ${pinned ? "py-1.5" : "py-1"} pr-2 pl-2 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
         <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} />
@@ -328,7 +334,7 @@ export function AccountMenuItems({
   onOpenShortcuts,
   onOpenAvatar,
 }: AccountMenuItemsProps) {
-  const { api, me, signOut } = useSession();
+  const { api, signOut } = useSession();
   const { versionLabel, buildSummary, undeployedSummary } = useReleaseState();
   const releaseAriaLabel = `${versionLabel}${buildSummary === undefined ? "" : `, ${buildSummary}`}${
     undeployedSummary === null ? "" : `, ${undeployedSummary.sentence}`
@@ -379,17 +385,15 @@ export function AccountMenuItems({
         </Menu.Item>
       ))}
       <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
-      {me.kind === "human" && (
-        <Menu.Item
-          onClick={() => {
-            onWillOpenDialog();
-            onOpenAvatar();
-          }}
-          className={MENU_ITEM}
-        >
-          <span className="truncate">Change avatar</span>
-        </Menu.Item>
-      )}
+      <Menu.Item
+        onClick={() => {
+          onWillOpenDialog();
+          onOpenAvatar();
+        }}
+        className={MENU_ITEM}
+      >
+        <span className="truncate">Change avatar</span>
+      </Menu.Item>
       <Menu.Item
         onClick={() => {
           onWillOpenDialog();
@@ -415,11 +419,9 @@ export function AccountMenuItems({
           ?
         </kbd>
       </Menu.Item>
-      {me.kind === "human" && (
-        <Menu.Item disabled={downloading} onClick={() => void downloadCli()} className={MENU_ITEM}>
-          <span className="truncate">{downloading ? "Downloading…" : "Download CLI"}</span>
-        </Menu.Item>
-      )}
+      <Menu.Item disabled={downloading} onClick={() => void downloadCli()} className={MENU_ITEM}>
+        <span className="truncate">{downloading ? "Downloading…" : "Download CLI"}</span>
+      </Menu.Item>
       <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
       <Menu.Item
         aria-label={releaseAriaLabel}
@@ -515,7 +517,21 @@ export function Sidebar({
     [effectiveOthers, pinnedActorIds],
   );
   const inboxResponse = useInbox().data;
-  const inbox = new Map(inboxResponse?.entries.map((entry) => [entry.conversation.target, entry]));
+  const inbox = useMemo(
+    () => new Map(inboxResponse?.entries.map((entry) => [entry.conversation.target, entry])),
+    [inboxResponse],
+  );
+  const dmInboxByTarget = useMemo(
+    () => buildDmInboxSummaryByTarget(inboxResponse?.entries, openTarget),
+    [inboxResponse?.entries, openTarget],
+  );
+  const mobileInboxByTarget = useMemo(() => {
+    const merged = new Map<string, MobileInboxLookupEntry>(inbox);
+    for (const [target, summary] of buildDmInboxSummaryByTarget(inboxResponse?.entries)) {
+      merged.set(target, summary);
+    }
+    return merged;
+  }, [inbox, inboxResponse?.entries]);
   const openDocRef = place?.kind === "doc" ? place.ref.toUpperCase() : undefined;
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const activityOpen = place?.kind === "activity";
@@ -526,8 +542,8 @@ export function Sidebar({
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });
   const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
   const footerPlaces = useMemo(
-    () => sidebarFooterPlaces({ actor: me, place, atWorkCount: atWork.length }),
-    [me, place, atWork.length],
+    () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
+    [place, atWork.length],
   );
   const activeFooterPlace = activeSidebarFooterPlace(footerPlaces);
   const working = new Set(atWork.map((run) => run.agent_handle));
@@ -549,8 +565,8 @@ export function Sidebar({
               working: channelWorking.get(entry.doc.conversation_id),
             }
           : {
-              current: `@${entry.actor.handle}` === openTarget,
-              unread: unreadOf(inbox.get(`@${entry.actor.handle}`)),
+              current: false,
+              unread: unreadOf(dmInboxByTarget.get(`@${entry.actor.handle}`)),
               working: working.has(entry.actor.handle) ? `@${entry.actor.handle} is working` : undefined,
             },
     ),
@@ -564,8 +580,15 @@ export function Sidebar({
   );
   const dmsSummary = summarizeCollapsedSection(
     unpinnedOthers.map((actor) => ({
-      current: `@${actor.handle}` === openTarget,
-      unread: unreadOf(inbox.get(`@${actor.handle}`)),
+      current: false,
+      unread: unreadOf(dmInboxByTarget.get(`@${actor.handle}`)),
+      working: working.has(actor.handle) ? `@${actor.handle} is working` : undefined,
+    })),
+  );
+  const mobileDmsSummary = summarizeCollapsedSection(
+    unpinnedOthers.map((actor) => ({
+      current: false,
+      unread: unreadOf(mobileInboxByTarget.get(`@${actor.handle}`)),
       working: working.has(actor.handle) ? `@${actor.handle} is working` : undefined,
     })),
   );
@@ -642,11 +665,11 @@ export function Sidebar({
           unpinnedChannels={unpinnedChannels}
           totalChannelCount={effectiveChannels.length}
           others={effectiveOthers}
-          inboxByTarget={inbox}
+          inboxByTarget={mobileInboxByTarget}
           channelWorking={channelWorking}
           dmWorking={dmWorking}
           workingHandles={working}
-          dmsSummary={dmsSummary}
+          dmsSummary={mobileDmsSummary}
           onToggleSection={toggleSection}
         />
       ) : (
@@ -696,10 +719,11 @@ export function Sidebar({
                       <DirectMessageSidebarItem
                         key={entry.key}
                         actor={entry.actor}
-                        open={`@${entry.actor.handle}` === openTarget}
+                        open={`@${entry.actor.handle}` === openStream}
+                        current={`@${entry.actor.handle}` === openTarget}
                         pinned
                         working={working.has(entry.actor.handle) ? `@${entry.actor.handle} is working` : undefined}
-                        unread={unreadOf(inbox.get(`@${entry.actor.handle}`))}
+                        unread={unreadOf(dmInboxByTarget.get(`@${entry.actor.handle}`))}
                         onTogglePin={handleToggleDmPinFromRow}
                       />
                     ),
@@ -744,10 +768,11 @@ export function Sidebar({
                     <DirectMessageSidebarItem
                       key={actor.id}
                       actor={actor}
-                      open={`@${actor.handle}` === openTarget}
+                      open={`@${actor.handle}` === openStream}
+                      current={`@${actor.handle}` === openTarget}
                       pinned={false}
                       working={working.has(actor.handle) ? `@${actor.handle} is working` : undefined}
-                      unread={unreadOf(inbox.get(`@${actor.handle}`))}
+                      unread={unreadOf(dmInboxByTarget.get(`@${actor.handle}`))}
                       onTogglePin={handleToggleDmPinFromRow}
                     />
                   ))}

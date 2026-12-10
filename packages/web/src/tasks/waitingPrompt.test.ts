@@ -13,8 +13,8 @@ const T48_VERBATIM_REASON =
   "PR #81 已就绪，等合并：https://github.com/rubycatco/pier/pull/81 （cf64a33：CI 通过，Codex 代码与安全审查均无问题；真实 Claude 回合门槛已通过）。合并后我关闭 T-48。服务端部署按 D-4 由 @v50 负责；首次从 checkout 迁移需手动停 herdr 里的 daemon，并加 --wait（旧版空闲计时器 1 小时）。";
 
 describe("waitingHeading", () => {
-  it("addresses only the named person as 'you' and names the actual event author", () => {
-    const answerForTao = {
+  it("addresses the owner directly and names the actual event author", () => {
+    const answerForOwner = {
       status: "waiting",
       waiting_on: "answer",
       waiting_for: "marlow",
@@ -22,19 +22,16 @@ describe("waitingHeading", () => {
       waiting_by: "scout",
     } as const;
 
-    expect(waitingHeading(answerForTao, "marlow")).toBe("@scout asks you");
-    // Another person (including an owner viewing someone else's question) sees whom it asks, never "you".
-    expect(waitingHeading(answerForTao, "alice")).toBe("@scout asks @marlow");
+    expect(waitingHeading(answerForOwner)).toBe("@scout asks you");
 
-    const approvalForAlice = {
+    const approvalForOwner = {
       status: "waiting",
       waiting_on: "approval",
-      waiting_for: "alice",
+      waiting_for: "marlow",
       waiting_for_kind: "human",
       waiting_by: "pick",
     } as const;
-    expect(waitingHeading(approvalForAlice, "alice")).toBe("@pick asks for your approval");
-    expect(waitingHeading(approvalForAlice, "marlow")).toBe("@pick asks @alice for approval");
+    expect(waitingHeading(approvalForOwner)).toBe("@pick asks for your approval");
   });
 
   it("falls back to neutral copy when waiting_by is absent rather than guessing assignee, unless a projection sender is known", () => {
@@ -45,37 +42,30 @@ describe("waitingHeading", () => {
       waiting_for_kind: "human",
       waiting_by: null,
     } as const;
-    expect(waitingHeading(legacy, "marlow")).toBe("Waiting for your answer");
-    expect(waitingHeading(legacy, "marlow", "scout")).toBe("@scout asks you");
-    expect(waitingHeading({ ...legacy, waiting_on: "approval" }, "marlow")).toBe("Waiting for your approval");
-    expect(waitingHeading({ ...legacy, waiting_for: "alice" }, "marlow")).toBe("Waiting for an answer from @alice");
+    expect(waitingHeading(legacy)).toBe("Waiting for your answer");
+    expect(waitingHeading(legacy, "scout")).toBe("@scout asks you");
+    expect(waitingHeading({ ...legacy, waiting_on: "approval" })).toBe("Waiting for your approval");
   });
 
   it("formats agent-to-agent questions and external waits cleanly", () => {
     expect(
-      waitingHeading(
-        {
-          status: "waiting",
-          waiting_on: "answer",
-          waiting_for: "tibo",
-          waiting_for_kind: "agent",
-          waiting_by: "max",
-        },
-        "marlow",
-      ),
+      waitingHeading({
+        status: "waiting",
+        waiting_on: "answer",
+        waiting_for: "tibo",
+        waiting_for_kind: "agent",
+        waiting_by: "max",
+      }),
     ).toBe("@max asks @tibo");
 
     expect(
-      waitingHeading(
-        {
-          status: "waiting",
-          waiting_on: "external",
-          waiting_for: null,
-          waiting_for_kind: null,
-          waiting_by: "scout",
-        },
-        "marlow",
-      ),
+      waitingHeading({
+        status: "waiting",
+        waiting_on: "external",
+        waiting_for: null,
+        waiting_for_kind: null,
+        waiting_by: "scout",
+      }),
     ).toBe("@scout waits on something outside Pier");
   });
 });
@@ -199,32 +189,31 @@ describe("splitWaitingPrompt", () => {
 });
 
 describe("composerPlaceholderForTask and requestKeyForTask", () => {
-  it("tells the person answering or deciding to use the Task controls above rather than the chat composer", () => {
-    const marlow = { kind: "human", handle: "marlow", role: "owner" } as const;
-    const alice = { kind: "human", handle: "alice", role: "member" } as const;
-
+  it("tells the owner answering or deciding to use the Task controls above rather than the chat composer", () => {
     const waitingAnswer = {
       status: "waiting",
       waiting_on: "answer",
       waiting_for: "marlow",
       waiting_for_kind: "human",
     } as const;
-    expect(composerPlaceholderForTask(waitingAnswer, marlow, "T-48")).toBe(
+    expect(composerPlaceholderForTask(waitingAnswer, "marlow", "T-48")).toBe(
       "Ask a follow-up (use Answer above to reply)",
     );
-    expect(composerPlaceholderForTask(waitingAnswer, alice, "T-48")).toBe("Message T-48");
+    expect(
+      composerPlaceholderForTask(
+        { ...waitingAnswer, waiting_for: "tibo", waiting_for_kind: "agent" },
+        "marlow",
+        "T-48",
+      ),
+    ).toBe("Message T-48");
 
     const waitingApproval = {
       status: "waiting",
       waiting_on: "approval",
-      waiting_for: "alice",
+      waiting_for: "marlow",
       waiting_for_kind: "human",
     } as const;
-    // Both Alice and the workspace owner can decide an approval.
-    expect(composerPlaceholderForTask(waitingApproval, alice, "T-48")).toBe(
-      "Comment here (use Approve or Decline above)",
-    );
-    expect(composerPlaceholderForTask(waitingApproval, marlow, "T-48")).toBe(
+    expect(composerPlaceholderForTask(waitingApproval, "marlow", "T-48")).toBe(
       "Comment here (use Approve or Decline above)",
     );
 

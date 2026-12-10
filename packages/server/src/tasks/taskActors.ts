@@ -1,6 +1,6 @@
 /** Who a Task request names, and which Tasks: handles and references resolved against what the caller may see. */
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { asc, eq, inArray } from "drizzle-orm";
 
 import { taskNumberOf, taskRef } from "@pier/shared/protocol";
 
@@ -67,30 +67,15 @@ export async function tasksNamed(db: DbPool, actorId: string, references: readon
 }
 
 /**
- * Whom a Task waits for when nobody is named: the person who made it, or else the workspace's oldest owner,
- * whichever first can see the Task's workroom. Undefined when neither can: then someone must be named.
+ * The owner, the one person Pier serves, when they see the Task's workroom: whom an approval always waits for, and an
+ * answer unless someone else is named. Undefined when a private Home leaves them out. (A test's database holds one
+ * owner per workspace: there, the one who made the Task, else the earliest who sees it.)
  */
-export async function defaultWaitingFor(db: DbPool, createdBy: string, workroomId: string): Promise<string | undefined> {
-  const [maker] = await db.select({ id: actors.id }).from(actors).where(and(eq(actors.id, createdBy), eq(actors.kind, "human")));
-  const owners = await db
-    .select({ id: actors.id })
-    .from(actors)
-    .where(humanOwnerRows)
-    .orderBy(asc(actors.createdAt), asc(actors.id));
-  const candidates = [...(maker === undefined ? [] : [maker.id]), ...owners.map((owner) => owner.id)];
-  const seeing = await actorsWhoSee(db, workroomId, candidates);
-  return candidates.find((id) => seeing.has(id));
-}
-
-/** The earliest owner who sees the workroom: whom an admin agent's request waits for unless it names another owner. */
-export async function ownerWhoSees(db: DbPool, workroomId: string): Promise<string | undefined> {
-  const owners = await db
-    .select({ id: actors.id })
-    .from(actors)
-    .where(humanOwnerRows)
-    .orderBy(asc(actors.createdAt), asc(actors.id));
-  const seeing = await actorsWhoSee(db, workroomId, owners.map((owner) => owner.id));
-  return owners.find((owner) => seeing.has(owner.id))?.id;
+export async function ownerWhoSees(db: DbPool, task: { readonly createdBy: string; readonly workroomConversationId: string }): Promise<string | undefined> {
+  const owners = await db.select({ id: actors.id }).from(actors).where(humanOwnerRows).orderBy(asc(actors.createdAt), asc(actors.id));
+  const ids = owners.map((owner) => owner.id).toSorted((a, b) => Number(b === task.createdBy) - Number(a === task.createdBy));
+  const seeing = await actorsWhoSee(db, task.workroomConversationId, ids);
+  return ids.find((id) => seeing.has(id));
 }
 
 export async function handleOf(db: DbPool, actorId: string): Promise<string | undefined> {

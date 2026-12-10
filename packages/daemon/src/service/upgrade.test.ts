@@ -59,14 +59,16 @@ function world(
     serverProtocols?: number[];
     /** The runner already runs the new version. */
     alreadyNew?: boolean;
+    /** No daemon runs: none is connected, and no process holds the home. */
+    nothingRuns?: boolean;
   } = {},
 ) {
   let now = T0;
   const events: string[] = [];
-  const runs: LiveRun[] = [{ id: "run-1", agent: "scout", atWork: true }];
+  const runs: LiveRun[] = script.nothingRuns === true ? [] : [{ id: "run-1", agent: "scout", atWork: true }];
   let current: string | undefined = (script.service === "none" && script.handFromCurrent !== true) || script.service === "script" ? undefined : OLD;
   let pause: RunnerPauseDto | null = null;
-  let connection: { version: string; sha: string; at: number } | null = script.alreadyNew === true ? { version: NEW, sha: NEW_SHA, at: T0 - MINUTE } : { version: OLD, sha: OLD_SHA, at: T0 - MINUTE };
+  let connection: { version: string; sha: string; at: number } | null = script.nothingRuns === true ? null : script.alreadyNew === true ? { version: NEW, sha: NEW_SHA, at: T0 - MINUTE } : { version: OLD, sha: OLD_SHA, at: T0 - MINUTE };
   let goesAt: number | undefined;
   let wentAt: number | undefined;
   let startedAt: number | undefined;
@@ -74,7 +76,7 @@ function world(
   let askedToStopByHand = false;
   let releasedAt: number | undefined;
   /** Whether the daemon's process runs, connected or not. */
-  let alive = true;
+  let alive = script.nothingRuns !== true;
   let failedAfterStop = false;
   let stoppedAt: number | undefined;
   let firmAt: number | undefined;
@@ -135,6 +137,7 @@ function world(
         pause,
         accepts_work: connection !== null && pause === null,
         task_slots: 4,
+        machine: { memory: null, disk: null },
       },
       server_protocols: script.serverProtocols ?? [1],
       runs: runs.map((run) => ({ id: run.id, agent: run.agent, at_work: run.atWork, task: null, conversation_id: "c-1" })),
@@ -184,6 +187,7 @@ function world(
       };
     },
     isAlive: async () => alive,
+    daemonRunning: async () => alive,
     currentVersion: async () => current,
     versionDirectory: (version) => `/home/runner/versions/${version}`,
     async pointCurrent(directory) {
@@ -537,8 +541,74 @@ describe("pier daemon upgrade", () => {
     expect(foreign.events).toEqual([]);
   });
 
+  it("moves the same build to the service when it runs by hand, rather than leave it to a terminal", async () => {
+    const machine = world({ alreadyNew: true, service: "none", busyUntil: T0 + MINUTE, stoppedByHandAfterMs: 2 * MINUTE, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: NEW, to: NEW });
+
+    // Its turn ended before it was asked to stop, and the service started only once it had gone.
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    expect(machine.aliveAtSwitch).toEqual([false]);
+    expect(machine.now).toBeGreaterThan(T0 + MINUTE + 2 * MINUTE);
+  });
+
+  it("moves the same build from the checkout's service to its own", async () => {
+    const machine = world({ alreadyNew: true, service: "script", newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "upgraded", to: NEW });
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+  });
+
+  it("starts the service at once where no daemon runs, paused until the server has it", async () => {
+    const machine = world({ nothingRuns: true, service: "none", newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    expect(machine.pause).toBeNull();
+    expect(machine.now - T0).toBeLessThan(MINUTE);
+  });
+
+  it("lifts its pause and points current back when the service cannot be started where no daemon ran", async () => {
+    const machine = world({ nothingRuns: true, service: "none", handFromCurrent: true });
+    machine.ports.startService = async () => {
+      machine.events.push("start failed");
+      throw new Error("launchctl bootstrap failed");
+    };
+
+    await expect(upgrade(machine.ports)).rejects.toThrow("launchctl bootstrap failed");
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, "start failed", "stop service", `current ${OLD}`, "resume"]);
+    expect(machine.pause).toBeNull();
+    expect(machine.current).toBe(OLD);
+  });
+
+  it("leaves an owner's pause as it is where no daemon runs", async () => {
+    const owners: RunnerPauseDto = { id: "owner-1", by: "owner", reason: "maintenance", since: new Date(T0).toISOString() };
+    const machine = world({ nothingRuns: true, service: "none", newConnectsAfterMs: 5_000, pauseAnswer: owners });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`]);
+  });
+
+  it("stops the service again where no daemon ran when the new version does not connect, and points current back", async () => {
+    const machine = world({ nothingRuns: true, service: "none", handFromCurrent: true });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "refused", reason: expect.stringContaining("did not connect") });
+    // Stopped while still paused, so the version that may have connected unseen held no turn; then the pause is lifted.
+    expect(machine.events).toEqual(["pause", `current ${NEW}`, `start ${NEW}`, "stop service", `current ${OLD}`, "resume"]);
+    expect(machine.current).toBe(OLD);
+    expect(machine.pause).toBeNull();
+  });
+
+  it("waits for a daemon whose process runs though the server does not see it, rather than start another beside it", async () => {
+    const machine = world({ service: "none", drop: { from: T0 - MINUTE, to: T0 + 2 * MINUTE }, busyUntil: T0 + 3 * MINUTE, stoppedByHandAfterMs: MINUTE, newConnectsAfterMs: 5_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+    expect(machine.events[0]).toBe("pause");
+    expect(machine.aliveAtSwitch).toEqual([false]);
+  });
+
   it("refuses a package that is not what the server offers", async () => {
-    const machine = world({ offered: { version: "0.2.0", gitSha: "c".repeat(40), sha256: "d".repeat(64), url: "/api/runner/package/x.tgz", protocols: [1] } });
+    const machine = world({ offered: { version: "0.2.0", gitSha: "c".repeat(40), sha256: "d".repeat(64), url: "/api/runner/package/x.tgz", protocols: [1], installScript: true } });
     expect(await upgrade(machine.ports)).toMatchObject({ kind: "refused", reason: expect.stringContaining("as the server offers it") });
     expect(machine.events).toEqual([]);
   });

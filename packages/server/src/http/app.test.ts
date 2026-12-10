@@ -967,7 +967,7 @@ describe("addresses", () => {
 });
 
 describe("live Runs", () => {
-  it("shows a Run its neighbours on the same machine, and a person the Runs on theirs", async () => {
+  it("shows a Run its neighbours on the same machine, the owner the Runs on every machine, and an agent's own token none", async () => {
     const [here, elsewhere] = [await seed(), await seed()];
     const [mine, theirs, ended] = await inTx(async (tx) => [
       await startRun(tx, here, { status: "idle" }),
@@ -979,8 +979,14 @@ describe("live Runs", () => {
     expect(everywhere).not.toContain(ended.id);
 
     expect(await liveRunIds(mine.asRun, "?local=true")).toEqual([mine.id]);
-    expect(await liveRunIds(here.owner, "?local=true")).toEqual([mine.id]);
-    expect(await liveRunIds(elsewhere.owner, "?local=true")).toEqual([theirs.id]);
+    // Every machine is the owner's, whoever its row names: both seeded owners see both Runs.
+    for (const owner of [here.owner, elsewhere.owner]) {
+      const local = await liveRunIds(owner, "?local=true");
+      expect(local).toEqual(expect.arrayContaining([mine.id, theirs.id]));
+      expect(local).not.toContain(ended.id);
+    }
+    // An agent's token outside a Run has no machine.
+    expect(await liveRunIds(here.agent, "?local=true")).toEqual([]);
   });
 
   it("says where a Run is working only to callers who can see that conversation", async () => {

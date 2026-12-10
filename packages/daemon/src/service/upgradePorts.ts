@@ -1,6 +1,6 @@
 /**
  * What `pier daemon upgrade` (service/upgrade.ts) does on a real machine: asks the server by the runner token,
- * fetches and installs the package with npm, asks the new version offline what it is, and drives launchd.
+ * fetches and installs the package with npm, asks the new version offline what it is, and drives launchd or systemd.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -15,7 +15,9 @@ import { RUNNER_PACKAGE_PATH, type RunnerPauseResponse, type RunnerSelfResponse 
 
 import { startMarkOf } from "../background/backgroundProcesses.ts";
 import { readDrainStatus } from "./drainStatus.ts";
-import { PLIST_MARK, readPlist, type Launchd } from "./launchd.ts";
+import { runningDaemon } from "./pidFile.ts";
+import type { ServiceManager } from "./serviceManager.ts";
+import { readService, removeServiceFiles } from "./services.ts";
 import type { OfferedPackage, PauseAnswer, SelfReport, UpgradePorts } from "./upgrade.ts";
 import { currentVersion, keepVersion, pointCurrent, runnerDirectory, versionsDirectory } from "./versions.ts";
 
@@ -29,9 +31,9 @@ export interface RealPortsOptions {
   readonly pierHome: string;
   /** A package file to install instead of the one the server offers. */
   readonly from: string | undefined;
-  readonly launchd: Launchd;
-  /** Writes this command's plist, which starts `current`, as `pier daemon install` does. */
-  readonly writeServicePlist: () => Promise<void>;
+  readonly service: ServiceManager;
+  /** Writes this command's service file, which starts `current`, as `pier daemon install` does. */
+  readonly writeService: () => Promise<void>;
   /** Aborts what the upgrade waits for, until `beyondCallingOff`. */
   readonly signal: AbortSignal;
   readonly beyondCallingOff: () => void;
@@ -46,8 +48,8 @@ const failed = async (response: Response, what: string): Promise<Error> =>
   new Error(`${what}: the server answered ${response.status} ${(await response.text().catch(() => "")).slice(0, 300)}`);
 
 export function realPorts(options: RealPortsOptions): UpgradePorts {
-  const { serverUrl, runnerToken, pierHome, launchd, signal, print } = options;
-  const scriptBackup = join(runnerDirectory(pierHome), "checkout-service.plist");
+  const { serverUrl, runnerToken, pierHome, service: manager, signal, print } = options;
+  const scriptBackup = join(runnerDirectory(pierHome), manager.kind === "launchd" ? "checkout-service.plist" : "checkout-service.service");
 
   const call = async (method: string, path: string, body?: unknown): Promise<Response> =>
     fetch(new URL(path, serverUrl), {
@@ -143,6 +145,7 @@ export function realPorts(options: RealPortsOptions): UpgradePorts {
     },
 
     readDrainStatus: () => readDrainStatus(pierHome),
+    daemonRunning: async () => (await runningDaemon(pierHome)) !== undefined,
     isAlive: async (pid, startMark) => {
       const mark = await startMarkOf(pid);
       return mark !== undefined && (startMark === null || mark === startMark);
@@ -152,37 +155,35 @@ export function realPorts(options: RealPortsOptions): UpgradePorts {
     pointCurrent: (directory) => pointCurrent(pierHome, directory),
 
     async service() {
-      const plist = await readPlist(launchd.plistPath);
-      if (plist === undefined || (await launchd.state())?.running !== true) return "none";
-      return plist.includes(PLIST_MARK) ? "ours" : "script";
+      const installed = await readService(manager);
+      if (installed === undefined || (await manager.state())?.running !== true) return "none";
+      return installed.ours ? "ours" : "script";
     },
 
     async stopService() {
-      const plist = await readPlist(launchd.plistPath);
-      if (plist !== undefined && !plist.includes(PLIST_MARK)) {
+      const installed = await readService(manager);
+      if (installed !== undefined && !installed.ours) {
         await mkdir(runnerDirectory(pierHome), { recursive: true, mode: 0o700 });
-        await copyFile(launchd.plistPath, scriptBackup);
+        await copyFile(manager.path, scriptBackup);
       }
-      await launchd.bootout();
+      await manager.bootout();
     },
 
     async startService() {
-      const plist = await readPlist(launchd.plistPath);
-      if (plist === undefined || !plist.includes(PLIST_MARK)) await options.writeServicePlist();
-      await launchd.bootout();
-      await launchd.bootstrap();
+      if ((await readService(manager))?.ours !== true) await options.writeService();
+      await manager.bootout();
+      await manager.bootstrap();
     },
 
     async restoreScriptService() {
-      await copyFile(scriptBackup, launchd.plistPath);
-      await launchd.bootout();
-      await launchd.bootstrap();
+      await copyFile(scriptBackup, manager.path);
+      await manager.bootout();
+      await manager.bootstrap();
     },
 
     async removeService() {
-      await launchd.bootout();
-      const plist = await readPlist(launchd.plistPath);
-      if (plist?.includes(PLIST_MARK) === true) await rm(launchd.plistPath, { force: true });
+      await manager.bootout();
+      if ((await readService(manager))?.ours === true) await removeServiceFiles(manager);
     },
 
     clock: { now: () => Date.now(), sleep: (ms) => sleep(ms, undefined, { signal }) },

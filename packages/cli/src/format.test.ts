@@ -3,6 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   formatMinute,
   type CredentialLimitDto,
+  type DocContentResponse,
+  docStructure,
   type MessageDto,
   type QueuedWakeDto,
   type ReadMessagesResponse,
@@ -12,6 +14,7 @@ import {
   type WakeDto,
 } from "@pier/shared/protocol";
 
+import { formatDoc, formatDocOutline, formatDocSection, formatSectionNotFound } from "./format.ts";
 import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, withJoined, withNotWoken } from "./format.ts";
 
 const answer = (changes: Partial<TaskWorkspaceResponse> = {}): TaskWorkspaceResponse => ({
@@ -150,6 +153,18 @@ describe("what pier wake prints", () => {
       `13  @keel in T-42 at ${formatMinute(late.due_at)}, due now\n  │ two\n  │ lines\n12  @keel in T-42 at ${DUE}, in 10 min\n  │ look at the review`,
     );
     expect(formatWakes({ wakes: [] }, NOW)).toBe("No wakes are set.");
+  });
+
+  it("says of one that comes back by a rule when it comes first, by which rule, and that it does until called off", () => {
+    const daily = wake({ every: "day@10:10" });
+    expect(formatWakeSet({ wake: daily }).split("\n")[0]).toBe(
+      `Set wake 12: you are woken in T-42 every day at 10:10 UTC, first at ${DUE}, and given your reason back each time, until it is called off.`,
+    );
+    expect(formatWakeCanceled(daily)).toBe("Called off wake 12: @keel is no longer woken in T-42 every day at 10:10 UTC.");
+    expect(formatWakes({ wakes: [daily] }, NOW)).toBe(`12  @keel in T-42 at ${DUE}, in 10 min, then every day at 10:10 UTC\n  │ look at the review`);
+    expect(formatWakeSet({ wake: wake({ number: 13 }), others: [daily] }).split("\n")[4]).toBe(
+      `wake 12 at ${DUE}, in 10 min, then every day at 10:10 UTC: pier wake cancel 12 calls it off`,
+    );
   });
 });
 
@@ -611,5 +626,90 @@ describe("what pier runs says of what waits for a Run (T-11)", () => {
       "@tibo   queued  in @marlow                       since 2026-12-06 13:54 UTC  its Run is at work in T-9 and comes here when that turn ends",
       "@scout  queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is not connected",
     ]);
+  });
+});
+
+const docOf = (content: string, blocks: DocContentResponse["blocks"] = []): DocContentResponse => ({
+  doc: {
+    id: "d0000000-0000-4000-8000-000000000002",
+    ref: "D-2",
+    title: "Guide",
+    status: "working",
+    version: 7,
+    settled_version: null,
+    open_comments: 2,
+    created_by: "pick",
+    home: null,
+    conversation_id: "c0000000-0000-4000-8000-000000000002",
+    created_at: "2026-12-10T00:00:00.000Z",
+    updated_at: "2026-12-10T00:00:00.000Z",
+  },
+  content,
+  blocks,
+});
+
+describe("what pier doc show prints of a part of a Doc (T-203)", () => {
+  const content = "# Guide\n\n> Status: kept / Conclusion: red lines first\n\n## Before\n\n- one\n\n## Merging\n\n- two\n\n### Who merges\n\n- three\n\n## After\n\n- four\n";
+
+  it("outlines the opening and the numbered sections, and counts the open comment threads", () => {
+    expect(formatDocOutline(docOf(content), 2)).toBe(
+      [
+        "D-2  Guide  (version 7, working)",
+        "",
+        "│ > Status: kept / Conclusion: red lines first",
+        "",
+        "Sections, one at a time with pier doc show D-2 --section <n>:",
+        "§1  ## Before  (3 lines)",
+        "§2  ## Merging  (7 lines)",
+        "§3    ### Who merges  (3 lines)",
+        "§4  ## After  (3 lines)",
+        "",
+        "2 open comment threads on this Doc: pier doc comments D-2",
+      ].join("\n"),
+    );
+  });
+
+  it("gives a section with its subsections, as written, and where it is", () => {
+    const merging = docStructure(content).sections[1]!;
+    const who = docStructure(content).sections[2]!;
+
+    expect(formatDocSection(docOf(content), merging, false, 0)).toBe(
+      ["D-2  Guide  (version 7, working)", "§2 of 4", "", "│ ## Merging", "│ ", "│ - two", "│ ", "│ ### Who merges", "│ ", "│ - three"].join("\n"),
+    );
+    expect(formatDocSection(docOf(content), who, false, 1).split("\n").slice(1, 2)).toEqual(["§3 of 4, in §2 ## Merging"]);
+    expect(formatDocSection(docOf(content), who, false, 1)).toMatch(/\n\n1 open comment thread on this Doc: pier doc comments D-2$/);
+  });
+
+  it("shows who wrote each block of a section with --blame, and only of that section", () => {
+    const start = content.indexOf("## After");
+    const blocks = [
+      { start: 0, end: start, author: "pick", version: 1 },
+      { start, end: content.length, author: "scout", version: 6 },
+    ] as DocContentResponse["blocks"];
+    const after = docStructure(content).sections[3]!;
+
+    expect(formatDocSection(docOf(content, blocks), after, true, 0).split("\n").slice(3)).toEqual(["@scout v6 │ ## After", "          │ ", "          │ - four"]);
+  });
+
+  it("gives only the first paragraph of a long Doc without sections, and the command for the whole", () => {
+    const long = `Status: draft / Conclusion: none yet\n\n${"A long line of text.\n".repeat(3_000)}`;
+
+    expect(formatDocOutline(docOf(long), 0)).toBe(
+      ["D-2  Guide  (version 7, working)", "", "│ Status: draft / Conclusion: none yet", "", "No sections: pier doc show D-2 prints it whole (3002 lines)."].join("\n"),
+    );
+  });
+
+  it("names the candidates when a name fits more than one section, and the outline when it fits none", () => {
+    const { sections } = docStructure(content);
+
+    expect(formatSectionNotFound("D-2", "merg", content, [sections[1]!, sections[2]!])).toBe(
+      '"merg" names more than one section of D-2; give its number:\n§2  ## Merging  (7 lines)\n§3    ### Who merges  (3 lines)',
+    );
+    expect(formatSectionNotFound("D-2", "Deploy", content, []).split("\n")).toHaveLength(5);
+    expect(formatSectionNotFound("D-2", "x", "Just text.\n", [])).toBe("D-2 has no sections: pier doc show D-2 prints it whole.");
+  });
+
+  it("prints the whole Doc as before", () => {
+    expect(formatDoc(docOf("Line.\n"), false)).toBe("D-2  Guide  (version 7, working)\n\n│ Line.\n│ ");
   });
 });

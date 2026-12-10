@@ -1,7 +1,7 @@
 /**
  * Messages the server writes on its own, with no one's action behind them: a new build saying which Tasks' pull
  * requests went live with it (T-110). A message needs a sender, and Pier has no actor for itself, so such a message is
- * stored under the first owner and marked in its metadata. It is shown as Pier server's (`MessageDto.by_server`), and
+ * stored under the owner and marked in its metadata. It is shown as Pier server's (`MessageDto.by_server`), and
  * is news for that owner as for everyone else: what the owner did not write is not "their own".
  */
 

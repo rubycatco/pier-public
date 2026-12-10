@@ -13,26 +13,13 @@ const ADMIN = "admin";
 
 export const isOwner = (actor: RoleHolder): boolean => actor.kind === "human" && actor.role === OWNER;
 export const isAdminAgent = (actor: RoleHolder): boolean => actor.kind === "agent" && actor.role === ADMIN;
-export const isHumanOwnerOrAdmin = (actor: RoleHolder): boolean => isOwner(actor) || (actor.kind === "human" && actor.role === ADMIN);
 export const isOwnerOrAdminAgent = (actor: RoleHolder): boolean => isOwner(actor) || isAdminAgent(actor);
 
-export const ownsRunner = (actor: Caller, ownerId: string): boolean => actor.kind === "human" && actor.id === ownerId;
-/** A SQL list and an individual Run check apply the same workspace grant and ownership restriction. */
-export function manageableRunners(actor: Caller): "none" | "all" | { ownerId: string } {
-  if (actor.kind !== "human") return "none";
-  return isHumanOwnerOrAdmin(actor) ? "all" : { ownerId: actor.id };
-}
-
-export function canManageRunner(actor: Caller, ownerId: string): boolean {
-  const scope = manageableRunners(actor);
-  return scope === "all" || (scope !== "none" && scope.ownerId === ownerId);
-}
-
 export const isOwnerOrChannelMember = (actor: RoleHolder, member: boolean): boolean => isOwner(actor) || member;
-export const canAccessMemory = (actor: Caller, agentId: string): boolean => isHumanOwnerOrAdmin(actor) || actor.id === agentId;
+export const canAccessMemory = (actor: Caller, agentId: string): boolean => isOwner(actor) || actor.id === agentId;
 export const isOwnerWebSession = (actor: Actor): boolean => isOwner(actor) && actor.webSession === true;
 
-/** Provisioning selects every owner role. Task approvals and release attribution specifically select a human owner. */
+/** The owner's row: the one person Pier serves. A machine made on the server's own machine selects by the role alone. */
 export const ownerRoleRows = eq(actors.role, OWNER);
 export const humanOwnerRows = and(eq(actors.kind, "human"), ownerRoleRows);
 

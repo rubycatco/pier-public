@@ -4,7 +4,7 @@
  * command that exists, and what exists is in the help.
  */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 
 import { describe, expect, it } from "vitest";
 
@@ -112,6 +112,13 @@ describe("the one list of pier's commands", () => {
     const section = design.slice(start, design.indexOf("\n### ", start + 1));
     expect(section).toContain("pier task create");
     expect(unknownCommands(`${readme}\n${section}`)).toEqual([]);
+  });
+
+  it("has every command the manual names", () => {
+    const directory = new URL("../docs/manual/", import.meta.url);
+    const topics = readdirSync(directory).filter((name) => name.endsWith(".md"));
+    expect(topics.length).toBeGreaterThan(5);
+    for (const name of topics) expect(unknownCommands(readFileSync(new URL(name, directory), "utf8")), `docs/manual/${name}`).toEqual([]);
   });
 
   it("is checked by a check that finds what is not in it", () => {

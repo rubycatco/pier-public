@@ -24,7 +24,7 @@ import {
   type SideQuestionStatus,
 } from "@pier/shared/protocol";
 
-import { canManageRunner } from "../auth/permissions.ts";
+import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, runners, runs, sideQuestions } from "../db/schema.ts";
@@ -37,7 +37,6 @@ export const SIDE_QUESTION_GRACE_MS = 30_000;
 
 export interface SideQuestionRun {
   readonly status: RunStatus;
-  readonly runnerOwnerId: string;
   readonly runnerOnline: boolean;
   /** Its machine takes no work now (paused, shutting down, not yet ready): it is asked nothing. */
   readonly runnerHeld?: boolean | undefined;
@@ -48,23 +47,19 @@ export interface SideQuestionRun {
 }
 
 /**
- * Whether `actor` can ask the Run's agent a side question now. Only a person: each question is paid from the
- * account of the Run's machine, so only its owner and whoever runs the workspace may ask, as for its transcript.
+ * Whether `actor` can ask the Run's agent a side question now. Only the person Pier serves, as for its transcript:
+ * each question is paid from the account of the Run's machine, so never an agent.
  */
 const PAUSED = "The machine the Run is on takes no work now, such as while its daemon changes version. Ask once it does.";
 const no = (reason: string, allowed = true): SideQuestionAvailability => ({ available: false, allowed, reason });
 
-/** Why `actor` may not ask a side question of a Run on a machine owned by `runnerOwnerId`, or undefined when it may. */
-function whyNotAllowed(actor: Actor, runnerOwnerId: string): string | undefined {
-  if (actor.kind !== "human") return "Only a person can ask a side question.";
-  if (!canManageRunner(actor, runnerOwnerId)) {
-    return "Only the owner of the machine the Run is on, or an admin, can ask: each question is paid from that machine's account.";
-  }
-  return undefined;
+/** Why `actor` may not ask a side question, or undefined when it may. */
+function whyNotAllowed(actor: Actor): string | undefined {
+  return isOwner(actor) ? undefined : "Only a person can ask a side question.";
 }
 
 export function sideQuestionAvailability(actor: Actor, run: SideQuestionRun): SideQuestionAvailability {
-  const forbidden = whyNotAllowed(actor, run.runnerOwnerId);
+  const forbidden = whyNotAllowed(actor);
   if (forbidden !== undefined) return no(forbidden, false);
   if (!isLive(run.status)) return no("The Run has ended. Its transcript is still there to read.");
   const catalog = run.runtime === null ? undefined : run.runtimes?.[run.runtime];
@@ -231,7 +226,6 @@ export function createSideQuestions({
           status: runs.status,
           agentId: runs.agentId,
           runnerId: runs.runnerId,
-          runnerOwnerId: runners.ownerActorId,
           runtimes: runners.runtimeModels,
           runtime: actors.runtime,
           model: actors.model,
@@ -241,7 +235,7 @@ export function createSideQuestions({
         .innerJoin(actors, eq(actors.id, runs.agentId))
         .where(eq(runs.id, runId.toLowerCase()));
       if (run === undefined) throw new RunNotFoundError(runId);
-      const forbidden = whyNotAllowed(actor, run.runnerOwnerId);
+      const forbidden = whyNotAllowed(actor);
       if (forbidden !== undefined) throw new ForbiddenError(forbidden);
       const availability = sideQuestionAvailability(actor, { ...run, runnerOnline: isRunnerOnline(run.runnerId), runnerHeld: isRunnerHeld(run.runnerId) });
       if (!availability.available) throw new SideQuestionUnavailableError(availability.reason);

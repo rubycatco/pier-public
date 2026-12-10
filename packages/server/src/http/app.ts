@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 
-import { Hono, type MiddlewareHandler } from "hono";
+import { Hono, type Context, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 
@@ -189,8 +189,10 @@ import { getAgentUsage } from "../usage/agentUsage.ts";
 import { getWorkspaceUsage } from "../usage/workspaceUsage.ts";
 import { debugReport } from "../runs/debugReport.ts";
 import { cancelWake, DEFAULT_WAKE_LIMITS, listWakes, setWake, type WakeLimits } from "../wakes/wakes.ts";
+import { loadManual, manualIndex, type ManualTopic } from "../manual/manual.ts";
 import { readChangelog, type RuntimeRelease } from "../release.ts";
 import { apiV1 } from "./apiV1.ts";
+import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { pauseAnswer, resumeAnswer, serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { serveWebPage } from "./webPage.ts";
@@ -323,6 +325,7 @@ export function createApp({
   servePublicPreviews(app, { db });
   serveWebLogin(app, { db });
   serveRunnerPackage(app, db, runnerPackage);
+  serveInstallScript(app, runnerPackage);
 
   // A computer being added has no token yet: see auth/runnerPairing.ts.
   const smallBody = bodyLimit({
@@ -380,6 +383,14 @@ export function createApp({
     const { since, audience } = valid(parseWith(apiV1.getChangelog.query, c.req.query()));
     return c.json(readChangelog(release, since, audience));
   });
+  // The manual (manual/manual.ts): Markdown, as written, so that `curl` from an older runner reads it too.
+  app.get("/api/manual", (c) => markdown(c, manualIndex(manual())));
+  app.get("/api/manual/:id", (c) => {
+    const id = c.req.param("id");
+    const topic = manual().find((entry) => entry.id === id);
+    if (topic === undefined) return c.json(errorBody("NOT_FOUND", `The manual has no topic "${id}". \`pier manual\` lists the topics.`), 404);
+    return markdown(c, topic.body);
+  });
   app.on(...apiV1.getMe.route, (c) => {
     const { id, handle, kind, role, avatarSeed } = c.var.actor;
     const body: MeResponse = { actor: { id, handle, kind, role, avatar_seed: avatarSeed ?? null } };
@@ -396,7 +407,7 @@ export function createApp({
     return c.json(await listActors(db, c.var.actor, target));
   });
   app.get("/api/agents/:handle", async (c) => c.json(await getAgentDetails(db, c.var.actor, c.req.param("handle"))));
-  // An agent's memory, read only, for the agent and the workspace's owner and admins (memoryBrowser.ts).
+  // An agent's memory, read only, for the agent and the workspace's owner (memoryBrowser.ts).
   app.get("/api/agents/:handle/memory", async (c) => c.json(await getAgentMemory(db, c.var.actor, c.req.param("handle"), memoryRoot)));
   app.get("/api/agents/:handle/memory/file", async (c) =>
     c.json(await getAgentMemoryFile(db, c.var.actor, c.req.param("handle"), memoryRoot, { path: c.req.query("path"), rev: c.req.query("rev") })),
@@ -1046,6 +1057,12 @@ function errorBody(code: ApiErrorCode, message: string): ApiErrorResponse {
 
 /** A pairing's request is a few short strings. Anyone may send one, so it is read no further. */
 const MAX_PAIRING_BODY_BYTES = 4 * 1024;
+
+/** The manual's topics, read on the first request: a deployment never changes them. */
+let manualTopics: readonly ManualTopic[] | undefined;
+const manual = (): readonly ManualTopic[] => (manualTopics ??= loadManual());
+
+const markdown = (c: Context<Env>, text: string): Response => c.body(text, 200, { "content-type": "text/markdown; charset=utf-8" });
 
 /** Preserve the authorization response before reading or validating a request body or query. */
 const beforeParsing = (check: (actor: Actor) => void): MiddlewareHandler<Env> => async (c, next) => {

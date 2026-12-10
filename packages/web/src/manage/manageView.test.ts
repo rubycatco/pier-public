@@ -53,6 +53,7 @@ function makeRunner(overrides: Partial<RunnerDto> & { id: string; name: string }
     pause: null,
     accepts_work: true,
     task_slots: 4,
+    machine: { memory: null, disk: null },
     ...overrides,
   };
 }

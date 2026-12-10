@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { INLINE_MENTION_LINK, INLINE_MENTION_SELF, Markdown } from "./Markdown.tsx";
+import { INLINE_MENTION_LINK, INLINE_MENTION_SELF, INLINE_REF_TAG, Markdown, PierRefsContext } from "./Markdown.tsx";
 import {
   channelNamesFromList,
   mentionedActorsForMessage,
@@ -153,6 +153,27 @@ describe("pierRefs remark plugin", () => {
     expect(pierRefTag("#/dm/other", "@tibo")).toBeUndefined();
     expect(pierRefTag("#/c/tibo", "@tibo")).toBeUndefined();
     expect(pierRefTag("https://example.com", "@tibo")).toBeUndefined();
+    expect(pierRefTag("#/dm/pick%3A110", "dm:carol+pick:110", { myHandle: "carol" })).toEqual({
+      kind: "thread",
+      ref: "dm:carol+pick:110",
+    });
+    expect(pierRefTag("#/dm/pick:110", "dm:carol+pick:110", { myHandle: "Carol" })).toEqual({
+      kind: "thread",
+      ref: "dm:carol+pick:110",
+    });
+    expect(pierRefTag("#/dm/bighead%3A42", "dm:bighead+carol:42", { myHandle: "carol" })).toEqual({
+      kind: "thread",
+      ref: "dm:bighead+carol:42",
+    });
+    expect(pierRefTag("#/dm/carol%3A110", "dm:carol+pick:110", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/dm/bighead%3A42", "dm:carol+bighead:42", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/dm/carol%3A1", "dm:carol+carol:1", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/dm/sam%3A12", "dm:pick+sam:12", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/dm/pick%3A999", "dm:carol+pick:110", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/dm/pick%3A110?details=1", "dm:carol+pick:110", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/c/pick%3A110", "dm:carol+pick:110", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("https://example.com", "dm:carol+pick:110", { myHandle: "carol" })).toBeUndefined();
+    expect(pierRefTag("#/dm/pick%3A110", "dm:carol+pick:110")).toBeUndefined();
   });
 
   it("maps message.mentions IDs to actor metadata with fallback for self and formats link titles", () => {
@@ -298,5 +319,128 @@ describe("pierRefs remark plugin", () => {
     expect(linkedHtml).toContain(
       '<a href="https://example.com/@tibo" target="_blank" rel="noopener noreferrer">https://example.com/@tibo</a>',
     );
+  });
+
+  it("autolinks sorted dm:<a>+<b>:<seq> citations for the signed-in viewer in either slot, including via PierRefsContext", () => {
+    const html = renderToStaticMarkup(
+      createElement(
+        PierRefsContext,
+        { value: { knownChannels: new Set(["dev"]), myHandle: "carol" } },
+        createElement(Markdown, {
+          text: "见 dm:carol+pick:110 [2]，以及 (dm:bighead+carol:42) 和 dm:carol+v50:7。In dm:carol+pick:110: we agreed. 来源：dm:carol+ops-2:9。",
+        }),
+      ),
+    );
+    const refs = [...html.matchAll(/<a href="([^"]+)" data-pier-ref="([^"]+)" class="([^"]+)">([^<]+)<\/a>/g)].map(
+      ([, href, ref, className, text]) => ({
+        href,
+        ref,
+        className,
+        text,
+      }),
+    );
+
+    expect(refs).toEqual([
+      { href: "#/dm/pick%3A110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
+      { href: "#/dm/bighead%3A42", ref: "dm:bighead+carol:42", className: INLINE_REF_TAG, text: "dm:bighead+carol:42" },
+      { href: "#/dm/v50%3A7", ref: "dm:carol+v50:7", className: INLINE_REF_TAG, text: "dm:carol+v50:7" },
+      { href: "#/dm/pick%3A110", ref: "dm:carol+pick:110", className: INLINE_REF_TAG, text: "dm:carol+pick:110" },
+      { href: "#/dm/ops-2%3A9", ref: "dm:carol+ops-2:9", className: INLINE_REF_TAG, text: "dm:carol+ops-2:9" },
+    ]);
+    expect(html).toContain("</a> [2]，");
+    expect(html).toContain("</a>: we agreed.");
+  });
+
+  it("leaves unsorted, self-paired, non-member, viewerless, legacy @handle:seq, and invalid-boundary dm citations plain", () => {
+    const value = [
+      "dm:carol+bighead:42 dm:pick+carol:110 dm:carol+carol:1 dm:pick+sam:12 @carol:110 @pick:110",
+      "DM:carol+pick:110 dm:Carol+pick:110 dm:carol+Pick:110 dm:carol+pick:0 dm:carol+pick:01 dm:carol+pick:foo dm:carol+pick:1234567890123456",
+      "adm:carol+pick:110 x-dm:carol+pick:110 foo/dm:carol+pick:110 @dm:carol+pick:110 :dm:carol+pick:110 ?x=dm:carol+pick:110 +dm:carol+pick:110",
+      "dm:carol+pick:110a dm:carol+pick:110_1 dm:carol+pick:110-fix dm:carol+pick:110/sub dm:carol+pick:110.5 dm:carol+pick:110:2 dm:carol+pick:110+x dm:carol+pick+sam:110",
+    ].join(" ");
+    const tree: MdastNode = {
+      type: "root",
+      children: [{ type: "paragraph", children: [{ type: "text", value }] }],
+    };
+    pierRefs({ myHandle: "carol" })(tree);
+    expect(tree.children?.[0]?.children).toEqual([{ type: "text", value }]);
+
+    const noViewerTree: MdastNode = {
+      type: "root",
+      children: [{ type: "paragraph", children: [{ type: "text", value: "dm:carol+pick:110" }] }],
+    };
+    pierRefs()(noViewerTree);
+    expect(noViewerTree.children?.[0]?.children).toEqual([{ type: "text", value: "dm:carol+pick:110" }]);
+  });
+
+  it("skips dm:<a>+<b>:<seq> inside code, existing links, URLs, and blockquotes while keeping #channel:seq links in blockquotes", () => {
+    const sample = [
+      "> Quoted dm:carol+pick:110 and #dev:52",
+      "lazy continuation dm:carol+pick:110",
+      "",
+      "Inline `dm:carol+pick:110`, [ext](https://example.com/dm:carol+pick:110), [dm:carol+pick:110](https://example.com), and https://example.com/dm:carol+pick:110.",
+      "",
+      "```sh",
+      "echo dm:carol+pick:110",
+      "```",
+      "",
+      "Prose dm:carol+pick:110 links normally.",
+    ].join("\n");
+
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: sample,
+        knownChannels: new Set(["dev"]),
+        myHandle: "carol",
+      }),
+    );
+
+    expect(html).toContain(
+      '<blockquote>\n<p>Quoted dm:carol+pick:110 and <a href="#/c/dev%3A52" data-pier-ref="#dev:52"',
+    );
+    expect(html).toContain("lazy continuation dm:carol+pick:110");
+    expect(html).toContain("<code>dm:carol+pick:110</code>");
+    expect(html).toContain('<a href="https://example.com" target="_blank" rel="noopener noreferrer">dm:carol+pick:110</a>');
+    expect(html).toContain("echo dm:carol+pick:110");
+    expect([...html.matchAll(/data-pier-ref="dm:carol\+pick:110"/g)]).toHaveLength(1);
+    expect(html).toContain(
+      `Prose <a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> links normally.`,
+    );
+  });
+
+  it("styles hand-written dm:<a>+<b>:<seq> links as tags only when href matches the viewer-resolved peer and seq", () => {
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: "Good [dm:carol+pick:110](#/dm/pick%3A110), wrong-self [dm:carol+pick:110](#/dm/carol%3A110), query [dm:carol+pick:110](#/dm/pick%3A110?details=1), unsorted [dm:carol+bighead:42](#/dm/bighead%3A42).",
+        myHandle: "carol",
+      }),
+    );
+
+    expect(html).toContain(
+      `Good <a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a>`,
+    );
+    expect(html).toContain('wrong-self <a href="#/dm/carol%3A110">dm:carol+pick:110</a>');
+    expect(html).toContain('query <a href="#/dm/pick%3A110?details=1">dm:carol+pick:110</a>');
+    expect(html).toContain('unsorted <a href="#/dm/bighead%3A42">dm:carol+bighead:42</a>');
+  });
+
+  it("renders a mixed dm citation and trailing @mention with only the standalone mention highlighted", () => {
+    const mentioned = new Map<string, MentionedActor>([
+      ["sam", { handle: "sam", display_name: "Sam" }],
+    ]);
+    const html = renderToStaticMarkup(
+      createElement(Markdown, {
+        text: "dm:carol+pick:110 [2] @sam",
+        mentions: { actors: mentioned, myHandle: "carol" },
+      }),
+    );
+
+    expect(html).toContain(
+      `<a href="#/dm/pick%3A110" data-pier-ref="dm:carol+pick:110" class="${INLINE_REF_TAG}">dm:carol+pick:110</a> [2] `,
+    );
+    const mentionMatches = [...html.matchAll(/data-pier-mention="([^"]+)" data-finger-trigger="([^"]+)"/g)].map(
+      ([, kind, handle]) => ({ kind, handle }),
+    );
+    expect(mentionMatches).toEqual([{ kind: "other", handle: "sam" }]);
   });
 });

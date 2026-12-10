@@ -10,6 +10,7 @@ import { ACTIVITY_HASH, BOARD_HASH, CHANNELS_HASH, DOCS_HASH, type Place } from 
 import {
   activeSidebarFooterPlace,
   buildChannelWorkingLabels,
+  buildDmInboxSummaryByTarget,
   mobileNavActiveTab,
   sidebarFooterPlaces,
   summarizeMobileChannelsTab,
@@ -198,6 +199,10 @@ export function MobileBottomNav({
   const openTarget = place?.kind === "conversation" ? place.target : undefined;
   const openSideTask =
     place?.kind === "activity" || place?.kind === "board" || place?.kind === "conversation" ? place.taskRef : undefined;
+  const dmInboxByTarget = useMemo(
+    () => buildDmInboxSummaryByTarget(inboxResponse?.entries, openTarget),
+    [inboxResponse?.entries, openTarget],
+  );
 
   const activeTab = mobileNavActiveTab(place);
   const activityAction = sidebarActivityIndicator(inboxResponse);
@@ -211,17 +216,18 @@ export function MobileBottomNav({
         channels: effectiveChannels,
         others,
         inboxByTarget,
+        dmInboxByTarget,
         channelWorking,
         workingHandles,
         openTarget,
         openSideTask,
       }),
-    [effectiveChannels, others, inboxByTarget, channelWorking, workingHandles, openTarget, openSideTask],
+    [effectiveChannels, others, inboxByTarget, dmInboxByTarget, channelWorking, workingHandles, openTarget, openSideTask],
   );
 
   const footerPlaces = useMemo(
-    () => sidebarFooterPlaces({ actor: me, place, atWorkCount: atWork.length }),
-    [me, place, atWork.length],
+    () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
+    [place, atWork.length],
   );
   const activeFooterPlace = activeSidebarFooterPlace(footerPlaces);
 

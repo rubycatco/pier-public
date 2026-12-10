@@ -144,6 +144,49 @@ describe("describeActivityRow", () => {
     expect(readRow.highlighted).toBe(false);
   });
 
+  it("formats DM thread rows under the other participant's @handle instead of a raw UUID", () => {
+    const dmThreadWithTopic: InboxEntry = {
+      conversation: { id: "c0000000-0000-4000-8000-000000000999", kind: "thread", name: null, target: "@pick:60" },
+      unread: 2,
+      unread_capped: false,
+      mentioned: false,
+      last_chat_at: "2026-12-10T07:15:00.000Z",
+      last_activity_at: "2026-12-10T07:15:00.000000Z",
+      private: false,
+      topic: "Runner token scope",
+      last_message: { sender_handle: "pick", kind: "chat", text: "Read-only." },
+    };
+
+    const withTopic = describeActivityRow(dmThreadWithTopic, {
+      myHandle: "carol",
+      workingByConversationId: new Map(),
+    });
+    expect(withTopic).toMatchObject({
+      kind: "thread",
+      target: "@pick:60",
+      href: "#/dm/pick%3A60",
+      title: "Runner token scope",
+      fullTitle: "@pick:60 — Runner token scope",
+      locator: "@pick:60",
+      isPrivate: false,
+      preview: "@pick: Read-only.",
+      unread: { count: 2, capped: false, mentioned: false },
+      highlighted: true,
+    });
+
+    // Without a root topic, falls back to `@pick:60` (keeping `@`) rather than stripping the sigil or showing a UUID.
+    const withoutTopic = describeActivityRow(
+      { ...dmThreadWithTopic, topic: undefined },
+      { myHandle: "carol", workingByConversationId: new Map() },
+    );
+    expect(withoutTopic).toMatchObject({
+      title: "@pick:60",
+      fullTitle: "@pick:60",
+      locator: undefined,
+      href: "#/dm/pick%3A60",
+    });
+  });
+
   it("highlights Tasks waiting on the signed-in person even after messages are read, and suppresses unread flash when open in TaskPane", () => {
     const waitingTask: InboxEntry = {
       conversation: { id: "conv-t109", kind: "task", name: null, target: "T-109" },

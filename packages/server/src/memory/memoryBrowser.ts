@@ -5,7 +5,7 @@
  * repository `memoryRepositories.ts` keeps for the agent.
  *
  * Who may read it is who may clone it: the agent itself, and the workspace's
- * owner and admins. Every read is checked, the list of files included.
+ * owner. Every read is checked, the list of files included.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -110,7 +110,7 @@ async function repositoryOf(db: DbPool, actor: Actor, handle: string, root: stri
     .where(and(eq(actors.handle, wanted), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(handle);
   if (!canAccessMemory(actor, agent.id)) {
-    throw new ForbiddenError(`The memory of @${agent.handle} is for the agent itself and for the workspace's owner and admins.`);
+    throw new ForbiddenError(`The memory of @${agent.handle} is for the agent itself and for the workspace's owner.`);
   }
   if (root === undefined) return { handle: agent.handle, directory: undefined };
   const directory = join(root, `${agent.id}.git`);

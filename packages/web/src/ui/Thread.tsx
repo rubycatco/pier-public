@@ -64,17 +64,22 @@ function LocateInChannelIcon() {
   );
 }
 
-function ThreadChannelSubtitle({
+function ThreadParentSubtitle({
   channel,
   kind,
+  isDm,
+  dmPeer,
   backHref,
   onLocate,
 }: {
   readonly channel: string;
   readonly kind: ChannelVisibilityKind;
+  readonly isDm: boolean;
+  readonly dmPeer?: ActorDto | undefined;
   readonly backHref: string;
   readonly onLocate?: (() => void) | undefined;
 }) {
+  const peerHandle = dmPeer?.handle ?? (channel.startsWith("@") ? channel.slice(1) : channel);
   return (
     <a
       href={backHref}
@@ -85,7 +90,7 @@ function ThreadChannelSubtitle({
               if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
                 return;
               }
-              // On wide screens where the channel is already open on the left, jumping to the root message is more useful than closing the thread.
+              // On wide screens where the parent conversation is already open on the left, jumping to the root message is more useful than closing the thread.
               if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
                 event.preventDefault();
                 onLocate();
@@ -94,9 +99,19 @@ function ThreadChannelSubtitle({
       }
       className={`inline-flex min-w-0 items-center gap-1 text-sm ${LINK}`}
     >
-      <ChannelIcon kind={kind} className="size-3.5 text-ink-400 dark:text-ink-500" />
-      <span className="truncate">{channelBareName(channel)}</span>
-      {kind === "private" && <span className="sr-only"> (private channel)</span>}
+      {isDm ? (
+        <>
+          <Avatar handle={peerHandle} agent={dmPeer?.kind === "agent"} size="icon-sm" seed={dmPeer?.avatar_seed} />
+          <span className="truncate">{channel}</span>
+          {dmPeer?.kind === "agent" && <span className="sr-only"> (agent)</span>}
+        </>
+      ) : (
+        <>
+          <ChannelIcon kind={kind} className="size-3.5 text-ink-400 dark:text-ink-500" />
+          <span className="truncate">{channelBareName(channel)}</span>
+          {kind === "private" && <span className="sr-only"> (private channel)</span>}
+        </>
+      )}
     </a>
   );
 }
@@ -105,11 +120,17 @@ function ThreadChannelSubtitle({
 export const threadsKey = (channel: string) => ["threads", channel] as const;
 
 export interface ThreadProps {
-  /** Display channel name the thread is in, such as `#general`. */
+  /** Display parent conversation target the thread is in, such as `#general` or `@keel`. */
   readonly channel: string;
-  /** Immutable parent channel id once loaded, used to pin reads, sends, attachments, and drafts to the original channel. */
+  /** Immutable parent conversation id once loaded, used to pin reads, sends, attachments, and drafts to the original parent. */
   readonly channelId?: string | undefined;
   readonly channelKind?: ChannelVisibilityKind | undefined;
+  /** True when the parent conversation is a direct message rather than a channel. */
+  readonly isDm?: boolean | undefined;
+  /** The other participant when `isDm` is true. */
+  readonly dmPeer?: ActorDto | undefined;
+  /** True when the parent DM has loaded with no messages yet (`NOT_STARTED`), so no root message can exist. */
+  readonly channelNotStarted?: boolean | undefined;
   readonly channelArchived?: boolean | undefined;
   readonly channelArchivedAt?: string | null | undefined;
   readonly channelError?: unknown;
@@ -139,6 +160,9 @@ export function Thread({
   channel,
   channelId,
   channelKind = "channel",
+  isDm = false,
+  dmPeer,
+  channelNotStarted = false,
   channelArchived = false,
   channelArchivedAt = null,
   channelError = null,
@@ -160,8 +184,8 @@ export function Thread({
   const runs = useRuns().data?.runs ?? [];
   const openChannels = useChannels().data?.channels;
   const canShowArchivedLegacyDraft =
-    openChannels !== undefined && !openChannels.some((entry) => entry.target === channel);
-  const legacyThreadDraftKey = channel.startsWith("#") ? threadTarget(channel, seq) : undefined;
+    !isDm && openChannels !== undefined && !openChannels.some((entry) => entry.target === channel);
+  const legacyThreadDraftKey = channel.startsWith("#") || channel.startsWith("@") ? threadTarget(channel, seq) : undefined;
   const queryTarget = channelId !== undefined ? `${channelId}:${seq}` : `${channel}:${seq}`;
 
   const rootChannelTarget = channelId ?? channel;
@@ -190,8 +214,9 @@ export function Thread({
         threadId,
         listedThreadTarget,
         isArchived,
+        isDm,
       }),
-    [channel, seq, channelId, threadId, listedThreadTarget, isArchived],
+    [channel, seq, channelId, threadId, listedThreadTarget, isArchived, isDm],
   );
   const working = runs.filter((run) => run.status !== "idle" && threadId !== undefined && run.conversation?.id === threadId);
 
@@ -233,7 +258,7 @@ export function Thread({
     }
   };
 
-  const missing = root.data === null;
+  const missing = channelNotStarted || root.data === null;
   const failure = root.error ?? timeline.error ?? (channelId === undefined ? channelError : null);
   const onDebugRoot = useMemo(
     () =>
@@ -288,7 +313,7 @@ export function Thread({
           actors={actors}
           me={me}
           channel={channel}
-          threadHash={addresses.threadHash}
+          copyThreadHash={addresses.copyThreadHash}
           originTasks={rootTasksByOrigin.get(liveRootMessage.id)}
           debugOpen={debugMessageId === liveRootMessage.id}
           receiptsOpen={rootReceiptsOpen}
@@ -326,7 +351,14 @@ export function Thread({
       title="Thread"
       subtitle={
         <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <ThreadChannelSubtitle channel={channel} kind={channelKind} backHref={addresses.backHash} onLocate={onLocateRoot} />
+          <ThreadParentSubtitle
+            channel={channel}
+            kind={channelKind}
+            isDm={isDm}
+            dmPeer={dmPeer}
+            backHref={addresses.backHash}
+            onLocate={onLocateRoot}
+          />
           <span aria-hidden="true" className="shrink-0 text-xs text-ink-300 dark:text-ink-600">
             ·
           </span>
@@ -387,7 +419,7 @@ export function Thread({
             onLoadEarlier={onLoadEarlier}
             onLoadToUnread={onLoadToUnread}
             onSeen={onSeen}
-            enclosingThreadHash={addresses.threadHash}
+            enclosingThreadHash={addresses.copyThreadHash}
             head={head}
             onDebug={onDebugReply}
             debugMessageId={debugMessageId}
@@ -432,7 +464,7 @@ function RootMessage({
   actors,
   me,
   channel,
-  threadHash,
+  copyThreadHash,
   originTasks,
   debugOpen,
   receiptsOpen,
@@ -445,7 +477,7 @@ function RootMessage({
   readonly actors: ReadonlyMap<string, ActorDto>;
   readonly me: Pick<ActorDto, "id" | "handle">;
   readonly channel: string;
-  readonly threadHash: string;
+  readonly copyThreadHash: string | undefined;
   readonly originTasks: readonly TaskDto[] | undefined;
   readonly debugOpen: boolean;
   readonly receiptsOpen: boolean;
@@ -510,7 +542,7 @@ function RootMessage({
         onDebug={onDebug}
         onReceipts={onReceipts}
         copyText={message.content}
-        copyLink={{ hash: threadHash, label: "Copy thread link" }}
+        copyLink={copyThreadHash !== undefined ? { hash: copyThreadHash, label: "Copy thread link" } : undefined}
       />
     </div>
   );

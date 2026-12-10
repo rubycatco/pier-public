@@ -2,8 +2,8 @@
  * An agent's memory as the web page shows it: what the branch `main` of its
  * memory repository holds and how it got there (docs/DESIGN.md §4.4). Read
  * only. It may hold what the agent took from private conversations, so only
- * the agent itself and the workspace's owner and admins may read it, as with
- * the repository.
+ * the agent itself and the workspace's owner may read it, as with the
+ * repository.
  *
  * Every read names a commit: the first, `GET /api/agents/:handle/memory`, says
  * which commit `main` is at, and the reads after it pass that commit as `rev`,

@@ -32,6 +32,7 @@ const makeRunner = (overrides: Partial<RunnerDto> = {}): RunnerDto => ({
   pause: null,
   accepts_work: true,
   task_slots: 4,
+  machine: { memory: null, disk: null },
   ...overrides,
 });
 

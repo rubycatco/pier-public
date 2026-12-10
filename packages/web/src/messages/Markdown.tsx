@@ -16,7 +16,7 @@ import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { pierRefs, pierRefTag, type MentionedActor } from "./pierRefs.ts";
 
-/** Inline badge for a `T-n`, `D-n`, `#channel:seq`, or `#channel` reference in prose and compact rows. */
+/** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
 export const INLINE_REF_TAG =
   "inline-flex items-baseline rounded border border-ink-300/80 bg-ink-50/90 px-1 font-mono text-[0.85em] leading-[1.35] font-medium text-ink-800 tabular-nums no-underline transition-colors hover:border-signal-400 hover:bg-signal-50 hover:text-ink-950 dark:border-ink-700 dark:bg-ink-800/80 dark:text-ink-200 dark:hover:border-signal-500 dark:hover:bg-ink-800";
 
@@ -28,8 +28,17 @@ export const INLINE_MENTION_LINK =
 export const INLINE_MENTION_SELF =
   "inline-flex max-w-full cursor-pointer items-baseline rounded bg-amber-200/80 px-1 py-px font-sans leading-[1.35] font-semibold break-all text-amber-950 ring-1 ring-amber-600/35 ring-inset outline-signal-500 transition-colors hover:bg-amber-200 hover:ring-amber-700/45 active:bg-amber-300/80 focus-visible:outline-offset-1 dark:bg-amber-500/25 dark:text-amber-100 dark:ring-amber-400/45 dark:hover:bg-amber-500/35 dark:hover:ring-amber-300/60 dark:active:bg-amber-500/45";
 
-/** Lowercase channel names (without `#`) known in the signed-in workspace, supplied once by `Workspace`. */
-export const KnownChannelsContext = createContext<ReadonlySet<string> | undefined>(undefined);
+interface PierRefsContextValue {
+  /** Lowercase channel names (without `#`) known in the signed-in workspace. */
+  readonly knownChannels?: ReadonlySet<string> | undefined;
+  /** Signed-in viewer's handle (case-insensitive), for resolving `dm:<a>+<b>:<seq>` references. */
+  readonly myHandle?: string | undefined;
+}
+
+/** Workspace-wide reference context (`knownChannels`, `myHandle`), supplied once by `Workspace`. */
+export const PierRefsContext = createContext<PierRefsContextValue | undefined>(undefined);
+
+const MarkdownViewerHandleContext = createContext<string | undefined>(undefined);
 
 export interface MarkdownMentionOptions {
   /** Actors the server counted as mentions for this message, keyed by lowercase handle. */
@@ -335,11 +344,12 @@ function MarkdownLink({
   readonly children?: ReactNode;
 }) {
   const mentions = useContext(MarkdownMentionsContext);
+  const viewerHandle = useContext(MarkdownViewerHandleContext);
   const origin = typeof window === "undefined" ? undefined : window.location.origin;
   const pathname = typeof window === "undefined" ? "/" : window.location.pathname;
   const internalHash = internalHashFromHref(href, origin, pathname);
   const label = singleTextChild(children);
-  const refTag = label === undefined ? undefined : pierRefTag(internalHash ?? href, label);
+  const refTag = label === undefined ? undefined : pierRefTag(internalHash ?? href, label, { myHandle: viewerHandle });
   if (refTag !== undefined && (internalHash ?? href) !== undefined) {
     if (refTag.kind === "mention") {
       const actor = mentions?.actors.get(refTag.handle);
@@ -447,6 +457,7 @@ export const Markdown = memo(function Markdown({
   breaks = true,
   deferMedia = false,
   knownChannels,
+  myHandle,
   mentions,
   docReading,
 }: {
@@ -455,13 +466,16 @@ export const Markdown = memo(function Markdown({
   /** Renders attachment images as click-to-preview links and skips diagram iframes so dense card lists do not fan out media fetches. */
   readonly deferMedia?: boolean;
   readonly knownChannels?: ReadonlySet<string> | undefined;
+  /** Signed-in viewer's handle (case-insensitive), for resolving `dm:<a>+<b>:<seq>` references; defaults to `PierRefsContext` or `mentions.myHandle`. */
+  readonly myHandle?: string | undefined;
   /** Validated `@handle` mentions counted by the server for a message body; omitted outside message streams. */
   readonly mentions?: MarkdownMentionOptions | undefined;
   /** Optional Doc reading enhancements: heading anchors, section copy buttons, block targeting, and inline comment badges. */
   readonly docReading?: DocReadingOptions | undefined;
 }) {
-  const contextChannels = useContext(KnownChannelsContext);
-  const activeChannels = knownChannels ?? contextChannels;
+  const refsContext = useContext(PierRefsContext);
+  const activeChannels = knownChannels ?? refsContext?.knownChannels;
+  const activeMyHandle = myHandle ?? mentions?.myHandle ?? refsContext?.myHandle;
   const mentionedHandles = mentions?.actors;
   // Messages are written by people and by agents that read the web. HTML in a
   // message is never run: no plugin here parses it, it is shown as the text it is
@@ -469,11 +483,11 @@ export const Markdown = memo(function Markdown({
   // itself produces is sanitized on top.
   const remarkPlugins = useMemo(() => {
     const refsPlugin =
-      activeChannels === undefined && mentionedHandles === undefined
+      activeChannels === undefined && activeMyHandle === undefined && mentionedHandles === undefined
         ? pierRefs
-        : ([pierRefs, { knownChannels: activeChannels, mentionedHandles }] as const);
+        : ([pierRefs, { knownChannels: activeChannels, myHandle: activeMyHandle, mentionedHandles }] as const);
     return breaks ? [remarkGfm, refsPlugin, remarkBreaks] : [remarkGfm, refsPlugin];
-  }, [breaks, activeChannels, mentionedHandles]);
+  }, [breaks, activeChannels, activeMyHandle, mentionedHandles]);
   const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
   const docPlugin = docReading?.scope.plugin;
   const rehypePlugins = useMemo(
@@ -491,17 +505,19 @@ export const Markdown = memo(function Markdown({
   return (
     <MarkdownAttachmentContext value={scope}>
       <MarkdownMentionsContext value={mentions}>
-        <DocReadingContext value={docReading}>
-          <div className="markdown">
-            <ReactMarkdown
-              remarkPlugins={remarkPlugins as Parameters<typeof ReactMarkdown>[0]["remarkPlugins"]}
-              rehypePlugins={rehypePlugins}
-              components={components}
-            >
-              {text}
-            </ReactMarkdown>
-          </div>
-        </DocReadingContext>
+        <MarkdownViewerHandleContext value={activeMyHandle}>
+          <DocReadingContext value={docReading}>
+            <div className="markdown">
+              <ReactMarkdown
+                remarkPlugins={remarkPlugins as Parameters<typeof ReactMarkdown>[0]["remarkPlugins"]}
+                rehypePlugins={rehypePlugins}
+                components={components}
+              >
+                {text}
+              </ReactMarkdown>
+            </div>
+          </DocReadingContext>
+        </MarkdownViewerHandleContext>
       </MarkdownMentionsContext>
     </MarkdownAttachmentContext>
   );

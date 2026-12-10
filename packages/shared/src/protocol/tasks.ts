@@ -304,9 +304,8 @@ export interface UpdateTaskBody {
   readonly waiting_on?: TaskWaitingOn | undefined;
   readonly waiting_note?: string | undefined;
   /**
-   * Handle of whom to wait for, with an answer or approval. An answer may be asked of an agent other
-   * than the one that has the Task; an approval only of a person. By default whoever made the Task,
-   * or, when an agent made it, the workspace's owner.
+   * Handle of whom to wait for, with an answer: a person, or an agent other than the one that has the Task.
+   * By default the owner. An approval always waits for the owner: naming them is accepted, anyone else refused.
    */
   readonly waiting_for?: string | undefined;
   /**
@@ -317,8 +316,8 @@ export interface UpdateTaskBody {
   readonly waiting_options?: readonly TaskWaitingOption[] | undefined;
   /**
    * With `waiting_on: approval`, by an admin agent: what the server is to do once an owner approves. The server writes
-   * the request's note from it (`waiting_note`, when given, is added as why) and the options to tap; `waiting_for`, when
-   * given, must be an owner.
+   * the request's note from it (`waiting_note`, when given, is added as why) and the options to tap; like any approval,
+   * it waits for the owner.
    */
   readonly waiting_action?: TaskWaitingActionRequest | undefined;
   /** Summary of the conclusion; only with status `done` or `canceled`. */

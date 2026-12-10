@@ -10,6 +10,8 @@
 
 import type { InboxResponse, ReadMessagesResponse, TaskDto } from "@pier/shared/protocol";
 
+import { isDmThreadConversation } from "../routes.ts";
+
 export const HARBOUR_CHIME_STORAGE_KEY = "pier.notifications.harbourChime";
 export const DEFAULT_CHIME_COOLDOWN_MS = 10_000;
 export const MENTION_PEEK_LIMIT = 20;
@@ -305,7 +307,7 @@ function snapshotInboxAttention(inbox: InboxResponse): InboxAttentionSnapshot {
       unreadCapped: entry.unread_capped,
       lastChatAtMs: parseTimestampMs(entry.last_chat_at),
     };
-    if (entry.conversation.kind === "dm") {
+    if (entry.conversation.kind === "dm" || isDmThreadConversation(entry.conversation)) {
       unreadDms.set(entry.conversation.id, activity);
     } else if (entry.mentioned) {
       mentionedConversations.set(entry.conversation.id, activity);

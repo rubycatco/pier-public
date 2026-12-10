@@ -28,7 +28,7 @@ export interface ReceiptDetailEntry {
   readonly handle: string;
   readonly kind: ActorKind;
   readonly state: ReceiptState;
-  /** Short state badge label (`"Seen"`, `"Received"`, `"Not seen yet"`, or `"Not received yet"`). */
+  /** Short state badge label (`"Seen"`, `"Received"`, or `"Not received yet"`). */
   readonly statusLabel: string;
   /** Formatted timestamp when the server recorded `at`, if available. */
   readonly timeLabel: string | undefined;
@@ -121,20 +121,20 @@ const STATE_DISPLAY_ORDER: Readonly<Record<ReceiptState, number>> = {
   pending: 2,
 };
 
-function statusLabelFor(receipt: Pick<ReceiptDto, "kind" | "state">): string {
+function statusLabelFor(receipt: Pick<ReceiptDto, "state">): string {
   switch (receipt.state) {
     case "read":
       return "Seen";
     case "received":
       return "Received";
     case "pending":
-      return receipt.kind === "human" ? "Not seen yet" : "Not received yet";
+      return "Not received yet";
   }
 }
 
 /**
  * Maps a single message's own `receipts` into ordered per-recipient detail rows
- * (`Seen` -> `Received` -> `Not received yet` / `Not seen yet`, ties broken by handle).
+ * (`Seen` -> `Received` -> `Not received yet`, ties broken by handle).
  */
 export function buildReceiptDetails(
   receipts: readonly ReceiptDto[],

@@ -18,6 +18,7 @@ const runner = (runtimes: RunnerDto["runtimes"]): RunnerDto => ({
   pause: null,
   accepts_work: true,
   task_slots: 4,
+  machine: { memory: null, disk: null },
 });
 
 const air = runner({

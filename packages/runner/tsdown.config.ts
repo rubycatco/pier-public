@@ -11,6 +11,9 @@ import { defineConfig, type UserConfig } from "tsdown";
 // package. The runtimes' library goes into the bundle too, as the workspace has it (patches applied):
 // as a dependency, `npm install --global` would also install the optional dependencies the workspace
 // leaves out, some 200 packages that Pier never loads, and `--omit=optional` does not stop it there.
+// The Pi packages are the exception: the Pi runtime needs them in the daemon (115 packages, 165 MB), so the
+// package leaves them out unbundled and uninstalled, and Pi reports itself unavailable there. Its first
+// version runs from a copy of the repository. undici, which only the Pi runtime loads, stays out with them.
 
 const { version } = JSON.parse(readFileSync(new URL("./package.json", import.meta.url), "utf8")) as { version: string };
 // Every build says which commit it is; one that cannot is not built.
@@ -99,7 +102,7 @@ export default defineConfig([
     entry: { daemon: "../daemon/src/command.ts" },
     define: build,
     // Bundling the dependencies is meant; scripts/verify.ts checks what stays outside.
-    deps: { onlyBundle: false },
+    deps: { onlyBundle: false, neverBundle: [/^@earendil-works\//, "undici"] },
     plugins: [thirdPartyLicenses],
   },
 ]);

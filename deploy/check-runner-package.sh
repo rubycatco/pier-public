@@ -16,4 +16,6 @@ trap cleanup EXIT
 "${compose[@]}" exec -T pier node packages/server/src/main.ts bootstrap --owner tester --agent helper > "$scratch/bootstrap"
 address=$("${compose[@]}" port pier 3000)
 node packages/runner/scripts/download-check.ts "http://$address" "$scratch"
+# A clean Linux computer added with the one command Manage shows, run as a systemd user service.
+node deploy/install-check/check.ts "http://$address" "$scratch"
 node packages/runner/scripts/verify.ts --tarball "$scratch/pier.tgz"

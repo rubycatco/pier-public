@@ -5,7 +5,7 @@ import { formatMessage, type TaskMergedPrDto } from "@pier/shared/protocol";
 
 import type { Database, DbPool } from "../db/client.ts";
 import { conversationMembers, conversations, messages, releaseAnnouncements, tasks } from "../db/schema.ts";
-import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { createConversation, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { getInbox } from "../inbox/getInbox.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import type { RuntimeRelease } from "../release.ts";
@@ -284,12 +284,5 @@ describe("what a new build says went live with it", () => {
       console.error = original;
     }
     expect(await messagesIn(workspace.channelId)).toEqual([]);
-  });
-
-  it("is stored under the first owner when there are several", async () => {
-    await db.transaction((tx) => createActor(tx, "human", { role: "owner" }));
-    await task(workspace.channelId, [merged(2)]);
-    await announceRelease(db, releaseAt());
-    expect((await messagesIn(workspace.channelId))[0]?.senderId).toBe(workspace.ownerId);
   });
 });

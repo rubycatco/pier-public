@@ -128,7 +128,7 @@ interface ActiveEditingSession {
 
 /** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with the reference as its key. */
 export function DocPage({ docRef, section }: { readonly docRef: string; readonly section?: string | undefined }) {
-  const { api, docDrafts, me } = useSession();
+  const { api, docDrafts } = useSession();
   const { isDocPinned, togglePin } = useDocPins();
   const actors = useActors().data?.actors;
   const actorsByHandle = useMemo(
@@ -163,7 +163,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
 
   const lastConfirmedReadRef = useRef<string | undefined>(undefined);
   useEffect(() => {
-    if (me.kind !== "human" || shownDoc === undefined) return;
+    if (shownDoc === undefined) return;
     if (commentsShownOnScreen && (comments.data === undefined || comments.isFetching)) return;
     const key = `${shownDoc.ref}:${shownDoc.version}:${shownDoc.status}:${shownPublishedCommentSeq ?? "collapsed"}`;
     if (lastConfirmedReadRef.current === key) return;
@@ -191,7 +191,6 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     comments.data,
     comments.isFetching,
     commentsShownOnScreen,
-    me.kind,
     queries,
     shownDoc,
     shownPublishedCommentSeq,

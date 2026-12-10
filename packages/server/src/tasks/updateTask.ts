@@ -28,7 +28,7 @@ import { addDependencies, dependencyIdsOf, removeDependencies, tasksNoLongerHeld
 import { enqueueTaskPush } from "../push/queue.ts";
 import { findOrigin, postProjection } from "./projection.ts";
 import { sayInWorkroom } from "./sayInWorkroom.ts";
-import { actorByHandle, defaultWaitingFor, handleOf, kindOf, ownerWhoSees, tasksNamed } from "./taskActors.ts";
+import { actorByHandle, handleOf, kindOf, ownerWhoSees, tasksNamed } from "./taskActors.ts";
 import { describeMerged, describePr, withMerged, workspaceKey, type PrCheck } from "./taskPrs.ts";
 import { dependenciesOf, getTask, namedBy, visibleTaskIds } from "./taskView.ts";
 import { checkWaitingOptions, currentWaitingOptions, sameWaitingOptions, WAITING_OPTIONS_KEY } from "./waitingOptions.ts";
@@ -206,7 +206,7 @@ export async function updateTask(
         throw new PrCheckFailedError(`${ref} is not done: ${check.reason}. Nothing was changed; try again in a moment.`);
       }
       if (check.kind === "checked" && check.open.length > 0) {
-        const waitFor = await defaultWaitingFor(tx, task.createdBy, task.workroomConversationId);
+        const waitFor = await ownerWhoSees(tx, task);
         const whom = waitFor === undefined ? "<person>" : `@${(await handleOf(tx, waitFor)) ?? "<person>"}`;
         throw new PrNotMergedError(
           [
@@ -257,9 +257,9 @@ export async function updateTask(
       : action !== undefined
         ? `${action.note}${body.waiting_note === undefined ? "" : `\n\nWhy: ${body.waiting_note}`}`
         : (body.waiting_note ?? (body.waiting_on === undefined ? task.waitingNote : null));
-  // An answer or approval is someone's to give: whoever is named, else whom the Task already waited for,
-  // else whoever made it, or the owner when an agent did. An agent may be asked for an answer, never
-  // for an approval, and never the agent that has the Task.
+  // An approval is the owner's to give, the one person Pier serves: they may be named, and naming anyone else is
+  // refused. An answer is whoever's is named, else whom the Task already waited for, else the owner's. An
+  // agent may be asked for an answer, never for an approval, and never the agent that has the Task.
   const waitsForSomeone = status === "waiting" && waitingOn !== "external";
   if (body.waiting_for !== undefined && !waitsForSomeone) {
     throw new InvalidRequestError("Only a Task waiting for an answer or approval waits for someone.");
@@ -269,23 +269,20 @@ export async function updateTask(
   let waitingForHandle: string | undefined;
   let waitingForKind: "human" | "agent" | undefined;
   if (waitsForSomeone) {
-    const earlierKind = task.waitingForId === null || body.waiting_for !== undefined ? undefined : await kindOf(tx, task.waitingForId);
-    if (action !== undefined) {
-      // Only an owner approves what the server is to do: the owner named, or else the earliest one who sees the Task.
-      const whom = body.waiting_for === undefined ? undefined : await actorByHandle(tx, body.waiting_for);
-      if (whom !== undefined && !isOwner(whom)) throw new InvalidRequestError(`@${whom.handle} is not an owner: only an owner approves this.`);
-      const owner = whom?.id ?? (await ownerWhoSees(tx, task.workroomConversationId));
+    const whom = body.waiting_for === undefined ? undefined : await actorByHandle(tx, body.waiting_for);
+    const earlierKind = task.waitingForId === null || whom !== undefined ? undefined : await kindOf(tx, task.waitingForId);
+    if (waitingOn === "approval") {
+      if (whom?.kind === "agent") throw new InvalidRequestError(`@${whom.handle} is an agent. Only a person approves; an agent can be asked for an answer.`);
+      if (whom !== undefined && !isOwner(whom)) throw new InvalidRequestError(`@${whom.handle} is not the owner: only the owner approves.`);
+      // Only someone who sees the Task can find it and decide on it: a private Home may leave the owner out.
+      const owner = whom === undefined ? await ownerWhoSees(tx, task) : whom.id;
       if (owner === undefined || !(await actorsWhoSee(tx, task.workroomConversationId, [owner])).has(owner)) {
-        throw new InvalidRequestError(`No owner sees ${ref}, so none can approve this here. Ask in a Task an owner sees.`);
+        throw new InvalidRequestError(`The owner does not see ${ref}, so cannot approve it here. Ask in a Task they see.`);
       }
       waitingForId = owner;
       waitingForHandle = whom?.handle;
       waitingForKind = "human";
-    } else if (body.waiting_for !== undefined) {
-      const whom = await actorByHandle(tx, body.waiting_for);
-      if (whom.kind === "agent" && waitingOn !== "answer") {
-        throw new InvalidRequestError(`@${whom.handle} is an agent. Only a person approves; an agent can be asked for an answer.`);
-      }
+    } else if (whom !== undefined) {
       if (whom.kind === "agent" && !mayWaitForAgent(whom.id)) {
         throw new InvalidRequestError(`@${whom.handle} has ${ref}: ask another agent, or a person.`);
       }
@@ -296,16 +293,15 @@ export async function updateTask(
       waitingForHandle = whom.handle;
       waitingForKind = whom.kind;
     } else if (task.waitingForId !== null && (earlierKind === "human" || mayWaitForAgent(task.waitingForId))) {
-      // An agent asked for an answer is not kept for an approval, nor once it has the Task itself.
+      // An agent asked for an answer is not kept once it has the Task itself.
       waitingForId = task.waitingForId;
       waitingForKind = earlierKind;
     } else {
-      // Only someone who sees the Task can find it and answer for it: a private Home may leave the owner out.
-      const fallback = await defaultWaitingFor(tx, task.createdBy, task.workroomConversationId);
-      if (fallback === undefined) {
-        throw new InvalidRequestError(`Nobody to ask is known for ${ref}: name the person who is to answer (waiting_for, or --for @handle).`);
+      const owner = await ownerWhoSees(tx, task);
+      if (owner === undefined) {
+        throw new InvalidRequestError(`Nobody to ask is known for ${ref}: name who is to answer (waiting_for, or --for @handle).`);
       }
-      waitingForId = fallback;
+      waitingForId = owner;
       waitingForKind = "human";
     }
   }

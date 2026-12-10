@@ -1,6 +1,15 @@
 import { describe, expect, it } from "vitest";
 
-import { TASK_STATUSES, TASK_TRANSITIONS, type InboxEntry, type QueuedWakeDto, type RunDto, type TaskDto, type TaskStatus } from "@pier/shared/protocol";
+import {
+  TASK_STATUSES,
+  TASK_TRANSITIONS,
+  type InboxEntry,
+  type QueuedWakeDto,
+  type RunDto,
+  type TaskDto,
+  type TaskStatus,
+  type WakeDto,
+} from "@pier/shared/protocol";
 
 import {
   arrangeBoard,
@@ -9,8 +18,10 @@ import {
   buildCreateTaskBody,
   cardFor,
   columnOf,
+  describeScheduledTaskWake,
   directionForBoardKey,
   firstVisibleBoardCard,
+  formatWakeCountdown,
   hasBoardCard,
   matchesBoardFilters,
   mayAnswer,
@@ -277,23 +288,15 @@ describe("a Task that asks another agent", () => {
     expect(statusLabel(askingAPerson)).toBe("Waiting for an answer from @tao");
   });
 
-  it("is answered on the page only by the person it asks, not by an owner for them", () => {
+  it("matches answerable and approvable waiting Tasks", () => {
     expect(mayAnswer(askingAPerson, "tao")).toBe(true);
     expect(mayAnswer(askingAPerson, "owner")).toBe(false);
     expect(mayAnswer(asking, "tibo")).toBe(false);
     expect(mayAnswer({ ...askingAPerson, waiting_on: "approval" }, "tao")).toBe(false);
 
-    expect(mayDecideApproval({ status: "waiting", waiting_on: "approval", waiting_for: "alice" }, { kind: "human", handle: "tao", role: "owner" })).toBe(true);
-    expect(mayDecideApproval({ status: "waiting", waiting_on: "approval", waiting_for: "alice" }, { kind: "human", handle: "bob", role: "member" })).toBe(false);
-    expect(mayDecideApproval({ status: "waiting", waiting_on: "answer", waiting_for: "tao" }, { kind: "human", handle: "tao", role: "owner" })).toBe(false);
-  });
-
-  it("leaves what an admin agent asks the server to do to owners alone", () => {
-    const askingServer = { status: "waiting", waiting_on: "approval", waiting_for: "alice", waiting_action: { kind: "create_agent" } } as const;
-    expect(mayDecideApproval(askingServer, { kind: "human", handle: "tao", role: "owner" })).toBe(true);
-    expect(mayDecideApproval(askingServer, { kind: "human", handle: "alice", role: "member" })).toBe(false);
-    expect(mayDecideApproval(askingServer, { kind: "human", handle: "bob", role: "admin" })).toBe(false);
-    expect(mayDecideApproval({ ...askingServer, waiting_action: null }, { kind: "human", handle: "bob", role: "admin" })).toBe(true);
+    expect(mayDecideApproval({ status: "waiting", waiting_on: "approval" })).toBe(true);
+    expect(mayDecideApproval({ status: "waiting", waiting_on: "answer" })).toBe(false);
+    expect(mayDecideApproval({ status: "in_progress", waiting_on: null })).toBe(false);
   });
 });
 
@@ -453,5 +456,265 @@ describe("New Task dialog options and request payload (T-155)", () => {
       assignee: "max",
       home: "#pier-dogfooding",
     });
+  });
+});
+
+const wakeIn = (
+  number: number,
+  conversationId: string,
+  agentHandle: string,
+  dueAt: string,
+  reason: string,
+  kind: "task" | "channel" = "task",
+): WakeDto => ({
+  number,
+  agent_handle: agentHandle,
+  conversation: {
+    id: conversationId,
+    kind,
+    name: kind === "channel" ? "dev" : null,
+    target: kind === "channel" ? "#dev" : conversationId,
+  },
+  due_at: dueAt,
+  reason,
+  created_at: "2026-12-10T12:00:00.000Z",
+});
+
+const formatUtcSlice = (iso: string): string => iso.slice(11, 16);
+
+describe("Board live status: scheduled wakes, queued wakes, active Runs, and unattended Tasks (T-201)", () => {
+  const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+  const agents = new Set(["sam", "tibo"]);
+
+  it("formats compact relative wake countdowns across overdue, sub-minute, minute, hour, and day boundaries", () => {
+    expect(formatWakeCountdown("2026-12-10T11:59:55.000Z", nowMs)).toBe("Due now");
+    expect(formatWakeCountdown("2026-12-10T12:00:00.000Z", nowMs)).toBe("Due now");
+    expect(formatWakeCountdown("2026-12-10T12:00:01.000Z", nowMs)).toBe("Back in <1m");
+    expect(formatWakeCountdown("2026-12-10T12:00:59.999Z", nowMs)).toBe("Back in <1m");
+    expect(formatWakeCountdown("2026-12-10T12:01:00.000Z", nowMs)).toBe("Back in 1m");
+    expect(formatWakeCountdown("2026-12-10T12:15:00.000Z", nowMs)).toBe("Back in 15m");
+    expect(formatWakeCountdown("2026-12-10T12:59:30.000Z", nowMs)).toBe("Back in 1h");
+    expect(formatWakeCountdown("2026-12-10T13:30:00.000Z", nowMs)).toBe("Back in 1h 30m");
+    expect(formatWakeCountdown("2026-12-10T15:00:00.000Z", nowMs)).toBe("Back in 3h");
+    expect(formatWakeCountdown("2026-12-11T12:00:00.000Z", nowMs)).toBe("Back in 1d");
+    expect(formatWakeCountdown("2026-12-11T14:00:00.000Z", nowMs)).toBe("Back in 1d 2h");
+    expect(formatWakeCountdown("not-a-timestamp", nowMs)).toBe("Coming back");
+  });
+
+  it("describes one or more pending wakes in a workroom soonest-first, flagging other-agent wakes and extra count", () => {
+    expect(describeScheduledTaskWake([], "sam", nowMs, formatUtcSlice)).toBeNull();
+
+    const single = describeScheduledTaskWake(
+      [wakeIn(41, "room-1", "sam", "2026-12-10T15:00:00.000Z", "Check PR #199\n  and merge")],
+      "sam",
+      nowMs,
+      formatUtcSlice,
+    );
+    expect(single).toEqual({
+      label: "Back in 3h",
+      extraCount: 0,
+      reason: "Check PR #199 and merge",
+      agentHandle: "sam",
+      byOtherAgent: false,
+      title: "@sam comes back at 15:00 (in 3h) — Check PR #199 and merge",
+    });
+
+    const multiple = describeScheduledTaskWake(
+      [
+        wakeIn(45, "room-1", "sam", "2026-12-10T14:00:00.000Z", "Second check"),
+        wakeIn(42, "room-1", "tibo", "2026-12-10T12:15:00.000Z", "First check"),
+        wakeIn(43, "room-1", "sam", "2026-12-10T12:15:00.000Z", "Same minute later number"),
+      ],
+      "sam",
+      nowMs,
+      formatUtcSlice,
+    );
+    expect(multiple).toEqual({
+      label: "Back in 15m",
+      extraCount: 2,
+      reason: "First check",
+      agentHandle: "tibo",
+      byOtherAgent: true,
+      title: "@tibo comes back at 12:15 (in 15m) — First check\n+2 more scheduled: @sam at 12:15, @sam at 14:00",
+    });
+
+    const due = describeScheduledTaskWake(
+      [wakeIn(46, "room-1", "sam", "2026-12-10T11:59:00.000Z", "   ")],
+      "sam",
+      nowMs,
+      formatUtcSlice,
+    );
+    expect(due).toEqual({
+      label: "Due now",
+      extraCount: 0,
+      reason: null,
+      agentHandle: "sam",
+      byOtherAgent: false,
+      title: "@sam comes back at 11:59 (due now)",
+    });
+  });
+
+  it("scopes pending wakes strictly by workroom_conversation_id across two in_progress Tasks of the same agent", () => {
+    const withWake = task(201, "in_progress", { assignee: "sam", queued_wake: null });
+    const withoutWake = task(202, "in_progress", { assignee: "sam", queued_wake: null });
+    const wakes = [
+      wakeIn(10, "room-201", "sam", "2026-12-10T15:00:00.000Z", "Check deploy"),
+      wakeIn(11, "channel-dev", "sam", "2026-12-10T12:30:00.000Z", "Channel check", "channel"),
+    ];
+
+    const columns = arrangeBoard({
+      open: [withWake, withoutWake],
+      closed: [],
+      inbox: [],
+      runs: [],
+      queued: [],
+      wakes,
+      agents,
+      viewerKind: "human",
+      tasksFresh: true,
+      me: "tao",
+    });
+    const inProgress = columns.find((col) => col.id === "in_progress")?.cards ?? [];
+    const cardA = inProgress.find((card) => card.task.ref === "T-201");
+    const cardB = inProgress.find((card) => card.task.ref === "T-202");
+
+    expect(cardA?.scheduledWakes.map((wake) => wake.number)).toEqual([10]);
+    expect(cardA?.unattended).toBe(false);
+    expect(cardB?.scheduledWakes).toEqual([]);
+    expect(cardB?.unattended).toBe(true);
+  });
+
+  it("transitions cleanly from scheduled wake -> due -> queued (no_task_slot) -> active Run -> idle-only unattended", () => {
+    const current = task(201, "in_progress", { assignee: "sam", queued_wake: null });
+    const liveBase = { wakes: [] as WakeDto[], agents, viewerKind: "human" as const, tasksFresh: true };
+    const wake = wakeIn(50, "room-201", "sam", "2026-12-10T15:00:00.000Z", "Check CI");
+
+    // 1. Scheduled wake (with an idle warm process that does not count as active work)
+    const scheduled = cardFor(current, [], [runIn("room-201", "idle")], [], "tao", { ...liveBase, wakes: [wake] });
+    expect(scheduled.working).toBe(false);
+    expect(scheduled.queued).toBeUndefined();
+    expect(scheduled.scheduledWakes).toEqual([wake]);
+    expect(scheduled.unattended).toBe(false);
+
+    // 2. Wake came due and is queued because task slots are full
+    const queuedSlot: QueuedWakeDto = {
+      agent_handle: "sam",
+      runner_id: "runner-mini",
+      runner_name: "mini",
+      runtime: "claude",
+      for_task: true,
+      conversation: { id: "room-201", kind: "task", name: null, target: "T-201" },
+      reason: "no_task_slot",
+      since: "2026-12-10T15:00:01.000Z",
+      until: null,
+      held_by: [],
+    };
+    const queuedCard = cardFor(current, [], [], [queuedSlot], "tao", { ...liveBase, wakes: [wake] });
+    expect(queuedCard.working).toBe(false);
+    expect(queuedCard.queued?.reason).toBe("no_task_slot");
+    expect(queuedCard.scheduledWakes).toEqual([]);
+    expect(queuedCard.unattended).toBe(false);
+
+    // 3. Active Run starts (takes precedence over queued and scheduled wakes)
+    const running = cardFor(current, [], [runIn("room-201", "running")], [queuedSlot], "tao", { ...liveBase, wakes: [wake] });
+    expect(running.working).toBe(true);
+    expect(running.queued).toBeUndefined();
+    expect(running.scheduledWakes).toEqual([]);
+    expect(running.unattended).toBe(false);
+
+    // 4. Turn ends with only an idle process and no wake left -> unattended
+    const idleOnly = cardFor(current, [], [runIn("room-201", "idle")], [], "tao", liveBase);
+    expect(idleOnly.working).toBe(false);
+    expect(idleOnly.queued).toBeUndefined();
+    expect(idleOnly.scheduledWakes).toEqual([]);
+    expect(idleOnly.unattended).toBe(true);
+  });
+
+  it("never flags waiting Tasks (including Asking @agent in In progress), non-agent/blocked/other statuses, or uncertain data as unattended", () => {
+    const liveOk = { wakes: [] as WakeDto[], agents, viewerKind: "human" as const, tasksFresh: true };
+    const agentInProgress = task(10, "in_progress", { assignee: "sam", queued_wake: null });
+
+    // Asking another agent sits in In progress column, but is stored as waiting: no rose unattended alert,
+    // while supplemental pending wake still appears when present.
+    const askingAgent = task(11, "waiting", {
+      assignee: "sam",
+      waiting_on: "answer",
+      waiting_for: "tibo",
+      waiting_for_kind: "agent",
+      queued_wake: null,
+    });
+    expect(columnOf(askingAgent)).toBe("in_progress");
+    expect(cardFor(askingAgent, [], [], [], "tao", liveOk).unattended).toBe(false);
+    const askingWithWake = cardFor(askingAgent, [], [], [], "tao", {
+      ...liveOk,
+      wakes: [wakeIn(60, "room-11", "tibo", "2026-12-10T12:20:00.000Z", "Re-check after build")],
+    });
+    expect(askingWithWake.unattended).toBe(false);
+    expect(askingWithWake.scheduledWakes).toHaveLength(1);
+
+    // Waiting on person or external, todo, backlog, closed: never unattended (closed also drops scheduled wakes).
+    const externalWaiting = task(12, "waiting", { assignee: "sam", waiting_on: "external", queued_wake: null });
+    expect(cardFor(externalWaiting, [], [], [], "tao", liveOk).unattended).toBe(false);
+    expect(
+      cardFor(externalWaiting, [], [], [], "tao", {
+        ...liveOk,
+        wakes: [wakeIn(61, "room-12", "sam", "2026-12-10T12:30:00.000Z", "Poll deploy")],
+      }).scheduledWakes,
+    ).toHaveLength(1);
+    expect(cardFor(task(13, "todo", { assignee: "sam", queued_wake: null }), [], [], [], "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(task(14, "backlog", { assignee: "sam", queued_wake: null }), [], [], [], "tao", liveOk).unattended).toBe(false);
+    const closedWithWake = cardFor(task(15, "done", { assignee: "sam", queued_wake: null }), [], [], [], "tao", {
+      ...liveOk,
+      wakes: [wakeIn(62, "room-15", "sam", "2026-12-10T12:30:00.000Z", "Stale wake")],
+    });
+    expect(closedWithWake.unattended).toBe(false);
+    expect(closedWithWake.scheduledWakes).toEqual([]);
+
+    // Human assignee or unfinished dependency: never unattended.
+    expect(cardFor(task(16, "in_progress", { assignee: "tao", queued_wake: null }), [], [], [], "tao", liveOk).unattended).toBe(false);
+    const heldUp = task(17, "in_progress", {
+      assignee: "sam",
+      depends_on: [{ ref: "T-1", title: "Upstream", status: "in_progress" }],
+      blocked: true,
+      queued_wake: null,
+    });
+    expect(cardFor(heldUp, [], [], [], "tao", liveOk).unattended).toBe(false);
+
+    // Non-human viewer (agent only sees its own wakes from /api/wakes): never unattended.
+    expect(cardFor(agentInProgress, [], [], [], "sam", { ...liveOk, viewerKind: "agent" }).unattended).toBe(false);
+
+    // Older server omitting both RunsResponse.queued and TaskDto.queued_wake: queue state is unknown -> never unattended.
+    const olderServerTask = task(18, "in_progress", { assignee: "sam" });
+    expect(olderServerTask.queued_wake).toBeUndefined();
+    expect(cardFor(olderServerTask, [], [], undefined, "tao", liveOk).unattended).toBe(false);
+    // When TaskDto explicitly says `queued_wake: null` even if `RunsResponse.queued` was omitted, queue state is known.
+    expect(cardFor(agentInProgress, [], [], undefined, "tao", liveOk).unattended).toBe(true);
+
+    // Query failures or loading (undefined runs, wakes, agents, or stale open tasks): never unattended.
+    expect(cardFor(agentInProgress, [], undefined, undefined, "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, wakes: undefined }).unattended).toBe(false);
+    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, agents: undefined }).unattended).toBe(false);
+    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, tasksFresh: false }).unattended).toBe(false);
+
+    // Snapshot fallback while /api/runs is loading or failed: active_run keeps card working and hides scheduled wake.
+    const withActiveSnapshot = task(19, "in_progress", {
+      assignee: "sam",
+      active_run: {
+        id: "run-snap",
+        agent_handle: "sam",
+        status: "running",
+        activity: "Running tests",
+        last_activity_at: "2026-12-10T11:59:50.000Z",
+        started_at: "2026-12-10T11:59:00.000Z",
+      },
+      queued_wake: null,
+    });
+    const fallbackCard = cardFor(withActiveSnapshot, [], undefined, undefined, "tao", {
+      ...liveOk,
+      wakes: [wakeIn(63, "room-19", "sam", "2026-12-10T13:00:00.000Z", "Check later")],
+    });
+    expect(fallbackCard.working).toBe(true);
+    expect(fallbackCard.scheduledWakes).toEqual([]);
+    expect(fallbackCard.unattended).toBe(false);
   });
 });

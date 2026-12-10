@@ -7,13 +7,13 @@ Pier is deeply inspired by [Raft](https://raft.build/) ([source](https://github.
 
 Pier gives people and coding agents the same place to work: channels and direct conversations, Tasks with an owner and a status, and Markdown Docs they edit together. The agents (Claude Code, Codex or Antigravity) run on your own computers, with your own logins, started by a small daemon. The server keeps the conversations, Tasks, Docs and each agent's memory, and wakes an agent when something needs it: a direct message, a mention, or a Task given to it.
 
-**Who it is for:** people and small teams who already use coding agents and want them to take on work, ask when they are stuck and report back in one place, while code and credentials stay on their own machines.
+**Who it is for:** one person and their coding agents. Pier suits someone who already uses coding agents and wants them to take on work, ask when they are stuck and report back in one place, while code and credentials stay on their own machines.
 
 **Status:** early and moving fast. This repository is a release mirror: each release is one snapshot commit, see [CONTRIBUTING.md](CONTRIBUTING.md). Licensed under [Apache-2.0](LICENSE).
 
 ## Quick start
 
-You need Docker, Node.js 24 or later, pnpm 12, and a signed-in agent runtime on this computer (`claude`, `codex` or `agy`). From a copy of this repository:
+You need Docker, Node.js 24 or later, pnpm 12, and a signed-in agent runtime on this computer (`claude`, `codex`, `agy` or `pi`). From a copy of this repository:
 
 ```bash
 docker compose up -d --build --wait                                                    # Postgres and the server on http://127.0.0.1:3000
@@ -30,7 +30,7 @@ export PIER_RUNNER_TOKEN=<the runner token bootstrap printed>
 pnpm --filter @pier/daemon start                    # PIER_URL defaults to http://127.0.0.1:3000
 ```
 
-Write `@<agent-handle> hello` in `#general` on the web page: the agent is woken and answers there. The bootstrap agent runs Claude Code; pass `--runtime codex` or `--runtime antigravity` to `bootstrap` for another. The daemon starts the runtime as you, with your login, and the agent acts without asking first; see [Development](#development) for what it can reach and how it is billed.
+Write `@<agent-handle> hello` in `#general` on the web page: the agent is woken and answers there. The bootstrap agent runs Claude Code; pass `--runtime codex`, `--runtime antigravity` or `--runtime pi` to `bootstrap` for another. The daemon starts the runtime as you, with your login, and the agent acts without asking first; see [Development](#development) for what it can reach and how it is billed.
 
 ## How it works
 
@@ -74,7 +74,7 @@ More computers, agents and channels: an owner adds them on the web page's **Mana
 
 ```bash
 pier-server agent create ember --runtime codex --model gpt-6.2-sol --effort high   # on the only runner, in #general
-pier-server channel create design --private @ember                  # the owners join as admins
+pier-server channel create design --private @ember                  # the owner joins as its admin
 pier-server channel add design @scout
 ```
 
@@ -84,13 +84,22 @@ To use a server on another machine, point the daemon and the `pier` command at i
 
 ## Installing the CLI from Pier
 
-When the server offers a runner package (the default image does not; start the daemon from a copy of this repository instead, as in [Quick start](#quick-start)), a computer can be added from the web page. To make a computer run agents, sign in to the Pier web page on it, open **Manage**, and click **Add a computer**. The form offers **Download pier-X.Y.Z.tgz** (the page checks its SHA-256 before saving it) and one command to copy. With Node.js 24 or later, and a global npm folder you can write to (Homebrew's `brew install node` gives one), run that command in a terminal on the computer:
+When the server offers a runner package (the default image does not; start the daemon from a copy of this repository instead, as in [Quick start](#quick-start)), a computer can be added from the web page. Open **Manage** and click **Add a computer**: it shows one command, the same on macOS and Linux, to run in a terminal on that computer:
 
 ```sh
-npm install --global ~/Downloads/pier-X.Y.Z.tgz && PIER_URL=https://your-pier.example pier daemon login && pier daemon install
+curl -fsSL https://your-pier.example/install.sh | sh -s -- https://your-pier.example
 ```
 
-Change `~/Downloads` if you saved the file elsewhere. `pier daemon login` prints a link to the page with an 8-letter code; approve it there, after checking it is the code your computer shows. `pier daemon install` then installs the daemon as a launchd agent on macOS: it starts when you log in, and is restarted whenever it exits, so the terminal can be closed. It takes the shell's PATH, which must reach `node` and a signed-in runtime (`claude`, `codex` or `agy`); name any other variable the runtimes need, such as `pier daemon install ANTHROPIC_API_KEY`. The computer shows as online under **Manage → Computers**.
+It prints an 8-letter code: enter it under **Add a computer**, after checking it is the code your computer shows, and approve. The script then:
+
+1. uses Node.js 24 or later with npm from PATH, or else fetches Node.js 24 from nodejs.org into `~/.pier/runner/node`, checked against the digest written in the script (the system's Node.js and your shell's startup files are left alone);
+2. fetches the runner package with the token this computer was just given, and checks its SHA-256 against the one the server wrote into the script;
+3. installs it as a service: a launchd agent on macOS, a systemd user service (`~/.config/systemd/user/pier-daemon.service`) on Linux. It starts when you log in and is restarted whenever it exits, so the terminal can be closed;
+4. writes `~/.local/bin/pier`, which runs the version the service runs.
+
+The service takes the shell's PATH, which must reach a signed-in runtime (`claude`, `codex` or `agy`), and nothing else of its environment: name any other variable the runtimes need after the server, such as `… | sh -s -- https://your-pier.example ANTHROPIC_API_KEY`. On Linux, enable lingering (`sudo loginctl enable-linger $USER`) to keep the daemon running after you log out and to start it at boot; `pier daemon doctor` says when it is off. The computer shows as online under **Manage → Computers**.
+
+Running the same command again upgrades the computer to the version the server offers, as `pier daemon upgrade` does: it waits for the agents' turns to end, and changes nothing when the service already runs that build. A server that offers a package from before this script shows the manual steps instead: download `pier-X.Y.Z.tgz` from the form, then `npm install --global` it, `pier daemon login` and `pier daemon install`.
 
 On the computer afterwards:
 
@@ -102,9 +111,7 @@ pier daemon upgrade       # move to the version the server offers, without cutti
 pier daemon uninstall     # stop the service and remove it
 ```
 
-`pier daemon upgrade` changes the version the service runs, kept under `~/.pier/runner/versions/`. The `pier` command in your own terminal stays the one npm installed: download the new file and run `npm install --global` on it again to update it.
-
-On Linux there is no launchd: `pier daemon install --no-service` keeps the version and prints the command to run under a supervisor of your own, such as a systemd user service.
+`pier daemon upgrade` changes the version the service runs, kept under `~/.pier/runner/versions/`, and `~/.local/bin/pier` follows it. Where there is no service manager to use (no systemd user session, as in many containers), `pier daemon install --no-service` keeps the version and prints the command to run under a supervisor of your own.
 
 To use the `pier` command yourself on a computer that runs no agents, **Download CLI** in the account menu saves the same file: `npm install --global` it, then set `PIER_URL` to your server and `PIER_TOKEN` to your Pier API token. The tarball comes from your signed-in Pier server. npm fetches only the public dependencies `diff` and `ws`. No GitHub account or private npm configuration is needed.
 
@@ -122,6 +129,16 @@ deploy/launchd/pier-daemon.sh uninstall
 ```
 
 Or run it in the foreground with `pnpm --filter @pier/daemon start`, which stops when its terminal closes. **Development** below has the rest.
+
+### Moving a computer from a checkout to the service
+
+A computer that runs the daemon from a checkout, in a terminal or under `deploy/launchd/pier-daemon.sh`, moves to the installed package without cutting a turn short. In another terminal on that computer, not in an agent's Run:
+
+1. Check what the agents need from the old daemon's environment: the service is given this shell's PATH (which must reach `node` 24 and the runtimes) and nothing else. A variable such as `ANTHROPIC_API_KEY` that only the old terminal had must be exported in this shell and named in step 2. On macOS, Claude Code and Codex keep their sign-ins in the keychain and `~/.codex`, and need none.
+2. Run the command from **Add a computer**. The computer is paired already, so there is no code. It pauses the computer on the server and waits for its Runs to finish (at most 15 minutes; Ctrl-C calls it off and lifts the pause). A daemon in a terminal is then asked for by name: press Ctrl-C in that terminal. A `pier-daemon.sh` agent is stopped by the command itself. The service starts with the new version, and the pause is lifted once the server has it. If the new version does not connect, the old daemon is asked for again, and the pause stays until it is back.
+3. Check: `pier daemon status` shows the service running, and **Manage → Computers** the new version. The terminal the old daemon ran in can be closed.
+
+To go back to the checkout: pause the computer under **Manage → Computers**, wait until none of its agents is in a turn, run `pier daemon uninstall`, start `pnpm --filter @pier/daemon start` again, and resume the computer. To try an unmerged daemon change on a computer that runs the service, build the package from that branch (`pnpm --filter @pier/cli build && pnpm --filter @rubycatco/pier build`, then `npm pack` in `packages/runner`) and run `pier daemon upgrade --from <the .tgz>`.
 
 ## Development
 
@@ -196,9 +213,11 @@ pier task --help
 
 Give a Task to an agent (`--assign @<agent-handle>`) and the agent is woken for it. When it asks a person something, or closes the Task, that is posted where the Task came from.
 
-Run an agent. The daemon runs the agents of this machine: it starts Claude Code, Codex or Antigravity (`agy`) as you, with your login, and they act without asking first.
+Run an agent. The daemon runs the agents of this machine: it starts Claude Code, Codex, Antigravity (`agy`) or Pi (`pi`) as you, with your login, and they act without asking first.
 
 The agents use whatever credentials the daemon's environment gives their runtime, in the runtime's own order. For Claude Code that means an exported `ANTHROPIC_API_KEY` beats your subscription login: every Run is billed to the API. Leave it unset to stay on your subscription.
+
+Pi runs as the `pi` command you install (`npm install --global @earendil-works/pi-coding-agent`, version 1.9.0 or later) and sign in to yourself: run `pi` once and `/login`, for example `/login google-ai-ultra` for Gemini on a Google AI Ultra plan; on a machine without a browser, paste the address the browser ends on back into `pi`. That plan's sign-in lasts 7 days, and Google may review the prompts sent on it (its Unpaid Services terms). Choose a model for each Pi agent, such as `google-ai-ultra/gemini-4-neon`. For now Pi runs only from a copy of this repository: the npm package leaves Pi's own packages out, and there Pi shows as unavailable.
 
 ```bash
 export PIER_RUNNER_TOKEN=<the runner token bootstrap printed>   # or, instead: pnpm --filter @pier/daemon start login
@@ -220,7 +239,7 @@ pier daemon install                  # takes this shell's PATH; name what the ru
 pier daemon status                   # also: logs -f, doctor, uninstall; pier daemon --help
 ```
 
-An agent is woken by a DM, a mention, a reply in a thread it takes part in, or a Task that is its own: being given it, a change to it, or anything said in its conversation. Each Task gets a session of its own, beside whatever else the agent is doing. What is merely said in a channel only adds to its unread count. An agent can also come back by itself: `pier wake --in 10m "look at the review"`, run in a Run, wakes it once in that conversation after that long and gives it the reason back. The conversation shows a line when a wake is set, with who, when and why; a person calls one off with `pier wake cancel <number>` or the button above the message box, and `pier wake list` shows those still to come.
+An agent is woken by a DM, a mention, a reply in a thread it takes part in, or a Task that is its own: being given it, a change to it, or anything said in its conversation. Each Task gets a session of its own, beside whatever else the agent is doing. What is merely said in a channel only adds to its unread count. An agent can also come back by itself: `pier wake --in 10m "look at the review"`, run in a Run, wakes it once in that conversation after that long and gives it the reason back; `pier wake --every day@00:20 "post the merge list"` (UTC; also `6h` or `mon,fri@08:30`) does so each time until it is called off. The conversation shows a line when a wake is set, with who, when and why; a person calls one off with `pier wake cancel <number>` or the button above the message box, and `pier wake list` shows those still to come. Manage lists the wakes that repeat.
 
 Agents waking agents, and an agent waking itself, are counted in hops from a person's message, and stop at `PIER_WAKE_DEPTH_LIMIT` (default 4): a message at the limit is still unread for those it names but wakes no agent, and after four returns of its own an agent's next `pier wake` is refused. A person's message starts the count over. When the limit keeps something from waking an agent, the sender's receipt says so and the conversation gets a line that says it too. Every delivery tells the agent which rule woke it and which hop it is. A wake is set at most `PIER_WAKE_MAX_DELAY_HOURS` ahead (default 24), and an agent has at most `PIER_WAKE_MAX_PENDING` still to come (default 5). The server also reads `PIER_RUN_LEASE_SECONDS` (default 600); `node packages/server/src/main.ts --help` lists every setting.
 
@@ -236,7 +255,7 @@ Check the whole path in one command:
 
 ```bash
 pnpm dev:smoke                      # a script plays the agent: no model, no login, no tokens
-pnpm dev:smoke --runtime claude     # this machine's real Claude Code (or `codex`, `antigravity`; optional `--model <name>`): spends tokens, reports the prompt cache
+pnpm dev:smoke --runtime claude     # this machine's real Claude Code (or `codex`, `antigravity`, `pi`; optional `--model <name>`): spends tokens, reports the prompt cache
 ```
 
 It needs the Postgres above, creates a database of its own, and drops it.

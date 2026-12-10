@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, sql } from "drizzle-orm";
 
 import { ACTIVE_RUN_STATUSES, isRunAtWork, type QueuedWakeDto, type RunsResponse } from "@pier/shared/protocol";
 
+import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
@@ -12,10 +13,17 @@ import type { RunActivityReader } from "./runActivity.ts";
 import { sideQuestionAvailability } from "./sideQuestions.ts";
 import type { WaitingWake, WaitingWakesReader } from "./waitingWakes.ts";
 
+/** The caller's machine: its Run's runner; for the person Pier serves, every runner; for an agent's token outside a Run, none. */
+async function callersRunners(db: DbPool, actor: Actor): Promise<string[]> {
+  if (actor.run !== undefined) return [actor.run.runnerId];
+  if (!isOwner(actor)) return [];
+  return (await db.select({ id: runners.id }).from(runners)).map((runner) => runner.id);
+}
+
 /**
  * Live Runs, oldest first, the accounts whose agents wait for a limit (those have no live Run to show), and what
  * needs an agent but got no Run in the last pass. `localOnly` narrows them to the caller's machine: the
- * runner of the Run the request was made for, or the runners a person owns. An
+ * runner of the Run the request was made for, or, for the person Pier serves, every runner. An
  * agent uses it to see who else is working beside it before blaming its own code
  * for a busy port or a locked file.
  */
@@ -32,10 +40,7 @@ export async function listLiveRuns(
   },
   now = new Date(),
 ): Promise<RunsResponse> {
-  const onCallersMachine =
-    actor.run === undefined
-      ? inArray(runs.runnerId, db.select({ id: runners.id }).from(runners).where(eq(runners.ownerActorId, actor.id)))
-      : eq(runs.runnerId, actor.run.runnerId);
+  const localRunners = options.localOnly ? await callersRunners(db, actor) : undefined;
 
   const rows = await db
     .select({
@@ -43,7 +48,6 @@ export async function listLiveRuns(
       agentHandle: actors.handle,
       runnerName: runners.name,
       runnerId: runs.runnerId,
-      runnerOwnerId: runners.ownerActorId,
       taskId: runs.taskId,
       runtimes: runners.runtimeModels,
       runtime: actors.runtime,
@@ -60,17 +64,13 @@ export async function listLiveRuns(
     .innerJoin(runners, eq(runners.id, runs.runnerId))
     .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
     .innerJoin(root, isRootOfConversation)
-    .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), options.localOnly ? onCallersMachine : undefined))
+    .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), localRunners === undefined ? undefined : inArray(runs.runnerId, localRunners)))
     .orderBy(asc(runs.startedAt));
 
-  const localRunners =
-    actor.run === undefined
-      ? (await db.select({ id: runners.id }).from(runners).where(eq(runners.ownerActorId, actor.id))).map((runner) => runner.id)
-      : [actor.run.runnerId];
-  const limits = await listLimits(db, now, options.localOnly ? { runnerIds: localRunners } : {});
+  const limits = await listLimits(db, now, localRunners === undefined ? {} : { runnerIds: localRunners });
   const queued = await listQueued(db, actor, options.waitingWakes?.list() ?? [], {
     atWork: rows.filter((row) => isRunAtWork(row.status)),
-    ...(options.localOnly ? { runnerIds: localRunners } : {}),
+    ...(localRunners === undefined ? {} : { runnerIds: localRunners }),
   });
 
   return {

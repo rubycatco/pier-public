@@ -62,7 +62,7 @@ import {
   RuntimeIcon,
   TONE,
 } from "./bits.tsx";
-import { messageOf, useDisplayTimeZone, useSession, useWorkspaceUsage } from "./session.ts";
+import { messageOf, useDisplayTimeZone, useWorkspaceUsage } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 
@@ -88,39 +88,11 @@ export interface ManageUsageProps {
 }
 
 /**
- * Owner-only workspace daily token consumption page (`#/manage/usage`), entered from `#/manage`.
+ * Workspace daily token consumption page (`#/manage/usage`), entered from `#/manage`.
  * Plots daily stacked token bars across 7/14/30/90 calendar days and ranks spending by model,
  * agent, runtime, computer, or token kind.
  */
 export function ManageUsage({ filters }: ManageUsageProps) {
-  const { me } = useSession();
-  const isOwner = me.kind === "human" && me.role === "owner";
-
-  if (!isOwner) {
-    return (
-      <>
-        <header className={HEADER}>
-          <BackLink href={MANAGE_HASH} label="Back to Manage" always />
-          <a
-            href={MANAGE_HASH}
-            className="text-sm text-ink-500 transition-colors hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-          >
-            Manage
-          </a>
-          <span aria-hidden="true" className="text-sm text-ink-300 dark:text-ink-600">
-            /
-          </span>
-          <h1 className="text-[15px] font-semibold">Token usage</h1>
-        </header>
-        <p className="p-4 text-sm text-ink-500">Only an owner can view workspace token usage.</p>
-      </>
-    );
-  }
-
-  return <OwnerManageUsage filters={filters} />;
-}
-
-function OwnerManageUsage({ filters }: ManageUsageProps) {
   const queries = useQueryClient();
   const { effective: timeZone } = useDisplayTimeZone();
   const period: WorkspaceUsagePeriod = filters.period ?? "14d";

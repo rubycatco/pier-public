@@ -188,19 +188,19 @@ describe("per-message buildReceiptDetails (scenarios A and B)", () => {
       receipt("v50", "pending"),
       receipt("max", "received", { at: "2026-12-09T09:41:10.000Z" }),
       receipt("tibo", "read", { at: "2026-12-09T09:41:30.000Z" }),
-      receipt("alice", "pending", { kind: "human" }),
+      receipt("qi", "pending"),
     ];
 
     const details = buildReceiptDetails(threeWay, (iso) => iso.slice(11, 16));
     expect(details.map((d) => ({ handle: d.handle, state: d.state, statusLabel: d.statusLabel, timeLabel: d.timeLabel }))).toEqual([
       { handle: "tibo", state: "read", statusLabel: "Seen", timeLabel: "09:41" },
       { handle: "max", state: "received", statusLabel: "Received", timeLabel: "09:41" },
-      { handle: "alice", state: "pending", statusLabel: "Not seen yet", timeLabel: undefined },
+      { handle: "qi", state: "pending", statusLabel: "Not received yet", timeLabel: undefined },
       { handle: "v50", state: "pending", statusLabel: "Not received yet", timeLabel: undefined },
     ]);
 
     expect(formatInlineReceiptTitle(threeWay, (iso) => iso.slice(11, 16))).toBe(
-      "@tibo: Seen at 09:41 · @max: Received at 09:41 · @alice: Not seen yet · @v50: Not received yet",
+      "@tibo: Seen at 09:41 · @max: Received at 09:41 · @qi: Not received yet · @v50: Not received yet",
     );
   });
 });

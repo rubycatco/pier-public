@@ -7,9 +7,8 @@
 
 import { spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, rm, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import { RUNNER_PROTOCOLS, verbOf, type PierVerb } from "@pier/shared/protocol";
@@ -17,7 +16,8 @@ import { RUNNER_PROTOCOLS, verbOf, type PierVerb } from "@pier/shared/protocol";
 import { currentBuild, type Build } from "./build.ts";
 import { startDaemon } from "./daemon.ts";
 import { login, readSavedRunner, savedRunnerPath } from "./link/login.ts";
-import { LAUNCHD_LABEL, PLIST_MARK, plistEnvironment, plistProgram, readPlist, renderPlist, systemLaunchd, type Launchd } from "./service/launchd.ts";
+import type { ServiceManager } from "./service/serviceManager.ts";
+import { readService, removeServiceFiles, systemService, writeService } from "./service/services.ts";
 import { claimHome, runningDaemon } from "./service/pidFile.ts";
 import { UPGRADE_LIMITS, upgrade, type SelfReport } from "./service/upgrade.ts";
 import { holdingUpgradeLock, realPorts, UpgradeRefusal } from "./service/upgradePorts.ts";
@@ -30,18 +30,20 @@ export const DAEMON_HELP = `Usage: pier daemon <command>
   login               Add this computer to the server at PIER_URL: shows a link and a code for an owner
                       to approve in the web page, then keeps the runner token in PIER_HOME
   install [NAME...]   Keep this version in PIER_HOME/runner/versions, make it the current one, and run it
-                      as a launchd agent (macOS): now, at every login, and again whenever it exits. Takes
+                      as a service, a launchd agent on macOS or a systemd user service on Linux: now, at
+                      every login (on Linux, at boot with lingering on), and again whenever it exits. Takes
                       this shell's PATH along, which must reach node and the agents' runtimes (claude,
                       codex, agy), and the variables NAMEd, such as ANTHROPIC_API_KEY; nothing else
       --no-service      only keep the version and make it current, for running
                         PIER_HOME/runner/current/dist/pier.js daemon run under a supervisor of your own
       --replace         replace a service this command did not install, such as one running a checkout.
                         Its agents are stopped at once, mid-turn or not
-  upgrade             Change to the version the server offers without cutting a turn short: install it beside
+  upgrade [NAME...]   Change to the version the server offers without cutting a turn short: install it beside
                       this one, pause this computer on the server, wait for the daemon to finish what it is
                       doing, stop it, start the new version, and resume the computer once that version has
                       connected. Goes back to the old version when the new one does not connect. Run it in a
-                      terminal; it waits
+                      terminal; it waits. Where it sets the service up first (from a daemon run by hand or a
+                      checkout's), the service is given the variables NAMEd, as install does
       --from <file>     install this package file (npm pack) instead of the server's
       --wait <minutes>  how long the daemon may take to finish (default 15). Past it, nothing changes, and
                         what is still running is listed
@@ -70,7 +72,8 @@ Agents run as you, with your logins and without asking before they act.`;
 
 export interface DaemonCommandOptions {
   readonly build?: Build;
-  readonly launchd?: Launchd;
+  /** The service manager; by default this platform's, none where Pier has none. */
+  readonly service?: ServiceManager | null;
   readonly platform?: NodeJS.Platform;
   readonly print?: (line: string) => void;
   readonly printError?: (line: string) => void;
@@ -85,7 +88,7 @@ const DEFAULT_URL = "http://127.0.0.1:3000";
 /** A week. Longer waits would also overflow Node's timers, which then fire at once. */
 const MAX_IDLE_STOP_MINUTES = 7 * 24 * 60;
 /** Runtimes the daemon can drive; at least one must be on the service's PATH. */
-const RUNTIME_COMMANDS = ["claude", "codex", "agy"] as const;
+const RUNTIME_COMMANDS = ["claude", "codex", "agy", "pi"] as const;
 /** Variables install takes along by itself, or must not take from a name. */
 const SET_BY_INSTALL = new Set(["PATH", "PIER_URL", "PIER_RUNNER_TOKEN", "PIER_HOME"]);
 
@@ -104,7 +107,8 @@ interface Context {
   readonly build: Build;
   readonly pierHome: string;
   readonly platform: NodeJS.Platform;
-  readonly launchd: () => Launchd;
+  /** This platform's service manager, or undefined where Pier has none. */
+  readonly service: () => ServiceManager | undefined;
   readonly print: (line: string) => void;
   readonly printError: (line: string) => void;
 }
@@ -130,15 +134,16 @@ export async function daemonCommand(args: readonly string[], env: NodeJS.Process
     return EXIT.usage;
   }
 
-  let cachedLaunchd: Launchd | undefined;
+  const platform = options.platform ?? process.platform;
+  let cachedService: ServiceManager | null | undefined;
   const context: Context = {
     args: rest,
     env,
     build: options.build ?? currentBuild(),
     // Absolute: the service runs in another directory.
     pierHome: resolve(env.PIER_HOME || join(homedir(), ".pier")),
-    platform: options.platform ?? process.platform,
-    launchd: () => (cachedLaunchd ??= options.launchd ?? systemLaunchd()),
+    platform,
+    service: () => (cachedService ??= options.service === undefined ? (systemService(platform) ?? null) : options.service) ?? undefined,
     print,
     printError,
   };
@@ -266,12 +271,12 @@ async function install(context: Context): Promise<number> {
   });
   const packageRoot = packagedOnly(build, "install");
   const withService = values["no-service"] !== true;
-  if (withService && platform !== "darwin") {
-    throw new Refusal(
-      "install sets up a launchd agent, which only macOS has. Use install --no-service, then run " +
-        `${currentEntry(pierHome)} daemon run under a supervisor of your own.`,
-      EXIT.usage,
-    );
+  const service = withService ? context.service() : undefined;
+  if (withService) {
+    const ownSupervisor = `Use install --no-service, then run ${currentEntry(pierHome)} daemon run under a supervisor of your own.`;
+    if (service === undefined) throw new Refusal(`install sets up a service on macOS (launchd) and Linux (systemd), not on ${platform}. ${ownSupervisor}`, EXIT.usage);
+    const unavailable = await service.unavailable();
+    if (unavailable !== undefined) throw new Refusal(unavailable);
   }
 
   // Everything that can be wrong is checked before anything changes.
@@ -285,27 +290,20 @@ async function install(context: Context): Promise<number> {
       if (value) environment[name] = value;
     }
     environment.PIER_HOME = pierHome;
-    for (const name of names) {
-      if (SET_BY_INSTALL.has(name)) continue;
-      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Refusal(`Not a variable name: ${name}`, EXIT.usage);
-      const value = env[name];
-      if (value === undefined) throw new Refusal(`${name} is not exported in this shell.`);
-      environment[name] = value;
-    }
+    Object.assign(environment, namedVariables(env, names));
   } else if (names.length > 0) {
     throw new Refusal("--no-service installs no service to take variables to.", EXIT.usage);
   }
-  const launchd = context.launchd();
-  if (withService) {
+  if (service !== undefined) {
     // A daemon started by hand, or from a checkout, would meet this one on the same home and token.
     const other = await runningDaemon(pierHome);
-    if (other !== undefined && other !== (await launchd.state())?.pid) {
+    if (other !== undefined && other !== (await service.state())?.pid) {
       throw new Refusal(`A daemon not run by this service, process ${other}, runs on ${pierHome}. Stop it first, then install.`);
     }
-    const existing = await readPlist(launchd.plistPath);
-    if (existing !== undefined && !existing.includes(PLIST_MARK) && values.replace !== true) {
+    const existing = await readService(service);
+    if (existing !== undefined && !existing.ours && values.replace !== true) {
       throw new Refusal(
-        `${launchd.plistPath} is there, written by something else, and runs: ${plistProgram(existing).join(" ")}\n` +
+        `${service.path} is there, written by something else, and runs: ${existing.program.join(" ")}\n` +
           "Replacing it stops that daemon and its agents at once, mid-turn or not. Run install again with --replace to do so.",
       );
     }
@@ -313,36 +311,44 @@ async function install(context: Context): Promise<number> {
 
   const versionDirectory = await keepVersion({ pierHome, version: build.version, packageRoot });
   await pointCurrent(pierHome, versionDirectory);
-  if (!withService) {
+  if (service === undefined) {
     print(`Version ${build.version} is current, in ${versionDirectory}.`);
     print(`Run it with: ${process.execPath} ${currentEntry(pierHome)} daemon run`);
     return EXIT.done;
   }
 
-  await writeServicePlist(launchd, pierHome, environment);
+  await writeServiceFile(service, pierHome, environment);
   // Replace a daemon installed before, rather than run two.
-  await launchd.bootout();
-  await launchd.bootstrap();
-  print(`Installed ${LAUNCHD_LABEL} with version ${build.version}: the daemon runs now and at every login, and is restarted when it exits.`);
+  await service.bootout();
+  await service.bootstrap();
+  print(`Installed ${service.label} with version ${build.version}: the daemon runs now and at every login, and is restarted when it exits.`);
+  for (const caveat of await service.caveats()) print(caveat);
   print(`Log: pier daemon logs -f (${join(pierHome, "daemon.log")})`);
   return EXIT.done;
 }
 
-/** Writes the plist that runs `current` as a launchd agent with these variables, readable by its owner only. */
-async function writeServicePlist(launchd: Launchd, pierHome: string, environment: Readonly<Record<string, string>>): Promise<void> {
-  await mkdir(dirname(launchd.plistPath), { recursive: true });
-  await mkdir(pierHome, { recursive: true, mode: 0o700 });
-  const plist = renderPlist({
-    label: LAUNCHD_LABEL,
+/** The variables NAMEd for the service, from this shell; those install sets itself are left out. */
+function namedVariables(env: NodeJS.ProcessEnv, names: readonly string[]): Record<string, string> {
+  const environment: Record<string, string> = {};
+  for (const name of names) {
+    if (SET_BY_INSTALL.has(name)) continue;
+    if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(name)) throw new Refusal(`Not a variable name: ${name}`, EXIT.usage);
+    const value = env[name];
+    if (value === undefined) throw new Refusal(`${name} is not exported in this shell.`);
+    environment[name] = value;
+  }
+  return environment;
+}
+
+/** Writes the service that runs `current` with these variables, readable by its owner only. */
+async function writeServiceFile(service: ServiceManager, pierHome: string, environment: Readonly<Record<string, string>>): Promise<void> {
+  await writeService(service, service.label, {
     node: process.execPath,
     entry: currentEntry(pierHome),
     pierHome,
     environment,
     logFile: join(pierHome, "daemon.log"),
   });
-  await writeFile(launchd.plistPath, plist, { mode: 0o600 });
-  await chmod(launchd.plistPath, 0o600);
-  await launchd.lint();
 }
 
 // --- upgrade ---
@@ -374,8 +380,10 @@ async function upgradeCommand(context: Context): Promise<number> {
     options: { from: { type: "string" }, wait: { type: "string" } },
     allowPositionals: true,
   });
-  if (positionals.length > 0) throw new Refusal(`upgrade takes no arguments, not "${positionals.join(" ")}".`, EXIT.usage);
-  if (platform !== "darwin") throw new Refusal("upgrade changes the version launchd runs, which only macOS has.", EXIT.usage);
+  // Checked now, before anything changes; used only where the service is written for the first time.
+  const named = namedVariables(env, positionals);
+  const service = context.service();
+  if (service === undefined) throw new Refusal(`upgrade changes the version a service runs: launchd's on macOS, systemd's on Linux, not ${platform}'s.`, EXIT.usage);
   const waitMinutes = values.wait === undefined ? undefined : Number(values.wait);
   if (waitMinutes !== undefined && !(Number.isFinite(waitMinutes) && waitMinutes > 0 && waitMinutes <= MAX_WAIT_MINUTES)) {
     throw new Refusal(`--wait takes a number of minutes up to ${MAX_WAIT_MINUTES}, not "${values.wait}".`, EXIT.usage);
@@ -383,7 +391,6 @@ async function upgradeCommand(context: Context): Promise<number> {
   const from = values.from === undefined ? undefined : resolve(values.from);
   if (from !== undefined && !existsSync(from)) throw new Refusal(`${from} does not exist.`, EXIT.usage);
   const { serverUrl, runnerToken } = await runnerLogin(env, pierHome, build);
-  const launchd = context.launchd();
   const resumeHint = `Resume it on the Computers page: ${new URL("/#/manage", serverUrl).href}`;
 
   // Ctrl-C lifts the pause while the old daemon still runs, and leaves the computer as it was. Once it is stopped,
@@ -408,22 +415,21 @@ async function upgradeCommand(context: Context): Promise<number> {
           runnerToken,
           pierHome,
           from,
-          launchd,
+          service,
           signal: calledOff.signal,
           beyondCallingOff: () => {
             firm = true;
           },
           print,
           // A first move from a checkout's service, or a daemon started by hand: the variables it had, else this shell's.
-          writeServicePlist: async () => {
-            const before = await readPlist(launchd.plistPath);
-            const kept = before === undefined ? {} : plistEnvironment(before);
-            const environment: Record<string, string> = { PATH: env.PATH ?? "", ...kept, PIER_HOME: pierHome };
+          writeService: async () => {
+            const kept = (await readService(service))?.environment ?? {};
+            const environment: Record<string, string> = { PATH: env.PATH ?? "", ...kept, ...named, PIER_HOME: pierHome };
             for (const name of ["PIER_URL", "PIER_RUNNER_TOKEN"]) {
               const value = env[name];
               if (value && environment[name] === undefined) environment[name] = value;
             }
-            await writeServicePlist(launchd, pierHome, environment);
+            await writeServiceFile(service, pierHome, environment);
           },
         }),
         { ...UPGRADE_LIMITS, ...(waitMinutes === undefined ? {} : { waitMs: Math.round(waitMinutes * 60_000) }) },
@@ -436,7 +442,11 @@ async function upgradeCommand(context: Context): Promise<number> {
           printError(resumeHint);
           return EXIT.failed;
         }
-        print(`Upgraded from ${outcome.from ?? "a checkout"} to ${outcome.to}: the server has it, and the computer takes work again.`);
+        print(
+          outcome.from === outcome.to
+            ? `${outcome.to} runs as the service now: the server has it, and the computer takes work again.`
+            : `Upgraded from ${outcome.from ?? "a checkout"} to ${outcome.to}: the server has it, and the computer takes work again.`,
+        );
         return EXIT.done;
       case "already":
         print(`${outcome.version} runs already. Nothing changed.`);
@@ -479,33 +489,33 @@ async function upgradeCommand(context: Context): Promise<number> {
   }
 }
 
-async function uninstall({ args, platform, launchd, print }: Context): Promise<number> {
+async function uninstall({ args, platform, service: serviceOf, print }: Context): Promise<number> {
   if (args.length > 0) throw new Refusal(`uninstall takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
-  if (platform !== "darwin") throw new Refusal("There is no launchd agent to remove: that is on macOS only.", EXIT.usage);
-  const service = launchd();
+  const service = serviceOf();
+  if (service === undefined) throw new Refusal(`There is no service to remove: Pier sets one up on macOS and Linux, not on ${platform}.`, EXIT.usage);
   await service.bootout();
-  await rm(service.plistPath, { force: true });
-  print(`Removed ${LAUNCHD_LABEL}; the daemon is stopped. The versions in the runner directory stay.`);
+  await removeServiceFiles(service);
+  print(`Removed ${service.label}; the daemon is stopped. The versions in the runner directory stay.`);
   return EXIT.done;
 }
 
-async function status({ args, pierHome, build, platform, launchd, print }: Context): Promise<number> {
+async function status({ args, pierHome, build, service: serviceOf, print }: Context): Promise<number> {
   if (args.length > 0) throw new Refusal(`status takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
   print(`This command:  ${build.version}${build.packaged ? "" : " (from a checkout)"}`);
   const current = await currentVersion(pierHome);
   print(`Current:       ${current ?? "none; pier daemon install makes one"}`);
   const kept = await keptVersions(pierHome);
   if (kept.length > 0) print(`Kept:          ${kept.join(", ")}`);
-  if (platform === "darwin") {
-    const service = launchd();
-    const plist = await readPlist(service.plistPath);
-    if (plist === undefined) {
+  const service = serviceOf();
+  if (service !== undefined) {
+    const installed = await readService(service);
+    if (installed === undefined) {
       print("Service:       not installed");
     } else {
       const state = await service.state();
       const how = state === undefined ? "not loaded" : state.running ? `running, pid ${state.pid ?? "unknown"}` : "loaded, not running";
-      print(`Service:       ${how}${plist.includes(PLIST_MARK) ? "" : " (not installed by pier daemon install)"}`);
-      print(`Runs:          ${plistProgram(plist).join(" ")}`);
+      print(`Service:       ${service.label}, ${how}${installed.ours ? "" : " (not installed by pier daemon install)"}`);
+      print(`Runs:          ${installed.program.join(" ")}`);
     }
   }
   print(`Log:           ${join(pierHome, "daemon.log")}`);
@@ -536,7 +546,7 @@ interface Finding {
   readonly text: string;
 }
 
-async function doctor({ args, env, pierHome, build, platform, launchd, print }: Context): Promise<number> {
+async function doctor({ args, env, pierHome, build, service: serviceOf, print }: Context): Promise<number> {
   if (args.length > 0) throw new Refusal(`doctor takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
   const findings: Finding[] = [];
   const add = (ok: Finding["ok"], text: string): void => {
@@ -568,27 +578,28 @@ async function doctor({ args, env, pierHome, build, platform, launchd, print }: 
   // The service's PATH is the one that counts: it is the daemon's, and its agents'.
   let path = env.PATH ?? "";
   let pathOf = "this shell's PATH";
-  if (platform === "darwin") {
-    const service = launchd();
-    const plist = await readPlist(service.plistPath);
-    if (plist === undefined) {
-      add("warn", `No service: ${service.plistPath} is not there. pier daemon install sets it up.`);
+  const service = serviceOf();
+  if (service !== undefined) {
+    const installed = await readService(service);
+    if (installed === undefined) {
+      const unavailable = await service.unavailable();
+      add("warn", unavailable ?? `No service: ${service.path} is not there. pier daemon install sets it up.`);
     } else {
-      const servicePath = /<key>PATH<\/key>\s*<string>([\s\S]*?)<\/string>/.exec(plist)?.[1];
+      const servicePath = installed.environment.PATH;
       if (servicePath !== undefined) {
-        path = servicePath.replaceAll("&lt;", "<").replaceAll("&gt;", ">").replaceAll("&amp;", "&");
+        path = servicePath;
         pathOf = "the service's PATH";
       }
       const state = await service.state();
-      const ours = plist.includes(PLIST_MARK);
       add(
-        state?.running === true ? (ours ? true : "warn") : false,
-        `Service ${state === undefined ? "not loaded" : state.running ? "running" : "loaded, not running"}: ${plistProgram(plist).join(" ")}` +
-          (ours ? "" : " (not installed by pier daemon install)"),
+        state?.running === true ? (installed.ours ? true : "warn") : false,
+        `Service ${state === undefined ? "not loaded" : state.running ? "running" : "loaded, not running"}: ${installed.program.join(" ")}` +
+          (installed.ours ? "" : " (not installed by pier daemon install)"),
       );
-      if (ours) {
+      if (installed.ours) {
         const current = await currentVersion(pierHome);
         add(current !== undefined && existsSync(currentEntry(pierHome)), `Current version: ${current ?? "none"}`);
+        for (const caveat of await service.caveats()) add("warn", caveat);
       }
     }
   }

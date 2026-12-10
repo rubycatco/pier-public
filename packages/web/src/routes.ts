@@ -207,10 +207,21 @@ export function threadOf(target: string): { readonly channel: string; readonly s
   return { channel, seq: Number(rawSeq) };
 }
 
-/** The target of the thread under message `seq` of a channel. */
+/** The target of the thread under message `seq` of a channel or direct message. */
 export const threadTarget = (channel: string, seq: number): string => `${channel}:${seq}`;
 
-/** The conversation shown on the left: for a thread such as `#general:12`, its parent channel `#general`. */
+/** The other participant's `@handle` when `target` names a thread under a direct message (`@handle:<seq>`), else undefined. */
+export function dmParentOfThread(target: string): string | undefined {
+  const parsed = threadOf(target);
+  return parsed !== undefined && parsed.channel.startsWith("@") ? parsed.channel : undefined;
+}
+
+/** True when `conversation` is a thread under a direct message (`kind === "thread"` and target `@handle:<seq>`). */
+export function isDmThreadConversation(conversation: Pick<ConversationDto, "kind" | "target">): boolean {
+  return conversation.kind === "thread" && dmParentOfThread(conversation.target) !== undefined;
+}
+
+/** The conversation shown on the left: for a thread such as `#general:12` or `@keel:12`, its parent conversation. */
 export const streamOf = (target: string): string => threadOf(target)?.channel ?? target;
 
 /** The place a fragment names, or undefined when it names none. */
@@ -251,7 +262,7 @@ export function placeFromHash(hash: string): Place | undefined {
     if (detailsFromSearch(query)) return { kind: "conversation", target: streamOf(target), details: true };
   }
   if (target.startsWith("@") && detailsFromSearch(query)) {
-    return { kind: "conversation", target, details: true };
+    return { kind: "conversation", target: streamOf(target), details: true };
   }
   return { kind: "conversation", target };
 }

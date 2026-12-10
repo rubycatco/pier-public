@@ -256,6 +256,8 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
 
     expect(parentListHashForHash("#/c/general%3A12")).toBe("#/c/general");
     expect(parentListHashForHash("#/c/general:12")).toBe("#/c/general");
+    expect(parentListHashForHash("#/dm/pick%3A12")).toBe("#/dm/pick");
+    expect(parentListHashForHash("#/dm/pick:12")).toBe("#/dm/pick");
     expect(parentListHashForHash("#/c/pier-dogfooding/221")).toBe("#/c/pier-dogfooding");
     expect(parentListHashForHash("#/t/11111111-1111-4111-8111-111111111111%3A18")).toBe(
       "#/t/11111111-1111-4111-8111-111111111111",

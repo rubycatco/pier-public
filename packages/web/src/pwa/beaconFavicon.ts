@@ -8,6 +8,8 @@
 
 import type { InboxResponse, RunDto, TaskDto } from "@pier/shared/protocol";
 
+import { isDmThreadConversation } from "../routes.ts";
+
 export const STATIC_FAVICON_HREF = "/favicon.svg";
 
 /** Analytic 2D cove-and-pier silhouette shared with `public/favicon.svg` and `PierMark`. */
@@ -42,7 +44,9 @@ function hasAttentionInInbox(inbox: InboxResponse | undefined): boolean {
   if ((inbox.board?.needs_me ?? 0) > 0 || inbox.board?.needs_me_capped === true) return true;
   if (inbox.threads?.mentioned === true) return true;
   return inbox.entries.some(
-    (entry) => (entry.unread > 0 || entry.unread_capped) && (entry.mentioned || entry.conversation.kind === "dm"),
+    (entry) =>
+      (entry.unread > 0 || entry.unread_capped) &&
+      (entry.mentioned || entry.conversation.kind === "dm" || isDmThreadConversation(entry.conversation)),
   );
 }
 

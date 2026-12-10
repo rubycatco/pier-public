@@ -159,7 +159,7 @@ export interface Api {
   agentUsage(handle: string, options?: { readonly period?: UsagePeriod; readonly group?: string | null }): Promise<AgentUsageResponse>;
   /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
   workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string }): Promise<WorkspaceUsageResponse>;
-  /** An agent's memory: the files `main` holds. For the agent and the workspace's owner and admins. */
+  /** An agent's memory: the files `main` holds. For the agent and the workspace's owner. */
   agentMemory(handle: string): Promise<AgentMemoryResponse>;
   agentMemoryFile(handle: string, rev: string, path: string): Promise<AgentMemoryFileResponse>;
   /** The commits up to `rev`, newest first. */
@@ -216,8 +216,8 @@ export interface Api {
   askSideQuestion(runId: string, question: string): Promise<SideQuestionDto>;
   /** How the caller's side question stands, the server waiting up to `waitSeconds` (at most 25) while it is pending. */
   sideQuestion(id: string, waitSeconds: number): Promise<SideQuestionDto>;
-  /** Agents' own wakes still to come in a conversation (`pier wake`). */
-  wakes(target: string): Promise<WakesResponse>;
+  /** Agents' own wakes still to come (`pier wake`): across all visible conversations, or narrowed to `target`. */
+  wakes(target?: string): Promise<WakesResponse>;
   /** Calls one off: the agent does not come back at that time. */
   cancelWake(number: number): Promise<WakeResponse>;
   /** Agents' background processes on the machines the caller manages. */
@@ -441,7 +441,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     runLogs: (runId) => call("GET", `/api/runs/${encodeURIComponent(runId)}/logs`),
     askSideQuestion: (runId, question) => call("POST", `/api/runs/${encodeURIComponent(runId)}/side-questions`, { question }),
     sideQuestion: (id, waitSeconds) => call("GET", `/api/side-questions/${encodeURIComponent(id)}?wait=${waitSeconds}`),
-    wakes: (target) => call("GET", `/api/wakes?${new URLSearchParams({ conversation: target }).toString()}`),
+    wakes: (target) =>
+      call(
+        "GET",
+        target === undefined ? "/api/wakes" : `/api/wakes?${new URLSearchParams({ conversation: target }).toString()}`,
+      ),
     cancelWake: (number) => call("POST", `/api/wakes/${number}/cancel`, {}),
     background: () => call("GET", "/api/background"),
     stopBackground: (id) => call("POST", `/api/background/${encodeURIComponent(id)}/stop`, {}),

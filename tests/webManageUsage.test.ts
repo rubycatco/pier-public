@@ -43,7 +43,6 @@ const INSPECT_HORIZONTAL_OVERFLOW = `(() => {
 describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () => {
   let codexAgent: TestActor;
   let agyAgent: TestActor;
-  let memberHuman: TestActor;
 
   it.beforeAll(async ({ web }) => {
     const { database, workspace } = web;
@@ -72,7 +71,6 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
         runtime: "antigravity",
         model: "gemini-4-carbon-high-preview-20261201",
       });
-      const member = await createActor(tx, "human", { role: "member", displayName: "Viewer" });
 
       const now = Date.now();
       const dayMs = 24 * 3_600_000;
@@ -157,12 +155,11 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
         },
       ]);
 
-      return { codex, agy, member };
+      return { codex, agy };
     });
 
     codexAgent = seeded.codex;
     agyAgent = seeded.agy;
-    memberHuman = seeded.member;
   }, 60_000);
 
   it("navigates from Manage to Token usage on desktop (1280x800), switches dimensions/metrics/days/series, and returns cleanly", async ({ web }) => {
@@ -254,17 +251,6 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       expect(new URL(page.url()).hash).toBe("#/manage");
     } finally {
       await context.close();
-    }
-
-    // Non-owner human sees owner-only message on #/manage/usage.
-    const memberCtx = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
-    const memberPage = await memberCtx.newPage();
-    try {
-      await signIn(memberPage, memberHuman.token);
-      await memberPage.goto(`${server.url}/#/manage/usage`, { waitUntil: "networkidle" });
-      await memberPage.waitForSelector('text="Only an owner can view workspace token usage."');
-    } finally {
-      await memberCtx.close();
     }
   }, 45_000);
 

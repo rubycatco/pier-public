@@ -6,7 +6,7 @@
  * messages from resolving a waiting Task.
  */
 
-import type { ActorKind, MeResponse, TaskDto, TaskStatus, TaskWaitingOn } from "@pier/shared/protocol";
+import type { ActorKind, TaskDto, TaskStatus, TaskWaitingOn } from "@pier/shared/protocol";
 
 import { mayAnswer, mayDecideApproval } from "./board.ts";
 
@@ -47,13 +47,12 @@ export const requestKeyForTask = (task: Pick<TaskDto, "waiting_event_id" | "wait
   task.waiting_event_id ?? task.waiting_note;
 
 /**
- * Who asks whom, in direct words: `@scout asks you` only for the named person,
- * `@scout asks @alice` for anyone else (including an owner who may decide an
- * approval on their behalf), and neutral words when the event author is unknown.
+ * Who asks whom, in direct words: `@scout asks you` / `@scout asks for your approval`
+ * when waiting on the owner, `@scout asks @tibo` when waiting on another agent, and
+ * neutral words when the event author is unknown.
  */
 export function waitingHeading(
   task: WaitingPromptTarget,
-  myHandle?: string | undefined,
   fallbackAsker?: string | null | undefined,
 ): string {
   if (task.status !== "waiting") return "";
@@ -68,34 +67,23 @@ export function waitingHeading(
     return asker !== null ? `@${asker} waits on something outside Pier` : "Waiting on something outside Pier";
   }
 
-  const isMe = myHandle !== undefined && task.waiting_for !== null && task.waiting_for === myHandle;
   if (task.waiting_on === "approval") {
-    if (isMe) return asker !== null ? `@${asker} asks for your approval` : "Waiting for your approval";
-    if (task.waiting_for !== null) {
-      return asker !== null
-        ? `@${asker} asks @${task.waiting_for} for approval`
-        : `Waiting for approval from @${task.waiting_for}`;
-    }
-    return asker !== null ? `@${asker} asks for approval` : "Waiting for approval";
+    return asker !== null ? `@${asker} asks for your approval` : "Waiting for your approval";
   }
 
-  if (isMe) return asker !== null ? `@${asker} asks you` : "Waiting for your answer";
-  if (task.waiting_for !== null) {
-    return asker !== null ? `@${asker} asks @${task.waiting_for}` : `Waiting for an answer from @${task.waiting_for}`;
-  }
-  return asker !== null ? `@${asker} asks for an answer` : "Waiting for an answer";
+  return asker !== null ? `@${asker} asks you` : "Waiting for your answer";
 }
 
 /** Placeholder for a Task workroom's bottom chat composer so chat follow-ups are not mistaken for answering. */
 export function composerPlaceholderForTask(
   task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind"> | undefined,
-  me: Pick<MeResponse["actor"], "kind" | "handle" | "role">,
+  myHandle: string,
   target: string,
 ): string {
-  if (task !== undefined && me.kind === "human" && mayAnswer(task, me.handle)) {
+  if (task !== undefined && mayAnswer(task, myHandle)) {
     return `Ask a follow-up (use Answer above to reply)`;
   }
-  if (task !== undefined && mayDecideApproval(task, me)) {
+  if (task !== undefined && mayDecideApproval(task)) {
     return `Comment here (use Approve or Decline above)`;
   }
   return `Message ${target}`;

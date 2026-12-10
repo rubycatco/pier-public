@@ -65,11 +65,9 @@ describe("fingerCard formatting helpers", () => {
     expect(formatCompactElapsed("not-a-date", base)).toBe("");
   });
 
-  it("formats actor roles for humans and agents", () => {
+  it("formats actor roles for the owner and agents", () => {
     expect(formatFingerRole("human", "owner")).toBe("owner");
-    expect(formatFingerRole("human", "admin")).toBe("admin");
-    expect(formatFingerRole("human", "member")).toBe("member");
-    expect(formatFingerRole("human", undefined)).toBe("member");
+    expect(formatFingerRole("human", undefined)).toBe("owner");
     expect(formatFingerRole("agent", "admin")).toBe("admin agent");
     expect(formatFingerRole("agent", "member")).toBe("agent");
     expect(formatFingerRole("agent", undefined)).toBe("agent");
@@ -368,42 +366,20 @@ describe("buildFingerCardViewModel", () => {
     expect(pausedVm.hasLiveElapsed).toBe(true);
   });
 
-  it("builds compact human and self cards without agent-only fields", () => {
-    const colleague: ActorDto = {
-      id: "human-2",
-      handle: "alice",
-      kind: "human",
-      display_name: "Alice Chen",
-      description: null,
-      runtime: null,
-      role: "member",
-    };
-
-    const colleagueVm = buildFingerCardViewModel({
-      handle: "alice",
-      actor: colleague,
-      me: ME,
-      nowMs,
-    });
-    expect(colleagueVm.isAgent).toBe(false);
-    expect(colleagueVm.isSelf).toBe(false);
-    expect(colleagueVm.hasDistinctDisplayName).toBe(true);
-    expect(colleagueVm.roleLabel).toBe("member");
-    expect(colleagueVm.host).toBeNull();
-    expect(colleagueVm.duty).toBeNull();
-    expect(colleagueVm.plan).toBeUndefined();
-    expect(colleagueVm.dmHref).toBe("#/dm/alice");
-    expect(colleagueVm.dmTitle).toBe("Direct message Alice Chen (@alice)");
-    expect(colleagueVm.agentDetailsHref).toBeNull();
-
+  it("builds a compact self card without agent-only fields", () => {
     const selfVm = buildFingerCardViewModel({
       handle: "MARLOW",
       me: ME,
       fallbackDisplayName: "Ann Tam",
       nowMs,
     });
+    expect(selfVm.isAgent).toBe(false);
     expect(selfVm.isSelf).toBe(true);
+    expect(selfVm.hasDistinctDisplayName).toBe(true);
     expect(selfVm.roleLabel).toBe("owner");
+    expect(selfVm.host).toBeNull();
+    expect(selfVm.duty).toBeNull();
+    expect(selfVm.plan).toBeUndefined();
     expect(selfVm.dmHref).toBeNull();
     expect(selfVm.agentDetailsHref).toBeNull();
   });

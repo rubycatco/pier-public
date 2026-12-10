@@ -100,8 +100,8 @@ export async function listActors(db: DbPool, caller: Pick<Actor, "id" | "kind" |
         .from(conversations)
         .where(eq(conversations.id, conversation.rootId))
     : [];
-  // Membership hints in mention suggestions are for members and owners. To anyone else the list says
-  // nothing that depends on it, though their mention still puts those it names in a public channel.
+  // Membership hints in mention suggestions are for members and the owner. To anyone else the list says
+  // nothing that depends on it.
   if (channel === undefined || (channel.kind !== "channel" && channel.kind !== "private") || !isOwnerOrChannelMember(caller, channel.callerIn)) {
     return {
       actors: await db
@@ -113,7 +113,7 @@ export async function listActors(db: DbPool, caller: Pick<Actor, "id" | "kind" |
     };
   }
 
-  const joins = mentionsJoin(caller, channel.kind);
+  const joins = mentionsJoin(caller);
   // Literal SQL: in a select list Drizzle drops table qualifiers from interpolated columns.
   const inChannel = sql<boolean>`EXISTS (SELECT 1 FROM "conversation_members"
     WHERE "conversation_members"."conversation_id" = ${conversation.rootId} AND "conversation_members"."actor_id" = "actors"."id")`;

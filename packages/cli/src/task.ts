@@ -63,8 +63,8 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    Send the background to the Task first, as a message of its own.
                                    With --on external: what outside Pier you wait for
       --on <answer|approval|external>   what for (default: answer)
-      --for <@handle>              who is to answer or approve (default: who made the Task, or the owner).
-                                   An answer can be asked of another agent; an approval only of a person
+      --for <@handle>              who is to answer (default: the owner); can be another agent.
+                                   An approval always waits for the owner
       --option <text>              with an answer, repeatable: a ready answer offered to tap, word for word
                                    what you then get; writing another stays open. Such as
                                    --option "A first" --option "B first" --option "Both at once"
@@ -85,7 +85,7 @@ export const TASK_HELP = `Usage: pier task <command> [options]
   update <T-n>                   Change a Task
       --status <status>            todo releases nothing by itself; add --unassign to leave it to nobody
       --waiting-on <answer|approval|external> --note <text>   with --status waiting
-      --waiting-for <@handle>      who is to answer or approve
+      --waiting-for <@handle>      who is to answer; an approval always waits for the owner
       --result <text>              with --status done or canceled
       --title <text>
       --assign <@handle> | --unassign

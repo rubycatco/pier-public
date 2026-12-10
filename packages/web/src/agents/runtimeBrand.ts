@@ -12,6 +12,7 @@ import antigravitySvg from "./brands/antigravity.svg?raw";
 import claudeSvg from "./brands/claude.svg?raw";
 import codexDarkSvg from "./brands/codex-on-dark.svg?raw";
 import codexLightSvg from "./brands/codex-on-light.svg?raw";
+import piSvg from "./brands/pi.svg?raw";
 
 type KnownRuntime = (typeof AGENT_RUNTIMES)[number];
 
@@ -25,11 +26,13 @@ const toSvgDataUri = (svg: string): string => `data:image/svg+xml,${encodeURICom
 
 const claudeUri = toSvgDataUri(claudeSvg);
 const antigravityUri = toSvgDataUri(antigravitySvg);
+const piUri = toSvgDataUri(piSvg);
 
 const RUNTIME_BRAND_ICONS = {
   claude: { light: claudeUri, dark: claudeUri },
   codex: { light: toSvgDataUri(codexLightSvg), dark: toSvgDataUri(codexDarkSvg) },
   antigravity: { light: antigravityUri, dark: antigravityUri },
+  pi: { light: piUri, dark: piUri },
 } as const satisfies Readonly<Record<KnownRuntime, RuntimeBrandIcons>>;
 
 /** Returns light and dark standalone SVG data URLs for a known runtime, or `null` for an unknown one. */

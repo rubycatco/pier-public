@@ -10,6 +10,7 @@
 import { and, asc, desc, eq, gt, gte, inArray, lt, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 
 import {
+  describeStoredEvery,
   escapePierTags,
   estimateTokens,
   formatMessage,
@@ -428,16 +429,17 @@ function wokenBy(
 }
 
 /**
- * The agent's own wakes still to come in this conversation, soonest first, or nothing when it has none. The one
- * that woke it is not among them: it was marked as come due when its event was written. Each reason is the
- * agent's own words, and is set off as a quote.
+ * The agent's own wakes still to come in this conversation, soonest first, or nothing when it has none. A wake
+ * that comes due once is not among them once it woke the agent: it was marked as come due when its event was
+ * written. One with a rule is, with the next time it comes due. Each reason is the agent's own words, and is
+ * set off as a quote.
  */
 async function wakesAhead(db: DbPool, agentId: string, conversation: { readonly id: string; readonly target: string }): Promise<string> {
   const ahead = await ownWakesStillToCome(db, agentId, conversation.id);
   if (ahead.length === 0) return "";
   const listed = ahead.map(
     (wake) =>
-      `wake ${wake.number} at ${formatMinute(wake.dueAt.toISOString())}\n${wake.reason
+      `wake ${wake.number} at ${formatMinute(wake.dueAt.toISOString())}${wake.every === null ? "" : `, then ${describeStoredEvery(wake.every)}`}\n${wake.reason
         .split("\n")
         .map((line) => QUOTE_GUTTER + line)
         .join("\n")}`,

@@ -11,7 +11,7 @@ import type {
   RunDto,
 } from "@pier/shared/protocol";
 
-import { hashForDoc, hashForTarget } from "./routes.ts";
+import { dmParentOfThread, hashForDoc, hashForTarget, isDmThreadConversation } from "./routes.ts";
 import { channelBareName, type PinnedSidebarEntry } from "./sidebar.ts";
 import { formatCompactSidebarTime } from "./time.ts";
 
@@ -58,7 +58,10 @@ export interface MobileActorCandidate {
   readonly pinned_at?: string | null | undefined;
 }
 
-type InboxLookupEntry = Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "last_chat_at" | "last_message">;
+export type MobileInboxLookupEntry = Pick<
+  InboxEntry,
+  "unread" | "unread_capped" | "mentioned" | "last_chat_at" | "last_message"
+>;
 
 export type MobileActiveItem<
   TChannel extends MobileChannelCandidate,
@@ -185,7 +188,7 @@ export function formatMobileConversationPreview(
 
 /**
  * Maps direct-message targets (`@handle`) where an agent is actively running a turn right now
- * (`run.conversation.kind === "dm"`) to accessible live-work labels.
+ * (either in the DM itself or in a DM thread `@handle:<seq>`) to accessible live-work labels.
  */
 export function buildDmWorkingLabels(
   atWork: readonly Pick<RunDto, "agent_handle" | "conversation">[],
@@ -193,10 +196,13 @@ export function buildDmWorkingLabels(
   const byTarget = new Map<string, string[]>();
   for (const run of atWork) {
     const conv = run.conversation;
-    if (conv === null || conv.kind !== "dm") continue;
-    const list = byTarget.get(conv.target) ?? [];
+    if (conv === null) continue;
+    const dmTarget =
+      conv.kind === "dm" ? conv.target : isDmThreadConversation(conv) ? dmParentOfThread(conv.target) : undefined;
+    if (dmTarget === undefined) continue;
+    const list = byTarget.get(dmTarget) ?? [];
     if (!list.includes(run.agent_handle)) list.push(run.agent_handle);
-    byTarget.set(conv.target, list);
+    byTarget.set(dmTarget, list);
   }
   const labels = new Map<string, string>();
   for (const [target, handles] of byTarget) {
@@ -205,7 +211,7 @@ export function buildDmWorkingLabels(
   return labels;
 }
 
-const unreadOf = (entry: InboxLookupEntry | undefined): MobileUnread | undefined =>
+const unreadOf = (entry: MobileInboxLookupEntry | undefined): MobileUnread | undefined =>
   entry === undefined || entry.unread <= 0
     ? undefined
     : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
@@ -248,7 +254,7 @@ function dmRailTier<TActor extends MobileActorCandidate>(item: MobileDmRailItem<
   if (item.unread?.mentioned === true) return 0;
   if ((item.unread?.count ?? 0) > 0) return 1;
   if (item.working !== undefined) return 2;
-  return item.actor.kind === "human" ? 3 : 4;
+  return 3;
 }
 
 function compareDmRailItems<TActor extends MobileActorCandidate>(
@@ -293,7 +299,7 @@ export interface BuildMobileConversationListInput<
   readonly pinnedEntries: readonly PinnedSidebarEntry<TChannel, TDoc, TActor>[];
   readonly unpinnedChannels: readonly TChannel[];
   readonly others: readonly TActor[];
-  readonly inboxByTarget: ReadonlyMap<string, InboxLookupEntry>;
+  readonly inboxByTarget: ReadonlyMap<string, MobileInboxLookupEntry>;
   readonly channelWorking: ReadonlyMap<string, string>;
   readonly dmWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;

@@ -116,11 +116,10 @@ export function Composer({
             channelTarget: channel.target,
             channelKind: channel.kind === "private" ? "private" : "channel",
             myHandle: me.handle,
-            myKind: me.kind,
             channelActors: channelActors.data?.actors,
             allActors: allActors.data?.actors,
           }),
-    [draftHandles, channel, me.handle, me.kind, channelActors.data, allActors.data],
+    [draftHandles, channel, me.handle, channelActors.data, allActors.data],
   );
 
   /** Uploads the files and puts their Markdown where the cursor is, on lines of its own. */

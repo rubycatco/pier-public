@@ -12,16 +12,6 @@ export const AGENT_DETAIL_TAB_LABEL: Readonly<Record<AgentDetailTab, string>> = 
   memory: "Memory",
 };
 
-/** Visible tabs in the Agent Details pane; `memory` is offered only to workspace owners and human admins. */
-export function agentDetailTabs(mayReadMemory: boolean): readonly AgentDetailTab[] {
-  return mayReadMemory ? AGENT_DETAIL_TABS : ["overview", "runs", "usage"];
-}
-
-/** Falls back to `"overview"` if the caller cannot read `memory`. */
-export function resolveAgentDetailTab(tab: AgentDetailTab, mayReadMemory: boolean): AgentDetailTab {
-  return tab === "memory" && !mayReadMemory ? "overview" : tab;
-}
-
 /** Keyboard roving navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`) across the Agent Details tab bar. */
 export function stepAgentDetailTab(
   tabs: readonly AgentDetailTab[],
@@ -53,7 +43,7 @@ export interface AgentHealthSummary {
 
 /**
  * Derives an agent's top-level readiness badge and actionable alert copy from its configuration,
- * active failure backoff or credential limit, live work snapshot, and (when known to an owner) its computer's state.
+ * active failure backoff or credential limit, live work snapshot, and its computer's state.
  */
 export function describeAgentHealth({
   agent,
@@ -168,7 +158,7 @@ export function describeAgentHealth({
   };
 }
 
-const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity" };
+const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi" };
 
 /** The harness by the name people know it under; one Pier does not know keeps the name it was given. */
 export const runtimeName = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;

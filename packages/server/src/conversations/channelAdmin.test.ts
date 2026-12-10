@@ -3,16 +3,16 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import type { ChannelMembershipResponse, ManagedAgentsResponse, MessageDto } from "@pier/shared/protocol";
+import type { ChannelMembershipResponse, ManagedAgentsResponse, MessageDto, RunnersResponse, TaskDto } from "@pier/shared/protocol";
 
 import { addToChannel, createAgent, createChannel, moveAgent, removeFromChannel, setAgentModel, setAgentRole } from "../admin.ts";
 import { approvePairing } from "../auth/runnerPairing.ts";
 import { createBackgroundRegistry } from "../background/backgroundRegistry.ts";
 import type { Database } from "../db/client.ts";
-import { conversationMembers, conversations, messages, readStates } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, readStates, runners } from "../db/schema.ts";
 import { createActor, createConversation, createPgliteDatabase, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
 import { ForbiddenError } from "../errors.ts";
 import { createApp } from "../http/app.ts";
@@ -162,15 +162,21 @@ describe("what an agent that is only a member may do", () => {
 });
 
 describe("an admin agent managing a channel it can see", () => {
-  it("creates one, and is in it, the owners too, and it is recorded there", async () => {
+  it("creates one, and is in it, the owner too, and it is recorded there", async () => {
     const name = fresh("made");
     const made = await as(admin).create({ name, private: true, members: [`@${peer.handle}`] });
     expect(made.status, JSON.stringify(made.body)).toBe(201);
-    // Every owner of the database's workspaces joins, as one does any channel made this way.
     expect(made.body).toMatchObject({ channel: { name, private: true } });
-    expect((made.body as { channel: { members: string[] } }).channel.members).toEqual(
-      expect.arrayContaining([workspace.owner.handle, admin.handle, peer.handle]),
-    );
+    // The owner joins, as one does any channel made this way. This database holds an owner for each workspace
+    // seeded in it, of which one joins.
+    const members = (made.body as { channel: { members: string[] } }).channel.members;
+    expect(members).toHaveLength(3);
+    expect(members).toEqual(expect.arrayContaining([admin.handle, peer.handle]));
+    const owners = await database.db
+      .select({ handle: actors.handle })
+      .from(actors)
+      .where(and(inArray(actors.handle, members), eq(actors.kind, "human"), eq(actors.role, "owner")));
+    expect(owners).toHaveLength(1);
     const [row] = await database.db.select({ id: conversations.id }).from(conversations).where(eq(conversations.name, name));
     await expectRecord(row?.id ?? "", admin.id, `created #${name} (private) with @${peer.handle}`);
     expect((await as(admin).members(name)).status).toBe(200);
@@ -310,7 +316,7 @@ describe("an admin agent and a private channel it is not in", () => {
 });
 
 /** An agent's memory over git, whose own route answers in plain text. */
-async function git(caller: TestActor, handle: string): Promise<ApiResult<unknown>> {
+async function git(caller: { readonly token: string }, handle: string): Promise<ApiResult<unknown>> {
   const response = await app.request(`/git/memory/${handle}.git/info/refs?service=git-upload-pack`, {
     headers: { authorization: `Basic ${Buffer.from(`pier:${caller.token}`).toString("base64")}` },
   });
@@ -350,6 +356,75 @@ describe("what being an admin gives an agent besides channels", () => {
     expect((await api.call(admin.token, "GET", `/api/agents/${admin.handle}/memory`)).status).toBe(
       (await api.call(member.token, "GET", `/api/agents/${member.handle}/memory`)).status,
     );
+  });
+});
+
+describe("one admin agent, from what it may do to what it may not (D-40 C)", () => {
+  it("lists machines, manages a channel it sees and asks for a change, but decides, reads and spends nothing of the owner's", async () => {
+    const run = await database.db.transaction((tx) => startRun(tx, workspace));
+    const [runner] = await database.db.select({ name: runners.name }).from(runners).where(eq(runners.id, workspace.runnerId));
+
+    // What it may do: list the machines, manage a channel it sees, ask the owner for a change in a Task of its own.
+    const listed = await api.call<RunnersResponse>(admin.token, "GET", "/api/runners");
+    expect(listed.status).toBe(200);
+    expect(listed.body.runners.map((machine) => machine.id)).toContain(workspace.runnerId);
+    expect((await as(admin).add(open, [admin.handle])).status).toBe(200);
+    expect((await as(admin).watch(`#${open}`, true, peer.handle)).status).toBe(200);
+    const created = await api.createTask(workspace.owner, { title: "Set up a helper", home: `#${open}`, assignee: admin.handle });
+    expect(created.status).toBe(201);
+    const ref = created.body.task.ref;
+    expect((await api.updateTask(admin, ref, { status: "in_progress" })).status).toBe(200);
+    const handle = fresh("helper");
+    const asked = await api.updateTask(admin, ref, {
+      status: "waiting",
+      waiting_on: "approval",
+      waiting_action: { kind: "create_agent", handle, runtime: "codex", runner: runner?.name, channels: [open] },
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(200);
+    const request: TaskDto = asked.body.task;
+    expect(request.waiting_action).toMatchObject({ kind: "create_agent" });
+
+    // What it may not: decide the request, read a Run's transcript, spend a limit reset, read another agent's memory.
+    const seen = { waiting_event_id: request.waiting_event_id };
+    expect((await api.decideTask(admin, ref, "approve", seen)).status).toBe(403);
+    expect((await api.call(admin.token, "GET", `/api/runs/${run.id}/logs`)).status).toBe(403);
+    const reset = await api.call(admin.token, "POST", `/api/runners/${workspace.runnerId}/runtime-usage/codex/limit-reset`, {
+      body: { idempotency_key: randomUUID() },
+    });
+    expect(reset.status).toBe(403);
+    expect((await api.call(admin.token, "GET", `/api/agents/${workspace.agent.handle}/memory`)).status).toBe(403);
+    expect((await git(admin, workspace.agent.handle)).status).toBe(403);
+
+    // Made a member before the owner approves what it asked as an admin: the decision is recorded, nothing is done.
+    await database.db.update(actors).set({ role: "member" }).where(eq(actors.id, admin.id));
+    const approved = await api.decideTask(workspace.owner, ref, "approve", seen);
+    expect(approved.status).toBe(200);
+    expect(await database.db.select().from(actors).where(eq(actors.handle, handle))).toEqual([]);
+    const [event] = await database.db
+      .select({ content: messages.content })
+      .from(messages)
+      .where(and(eq(messages.conversationId, request.workroom_conversation_id), eq(messages.kind, "event")))
+      .orderBy(desc(messages.convSeq))
+      .limit(1);
+    expect(event?.content).toContain(`Not done: @${admin.handle} is no admin any more, so nothing was done.`);
+  });
+
+  it("leaves the owner's API token unable to publish a Doc's preview, and memory read where it was", async () => {
+    const doc = await api.createDoc(workspace.owner, { title: "Plan", content: "x\n", home: `#${open}` });
+    expect(doc.status).toBe(201);
+    const published = await api.call(workspace.owner.token, "POST", `/api/docs/${doc.body.doc.ref}/publication/publish`, { body: {} });
+    expect([published.status, published.error?.message]).toEqual([
+      403,
+      "Only a signed-in human workspace owner in the web page may publish or update a public preview.",
+    ]);
+
+    // An agent reads its own memory; the daemon of its machine and the owner reach it too; another machine's does not.
+    expect((await api.call(workspace.agent.token, "GET", `/api/agents/${workspace.agent.handle}/memory`)).status).toBe(200);
+    expect((await git(workspace.agent, workspace.agent.handle)).status).toBe(200);
+    expect((await git({ token: workspace.runnerToken }, workspace.agent.handle)).status).toBe(200);
+    expect((await api.call(workspace.owner.token, "GET", `/api/agents/${workspace.agent.handle}/memory`)).status).toBe(200);
+    const elsewhere = await database.db.transaction(seedWorkspace);
+    expect((await git({ token: elsewhere.runnerToken }, workspace.agent.handle)).status).toBe(403);
   });
 });
 

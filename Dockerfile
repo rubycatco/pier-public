@@ -34,6 +34,8 @@ COPY packages/shared/src packages/shared/src
 COPY packages/server/src packages/server/src
 COPY packages/server/drizzle packages/server/drizzle
 COPY release release
+# The manual pier manual serves (packages/server/src/manual/).
+COPY docs/manual docs/manual
 COPY --from=web /pier/packages/web/dist packages/web/dist
 # A named volume mounted here starts out owned by the user below.
 RUN mkdir /data && chown node:node /data

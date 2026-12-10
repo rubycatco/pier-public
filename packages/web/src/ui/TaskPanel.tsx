@@ -116,8 +116,8 @@ export function useTaskActions(taskRef: string): TaskActionController {
   const getSnapshot = useCallback(() => taskDrafts.get(upperRef), [taskDrafts, upperRef]);
   const draft = useSyncExternalStore(subscribe, getSnapshot);
 
-  const mayDecide = task !== undefined && mayDecideApproval(task, me);
-  const answerable = task !== undefined && me.kind === "human" && mayAnswer(task, me.handle);
+  const mayDecide = task !== undefined && mayDecideApproval(task);
+  const answerable = task !== undefined && mayAnswer(task, me.handle);
   const request = task === undefined ? null : requestKeyForTask(task);
   const { choice: deciding, note } = activeDecisionFor(draft, request, mayDecide || answerable);
 
@@ -302,7 +302,6 @@ export function TaskDecisionForm({
 
 export function TaskWaitingBox({
   task,
-  myHandle,
   asking,
   mayDecide,
   answerable,
@@ -316,7 +315,6 @@ export function TaskWaitingBox({
   variant,
 }: {
   readonly task: TaskDto;
-  readonly myHandle: string;
   readonly asking: boolean;
   readonly mayDecide: boolean;
   readonly answerable: boolean;
@@ -333,7 +331,7 @@ export function TaskWaitingBox({
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
   const expanded = expandedFor !== null && expandedFor === request;
   const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: task.waiting_action != null }), [task.waiting_note, task.waiting_action]);
-  const heading = waitingHeading(task, myHandle);
+  const heading = waitingHeading(task);
   const shownText = expanded ? prompt.full : prompt.headline;
   const isBanner = variant === "banner";
   const hasDecisionControls = mayDecide || answerable;
@@ -505,7 +503,6 @@ export function TaskOverview({
   readonly hidden?: boolean;
   readonly titleRef?: Ref<HTMLParagraphElement> | undefined;
 }) {
-  const { me } = useSession();
   const askId = useId();
   const {
     task,
@@ -662,7 +659,6 @@ export function TaskOverview({
       {showWaitingHere && (
         <TaskWaitingBox
           task={task}
-          myHandle={me.handle}
           asking={asking}
           mayDecide={!inSidebar && mayDecide}
           answerable={!inSidebar && answerable}

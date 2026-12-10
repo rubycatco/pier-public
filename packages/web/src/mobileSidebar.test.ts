@@ -104,11 +104,19 @@ describe("formatMobileConversationPreview", () => {
 });
 
 describe("buildDmWorkingLabels", () => {
-  it("tracks only active runs directly inside a DM conversation and ignores task/channel runs", () => {
+  it("tracks active runs inside DM conversations and DM threads while ignoring task/channel runs", () => {
     const labels = buildDmWorkingLabels([
       {
         agent_handle: "max",
         conversation: { id: "c-dm", kind: "dm", name: null, target: "@max" },
+      },
+      {
+        agent_handle: "pick",
+        conversation: { id: "c-dm-thread", kind: "thread", name: null, target: "@pick:12" },
+      },
+      {
+        agent_handle: "tibo",
+        conversation: { id: "c-ch-thread", kind: "thread", name: null, target: "#dev:12" },
       },
       {
         agent_handle: "qi",
@@ -124,7 +132,10 @@ describe("buildDmWorkingLabels", () => {
       },
     ]);
 
-    expect([...labels.entries()]).toEqual([["@max", "@max is working"]]);
+    expect([...labels.entries()]).toEqual([
+      ["@max", "@max is working"],
+      ["@pick", "@pick is working"],
+    ]);
   });
 });
 
@@ -146,7 +157,7 @@ describe("buildMobileConversationListModel", () => {
     const pinnedEntries = buildPinnedSidebarEntries(allChannels, [pinnedDoc]);
     const { unpinned } = splitSidebarChannels(allChannels, ["ch-1", "ch-2"]);
 
-    const humanColleague = makeActor("a-human", "alex", "human", "Alex Chen");
+    const agentAlpha = makeActor("a-alpha", "alpha", "agent", "Alpha");
     const agentMentioned = makeActor("a-max", "max", "agent", "Max");
     const agentTaskBusy = makeActor("a-qi", "qi", "agent", "Qi");
     const agentDmWorking = makeActor("a-sam", "sam", "agent", "Sam");
@@ -188,7 +199,7 @@ describe("buildMobileConversationListModel", () => {
     const model = buildMobileConversationListModel({
       pinnedEntries,
       unpinnedChannels: unpinned,
-      others: [agentIdle, agentTaskBusy, agentDmWorking, agentMentioned, humanColleague],
+      others: [agentIdle, agentTaskBusy, agentDmWorking, agentMentioned, agentAlpha],
       inboxByTarget,
       channelWorking: new Map([["ch-4", "@qi is working"]]),
       dmWorking: new Map([["@sam", "@sam is working"]]),
@@ -222,8 +233,8 @@ describe("buildMobileConversationListModel", () => {
     expect(model.quietPinned.map((entry) => entry.key)).toEqual(["channel:ch-2", "doc:conv-doc-1"]);
     expect(model.quietChannels.map((channel) => channel.id)).toEqual(["ch-5"]);
 
-    // Horizontal DM rail keeps every peer: mentioned -> unread -> working anywhere -> idle human -> idle agent.
-    expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["max", "qi", "sam", "alex", "tibo"]);
+    // Horizontal DM rail keeps every peer: mentioned -> unread -> working anywhere -> idle (alphabetical).
+    expect(model.dmRail.map((item) => item.actor.handle)).toEqual(["max", "qi", "sam", "alpha", "tibo"]);
     expect(model.dmRail.find((item) => item.actor.handle === "qi")?.working).toBe("@qi is working");
   });
 

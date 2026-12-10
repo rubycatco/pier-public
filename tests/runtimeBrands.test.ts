@@ -20,6 +20,7 @@ const VENDORED_FILES = [
   "codex-on-light.svg",
   "codex-on-dark.svg",
   "antigravity.svg",
+  "pi.svg",
   "NOTICE.md",
 ] as const;
 
@@ -27,6 +28,7 @@ const RUNTIME_ASSET_FILES = {
   claude: ["claude.svg"],
   codex: ["codex-on-light.svg", "codex-on-dark.svg"],
   antigravity: ["antigravity.svg"],
+  pi: ["pi.svg"],
 } as const satisfies Readonly<Record<(typeof AGENT_RUNTIMES)[number], readonly (typeof VENDORED_FILES)[number][]>>;
 
 describe("vendored runtime brand assets", () => {

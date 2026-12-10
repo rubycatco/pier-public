@@ -385,7 +385,6 @@ describe("channelMentionNotice", () => {
       channelTarget: "#dev",
       channelKind: "channel" as const,
       myHandle: "marlow",
-      myKind: "human" as const,
       channelActors,
       allActors,
     };
@@ -405,30 +404,6 @@ describe("channelMentionNotice", () => {
     expect(channelMentionNotice(mentionedHandles("hello @v50"), { ...ctx, channelActors: undefined })).toBeUndefined();
   });
 
-  it("shows a conditional notice without leaking membership when an unjoined non-owner writes in a public channel", () => {
-    const redactedActors = allActors.map((each) => ({ ...each }));
-    const ctx = {
-      channelTarget: "#dev",
-      channelKind: "channel" as const,
-      myHandle: "keel",
-      myKind: "human" as const,
-      channelActors: redactedActors,
-      allActors,
-    };
-
-    // Identical wording whether the mentioned actor is joined (`@pick`) or not (`@v50`).
-    expect(channelMentionNotice(mentionedHandles("hi @pick"), ctx)).toEqual({
-      tone: "amber",
-      text: "Sending adds anyone you mention who hasn't joined #dev yet.",
-    });
-    expect(channelMentionNotice(mentionedHandles("hi @v50"), ctx)).toEqual({
-      tone: "amber",
-      text: "Sending adds anyone you mention who hasn't joined #dev yet.",
-    });
-    // Self-mentions, email addresses, and unknown handles show nothing.
-    expect(channelMentionNotice(mentionedHandles("hi @keel and test@example.com and @nobody"), ctx)).toBeUndefined();
-  });
-
   it("warns an owner in a private channel that added outsiders can read its full history", () => {
     const ownerPrivateActors = [
       makeActor("marlow", "human", { in_channel: true, joins_on_mention: false }),
@@ -439,7 +414,6 @@ describe("channelMentionNotice", () => {
       channelTarget: "#secret",
       channelKind: "private" as const,
       myHandle: "marlow",
-      myKind: "human" as const,
       channelActors: ownerPrivateActors,
       allActors,
     };
@@ -461,7 +435,6 @@ describe("channelMentionNotice", () => {
       channelTarget: "#secret",
       channelKind: "private" as const,
       myHandle: "keel",
-      myKind: "human" as const,
       channelActors: memberPrivateActors,
       allActors,
     };

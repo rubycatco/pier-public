@@ -36,7 +36,7 @@ const MAX_UNSEEN_RETURNED = 50;
  * cursor stands in. Agents are held to it by the Freshness Gate. People are not:
  * they see the conversation as they type.
  *
- * A person's mention in a channel, or in a thread under one, may put those it names in the channel
+ * The owner's mention in a channel, or in a thread under one, may put those it names in the channel
  * (mentionJoins.ts); `joinEvent` is the event that records it there, for the caller to announce.
  */
 export async function sendMessage(
@@ -58,7 +58,7 @@ export async function sendMessage(
   if (conversation === undefined) throw new ConversationNotFoundError(targetText);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(targetText);
 
-  // A person's mention may put those it names in the channel, which is then recorded there too (mentionJoins.ts).
+  // The owner's mention may put those it names in the channel, which is then recorded there too (mentionJoins.ts).
   const handles = mentionedHandles(body.content);
   const joinsInto = handles.length === 0 ? undefined : await channelJoinedByMention(tx, sender, conversation);
 

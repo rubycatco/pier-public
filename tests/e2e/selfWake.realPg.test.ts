@@ -142,6 +142,42 @@ describe("a wake that a person calls off", () => {
   }, 30_000);
 });
 
+describe("an agent that sets a wake to come back by a rule", () => {
+  it("is told the rule and the first time, comes back when it is due, and keeps the wake for the next time", async () => {
+    const turns: Turn[] = [];
+    let refused: Finished | undefined;
+    stack = await startStack({
+      agent: async (agent) => {
+        if (turns.length === 0) refused = await agent.pier("wake", "--every", "daily@08:30", "post the list");
+        if (turns.length > 0) turns.push({ input: agent.turn.input });
+        else turns.push({ input: agent.turn.input, wake: await agent.pier("wake", "--every", "mon,fri@08:30", "post the list") });
+      },
+    });
+    const { workspace, channel } = stack;
+
+    await stack.asOwner("send", channel, `@${workspace.agent.handle} post the list every Monday and Friday`);
+    await untilTurns(turns, 1);
+    const listed = await stack.asOwner("wake", "list");
+    // Its time has come: as if the clock had reached it.
+    await stack.database.db.update(wakes).set({ dueAt: new Date(Date.now() - 1_000) });
+    await stack.server.orchestrator.reconcile();
+    await untilTurns(turns, 2);
+    await untilQuiet();
+
+    expect([refused?.code, refused?.stderr]).toEqual([2, expect.stringContaining('"daily" is not a day')]);
+    expect(turns[0]?.wake?.stdout).toMatch(
+      /^Set wake 1: you are woken in \S+ every Mon, Fri at 08:30 UTC, first at \S+ 08:30 UTC, and given your reason back each time, until it is called off\.\n/,
+    );
+    expect(listed.stdout).toMatch(new RegExp(String.raw`^1  @${workspace.agent.handle} in ${channel} at \S+ 08:30 UTC, in .+, then every Mon, Fri at 08:30 UTC\n  │ post the list\n$`));
+    expect(turns[1]?.input).toContain("is back, as it comes every Mon, Fri at 08:30 UTC (wake 1): post the list");
+    expect(wokenBy(turns[1])).toBe("Woken by: your own pier wake. Hops since a person's message: 1 of 4.");
+    const [row] = await wakeRows();
+    expect(row).toMatchObject({ every: "mon,fri@08:30", firedAt: null, canceledAt: null });
+    expect(row?.dueAt.getTime()).toBeGreaterThan(Date.now());
+    expect([1, 5]).toContain(row?.dueAt.getUTCDay());
+  }, 30_000);
+});
+
 describe("a wake that comes due while the server is down", () => {
   it("wakes the agent once when the server is back", async () => {
     const turns: Turn[] = [];

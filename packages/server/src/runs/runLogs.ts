@@ -10,7 +10,7 @@ import { eq } from "drizzle-orm";
 
 import type { RunLogsFrame, RunLogsResponse, ServerFrame } from "@pier/shared/protocol";
 
-import { canManageRunner } from "../auth/permissions.ts";
+import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { runners, runs } from "../db/schema.ts";
@@ -18,7 +18,7 @@ import { ForbiddenError, RunNotFoundError, RunnerUnavailableError } from "../err
 import { isUuid } from "../ids.ts";
 
 export interface RunLogs {
-  /** The entries from number `after` on, or the newest ones. For the machine's owner, or an owner or admin. */
+  /** The entries from number `after` on, or the newest ones. For the person Pier serves. */
   read(actor: Actor, runId: string, after: number | undefined): Promise<RunLogsResponse>;
   /** A daemon's `run:logs`. */
   answered(runnerId: string, frame: RunLogsFrame): void;
@@ -44,19 +44,16 @@ export function createRunLogs({
 
   return {
     async read(actor, runId, after) {
-      if (actor.kind !== "human") throw new ForbiddenError("Only a person can read a Run's transcript.");
+      // As for stopping it: the person Pier serves, whichever machine it ran on.
+      if (!isOwner(actor)) throw new ForbiddenError("Only a person can read a Run's transcript.");
       const noSuchRun = new RunNotFoundError(runId, `No Run ${runId}.`);
       if (!isUuid(runId)) throw noSuchRun;
       const [run] = await db
-        .select({ runnerId: runs.runnerId, runnerName: runners.name, ownerId: runners.ownerActorId })
+        .select({ runnerId: runs.runnerId, runnerName: runners.name })
         .from(runs)
         .innerJoin(runners, eq(runners.id, runs.runnerId))
         .where(eq(runs.id, runId.toLowerCase()));
       if (run === undefined) throw noSuchRun;
-      // As for stopping it: what an agent did on a machine is its owner's to see, and whoever runs the workspace.
-      if (!canManageRunner(actor, run.ownerId)) {
-        throw new ForbiddenError("Only the owner of the machine it ran on, or an admin, can read this Run's transcript.");
-      }
 
       const requestId = randomUUID();
       const answer = new Promise<RunLogsFrame>((resolve, reject) => {

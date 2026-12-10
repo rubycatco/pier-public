@@ -41,9 +41,6 @@ export const WATCHING_GROUP_NOTE =
 export const STANDBY_GROUP_NOTE =
   "Not woken by new top-level messages; woken by @mentions and replies in followed threads.";
 
-export const ROSTER_RESTRICTED_NOTE =
-  "Joined members are shown to channel members and workspace owners.";
-
 export type ChannelWithAttention = ChannelsResponse["channels"][number];
 
 export type ChannelMemberWithAttention = ChannelMembersResponse["members"][number];
@@ -73,7 +70,6 @@ export interface ChannelAgentEntry {
 export interface ChannelPersonEntry {
   readonly handle: string;
   readonly displayName: string;
-  readonly role: "admin" | "member";
   readonly avatarSeed?: string | null | undefined;
 }
 
@@ -249,7 +245,6 @@ export function partitionChannelMembers({
       people.push({
         handle: member.handle,
         displayName: member.display_name,
-        role: member.role,
         avatarSeed: member.avatar_seed !== undefined ? member.avatar_seed : (fallback?.avatar_seed ?? null),
       });
       continue;

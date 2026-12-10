@@ -5,11 +5,9 @@
  * not connected shows none, since nothing could stop them from here.
  */
 
-import { eq } from "drizzle-orm";
-
 import type { BackgroundProcessDto, BackgroundProcessesResponse, ServerFrame } from "@pier/shared/protocol";
 
-import { manageableRunners } from "../auth/permissions.ts";
+import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { runners } from "../db/schema.ts";
@@ -37,12 +35,8 @@ export function createBackgroundRegistry({
   const byRunner = new Map<string, readonly BackgroundProcessDto[]>();
 
   const manageable = async (actor: Actor): Promise<Map<string, string>> => {
-    const scope = manageableRunners(actor);
-    if (scope === "none") throw new ForbiddenError("Agents manage their own background processes with pier bg.");
-    const rows = await db
-      .select({ id: runners.id, name: runners.name })
-      .from(runners)
-      .where(scope === "all" ? undefined : eq(runners.ownerActorId, scope.ownerId));
+    if (!isOwner(actor)) throw new ForbiddenError("Agents manage their own background processes with pier bg.");
+    const rows = await db.select({ id: runners.id, name: runners.name }).from(runners);
     return new Map(rows.map((row) => [row.id, row.name]));
   };
 

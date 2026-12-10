@@ -190,7 +190,7 @@ function DocIndexRow({
 
 /** Every Doc the user may see, searchable and grouped with pinned Docs on top, plus an inline form to create one. */
 export function Docs() {
-  const { api, docDrafts, me } = useSession();
+  const { api, docDrafts } = useSession();
   const queries = useQueryClient();
   const docsQuery = useDocs();
   const { effectiveDocs } = useDocPins();
@@ -218,7 +218,7 @@ export function Docs() {
     activeDocsSummary?.has_unread === true ||
     (activeDocsSummary?.needs_me ?? 0) > 0 ||
     activeDocsSummary?.needs_me_capped === true;
-  const hasUnreadDocs = me.kind === "human" && activeDocsSummary?.has_unread === true;
+  const hasUnreadDocs = activeDocsSummary?.has_unread === true;
 
   const [markingAllRead, setMarkingAllRead] = useState(false);
   const [creating, setCreating] = useState(false);

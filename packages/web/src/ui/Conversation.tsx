@@ -1,10 +1,10 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import { taskNumberOf, type InboxEntry, type MessageDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
-import { resolveChannelThreadHref, resolveChannelView } from "../channels/channelAddress.ts";
+import { resolveChannelThreadCopyHref, resolveChannelThreadHref, resolveChannelView } from "../channels/channelAddress.ts";
 import { channelVisibilityCopy, formatChannelAttentionCounts } from "../channels/channelDetails.ts";
 import {
   activeThreadRunsBySeq,
@@ -121,7 +121,7 @@ function Stream({
     staleTime: Infinity,
     gcTime: 0,
   });
-  /** Owners only: the message or event whose wake timeline is open in the right sidebar. */
+  /** The message or event whose wake timeline is open in the right sidebar. */
   const [debugTarget, setDebugTarget] = useState<MessageTraceTarget | undefined>();
   const rightSlot = `${openThread ?? ""}:${openTask ?? ""}:${openDetails ? "details" : ""}`;
   const [prevRightSlot, setPrevRightSlot] = useState(rightSlot);
@@ -132,33 +132,8 @@ function Stream({
     }
   }
 
-  const isOwner = me.kind === "human" && me.role === "owner";
-
   const isTask = taskNumberOf(target) !== undefined;
   const standaloneTask = useTask(target, isTask).data?.task;
-  const composerPlaceholder = isTask
-    ? composerPlaceholderForTask(standaloneTask, me, target.toUpperCase())
-    : `Message ${timeline.data?.conversation?.target ?? target}`;
-  const direct = target.startsWith("@") ? actorList?.find((actor) => `@${actor.handle}` === target) : undefined;
-  const nobody = target.startsWith("@") && actorList !== undefined && direct === undefined;
-  const agent = direct?.kind === "agent" ? direct : undefined;
-  const { isDmPinned, togglePin: toggleDmPin } = useDmPins();
-  const canPinDirect = direct !== undefined && direct.id !== me.id;
-  const directPinned = canPinDirect && isDmPinned(direct.id);
-  const notFoundChannel =
-    timeline.error instanceof ApiError && timeline.error.code === "CONVERSATION_NOT_FOUND";
-  const notAnAgent = target.startsWith("@") && actorList !== undefined && direct?.kind !== "agent";
-  const activeChannelDetails = !target.startsWith("@") && openDetails && !notFoundChannel;
-  const activeAgentDetails = target.startsWith("@") && openDetails && !notAnAgent;
-  const hasRightPane =
-    openThread !== undefined ||
-    openTask !== undefined ||
-    activeChannelDetails ||
-    activeAgentDetails ||
-    debugTarget !== undefined;
-  /** Expands the floating right pane across 90% of the main workspace width. */
-  const [maximized, setMaximized] = useState(false);
-  if (!hasRightPane && maximized) setMaximized(false);
   const openChannels = useChannels().data?.channels;
   const resolved = useMemo(
     () =>
@@ -173,20 +148,64 @@ function Stream({
     conversationId,
     kind,
     isChannel,
+    isDm,
     isArchived,
     archivedAt,
     addressTarget,
     draftKey,
     openChannel,
+    dmTarget,
+    threadParent,
     channelInfo,
     displayName,
     channelLabel,
     channelKind,
   } = resolved;
+
+  // If someone opened an active (non-archived) thread directly by its standalone UUID (`#/t/<thread-uuid>`),
+  // move to its parent-plus-thread view (`#/c/...:<seq>` or `#/dm/...:<seq>`) so the root message and parent stream are visible.
+  const standaloneThreadTarget =
+    !isArchived &&
+    kind === "thread" &&
+    openThread === undefined &&
+    timeline.data?.conversation?.target !== undefined &&
+    threadOf(timeline.data.conversation.target) !== undefined
+      ? timeline.data.conversation.target
+      : undefined;
+  useEffect(() => {
+    if (standaloneThreadTarget !== undefined) {
+      navigateHash(hashForTarget(standaloneThreadTarget), "replace");
+    }
+  }, [standaloneThreadTarget]);
+
+  const composerPlaceholder = isTask
+    ? composerPlaceholderForTask(standaloneTask, me.handle, target.toUpperCase())
+    : `Message ${timeline.data?.conversation?.target ?? target}`;
+  const direct = dmTarget !== undefined ? actorList?.find((actor) => `@${actor.handle}` === dmTarget) : undefined;
+  const nobody = target.startsWith("@") && actorList !== undefined && direct === undefined;
+  const agent = direct?.kind === "agent" ? direct : undefined;
+  const { isDmPinned, togglePin: toggleDmPin } = useDmPins();
+  const canPinDirect = direct !== undefined && direct.id !== me.id;
+  const directPinned = canPinDirect && isDmPinned(direct.id);
+  const notFoundChannel =
+    timeline.error instanceof ApiError && timeline.error.code === "CONVERSATION_NOT_FOUND";
+  const notAnAgent = dmTarget !== undefined && actorList !== undefined && direct?.kind !== "agent";
+  const activeChannelDetails = dmTarget === undefined && openDetails && !notFoundChannel;
+  const activeAgentDetails = dmTarget !== undefined && openDetails && !notAnAgent;
+  const hasRightPane =
+    openThread !== undefined ||
+    openTask !== undefined ||
+    activeChannelDetails ||
+    activeAgentDetails ||
+    debugTarget !== undefined;
+  /** Expands the floating right pane across 90% of the main workspace width. */
+  const [maximized, setMaximized] = useState(false);
+  if (!hasRightPane && maximized) setMaximized(false);
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
   const channelAttention = canOpenChannelDetails ? formatChannelAttentionCounts(channelInfo) : null;
   const channelBackHref = isArchived && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
+  const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
 
   const streamBoxRef = useRef<HTMLDivElement>(null);
   const channelDetailsButtonRef = useRef<HTMLButtonElement>(null);
@@ -206,7 +225,7 @@ function Stream({
   const threadList = useQuery({
     queryKey: threadsKey(addressTarget),
     queryFn: () => api.threads(addressTarget),
-    enabled: isChannel && (openChannel !== undefined || isArchived),
+    enabled: supportsThreads,
   });
   const inboxEntries = useInbox().data?.entries;
   const listedThreads = useMemo(
@@ -215,40 +234,40 @@ function Stream({
   );
   const threadInboxBySeq = useMemo(() => {
     const map = new Map<number, InboxEntry>();
-    if (!isChannel || openChannel === undefined || inboxEntries === undefined) return map;
+    if (threadParent === undefined || inboxEntries === undefined) return map;
     for (const entry of inboxEntries) {
       if (entry.conversation.kind !== "thread") continue;
       const parsed = threadOf(entry.conversation.target);
-      if (parsed?.channel === openChannel) map.set(parsed.seq, entry);
+      if (parsed?.channel === threadParent) map.set(parsed.seq, entry);
     }
     return map;
-  }, [isChannel, openChannel, inboxEntries]);
+  }, [threadParent, inboxEntries]);
   const threadRunsBySeq = useMemo(
-    () => (isChannel ? activeThreadRunsBySeq(openChannel, runs) : new Map()),
-    [isChannel, openChannel, runs],
+    () => (threadParent !== undefined ? activeThreadRunsBySeq(threadParent, runs) : new Map()),
+    [threadParent, runs],
   );
   const headerThreadWork = useMemo(
-    () => (isChannel ? summarizeChannelHeaderThreadWork(threadRunsBySeq) : null),
-    [isChannel, threadRunsBySeq],
+    () => (threadParent !== undefined ? summarizeChannelHeaderThreadWork(threadRunsBySeq) : null),
+    [threadParent, threadRunsBySeq],
   );
   const headerUnreadThreads = useMemo(
     () =>
-      isChannel
+      threadParent !== undefined
         ? summarizeChannelHeaderUnreadThreads(
-            openChannel,
+            threadParent,
             threadInboxBySeq,
             debugTarget === undefined ? openThread : undefined,
           )
         : null,
-    [isChannel, openChannel, threadInboxBySeq, openThread, debugTarget],
+    [threadParent, threadInboxBySeq, openThread, debugTarget],
   );
   const openThreadCounts = useMemo(() => {
-    if (!isChannel || openThread === undefined) return undefined;
+    if ((!isChannel && !isDm) || openThread === undefined) return undefined;
     const listed = listedThreads.get(openThread);
     const parentMsg = timeline.data?.messages.find((msg) => msg.conv_seq === openThread);
     if (listed === undefined && parentMsg === undefined) return undefined;
     return resolveThreadCounts(listed, parentMsg ?? {});
-  }, [isChannel, openThread, listedThreads, timeline.data?.messages]);
+  }, [isChannel, isDm, openThread, listedThreads, timeline.data?.messages]);
 
   const [locateRequest, setLocateRequest] = useState<LocateMessageRequest | undefined>(undefined);
   const locateNonceRef = useRef(0);
@@ -256,7 +275,7 @@ function Stream({
     async (seq: number): Promise<void> => {
       if (maximized) setMaximized(false);
       const isNarrow = typeof window !== "undefined" && !window.matchMedia("(min-width: 1024px)").matches;
-      if (isNarrow && (openChannel !== undefined || (isArchived && conversationId !== undefined))) {
+      if (isNarrow && (threadParent !== undefined || (isArchived && conversationId !== undefined))) {
         navigateHash(channelBackHref, "push");
       }
       try {
@@ -279,11 +298,11 @@ function Stream({
         report(error);
       }
     },
-    [api, queries, target, openChannel, isArchived, conversationId, channelBackHref, maximized],
+    [api, queries, target, threadParent, isArchived, conversationId, channelBackHref, maximized],
   );
   const threads = useMemo<ThreadControls | undefined>(
     () =>
-      isChannel && (openChannel !== undefined || isArchived)
+      supportsThreads
         ? {
             // The list of threads is fetched again whenever anything changes; until it is, the message says.
             counts: (message) => resolveThreadCounts(listedThreads.get(message.conv_seq), message),
@@ -300,7 +319,18 @@ function Stream({
               const parentMessage = timeline.data?.messages.find((each) => each.conv_seq === seq);
               return resolveChannelThreadHref(seq, listed, {
                 isArchived,
-                openChannel,
+                openChannel: threadParent,
+                conversationId,
+                hasReplies: (parentMessage?.thread_replies ?? 0) > 0,
+              });
+            },
+            copyHref: (seq) => {
+              const listed = listedThreads.get(seq);
+              const parentMessage = timeline.data?.messages.find((each) => each.conv_seq === seq);
+              return resolveChannelThreadCopyHref(seq, listed, {
+                isArchived,
+                isDm,
+                openChannel: threadParent,
                 conversationId,
                 hasReplies: (parentMessage?.thread_replies ?? 0) > 0,
               });
@@ -312,8 +342,9 @@ function Stream({
           }
         : undefined,
     [
-      isChannel,
-      openChannel,
+      supportsThreads,
+      isDm,
+      threadParent,
       isArchived,
       conversationId,
       listedThreads,
@@ -377,31 +408,27 @@ function Stream({
 
   const onDebugStream = useMemo(
     () =>
-      isOwner
-        ? (message: MessageDto, opener?: HTMLElement | null): void => {
-            debugOpenerRef.current = opener ?? null;
-            setDebugTarget({
-              messageId: message.id,
-              preview: message,
-              conversationHint: { conversationId: message.conversation_id, target: channelLabel },
-            });
-          }
-        : undefined,
-    [isOwner, channelLabel],
+      (message: MessageDto, opener?: HTMLElement | null): void => {
+        debugOpenerRef.current = opener ?? null;
+        setDebugTarget({
+          messageId: message.id,
+          preview: message,
+          conversationHint: { conversationId: message.conversation_id, target: channelLabel },
+        });
+      },
+    [channelLabel],
   );
   const onDebugThread = useMemo(
     () =>
-      isOwner
-        ? (message: MessageDto, where: string, opener?: HTMLElement | null): void => {
-            debugOpenerRef.current = opener ?? null;
-            setDebugTarget({
-              messageId: message.id,
-              preview: message,
-              conversationHint: { conversationId: message.conversation_id, target: where },
-            });
-          }
-        : undefined,
-    [isOwner],
+      (message: MessageDto, where: string, opener?: HTMLElement | null): void => {
+        debugOpenerRef.current = opener ?? null;
+        setDebugTarget({
+          messageId: message.id,
+          preview: message,
+          conversationHint: { conversationId: message.conversation_id, target: where },
+        });
+      },
+    [],
   );
 
   const onOpenChannelTask = useMemo(
@@ -419,24 +446,24 @@ function Stream({
 
   const threadSidebar = useMemo<ThreadSidebarHandle | undefined>(
     () =>
-      (isChannel || target.startsWith("#")) && openChannel !== undefined
+      threadParent !== undefined
         ? {
-            channel: openChannel,
+            channel: threadParent,
             openThread: (seq: number, opener?: HTMLElement | null): void => {
               threadOpenerRef.current =
                 opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
               setDebugTarget(undefined);
-              navigateHash(hashForTarget(threadTarget(openChannel, seq)), "push");
+              navigateHash(hashForTarget(threadTarget(threadParent, seq)), "push");
             },
           }
         : undefined,
-    [isChannel, target, openChannel],
+    [threadParent],
   );
 
   const closeAgentDetails = useCallback(() => {
     pendingFocusRef.current = { kind: "agent-details" };
-    navigateHash(hashForTarget(target), "push");
-  }, [target]);
+    navigateHash(hashForTarget(dmTarget ?? target), "push");
+  }, [dmTarget, target]);
 
   const closeThread = useCallback(() => {
     if (openThread !== undefined) {
@@ -818,6 +845,9 @@ function Stream({
               channel={channelLabel}
               channelId={conversationId}
               channelKind={channelKind}
+              isDm={isDm || target.startsWith("@")}
+              dmPeer={direct}
+              channelNotStarted={timeline.data !== undefined && conversationId === undefined}
               channelArchived={isArchived}
               channelArchivedAt={archivedAt}
               channelError={timeline.error}

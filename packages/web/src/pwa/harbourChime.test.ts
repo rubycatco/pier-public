@@ -35,10 +35,12 @@ function createMemoryStorage(): ChimeStorageLike & { readonly map: Map<string, s
 function inboxEntry(
   id: string,
   kind: ConversationKind,
-  overrides: Partial<Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "last_chat_at">> = {},
+  overrides: Partial<Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "last_chat_at">> & {
+    readonly target?: string;
+  } = {},
 ): InboxEntry {
   return {
-    conversation: { id, kind, name: id, target: kind === "dm" ? `@${id}` : `#${id}` },
+    conversation: { id, kind, name: id, target: overrides.target ?? (kind === "dm" ? `@${id}` : `#${id}`) },
     unread: overrides.unread ?? 1,
     unread_capped: overrides.unread_capped ?? false,
     mentioned: overrides.mentioned ?? false,
@@ -862,5 +864,104 @@ describe("harbour chime attention tracker", () => {
         now: 60_000,
       }),
     ).toEqual({ kind: "none" });
+  });
+
+  it("rings for newly arrived DM thread replies without an explicit @mention, just like DM main-stream replies", () => {
+    const tracker = createHarbourChimeTracker({ cooldownMs: 10_000 });
+    const emptyInbox: InboxResponse = {
+      entries: [],
+      threads: { unread: 0, unread_capped: false, mentioned: false },
+    };
+
+    // Baseline sync stays silent.
+    expect(
+      tracker.observe({
+        enabled: true,
+        hidden: true,
+        live: true,
+        inbox: emptyInbox,
+        inboxUpdatedAt: 100,
+        waitingOnMeTasks: [],
+        waitingUpdatedAt: 100,
+        now: 1_000,
+      }),
+    ).toEqual({ kind: "none" });
+
+    // Ordinary channel thread reply without @mention stays silent.
+    const channelThreadInbox: InboxResponse = {
+      entries: [
+        inboxEntry("ch-thread-1", "thread", {
+          target: "#dev:12",
+          unread: 1,
+          mentioned: false,
+          last_chat_at: "2026-12-09T12:01:00.000Z",
+        }),
+      ],
+      threads: { unread: 1, unread_capped: false, mentioned: false },
+    };
+    expect(
+      tracker.observe({
+        enabled: true,
+        hidden: true,
+        live: true,
+        inbox: channelThreadInbox,
+        inboxUpdatedAt: 200,
+        waitingOnMeTasks: [],
+        waitingUpdatedAt: 100,
+        now: 12_000,
+      }),
+    ).toEqual({ kind: "none" });
+
+    // First unread reply in a DM thread (`@pick:60`) rings immediately even when `mentioned` is false.
+    const dmThreadFirst: InboxResponse = {
+      entries: [
+        ...channelThreadInbox.entries,
+        inboxEntry("dm-thread-60", "thread", {
+          target: "@pick:60",
+          unread: 1,
+          mentioned: false,
+          last_chat_at: "2026-12-09T12:02:00.000Z",
+        }),
+      ],
+      threads: { unread: 2, unread_capped: false, mentioned: false },
+    };
+    expect(
+      tracker.observe({
+        enabled: true,
+        hidden: true,
+        live: true,
+        inbox: dmThreadFirst,
+        inboxUpdatedAt: 300,
+        waitingOnMeTasks: [],
+        waitingUpdatedAt: 100,
+        now: 25_000,
+      }),
+    ).toEqual({ kind: "ring" });
+
+    // A second unread reply in the same DM thread rings after cooldown.
+    const dmThreadSecond: InboxResponse = {
+      entries: [
+        ...channelThreadInbox.entries,
+        inboxEntry("dm-thread-60", "thread", {
+          target: "@pick:60",
+          unread: 2,
+          mentioned: false,
+          last_chat_at: "2026-12-09T12:03:00.000Z",
+        }),
+      ],
+      threads: { unread: 3, unread_capped: false, mentioned: false },
+    };
+    expect(
+      tracker.observe({
+        enabled: true,
+        hidden: true,
+        live: true,
+        inbox: dmThreadSecond,
+        inboxUpdatedAt: 400,
+        waitingOnMeTasks: [],
+        waitingUpdatedAt: 100,
+        now: 40_000,
+      }),
+    ).toEqual({ kind: "ring" });
   });
 });

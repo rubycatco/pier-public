@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { ConversationDto } from "@pier/shared/protocol";
 
 import {
+  resolveChannelThreadCopyHref,
   resolveChannelThreadHref,
   resolveChannelView,
   resolveThreadAddresses,
@@ -12,6 +13,8 @@ import {
 const OLD_OPS_ID = "c0000000-0000-4000-8000-000000000111";
 const NEW_OPS_ID = "c0000000-0000-4000-8000-000000000222";
 const OLD_THREAD_ID = "c0000000-0000-4000-8000-000000000333";
+const DM_ID = "c0000000-0000-4000-8000-000000000444";
+const DM_THREAD_ID = "c0000000-0000-4000-8000-000000000555";
 
 const openChannel = (overrides: Partial<OpenChannelEntry> = {}): OpenChannelEntry => ({
   id: OLD_OPS_ID,
@@ -160,5 +163,97 @@ describe("immutable channel and thread addressing across archive + same-name rec
     });
     expect(newOpsThread.draftKey).toBe(`${NEW_OPS_ID}:5`);
     expect(newOpsThread.draftKey).not.toBe(unstartedInOld.draftKey);
+    expect(newOpsThread.copyThreadHash).toBe("#/c/ops%3A5");
+  });
+
+  it("resolves direct-message threads and copies immutable <dmId>:<seq> links instead of caller-relative @handle:<seq>", () => {
+    const dmConv: ConversationDto = { id: DM_ID, kind: "dm", name: null, target: "@pick" };
+    const byHandle = resolveChannelView({
+      routeTarget: "@pick",
+      conversation: dmConv,
+      openChannels: [],
+    });
+    expect(byHandle).toMatchObject({
+      conversationId: DM_ID,
+      isChannel: false,
+      isDm: true,
+      isArchived: false,
+      addressTarget: DM_ID,
+      draftKey: "@pick",
+      openChannel: undefined,
+      dmTarget: "@pick",
+      threadParent: "@pick",
+      displayName: "@pick",
+      channelLabel: "@pick",
+    });
+
+    // Opening a copied immutable DM thread link (`#/t/<dmId>%3A12`) still resolves the peer handle cleanly.
+    const byId = resolveChannelView({
+      routeTarget: DM_ID,
+      conversation: dmConv,
+      openChannels: [],
+    });
+    expect(byId).toMatchObject({
+      conversationId: DM_ID,
+      isDm: true,
+      dmTarget: "@pick",
+      threadParent: "@pick",
+      channelLabel: "@pick",
+      draftKey: "@pick",
+    });
+
+    // Navigation link uses `@pick:12` for the current reader; copied share link uses immutable `<dmId>:12`.
+    expect(
+      resolveChannelThreadHref(12, undefined, { isArchived: false, openChannel: "@pick", conversationId: DM_ID }),
+    ).toBe("#/dm/pick%3A12");
+    expect(
+      resolveChannelThreadCopyHref(12, undefined, { isArchived: false, isDm: true, openChannel: "@pick", conversationId: DM_ID }),
+    ).toBe(`#/t/${encodeURIComponent(`${DM_ID}:12`)}`);
+    expect(
+      resolveChannelThreadCopyHref(12, undefined, { isArchived: false, isDm: true, openChannel: "@pick", conversationId: undefined }),
+    ).toBeUndefined();
+
+    const dmThreadUnstarted = resolveThreadAddresses({
+      channel: "@pick",
+      seq: 12,
+      channelId: DM_ID,
+      threadId: undefined,
+      listedThreadTarget: "@pick:12",
+      isArchived: false,
+      isDm: true,
+    });
+    expect(dmThreadUnstarted).toEqual({
+      channelAddress: DM_ID,
+      timelineTarget: `${DM_ID}:12`,
+      actionTarget: `${DM_ID}:12`,
+      draftKey: `${DM_ID}:12`,
+      threadHash: "#/dm/pick%3A12",
+      copyThreadHash: `#/t/${encodeURIComponent(`${DM_ID}:12`)}`,
+      backHash: "#/dm/pick",
+    });
+
+    const dmThreadStarted = resolveThreadAddresses({
+      channel: "@pick",
+      seq: 12,
+      channelId: DM_ID,
+      threadId: DM_THREAD_ID,
+      listedThreadTarget: "@pick:12",
+      isArchived: false,
+      isDm: true,
+    });
+    expect(dmThreadStarted.actionTarget).toBe(DM_THREAD_ID);
+    expect(dmThreadStarted.copyThreadHash).toBe(`#/t/${encodeURIComponent(`${DM_ID}:12`)}`);
+
+    // Before the parent DM id loads, never fall back to copying caller-relative `@pick:12`.
+    const dmThreadLoading = resolveThreadAddresses({
+      channel: "@pick",
+      seq: 12,
+      channelId: undefined,
+      threadId: undefined,
+      listedThreadTarget: undefined,
+      isArchived: false,
+      isDm: true,
+    });
+    expect(dmThreadLoading.copyThreadHash).toBeUndefined();
   });
 });

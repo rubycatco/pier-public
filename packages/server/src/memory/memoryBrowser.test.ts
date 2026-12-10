@@ -24,8 +24,8 @@ let database: Database;
 let scratch: string;
 let memoryRoot: string;
 let workspace: Workspace;
-let admin: TestActor;
-let member: TestActor;
+/** An agent the owner made an admin: no reader of another agent's memory. */
+let adminAgent: TestActor;
 let api: ReturnType<typeof apiClient>;
 
 beforeAll(async () => {
@@ -39,8 +39,7 @@ beforeEach(async () => {
   memoryRoot = join(scratch, "memory");
   api = apiClient(createApp({ db: database.db, isDraining: () => false, memoryRoot }));
   workspace = await database.db.transaction(seedWorkspace);
-  admin = await database.db.transaction((tx) => createActor(tx, "human", { role: "admin" }));
-  member = await database.db.transaction((tx) => createActor(tx, "human"));
+  adminAgent = await database.db.transaction((tx) => createActor(tx, "agent", { role: "admin" }));
 });
 afterEach(async () => {
   await rm(scratch, { recursive: true, force: true });
@@ -114,11 +113,11 @@ describe("an agent's memory on the web page", () => {
     const memory = await memoryOf(workspace.agentId);
     const big = "x".repeat(9 * 1024 * 1024);
     const sha = await memory.commit({ "notes/big.md": big }, "big");
-    const file = await read<AgentMemoryFileResponse>(admin, `${base()}/file?path=notes/big.md`);
+    const file = await read<AgentMemoryFileResponse>(workspace.owner, `${base()}/file?path=notes/big.md`);
     expect(file.status).toBe(200);
     expect(file.body).toMatchObject({ bytes: big.length, truncated: true });
     expect(file.body.content?.length).toBe(MEMORY_FILE_BYTES_SHOWN);
-    const diff = await read<AgentMemoryCommitResponse>(admin, `${base()}/commits/${sha}`);
+    const diff = await read<AgentMemoryCommitResponse>(workspace.owner, `${base()}/commits/${sha}`);
     expect(diff.status).toBe(200);
     expect(diff.body.truncated).toBe(true);
     expect(Buffer.byteLength(diff.body.diff)).toBeLessThanOrEqual(MEMORY_DIFF_BYTES_SHOWN);
@@ -129,7 +128,7 @@ describe("an agent's memory on the web page", () => {
     const first = await memory.commit({ "MEMORY.md": "# MEMORY\n- one\n", "notes/runtime.md": "how it runs\n" }, "@agent changed MEMORY.md");
     const second = await memory.commit({ "MEMORY.md": "# MEMORY\n- one\n- 两\n", "skills/review/SKILL.md": "review\n" }, "@agent changed skills");
 
-    const tree = await read<AgentMemoryResponse>(admin, base());
+    const tree = await read<AgentMemoryResponse>(workspace.owner, base());
     expect(tree.status).toBe(200);
     expect(tree.body.rev).toBe(second);
     expect(tree.body.commit).toMatchObject({ sha: second, author: "@agent", message: "@agent changed skills" });
@@ -139,30 +138,30 @@ describe("an agent's memory on the web page", () => {
       { path: "skills/review/SKILL.md", bytes: 7 },
     ]);
 
-    const now = await read<AgentMemoryFileResponse>(admin, `${base()}/file?path=MEMORY.md&rev=${second}`);
+    const now = await read<AgentMemoryFileResponse>(workspace.owner, `${base()}/file?path=MEMORY.md&rev=${second}`);
     expect(now.body).toMatchObject({ rev: second, path: "MEMORY.md", content: "# MEMORY\n- one\n- 两\n", truncated: false });
     // An older snapshot stays readable after later pushes.
-    const then = await read<AgentMemoryFileResponse>(admin, `${base()}/file?path=MEMORY.md&rev=${first}`);
+    const then = await read<AgentMemoryFileResponse>(workspace.owner, `${base()}/file?path=MEMORY.md&rev=${first}`);
     expect(then.body.content).toBe("# MEMORY\n- one\n");
 
-    const log = await read<AgentMemoryLogResponse>(admin, `${base()}/log`);
+    const log = await read<AgentMemoryLogResponse>(workspace.owner, `${base()}/log`);
     expect(log.body.commits.map((commit) => commit.sha)).toEqual([second, first]);
-    const ofNotes = await read<AgentMemoryLogResponse>(admin, `${base()}/log?path=notes/runtime.md`);
+    const ofNotes = await read<AgentMemoryLogResponse>(workspace.owner, `${base()}/log?path=notes/runtime.md`);
     expect(ofNotes.body.commits.map((commit) => commit.sha)).toEqual([first]);
 
-    const diff = await read<AgentMemoryCommitResponse>(admin, `${base()}/commits/${second}`);
+    const diff = await read<AgentMemoryCommitResponse>(workspace.owner, `${base()}/commits/${second}`);
     expect(diff.status).toBe(200);
     expect(diff.body.commit.sha).toBe(second);
     expect(diff.body.diff).toContain("+- 两");
     expect(diff.body.diff).toContain("skills/review/SKILL.md");
-    expect((await read<AgentMemoryCommitResponse>(admin, `${base()}/commits/${first}`)).body.diff).toContain("+how it runs");
+    expect((await read<AgentMemoryCommitResponse>(workspace.owner, `${base()}/commits/${first}`)).body.diff).toContain("+how it runs");
   });
 
-  it("is for the agent itself and the workspace's owner and admins only", async () => {
+  it("is for the agent itself and the workspace's owner only, not an admin agent", async () => {
     const memory = await memoryOf(workspace.agentId);
     const sha = await memory.commit({ "MEMORY.md": "secret\n" }, "first");
     for (const path of [base(), `${base()}/file?path=MEMORY.md`, `${base()}/log`, `${base()}/commits/${sha}`]) {
-      const refused = await read<AgentMemoryResponse>(member, path);
+      const refused = await read<AgentMemoryResponse>(adminAgent, path);
       expect(refused.status, path).toBe(403);
       expect(JSON.stringify(refused.body)).not.toContain("MEMORY.md");
       expect((await read(workspace.owner, path)).status, path).toBe(200);
@@ -180,32 +179,32 @@ describe("an agent's memory on the web page", () => {
     await git(memory.dir, "push", "--quiet", "origin", "HEAD:refs/heads/other");
     const elsewhere = await git(memory.dir, "rev-parse", "HEAD");
 
-    expect((await read(admin, `${base()}/commits/${elsewhere}`)).status).toBe(404);
-    expect((await read(admin, `${base()}/file?path=MEMORY.md&rev=${elsewhere}`)).status).toBe(404);
-    expect((await read(admin, `${base()}/log?rev=${elsewhere}`)).status).toBe(404);
-    expect((await read(admin, `${base()}/commits/main`)).status).toBe(400);
-    expect((await read(admin, `${base()}/file?path=MEMORY.md&rev=HEAD~1`)).status).toBe(400);
-    expect((await read(admin, `${base()}/commits/--output=x`)).status).toBe(400);
+    expect((await read(workspace.owner, `${base()}/commits/${elsewhere}`)).status).toBe(404);
+    expect((await read(workspace.owner, `${base()}/file?path=MEMORY.md&rev=${elsewhere}`)).status).toBe(404);
+    expect((await read(workspace.owner, `${base()}/log?rev=${elsewhere}`)).status).toBe(404);
+    expect((await read(workspace.owner, `${base()}/commits/main`)).status).toBe(400);
+    expect((await read(workspace.owner, `${base()}/file?path=MEMORY.md&rev=HEAD~1`)).status).toBe(400);
+    expect((await read(workspace.owner, `${base()}/commits/--output=x`)).status).toBe(400);
   });
 
   it("refuses paths that leave the repository", async () => {
     const memory = await memoryOf(workspace.agentId);
     await memory.commit({ "MEMORY.md": "x\n" }, "first");
     for (const path of ["../MEMORY.md", "/etc/passwd", "notes/../MEMORY.md", ".git/config", "a//b", ""]) {
-      expect((await read(admin, `${base()}/file?path=${encodeURIComponent(path)}`)).status, path).toBe(400);
+      expect((await read(workspace.owner, `${base()}/file?path=${encodeURIComponent(path)}`)).status, path).toBe(400);
     }
-    expect((await read(admin, `${base()}/file?path=notes`)).status).toBe(404);
-    expect((await read(admin, `${base()}/file?path=nothing.md`)).status).toBe(404);
+    expect((await read(workspace.owner, `${base()}/file?path=notes`)).status).toBe(404);
+    expect((await read(workspace.owner, `${base()}/file?path=nothing.md`)).status).toBe(404);
   });
 
   it("says a file that is not text is not text", async () => {
     const memory = await memoryOf(workspace.agentId);
     await memory.commit({ "notes/blob.bin": "a\0b" }, "binary");
-    const file = await read<AgentMemoryFileResponse>(admin, `${base()}/file?path=notes/blob.bin`);
+    const file = await read<AgentMemoryFileResponse>(workspace.owner, `${base()}/file?path=notes/blob.bin`);
     expect(file.body).toMatchObject({ bytes: 3, content: null });
   });
 
   it("answers for an agent that does not exist with 404", async () => {
-    expect((await read(admin, agentMemoryPath("nobody-here"))).status).toBe(404);
+    expect((await read(workspace.owner, agentMemoryPath("nobody-here"))).status).toBe(404);
   });
 });

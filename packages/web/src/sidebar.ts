@@ -13,22 +13,30 @@
  * 4. Collapsed section attention summaries (`UnreadBadge` + `Working`) that follow
  *    row-level unread and `@mention` rules without double-counting any conversation.
  * 5. Low-frequency workspace destinations (`Runs`, `Debug`, `Manage`) folded into the
- *    bottom account menu with role-based visibility (`Debug` and `Manage` restricted to
- *    human owners).
+ *    bottom account menu.
  */
 
 import {
   docNumberOf,
-  type ActorKind,
-  type ActorRole,
   type DocStatus,
   type InboxEntry,
+  type InboxLastMessage,
   type InboxResponse,
   type RunDto,
 } from "@pier/shared/protocol";
 
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
-import { ACTIVITY_HASH, CHANNELS_HASH, DEBUG_HASH, hashForTarget, MANAGE_HASH, RUNS_HASH, type Place } from "./routes.ts";
+import {
+  ACTIVITY_HASH,
+  CHANNELS_HASH,
+  DEBUG_HASH,
+  dmParentOfThread,
+  hashForTarget,
+  isDmThreadConversation,
+  MANAGE_HASH,
+  RUNS_HASH,
+  type Place,
+} from "./routes.ts";
 
 export const SIDEBAR_SECTION_IDS = ["pinned", "channels", "dms"] as const;
 export type SidebarSectionId = (typeof SIDEBAR_SECTION_IDS)[number];
@@ -393,6 +401,122 @@ export interface CollapsedSectionSummary {
 
 export const COLLAPSED_UNREAD_CAP = 99;
 
+export interface DmInboxSummary {
+  readonly unread: number;
+  readonly unread_capped: boolean;
+  readonly mentioned: boolean;
+  /** Unread messages specifically inside threads under this direct message (`@handle:<seq>`). */
+  readonly threadUnread: number;
+  readonly last_chat_at: string | null;
+  readonly last_message?: InboxLastMessage | undefined;
+}
+
+const dmEntryTimeMs = (iso: string | null | undefined): number => {
+  if (iso === null || iso === undefined || iso === "") return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(iso);
+  return Number.isFinite(parsed) ? parsed : Number.NEGATIVE_INFINITY;
+};
+
+/**
+ * Aggregates inbox unread state for each direct message (`@handle`) across both its main
+ * stream and any followed DM threads (`@handle:<seq>`), suppressing only the exact
+ * conversation currently open (`openTarget`) so unread threads stay visible while reading
+ * the DM main stream and vice versa.
+ */
+export function buildDmInboxSummaryByTarget(
+  entries: readonly InboxEntry[] | undefined,
+  openTarget?: string | undefined,
+): ReadonlyMap<string, DmInboxSummary> {
+  const result = new Map<string, DmInboxSummary>();
+  if (entries === undefined || entries.length === 0) return result;
+
+  const accumulators = new Map<
+    string,
+    {
+      rawUnread: number;
+      capped: boolean;
+      mentioned: boolean;
+      rawThreadUnread: number;
+      threadCapped: boolean;
+      bestHasUnread: boolean;
+      bestTimeMs: number;
+      lastChatAt: string | null;
+      lastMessage: InboxLastMessage | undefined;
+    }
+  >();
+
+  for (const entry of entries) {
+    let dmTarget: string | undefined;
+    let isThread = false;
+    if (entry.conversation.kind === "dm" && entry.conversation.target.startsWith("@")) {
+      dmTarget = entry.conversation.target;
+    } else if (isDmThreadConversation(entry.conversation)) {
+      dmTarget = dmParentOfThread(entry.conversation.target);
+      isThread = true;
+    }
+    if (dmTarget === undefined) continue;
+
+    let acc = accumulators.get(dmTarget);
+    if (acc === undefined) {
+      acc = {
+        rawUnread: 0,
+        capped: false,
+        mentioned: false,
+        rawThreadUnread: 0,
+        threadCapped: false,
+        bestHasUnread: false,
+        bestTimeMs: Number.NEGATIVE_INFINITY,
+        lastChatAt: null,
+        lastMessage: undefined,
+      };
+      accumulators.set(dmTarget, acc);
+    }
+
+    const isOpen = openTarget !== undefined && entry.conversation.target === openTarget;
+    const hasUnread = !isOpen && (entry.unread > 0 || entry.unread_capped);
+    if (hasUnread) {
+      acc.rawUnread += entry.unread;
+      if (entry.unread_capped) acc.capped = true;
+      if (entry.mentioned) acc.mentioned = true;
+      if (isThread) {
+        acc.rawThreadUnread += entry.unread;
+        if (entry.unread_capped) acc.threadCapped = true;
+      }
+    }
+
+    const timeMs = dmEntryTimeMs(entry.last_chat_at);
+    const shouldReplaceLatest =
+      (hasUnread && !acc.bestHasUnread) ||
+      (hasUnread === acc.bestHasUnread &&
+        (timeMs > acc.bestTimeMs || (acc.lastMessage === undefined && entry.last_message !== undefined)));
+    if (shouldReplaceLatest) {
+      acc.bestHasUnread = hasUnread;
+      acc.bestTimeMs = timeMs;
+      acc.lastChatAt = entry.last_chat_at;
+      acc.lastMessage = entry.last_message;
+    }
+  }
+
+  for (const [dmTarget, acc] of accumulators) {
+    const unreadCapped = acc.capped || acc.rawUnread > COLLAPSED_UNREAD_CAP;
+    const unread = Math.min(COLLAPSED_UNREAD_CAP, unreadCapped ? Math.max(acc.rawUnread, COLLAPSED_UNREAD_CAP) : acc.rawUnread);
+    const threadUnread = Math.min(
+      COLLAPSED_UNREAD_CAP,
+      acc.threadCapped ? Math.max(acc.rawThreadUnread, COLLAPSED_UNREAD_CAP) : acc.rawThreadUnread,
+    );
+    result.set(dmTarget, {
+      unread,
+      unread_capped: unreadCapped,
+      mentioned: acc.mentioned,
+      threadUnread,
+      last_chat_at: acc.lastChatAt,
+      ...(acc.lastMessage === undefined ? {} : { last_message: acc.lastMessage }),
+    });
+  }
+
+  return result;
+}
+
 /**
  * Aggregates row-level unread counts, `@mention` highlights, and at-work indicators
  * onto a collapsed section's header line, suppressing the open conversation's count
@@ -464,18 +588,14 @@ export interface SidebarFooterPlaceItem {
  * Low-frequency operational and administrative views (`Runs`, `Debug`, `Manage`)
  * tucked into the sidebar's bottom account menu so primary navigation stays focused
  * on `Board`, `Docs`, channels, threads, and direct messages.
- *
- * `Runs` is available to every signed-in actor; `Debug` and `Manage` are shown only
- * to human workspace owners.
  */
 export function sidebarFooterPlaces(options: {
-  readonly actor: { readonly kind: ActorKind; readonly role: ActorRole };
   readonly place: Place | undefined;
   readonly atWorkCount: number;
 }): readonly SidebarFooterPlaceItem[] {
-  const { actor, place, atWorkCount } = options;
+  const { place, atWorkCount } = options;
   const count = Math.max(0, Math.trunc(atWorkCount));
-  const items: SidebarFooterPlaceItem[] = [
+  return [
     {
       kind: "runs",
       href: RUNS_HASH,
@@ -485,26 +605,21 @@ export function sidebarFooterPlaces(options: {
       working: count === 0 ? undefined : `${count} at work`,
       workingCount: count === 0 ? undefined : count,
     },
+    {
+      kind: "debug",
+      href: DEBUG_HASH,
+      sigil: "debug",
+      label: "Debug",
+      open: place?.kind === "debug",
+    },
+    {
+      kind: "manage",
+      href: MANAGE_HASH,
+      sigil: "manage",
+      label: "Manage",
+      open: place?.kind === "manage" || place?.kind === "manage_usage",
+    },
   ];
-  if (actor.kind === "human" && actor.role === "owner") {
-    items.push(
-      {
-        kind: "debug",
-        href: DEBUG_HASH,
-        sigil: "debug",
-        label: "Debug",
-        open: place?.kind === "debug",
-      },
-      {
-        kind: "manage",
-        href: MANAGE_HASH,
-        sigil: "manage",
-        label: "Manage",
-        open: place?.kind === "manage" || place?.kind === "manage_usage",
-      },
-    );
-  }
-  return items;
 }
 
 /** Returns the open bottom-menu destination, if `place` currently points to one. */
@@ -627,12 +742,13 @@ export function summarizeMobileChannelsTab(options: {
   readonly channels: readonly { readonly id: string; readonly target: string }[];
   readonly others: readonly { readonly handle: string }[];
   readonly inboxByTarget: ReadonlyMap<string, Pick<InboxEntry, "unread" | "unread_capped" | "mentioned">>;
+  readonly dmInboxByTarget?: ReadonlyMap<string, Pick<InboxEntry, "unread" | "unread_capped" | "mentioned">> | undefined;
   readonly channelWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;
   readonly openTarget: string | undefined;
   readonly openSideTask: string | undefined;
 }): CollapsedSectionSummary {
-  const { channels, others, inboxByTarget, channelWorking, workingHandles, openTarget, openSideTask } = options;
+  const { channels, others, inboxByTarget, dmInboxByTarget, channelWorking, workingHandles, openTarget, openSideTask } = options;
   const rows: SidebarRowSignal[] = [];
   for (const channel of channels) {
     const entry = inboxByTarget.get(channel.target);
@@ -647,9 +763,9 @@ export function summarizeMobileChannelsTab(options: {
   }
   for (const actor of others) {
     const target = `@${actor.handle}`;
-    const entry = inboxByTarget.get(target);
+    const entry = dmInboxByTarget !== undefined ? dmInboxByTarget.get(target) : inboxByTarget.get(target);
     rows.push({
-      current: target === openTarget,
+      current: dmInboxByTarget !== undefined ? false : target === openTarget,
       unread:
         entry === undefined
           ? undefined

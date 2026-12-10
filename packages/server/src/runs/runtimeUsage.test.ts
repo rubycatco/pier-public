@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Actor } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import { credentialLimits, runners } from "../db/schema.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
+import { createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { ForbiddenError, LimitResetRefusedError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
@@ -213,16 +213,20 @@ describe("reading a runtime's usage on a computer", () => {
     expect((await Promise.all(reads)).map((read) => read.usage)).toEqual([CODEX, CLAUDE]);
   });
 
-  it("is for the computer's owner and the workspace's owners and admins, and only the computer's owner may spend its resets", async () => {
-    const { usage } = usageWith();
-    const admin = await database.db.transaction((tx) => createActor(tx, "human", { role: "admin" }));
-    const member = await database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
+  it("is for the owner, whoever the computer's row names, who may spend its resets; never for an agent", async () => {
+    const { usage, requests } = usageWith();
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: "scout", role: "member" };
 
-    const forAdmin = await usage.read(person(admin.id, "admin"), workspace.runnerId, "codex", { refresh: false });
-    expect(forAdmin).toMatchObject({ can_redeem: false, redeem_note: expect.stringMatching(/^Only the owner of laptop-/) });
-    await expect(usage.read(person(member.id, "member"), workspace.runnerId, "codex", { refresh: false })).rejects.toThrow(ForbiddenError);
     await expect(usage.read(agent, workspace.runnerId, "codex", { refresh: false })).rejects.toThrow(ForbiddenError);
+    await expect(usage.read({ ...agent, role: "admin" }, workspace.runnerId, "codex", { refresh: false })).rejects.toThrow(ForbiddenError);
+    expect(requests("runtime:usage_request")).toEqual([]);
+
+    // runners.owner_actor_id is still written, but no check reads it.
+    await database.db.update(runners).set({ ownerActorId: workspace.agentId }).where(eq(runners.id, workspace.runnerId));
+    const read = await usage.read(owner, workspace.runnerId, "codex", { refresh: false });
+    expect(read).toMatchObject({ can_redeem: true });
+    expect(read).not.toHaveProperty("redeem_note");
+    expect((await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).outcome).toBe("reset");
     await expect(usage.read(owner, randomUUID(), "codex", { refresh: false })).rejects.toThrow(RunnerNotFoundError);
     await expect(usage.read(owner, workspace.runnerId, "opencode", { refresh: false })).rejects.toThrow(/not "opencode"/);
   });
@@ -530,13 +534,11 @@ describe("spending a limit reset", () => {
     expect((await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).outcome).toBe("reset");
   });
 
-  it("is for the computer's own owner alone: not an agent, not an admin, not the workspace's other owner", async () => {
+  it("is for the owner alone: not an agent, not an admin agent", async () => {
     const { usage, requests } = usageWith();
-    const admin = await database.db.transaction((tx) => createActor(tx, "human", { role: "admin" }));
-    const otherOwner = await database.db.transaction((tx) => createActor(tx, "human", { role: "owner" }));
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: "scout", role: "member" };
 
-    for (const who of [agent, person(admin.id, "admin"), person(otherOwner.id, "owner")]) {
+    for (const who of [agent, { ...agent, role: "admin" } as const]) {
       await expect(usage.redeem(who, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).rejects.toThrow(ForbiddenError);
     }
     expect(requests("runtime:limit_reset")).toEqual([]);

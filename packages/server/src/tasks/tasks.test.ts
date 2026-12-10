@@ -439,73 +439,86 @@ describe("the status of a Task", () => {
 });
 
 describe("whom a Task waits for, and approving or declining it", () => {
-  it("waits for the person named, else whoever made it, or the owner when an agent made it, and is listed for them", async () => {
+  it("waits for the owner for every approval, and for an answer unless another is named, and is listed for them", async () => {
     const { owner, agent } = await seed();
-    const member = await inTx((tx) => createActor(tx, "human", { role: "member" }));
-    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id, member.id]));
+    const helper = await inTx((tx) => createActor(tx, "agent"));
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id, helper.id]));
     const here = { home: `#${room.name}`, assignee: agent.handle };
     const wait = async (task: TaskDto, body: Record<string, unknown>) => {
       await change(agent, task.ref, { status: "in_progress" });
       return change(agent, task.ref, { status: "waiting", ...body });
     };
 
-    const byMember = await wait(await make(member, here), { waiting_on: "approval", waiting_note: "Deploy?" });
-    const named = await wait(await make(owner, here), { waiting_on: "answer", waiting_note: "Which branch?", waiting_for: `@${member.handle}` });
-    const byAgent = await wait(await make(agent, here), { waiting_on: "approval", waiting_note: "Drop the table?" });
+    const approval = await wait(await make(agent, here), { waiting_on: "approval", waiting_note: "Drop the table?" });
+    const answer = await wait(await make(agent, here), { waiting_on: "answer", waiting_note: "Which branch?" });
+    const named = await wait(await make(owner, here), { waiting_on: "answer", waiting_note: "Which test?", waiting_for: `@${helper.handle}` });
+    // Naming the owner for an approval, as older CLIs do, is the same as naming nobody.
+    const ownerNamed = await wait(await make(owner, here), { waiting_on: "approval", waiting_note: "Deploy?", waiting_for: owner.handle });
     const outside = await wait(await make(owner, here), { waiting_on: "external" });
-    expect([byMember.waiting_for, named.waiting_for, outside.waiting_for]).toEqual([member.handle, member.handle, null]);
-    // An agent made it: the oldest owner who can see it answers for it, here this room's, not older ones outside it.
-    expect(byAgent.waiting_for).toBe(owner.handle);
-    // Whom it waits for hears of it: the workroom is in their inbox.
-    expect((await api.inbox(member)).body.entries.map((entry) => entry.conversation.target)).toEqual(expect.arrayContaining([byMember.ref, named.ref]));
+    // The owner of this workspace, who sees the room, not older ones outside it.
+    expect([approval, answer, named, ownerNamed, outside].map((task) => [task.waiting_for, task.waiting_for_kind])).toEqual([
+      [owner.handle, "human"],
+      [owner.handle, "human"],
+      [helper.handle, "agent"],
+      [owner.handle, "human"],
+      [null, null],
+    ]);
 
     const waitingFor = async (actor: TestActor) =>
       refs((await api.tasks(actor, "?waiting_for=me")).body.tasks.filter((task) => task.home?.id === room.id));
-    expect(await waitingFor(member)).toEqual([named.ref, byMember.ref]);
+    expect(await waitingFor(owner)).toEqual([ownerNamed.ref, answer.ref, approval.ref]);
+    expect(await waitingFor(helper)).toEqual([named.ref]);
     expect(await waitingFor(agent)).toEqual([]);
-    expect(refs((await api.tasks(owner, `?waiting_for=${member.handle}`)).body.tasks)).toEqual([named.ref, byMember.ref]);
 
-    // A person waited for, and only one who could see the Task.
-    expect(await refused(agent, named.ref, { waiting_for: agent.handle })).toEqual([400, "INVALID_REQUEST"]);
-    expect(await refused(agent, outside.ref, { waiting_for: member.handle })).toEqual([400, "INVALID_REQUEST"]);
-    const outsider = await inTx((tx) => createActor(tx, "human"));
-    expect(await refused(agent, named.ref, { waiting_for: outsider.handle })).toEqual([400, "INVALID_REQUEST"]);
-    // Asking again, about something else, it still waits for the same person; back at work, for nobody.
-    expect((await change(agent, named.ref, { waiting_on: "approval", waiting_note: "Merge it?" })).waiting_for).toBe(member.handle);
+    // An approval is the owner's alone: not an agent's, nor another person's.
+    expect(await refused(agent, approval.ref, { waiting_for: helper.handle })).toEqual([400, "INVALID_REQUEST"]);
+    const person = await inTx((tx) => createActor(tx, "human", { role: "member" }));
+    await inTx((tx) => tx.insert(conversationMembers).values({ conversationId: room.id, actorId: person.id }));
+    expect(await refused(agent, approval.ref, { waiting_for: person.handle })).toEqual([400, "INVALID_REQUEST"]);
+    // An answer is not asked of the agent that has the Task, of one that cannot see it, nor with nothing to answer.
+    expect(await refused(agent, answer.ref, { waiting_for: agent.handle })).toEqual([400, "INVALID_REQUEST"]);
+    const outsider = await inTx((tx) => createActor(tx, "agent"));
+    expect(await refused(agent, answer.ref, { waiting_for: outsider.handle })).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, outside.ref, { waiting_for: helper.handle })).toEqual([400, "INVALID_REQUEST"]);
+
+    // Asked for an approval now, it waits for the owner, not the agent; asked for an answer again, still for the owner.
+    expect((await change(agent, named.ref, { waiting_on: "approval", waiting_note: "Merge it?" })).waiting_for).toBe(owner.handle);
+    expect((await change(agent, named.ref, { waiting_on: "answer", waiting_note: "Squash it?" })).waiting_for).toBe(owner.handle);
     expect((await change(agent, named.ref, { status: "in_progress" })).waiting_for).toBeNull();
-    expect(await waitingFor(member)).toEqual([byMember.ref]);
+    expect(await waitingFor(helper)).toEqual([]);
   });
 
-  it("asks for a person to be named when whom it would wait for cannot see it, and tells whoever it waits for anew", async () => {
-    const { agent } = await seed();
-    const member = await inTx((tx) => createActor(tx, "human", { role: "member" }));
-    // The owner is not in this room, and an agent made the Task: nobody it would default to sees it.
-    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [agent.id, member.id]));
+  it("asks for someone to be named when the owner cannot see it, refuses an approval, and tells whoever it waits for anew", async () => {
+    const { owner, agent } = await seed();
+    const [helper, second] = await inTx(async (tx) => [await createActor(tx, "agent"), await createActor(tx, "agent")]);
+    // The owner is not in this room: nobody can approve, and an answer must name who gives it.
+    const room = await inTx((tx) => createConversation(tx, { kind: "private" }, [agent.id, helper.id, second.id]));
     const task = await make(agent, { home: `#${room.name}`, assignee: agent.handle });
     await change(agent, task.ref, { status: "in_progress" });
-    const ask = { status: "waiting", waiting_on: "approval", waiting_note: "Deploy?" };
-    expect(await refused(agent, task.ref, ask)).toEqual([400, "INVALID_REQUEST"]);
-    expect((await change(agent, task.ref, { ...ask, waiting_for: member.handle })).waiting_for).toBe(member.handle);
+    const approval = { status: "waiting", waiting_on: "approval", waiting_note: "Deploy?" };
+    expect(await refused(agent, task.ref, approval)).toEqual([400, "INVALID_REQUEST"]);
+    expect(await refused(agent, task.ref, { ...approval, waiting_for: owner.handle })).toEqual([400, "INVALID_REQUEST"]);
+    const answer = { status: "waiting", waiting_on: "answer", waiting_note: "Which branch?" };
+    expect(await refused(agent, task.ref, answer)).toEqual([400, "INVALID_REQUEST"]);
+    expect((await change(agent, task.ref, { ...answer, waiting_for: helper.handle })).waiting_for).toBe(helper.handle);
 
     // Read, then the question goes to someone else and comes back: that it waits for them again is news.
-    const unread = async () => (await api.inbox(member)).body.entries.find((entry) => entry.conversation.target === task.ref)?.unread ?? 0;
-    const seen = (await messagesOf(database.db, task.workroom_conversation_id)).length;
-    await api.markRead(member, task.ref, { up_to_seq: seen });
+    const asked = await make(owner, { assignee: agent.handle });
+    await change(agent, asked.ref, { status: "in_progress" });
+    expect((await change(agent, asked.ref, answer)).waiting_for).toBe(owner.handle);
+    const unread = async () => (await api.inbox(owner)).body.entries.find((entry) => entry.conversation.target === asked.ref)?.unread ?? 0;
+    const seen = (await messagesOf(database.db, asked.workroom_conversation_id)).length;
+    await api.markRead(owner, asked.ref, { up_to_seq: seen });
     expect(await unread()).toBe(0);
-    const second = await inTx(async (tx) => {
-      const person = await createActor(tx, "human", { role: "member" });
-      await tx.insert(conversationMembers).values({ conversationId: room.id, actorId: person.id });
-      return person;
-    });
-    await change(agent, task.ref, { waiting_for: second.handle });
-    await api.markRead(member, task.ref, { up_to_seq: seen + 1 });
-    await change(agent, task.ref, { waiting_for: member.handle });
+    await change(agent, asked.ref, { waiting_for: second.handle });
+    await api.markRead(owner, asked.ref, { up_to_seq: seen + 1 });
+    await change(agent, asked.ref, { waiting_for: owner.handle });
     expect(await unread()).toBe(1);
   });
 
   it("records who approved or declined which request and when, and puts the Task back to work for its assignee", async () => {
     const { owner, agent } = await seed();
-    const [member, other] = await inTx(async (tx) => [await createActor(tx, "human", { role: "member" }), await createActor(tx, "human", { role: "member" })]);
+    const helper = await inTx((tx) => createActor(tx, "agent"));
     const task = await make(owner, { assignee: agent.handle });
     await change(agent, task.ref, { status: "in_progress" });
     const decide = async (caller: Caller, verb: "approve" | "decline", body: Record<string, unknown> = {}) => {
@@ -516,15 +529,15 @@ describe("whom a Task waits for, and approving or declining it", () => {
       change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: request, ...(waitingFor === undefined ? {} : { waiting_for: waitingFor }) });
 
     expect(await decide(owner, "approve")).toEqual([409, "TASK_CONFLICT"]);
-    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which branch?", waiting_for: member.handle });
-    expect(await decide(member, "approve")).toEqual([409, "TASK_CONFLICT"]);
-    expect(await decide(member, "decline")).toEqual([409, "TASK_CONFLICT"]);
+    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which branch?", waiting_for: helper.handle });
+    expect(await decide(owner, "approve")).toEqual([409, "TASK_CONFLICT"]);
+    expect(await decide(owner, "decline")).toEqual([409, "TASK_CONFLICT"]);
     await change(agent, task.ref, { waiting_on: "approval", waiting_note: "Force-push to main?" });
 
-    // Not an agent, and not a member it does not wait for, either way. An owner or admin may.
+    // Not an agent, either way: not the one that has the Task, nor the one it asked before.
     for (const verb of ["approve", "decline"] as const) {
       expect(await decide(agent, verb)).toEqual([403, "FORBIDDEN"]);
-      expect(await decide(other, verb)).toEqual([403, "FORBIDDEN"]);
+      expect(await decide(helper, verb)).toEqual([403, "FORBIDDEN"]);
     }
     const before = Date.now();
     const declined = (await decide(owner, "decline", { note: "Rebase instead." })) as TaskDto;
@@ -541,19 +554,17 @@ describe("whom a Task waits for, and approving or declining it", () => {
     ]);
     expect(Date.parse(declined.decisions[0]?.decided_at ?? "")).toBeGreaterThanOrEqual(before - 1_000);
     // Once decided it waits for nothing: deciding again is refused, and recorded nowhere.
-    expect(await decide(member, "approve")).toEqual([409, "TASK_CONFLICT"]);
+    expect(await decide(owner, "approve")).toEqual([409, "TASK_CONFLICT"]);
 
-    // The person waited for approves the next request; everything stays on record, oldest first.
-    await ask("Rebase and force-push the branch?", member.handle);
-    const approved = (await decide(member, "approve", { note: "Only this once." })) as TaskDto;
-    // Named nobody, the next waits for whoever made the Task again.
+    // The owner approves the next requests, named or not; everything stays on record, oldest first.
+    await ask("Rebase and force-push the branch?", owner.handle);
+    const approved = (await decide(owner, "approve", { note: "Only this once." })) as TaskDto;
     await ask("Tag the release?");
-    expect(await decide(member, "approve")).toEqual([403, "FORBIDDEN"]);
     const last = (await decide(owner, "approve")) as TaskDto;
     expect(approved.status).toBe("in_progress");
     expect(last.decisions.map((each) => [each.decision, each.request, each.decided_by, each.note])).toEqual([
       ["declined", "Force-push to main?", owner.handle, "Rebase instead."],
-      ["approved", "Rebase and force-push the branch?", member.handle, "Only this once."],
+      ["approved", "Rebase and force-push the branch?", owner.handle, "Only this once."],
       ["approved", "Tag the release?", owner.handle, null],
     ]);
 
@@ -561,7 +572,7 @@ describe("whom a Task waits for, and approving or declining it", () => {
     const decisions = workroom.filter((message) => /^(approved|declined)/.test(message.content));
     expect(decisions.map((message) => [message.sender, message.content])).toEqual([
       [owner.handle, "declined: Force-push to main? (reason: Rebase instead.); waiting → in progress"],
-      [member.handle, "approved: Rebase and force-push the branch? (note: Only this once.); waiting → in progress"],
+      [owner.handle, "approved: Rebase and force-push the branch? (note: Only this once.); waiting → in progress"],
       [owner.handle, "approved: Tag the release?; waiting → in progress"],
     ]);
     // Each wakes whoever has the Task: to go on, or to find another way.

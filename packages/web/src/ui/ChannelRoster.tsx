@@ -4,10 +4,8 @@ import { useMemo, useState } from "react";
 import type { ChannelGuideDto, CredentialLimitDto } from "@pier/shared/protocol";
 
 import { limitNote, runtimeName } from "../agents/agentDetails.ts";
-import { ApiError } from "../api/client.ts";
 import {
   partitionChannelMembers,
-  ROSTER_RESTRICTED_NOTE,
   STANDBY_GROUP_NOTE,
   WATCHING_GROUP_NOTE,
   type ChannelAgentEntry,
@@ -184,19 +182,13 @@ export function ChannelGuideControl({
 export function ChannelJoinedRoster({
   channelId,
   channelName,
-  mayReadRoster,
-  attentionSummary,
   actions,
 }: {
   readonly channelId: string | undefined;
   readonly channelName: string;
-  readonly mayReadRoster: boolean;
-  readonly attentionSummary: string | null;
   readonly actions: ChannelSettingsActions;
 }) {
-  const { me } = useSession();
-  const isOwner = me.kind === "human" && me.role === "owner";
-  const membersQuery = useChannelMembers(channelName, mayReadRoster);
+  const membersQuery = useChannelMembers(channelName);
   const actorList = useActors().data?.actors ?? [];
   const runs = useRuns().data?.runs ?? [];
   const [adding, setAdding] = useState<string | null>(null);
@@ -217,23 +209,6 @@ export function ChannelJoinedRoster({
     [rawMembers],
   );
   useRefreshWhenLimitsEnd(activeLimits);
-
-  const isForbidden =
-    !mayReadRoster || (membersQuery.error instanceof ApiError && membersQuery.error.status === 403);
-
-  if (isForbidden) {
-    return (
-      <div>
-        <div className="flex flex-wrap items-baseline justify-between gap-2">
-          <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">Joined</h3>
-          {attentionSummary !== null && (
-            <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{attentionSummary}</span>
-          )}
-        </div>
-        <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{ROSTER_RESTRICTED_NOTE}</p>
-      </div>
-    );
-  }
 
   if (membersQuery.data === undefined) {
     return (
@@ -282,7 +257,6 @@ export function ChannelJoinedRoster({
                 key={agent.handle}
                 agent={agent}
                 channelName={channelName}
-                isOwner={isOwner}
                 busy={actions.busyHandles.has(agent.handle)}
                 actions={actions}
               />
@@ -307,7 +281,6 @@ export function ChannelJoinedRoster({
                 key={agent.handle}
                 agent={agent}
                 channelName={channelName}
-                isOwner={isOwner}
                 busy={actions.busyHandles.has(agent.handle)}
                 actions={actions}
               />
@@ -316,15 +289,10 @@ export function ChannelJoinedRoster({
         )}
       </div>
 
-      {/* People */}
-      <div>
-        <div className="flex items-baseline gap-1.5">
-          <h4 className="text-xs font-semibold text-ink-800 dark:text-ink-200">People</h4>
-          <span className="text-xs text-ink-400 tabular-nums">{people.length}</span>
-        </div>
-        {people.length === 0 ? (
-          <p className="mt-1.5 text-xs text-ink-400 dark:text-ink-500">None.</p>
-        ) : (
+      {/* You */}
+      {people.length > 0 && (
+        <div>
+          <h4 className="text-xs font-semibold text-ink-800 dark:text-ink-200">You</h4>
           <ul className="mt-1.5 space-y-1">
             {people.map((person) => {
               const busy = actions.busyHandles.has(person.handle);
@@ -337,28 +305,25 @@ export function ChannelJoinedRoster({
                       <span className="ml-1.5 text-ink-500">{person.displayName}</span>
                     )}
                   </span>
-                  {person.role === "admin" && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>admin</span>}
-                  {isOwner && (
-                    <button
-                      type="button"
-                      disabled={busy}
-                      className={`${ICON_BUTTON} ml-auto opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 pointer-coarse:opacity-100`}
-                      aria-label={`Take @${person.handle} out of #${channelName}`}
-                      title={`Take @${person.handle} out of #${channelName}`}
-                      onClick={() => void actions.removeMember(person.handle)}
-                    >
-                      <Icon name="close" className="size-3.5" />
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className={`${ICON_BUTTON} ml-auto opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 pointer-coarse:opacity-100`}
+                    aria-label={`Leave #${channelName}`}
+                    title={`Leave #${channelName}`}
+                    onClick={() => void actions.removeMember(person.handle)}
+                  >
+                    <Icon name="close" className="size-3.5" />
+                  </button>
                 </li>
               );
             })}
           </ul>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Owner add-member bar */}
-      {isOwner && outside.length > 0 && (
+      {/* Add-member bar */}
+      {outside.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 pt-1">
           <Select
             label={`Someone to add to #${channelName}`}
@@ -397,13 +362,11 @@ export function ChannelJoinedRoster({
 function AgentMemberRow({
   agent,
   channelName,
-  isOwner,
   busy,
   actions,
 }: {
   readonly agent: ChannelAgentEntry;
   readonly channelName: string;
-  readonly isOwner: boolean;
   readonly busy: boolean;
   readonly actions: ChannelSettingsActions;
 }) {
@@ -472,33 +435,31 @@ function AgentMemberRow({
         )}
       </div>
 
-      {isOwner && (
-        <div className="flex shrink-0 items-center gap-1">
-          <button
-            type="button"
-            disabled={busy}
-            aria-label={
-              agent.watching
-                ? `Put @${agent.handle} on standby in #${channelName}`
-                : `Have @${agent.handle} watch #${channelName}`
-            }
-            onClick={() => void actions.setWatching(agent.handle, !agent.watching)}
-            className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-          >
-            {agent.watching ? "Standby" : "Watch"}
-          </button>
-          <button
-            type="button"
-            disabled={busy}
-            className={`${ICON_BUTTON} opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 pointer-coarse:opacity-100`}
-            aria-label={`Take @${agent.handle} out of #${channelName}`}
-            title={`Take @${agent.handle} out of #${channelName}`}
-            onClick={() => void actions.removeMember(agent.handle)}
-          >
-            <Icon name="close" className="size-3.5" />
-          </button>
-        </div>
-      )}
+      <div className="flex shrink-0 items-center gap-1">
+        <button
+          type="button"
+          disabled={busy}
+          aria-label={
+            agent.watching
+              ? `Put @${agent.handle} on standby in #${channelName}`
+              : `Have @${agent.handle} watch #${channelName}`
+          }
+          onClick={() => void actions.setWatching(agent.handle, !agent.watching)}
+          className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
+        >
+          {agent.watching ? "Standby" : "Watch"}
+        </button>
+        <button
+          type="button"
+          disabled={busy}
+          className={`${ICON_BUTTON} opacity-100 lg:opacity-0 lg:group-hover:opacity-100 lg:focus-visible:opacity-100 pointer-coarse:opacity-100`}
+          aria-label={`Take @${agent.handle} out of #${channelName}`}
+          title={`Take @${agent.handle} out of #${channelName}`}
+          onClick={() => void actions.removeMember(agent.handle)}
+        >
+          <Icon name="close" className="size-3.5" />
+        </button>
+      </div>
     </li>
   );
 }

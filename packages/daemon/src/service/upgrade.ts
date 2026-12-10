@@ -62,8 +62,10 @@ export interface UpgradePorts {
   /** The directory of a kept version. */
   versionDirectory(version: string): string;
   pointCurrent(versionDirectory: string): Promise<void>;
-  /** How the daemon runs now: a service of launchd's (this command's, or the checkout script's), or otherwise. */
+  /** How the daemon runs now: a service of launchd's or systemd's (this command's, or the checkout script's), or otherwise. */
   service(): Promise<"ours" | "script" | "none">;
+  /** Whether a daemon process runs on this home, connected or not, as its pid file says. */
+  daemonRunning(): Promise<boolean>;
   /** Stops the service and leaves it unloaded; for the checkout script's, keeps its plist to go back to. */
   stopService(): Promise<void>;
   /** Writes this command's plist when it is not there yet, and starts the service from `current`. */
@@ -168,15 +170,21 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
       reason: `${report.version} speaks protocol ${report.protocols.join(", ")}, and the server ${before.server_protocols.join(", ")}: it would be given no work.`,
     };
   }
-  if (before.runner.online && before.runner.version === report.version && before.runner.build_sha === (report.sha ?? null)) {
+  // Asked before the pause, which nothing then lies between and the cleanup below.
+  const service = await ports.service();
+  // Only this command's service counts as done: the same build run by hand, or by the checkout's script, still moves
+  // to the service, or closing its terminal would take the computer offline.
+  if (service === "ours" && before.runner.online && before.runner.version === report.version && before.runner.build_sha === (report.sha ?? null)) {
     return { kind: "already", version: report.version };
   }
   // The version `current` points at, which going back points it at again; none for a daemon run from a checkout.
   const previous = await ports.currentVersion();
   const from = previous ?? before.runner.version ?? undefined;
 
-  // Asked before the pause, which nothing then lies between and the cleanup below.
-  const service = await ports.service();
+  // No daemon at all, as the server and this home see it: nothing to wait for, and no Run to cut short.
+  if (service === "none" && !before.runner.online && !(await ports.daemonRunning())) {
+    return startWhereNothingRuns(ports, { versionDirectory, report, previous, from, baseline: before.runner.connected_at, limits });
+  }
 
   const pauseId = `upgrade-${randomUUID()}`;
   let paused: PauseAnswer;
@@ -301,7 +309,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
       stopped = true;
       await ports.stopService();
     } else if (gone.runner.online) {
-      print("The daemon that runs now was not started by launchd. Stop it where it runs (Ctrl-C in its terminal); waiting for it to go.");
+      print("The daemon that runs now was not started by the service. Stop it where it runs (Ctrl-C in its terminal); waiting for it to go.");
     }
     const goneBy = clock.now() + (service === "none" ? limits.stopByHandMs : limits.stopMs);
     // Gone from the server and, when its drain record named its process, ended: a connection lost meanwhile is
@@ -386,6 +394,73 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     if (!restored) print(stillPaused);
     return { kind: "rolled_back", reason, reconnected, restored };
   }
+}
+
+/**
+ * Starts the new version as the service on a computer where no daemon runs: there is nothing to wait for, but the
+ * computer is paused all the same until the server is seen to have the new version, so that one which connected
+ * unseen holds no turn when it is stopped again. When it does not connect, it is stopped, `current` points back where
+ * it was, which leaves nothing running, as before, and the pause is lifted. An owner's pause is left as it is.
+ */
+async function startWhereNothingRuns(
+  ports: UpgradePorts,
+  {
+    versionDirectory,
+    report,
+    previous,
+    from,
+    baseline,
+    limits,
+  }: {
+    versionDirectory: string;
+    report: SelfReport;
+    previous: string | undefined;
+    from: string | undefined;
+    baseline: string | null;
+    limits: UpgradeLimits;
+  },
+): Promise<UpgradeOutcome> {
+  const { clock, print } = ports;
+  const pauseId = `upgrade-${randomUUID()}`;
+  let paused: PauseAnswer;
+  try {
+    paused = await ports.pause(pauseId, `Starting ${report.version}`);
+  } catch (error) {
+    await liftPause(ports, pauseId, limits);
+    throw error;
+  }
+  if (paused.kind === "unsupported") {
+    return { kind: "refused", reason: "The server cannot pause this computer while its daemon starts: upgrade the server first." };
+  }
+  // Paused by an owner or another upgrade: it takes no work either way, and that pause is not this one's to lift.
+  const ours = paused.kind === "paused";
+  /** Back to nothing running, as before: stopped while the pause holds, `current` where it was, then the pause lifted. */
+  const undo = async (): Promise<void> => {
+    await ports.stopService().catch(() => {});
+    if (previous !== undefined) await ports.pointCurrent(ports.versionDirectory(previous)).catch(() => {});
+    if (ours) await liftPause(ports, pauseId, limits);
+  };
+  ports.beyondCallingOff();
+  try {
+    await ports.pointCurrent(versionDirectory);
+    await ports.startService();
+  } catch (error) {
+    await undo();
+    throw error;
+  }
+  print(`No daemon ran here: started ${report.version} as the service; waiting for it to connect.`);
+  const connectBy = clock.now() + limits.connectMs;
+  for (;;) {
+    const seen = await ports.describe().catch(() => undefined);
+    if (seen !== undefined && seen.runner.online && isNewer(seen.runner.connected_at, baseline) && seen.runner.version === report.version && seen.runner.build_sha === (report.sha ?? null)) {
+      if (!ours || seen.runner.pause?.id !== pauseId || (await liftPause(ports, pauseId, limits))) return { kind: "upgraded", from, to: report.version };
+      return { kind: "upgraded", from, to: report.version, stillPaused: pauseId };
+    }
+    if (clock.now() >= connectBy) break;
+    await clock.sleep(limits.pollMs).catch(() => {});
+  }
+  await undo();
+  return { kind: "refused", reason: `${report.version} did not connect within ${Math.round(limits.connectMs / 1_000)} seconds, so it was stopped again; look at pier daemon logs` };
 }
 
 /** Whether the server's last `runner:ready` came after `baseline`. */

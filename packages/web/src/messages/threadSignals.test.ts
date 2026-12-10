@@ -285,6 +285,17 @@ describe("activeThreadRunsBySeq & summarizeChannelHeaderThreadWork", () => {
       label: "@bighead is working in #ops:12",
     });
 
+    const dmRuns: readonly RunDto[] = [
+      makeRun("r-dm", "pick", "running", "@pick:18", "thread", "Checking token scope"),
+      makeRun("r-other-dm", "sam", "running", "@sam:5", "thread"),
+    ];
+    const dmBySeq = activeThreadRunsBySeq("@pick", dmRuns);
+    expect([...dmBySeq.keys()]).toEqual([18]);
+    expect(summarizeChannelHeaderThreadWork(dmBySeq)).toEqual({
+      href: "#/dm/pick%3A18",
+      text: "@pick in @pick:18",
+      label: "@pick is working in @pick:18 (Checking token scope)",
+    });
   });
 });
 
@@ -334,6 +345,22 @@ describe("summarizeChannelHeaderUnreadThreads", () => {
       text: "#120 · 4 new",
       label: "#dev:120 — Newer ordinary thread (4 unread)",
     });
+
+    // Supports DM threads (`@pick:18`) with the same unread summary pill.
+    const dmUnread = new Map([
+      [18, { unread: 2, unread_capped: false, mentioned: false, topic: "Token scope follow-up" }],
+    ]);
+    expect(summarizeChannelHeaderUnreadThreads("@pick", dmUnread)).toEqual({
+      threadCount: 1,
+      unreadCount: 2,
+      unreadCapped: false,
+      mentioned: false,
+      nextSeq: 18,
+      href: "#/dm/pick%3A18",
+      text: "#18 · 2 new",
+      label: "@pick:18 — Token scope follow-up (2 unread)",
+    });
+    expect(summarizeChannelHeaderUnreadThreads("@pick", dmUnread, 18)).toBeNull();
   });
 });
 

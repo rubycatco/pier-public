@@ -14,7 +14,6 @@ const IPHONE_USER_AGENT =
   "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
 
 describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => {
-  const colleagueHandle = "alice";
   const busyAgentHandle = "keel";
   const idleAgentHandle = "sam";
   let runnerName = "";
@@ -23,12 +22,7 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
 
   it.beforeAll(async ({ web: { api: apiCall, database, workspace } }) => {
     runnerName = `laptop-${workspace.owner.handle}`;
-    const { alice, keel, sam } = await database.db.transaction(async (tx) => {
-      const colleague = await createActor(tx, "human", {
-        handle: colleagueHandle,
-        displayName: "Alice Chen",
-        role: "member",
-      });
+    const { keel, sam } = await database.db.transaction(async (tx) => {
       const busyAgent = await createActor(tx, "agent", {
         handle: busyAgentHandle,
         displayName: "Keel Harbor",
@@ -47,11 +41,10 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
         defaultRunnerId: workspace.runnerId,
       });
       await tx.insert(schema.conversationMembers).values([
-        { conversationId: workspace.channelId, actorId: colleague.id },
         { conversationId: workspace.channelId, actorId: busyAgent.id },
         { conversationId: workspace.channelId, actorId: idleAgent.id },
       ]);
-      return { alice: colleague, keel: busyAgent, sam: idleAgent };
+      return { keel: busyAgent, sam: idleAgent };
     });
 
     const channel = `#${workspace.channelName}`;
@@ -83,7 +76,6 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
       "POST",
       `/api/conversations/${encodeURIComponent(channel)}/messages`,
       { content: `Checking in with @${busyAgentHandle} on ${taskRef}.` },
-      alice.token,
     );
     rootSeq = root.message.conv_seq;
 
@@ -91,7 +83,6 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
       "POST",
       `/api/conversations/${encodeURIComponent(channel)}/messages`,
       { content: `Looping in @${idleAgentHandle} for visibility.` },
-      alice.token,
     );
 
     await apiCall(
@@ -120,7 +111,6 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
       "POST",
       `/api/conversations/${encodeURIComponent(`${channel}:${rootSeq}`)}/messages`,
       { content: `Thread note pinging @${busyAgentHandle}.` },
-      alice.token,
     );
   }, 60_000);
 
@@ -144,15 +134,15 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
       await signIn(page);
       await page.goto(`${server.url}/#/c/${encodeURIComponent(workspace.channelName)}`, { waitUntil: "networkidle" });
 
-      // Clicking a human sender header opens a compact human finger card without fetching `/api/agents/*`.
-      const humanHeaderTrigger = page.locator(`button[data-finger-trigger="${colleagueHandle}"]`).first();
+      // Clicking the owner's own sender header opens a compact human finger card without fetching `/api/agents/*`.
+      const ownerHandle = workspace.owner.handle;
+      const humanHeaderTrigger = page.locator(`button[data-finger-trigger="${ownerHandle}"]`).first();
       await humanHeaderTrigger.waitFor();
       await humanHeaderTrigger.click();
-      const humanCard = page.locator(`[data-finger-card="${colleagueHandle}"]`);
+      const humanCard = page.locator(`[data-finger-card="${ownerHandle}"]`);
       await humanCard.waitFor();
-      expect(await humanCard.textContent()).toContain(`finger @${colleagueHandle}`);
-      expect(await humanCard.textContent()).toContain("Alice Chen");
-      expect(await humanCard.textContent()).toContain("member");
+      expect(await humanCard.textContent()).toContain(`finger @${ownerHandle}`);
+      expect(await humanCard.textContent()).toContain("owner");
       expect(await humanCard.locator("[data-finger-host]").count()).toBe(0);
       expect(await humanCard.locator("[data-finger-plan]").count()).toBe(0);
       expect(agentRequests).toEqual([]);

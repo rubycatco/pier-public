@@ -1,13 +1,12 @@
 /**
- * A person who mentions someone in a channel, or in a thread under one, puts them in that channel (T-57).
+ * The owner who mentions someone in a channel, or in a thread under one, puts them in that channel (T-57).
  *
- * - Only a person's mention does: an agent's mention wakes whom it names and changes no one's membership.
- * - In a public channel, any person's mention does. In a private one, only an owner's: joining a private channel
- *   shows its whole history.
+ * - Only the owner's mention does, in a public channel and a private one alike: an agent's mention wakes whom it
+ *   names and changes no one's membership. Joining a private channel shows its whole history.
  * - A mention in a Task's workroom or a Doc's conversation leaves the members of its Home as they are.
  * - Joining is membership alone: it does not change how the actor is woken there.
  *
- * Each join is recorded in the channel as an event that counts as no news, sent by the person who mentioned.
+ * Each join is recorded in the channel as an event that counts as no news, sent by the owner who mentioned.
  */
 
 import { and, asc, eq, inArray, ne, notExists } from "drizzle-orm";
@@ -23,7 +22,6 @@ import { appendMessage, type Message } from "./appendMessage.ts";
 export interface ChannelToJoin {
   readonly id: string;
   readonly name: string;
-  readonly kind: "channel" | "private";
 }
 
 interface Mentioner {
@@ -36,11 +34,10 @@ interface Mentioner {
 const ADDED_BY_MENTION = "added_by_mention";
 
 /**
- * True when the actor's mentions in a channel of this kind put those mentioned, if not in it yet, in the channel.
- * The one rule for sending and for telling the sender beforehand (`listActors`).
+ * True when the actor's mentions in a channel put those mentioned, if not in it yet, in the channel. The one rule
+ * for sending and for telling the sender beforehand (`listActors`).
  */
-export const mentionsJoin = (sender: Pick<Mentioner, "kind" | "role">, channelKind: ChannelToJoin["kind"]): boolean =>
-  channelKind === "channel" ? sender.kind === "human" : isOwner(sender);
+export const mentionsJoin = (sender: Pick<Mentioner, "kind" | "role">): boolean => isOwner(sender);
 
 /**
  * The channel a mention in the conversation would put people in, when the sender's mentions there do that: the
@@ -52,15 +49,14 @@ export async function channelJoinedByMention(
   sender: Pick<Mentioner, "kind" | "role">,
   conversation: { readonly kind: string; readonly rootId: string },
 ): Promise<ChannelToJoin | undefined> {
-  if (sender.kind !== "human") return undefined;
+  if (!mentionsJoin(sender)) return undefined;
   if (!["channel", "private", "thread"].includes(conversation.kind)) return undefined;
   const [channel] = await tx
-    .select({ id: conversations.id, name: conversations.name, kind: conversations.kind })
+    .select({ id: conversations.id, name: conversations.name })
     .from(conversations)
     .where(and(eq(conversations.id, conversation.rootId), inArray(conversations.kind, ["channel", "private"])));
   if (channel === undefined || channel.name === null) return undefined;
-  const found: ChannelToJoin = { id: channel.id, name: channel.name, kind: channel.kind === "private" ? "private" : "channel" };
-  return mentionsJoin(sender, found.kind) ? found : undefined;
+  return { id: channel.id, name: channel.name };
 }
 
 /**

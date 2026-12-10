@@ -26,6 +26,7 @@ import {
   type RunSideQuestionFrame,
   type RunnerModelsFrame,
   type RunnerPauseDto,
+  MACHINE_REPORT_INTERVAL_MS,
   RUNNER_PROTOCOLS,
   type RunStartFrame,
   type RuntimeCatalogDto,
@@ -44,6 +45,7 @@ import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
 import { startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
 import { readTranscript } from "./runs/transcripts.ts";
+import { readMachine, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, removeDrainStatus, writeDrainStatus } from "./service/drainStatus.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
 
@@ -76,6 +78,10 @@ export interface DaemonOptions {
   readonly link?: Pick<ServerLinkOptions, "heartbeatMs" | "reconnectBaseMs" | "reconnectMaxMs">;
   /** Reads a Task's open and merged pull requests; tests give one that does not ask GitHub. */
   readonly readPrs?: typeof readPullRequests;
+  /** Reads the machine's memory and disk for `runner:machine`; tests give a scripted one. */
+  readonly readMachine?: (pierHome: string) => Promise<MachineReading>;
+  /** How often the machine's memory and disk are reported while connected. Default `MACHINE_REPORT_INTERVAL_MS`. */
+  readonly machineReportMs?: number;
 }
 
 export interface Daemon {
@@ -323,6 +329,23 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     runtimeModels ??= listRuntimeModels(options.loadDriver ?? loadRuntimeDriver, options.pierHome);
     runtimeModels.then((frame) => link.send(frame)).catch((error: unknown) => console.error("Listing the runtimes' models failed:", error));
   }
+
+  /** Reads the machine and tells the server; one reading at a time, and none while disconnected. */
+  let readingMachine = false;
+  function sendMachine(): void {
+    if (readingMachine || !linked || !link.connected) return;
+    readingMachine = true;
+    (options.readMachine ?? readMachine)(options.pierHome)
+      .then(({ memory, disk }) => {
+        if (link.connected) link.send({ type: "runner:machine", memory, disk });
+      })
+      .catch((error: unknown) => console.error("Reading the machine's memory and disk failed:", error))
+      .finally(() => {
+        readingMachine = false;
+      });
+  }
+  const machineReport = setInterval(sendMachine, options.machineReportMs ?? MACHINE_REPORT_INTERVAL_MS);
+  machineReport.unref();
 
   function report(runId: string, event: RunEvent): void {
     switch (event.kind) {
@@ -679,6 +702,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         if (frame.pause === undefined) resumed();
         else paused(frame.pause);
         sendRuntimeModels();
+        sendMachine();
         const live = new Set(frame.live_run_ids);
         // Also a Run with a frame still being handled: one that is being started is not yet among the running ones.
         const here = new Set([...supervisor.activity().map((run) => run.runId), ...workByRun.keys()]);
@@ -772,6 +796,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     close() {
       closing ??= (async () => {
         clearInterval(heartbeat);
+        clearInterval(machineReport);
         if (drain !== undefined) clearInterval(drain.timer);
         drain = undefined;
         for (const state of reportedRuns.values()) clearThrottle(state);

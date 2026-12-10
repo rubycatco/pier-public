@@ -9,12 +9,11 @@ import {
 
 import {
   AGENT_DETAIL_TAB_LABEL,
-  agentDetailTabs,
+  AGENT_DETAIL_TABS,
   compactCount,
   describeAgentHealth,
   exactCount,
   inputTokens,
-  resolveAgentDetailTab,
   runtimeName,
   stepAgentDetailTab,
   usageInFull,
@@ -52,7 +51,6 @@ import {
   useRefreshWhenLimitsEnd,
   useRunners,
   useRuns,
-  useSession,
 } from "./session.ts";
 
 const UNSET = "text-ink-500 dark:text-ink-400";
@@ -184,30 +182,22 @@ function DetailsBody({
   useRefreshWhenLimitsEnd(agent.usage_limit == null ? [] : [agent.usage_limit]);
   useRefreshWhenWakePauseEnds(agent.wake_paused_until);
 
-  const { me } = useSession();
-  const isOwner = me.kind === "human" && me.role === "owner";
-  // The server refuses everyone else; the page does not offer it to them.
-  const mayReadMemory = me.kind === "human" && (me.role === "owner" || me.role === "admin");
-
   const [tab, setTab] = useState<AgentDetailTab>("overview");
   const [usageLoaded, setUsageLoaded] = useState(false);
-  const tabs = agentDetailTabs(mayReadMemory);
-  const activeTab = resolveAgentDetailTab(tab, mayReadMemory);
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const tabButtonRefs = useRef(new Map<AgentDetailTab, HTMLButtonElement>());
 
   const switchTab = (next: AgentDetailTab): void => {
-    const resolved = resolveAgentDetailTab(next, mayReadMemory);
-    if (resolved === "runs" || resolved === "usage") setUsageLoaded(true);
-    setTab(resolved);
+    if (next === "runs" || next === "usage") setUsageLoaded(true);
+    setTab(next);
     if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
   };
 
-  const usageEnabled = usageLoaded || activeTab === "runs" || activeTab === "usage";
+  const usageEnabled = usageLoaded || tab === "runs" || tab === "usage";
   const usageController = useAgentUsageController(agent.handle, usageEnabled);
 
-  const runnersQuery = useRunners(isOwner);
+  const runnersQuery = useRunners();
   const live = runsQuery.data?.runs;
   const queued = runsQuery.data?.queued;
   const hasTimedState =
@@ -243,7 +233,7 @@ function DetailsBody({
 
   const onTabKeyDown = (event: ReactKeyboardEvent<HTMLButtonElement>): void => {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const next = stepAgentDetailTab(tabs, activeTab, event.key);
+    const next = stepAgentDetailTab(AGENT_DETAIL_TABS, tab, event.key);
     if (next === undefined) return;
     event.preventDefault();
     switchTab(next);
@@ -257,8 +247,8 @@ function DetailsBody({
         aria-label="Agent details sections"
         className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-ink-200 bg-white/60 px-3 dark:border-ink-800 dark:bg-ink-950/40"
       >
-        {tabs.map((item) => {
-          const selected = item === activeTab;
+        {AGENT_DETAIL_TABS.map((item) => {
+          const selected = item === tab;
           const showRunsPulse = item === "runs" && (snapshot?.atWork.length ?? 0) > 0;
           const showFilterDot = item === "runs" && !showRunsPulse && usageController.selectedGroup !== null;
           return (
@@ -296,8 +286,8 @@ function DetailsBody({
       </div>
 
       <div id={AGENT_DETAILS_ID} ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
-        <div role="tabpanel" id={`agent-panel-${activeTab}`} aria-labelledby={`agent-tab-${activeTab}`}>
-          {activeTab === "overview" ? (
+        <div role="tabpanel" id={`agent-panel-${tab}`} aria-labelledby={`agent-tab-${tab}`}>
+          {tab === "overview" ? (
             <div className="divide-y divide-ink-200 dark:divide-ink-800">
               {/* 1. Identity & Status Alerts */}
               <section className="px-4 py-4">
@@ -327,16 +317,11 @@ function DetailsBody({
                     role="status"
                     className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-400/20"
                   >
-                    {health.setupNotice}
-                    {isOwner && (
-                      <>
-                        {" "}
-                        <a className={LINK} href={MANAGE_HASH}>
-                          Set it up in Manage
-                        </a>
-                        .
-                      </>
-                    )}
+                    {health.setupNotice}{" "}
+                    <a className={LINK} href={MANAGE_HASH}>
+                      Set it up in Manage
+                    </a>
+                    .
                   </p>
                 )}
 
@@ -346,15 +331,11 @@ function DetailsBody({
                     className="mt-3 rounded-lg bg-amber-50/75 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/35 dark:text-amber-100 dark:ring-amber-400/20"
                   >
                     {health.runnerNotice}
-                    {isOwner && (
-                      <>
-                        {health.runnerNotice.endsWith(".") ? " " : " · "}
-                        <a className={LINK} href={MANAGE_HASH}>
-                          Open Manage
-                        </a>
-                        {health.runnerNotice.endsWith(".") ? "." : ""}
-                      </>
-                    )}
+                    {health.runnerNotice.endsWith(".") ? " " : " · "}
+                    <a className={LINK} href={MANAGE_HASH}>
+                      Open Manage
+                    </a>
+                    {health.runnerNotice.endsWith(".") ? "." : ""}
                   </p>
                 )}
 
@@ -375,7 +356,6 @@ function DetailsBody({
                 agent={agent}
                 snapshot={snapshot}
                 error={runsQuery.error}
-                isOwner={isOwner}
                 hidden={hidden}
                 onOpenRunsTab={() => switchTab("runs")}
               />
@@ -384,16 +364,14 @@ function DetailsBody({
               <section aria-label="Configuration" className="px-4 py-4">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">
                   <h2 className={SECTION_HEADING}>Configuration</h2>
-                  {isOwner && (
-                    <div className="flex flex-wrap items-center gap-3 text-xs">
-                      <a className={LINK} href={hashForDebug({ agent: agent.handle })}>
-                        Wake traces
-                      </a>
-                      <a className={LINK} href={MANAGE_HASH}>
-                        Edit in Manage
-                      </a>
-                    </div>
-                  )}
+                  <div className="flex flex-wrap items-center gap-3 text-xs">
+                    <a className={LINK} href={hashForDebug({ agent: agent.handle })}>
+                      Wake traces
+                    </a>
+                    <a className={LINK} href={MANAGE_HASH}>
+                      Edit in Manage
+                    </a>
+                  </div>
                 </div>
 
                 <dl className="mt-2.5 divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white text-sm dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/60">
@@ -456,11 +434,10 @@ function DetailsBody({
               {/* 4. Quick 7-day Activity Glance & Section Shortcuts */}
               <AgentActivityGlance
                 usage={quickUsage}
-                mayReadMemory={mayReadMemory}
                 onSelectTab={switchTab}
               />
             </div>
-          ) : activeTab === "runs" ? (
+          ) : tab === "runs" ? (
             <AgentRunsSection
               handle={agent.handle}
               controller={usageController}
@@ -468,7 +445,7 @@ function DetailsBody({
               hidden={hidden}
               onOpenUsage={() => switchTab("usage")}
             />
-          ) : activeTab === "usage" ? (
+          ) : tab === "usage" ? (
             <AgentUsageSection
               controller={usageController}
               onInspectGroupRuns={() => switchTab("runs")}
@@ -495,14 +472,12 @@ function AgentCurrentWork({
   agent,
   snapshot,
   error,
-  isOwner,
   hidden,
   onOpenRunsTab,
 }: {
   readonly agent: AgentDetailsResponse["agent"];
   readonly snapshot: AgentWorkSnapshot | undefined;
   readonly error: Error | null;
-  readonly isOwner: boolean;
   readonly hidden: boolean;
   onOpenRunsTab(): void;
 }) {
@@ -533,14 +508,10 @@ function AgentCurrentWork({
             >
               {snapshot.pool.summary}
             </span>
-            {isOwner && (
-              <>
-                {" · "}
-                <a className={LINK} href={MANAGE_HASH}>
-                  Manage
-                </a>
-              </>
-            )}
+            {" · "}
+            <a className={LINK} href={MANAGE_HASH}>
+              Manage
+            </a>
           </p>
           {snapshot.pool.totalLimit !== null && snapshot.pool.totalLimit > 0 && (
             <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
@@ -801,11 +772,9 @@ function LiveIdleRunCard({
 
 function AgentActivityGlance({
   usage,
-  mayReadMemory,
   onSelectTab,
 }: {
   readonly usage: AgentDetailsResponse["usage"];
-  readonly mayReadMemory: boolean;
   onSelectTab(tab: AgentDetailTab): void;
 }) {
   const week = usage.last_7_days;
@@ -848,15 +817,13 @@ function AgentActivityGlance({
           >
             Usage breakdown
           </button>
-          {mayReadMemory && (
-            <button
-              type="button"
-              onClick={() => onSelectTab("memory")}
-              className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`}
-            >
-              Browse Memory
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => onSelectTab("memory")}
+            className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`}
+          >
+            Browse Memory
+          </button>
         </div>
       </div>
     </section>

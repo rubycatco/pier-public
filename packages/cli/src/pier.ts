@@ -177,6 +177,15 @@ async function actors({ client, show }: Context, args: string[]): Promise<number
   return EXIT.done;
 }
 
+/** `pier manual [id]`: the manual's topics, or one of them, as the server has them (Markdown, printed as it is). */
+async function manual({ client, show }: Context, args: string[]): Promise<number> {
+  atMost(1, args, "pier manual lists the topics; pier manual <id> prints one, such as pier manual hops.");
+  const [id] = args;
+  const { bytes } = await client.download(id === undefined ? "/api/manual" : `/api/manual/${encodeURIComponent(id)}`);
+  show({ text: new TextDecoder().decode(bytes) }, ({ text }) => text.trimEnd());
+  return EXIT.done;
+}
+
 async function members({ client, show }: Context, args: string[]): Promise<number> {
   const { positionals } = parseArgs({ args, allowPositionals: true });
   const name = positionals[0]?.replace(/^#/, "");
@@ -399,6 +408,7 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   watch,
   members,
   actors,
+  manual,
   agents: agentsCommand,
   runners: runnersCommand,
   runs,

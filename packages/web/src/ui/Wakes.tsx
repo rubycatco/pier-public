@@ -3,7 +3,7 @@ import { useId, useMemo, useState } from "react";
 
 import type { WakeDto } from "@pier/shared/protocol";
 
-import { summarizeWakes } from "../runs/wakesSummary.ts";
+import { summarizeWakes, thenEvery } from "../runs/wakesSummary.ts";
 import { formatTime } from "./bits.tsx";
 import { StopButton } from "./Runs.tsx";
 import { useDisplayTimeZone, useSession, useWakes } from "./session.ts";
@@ -81,6 +81,7 @@ function WakeRow({ wake }: { readonly wake: WakeDto }) {
         <p className="text-sm break-words text-ink-600 dark:text-ink-400">
           <span className="font-medium text-ink-900 dark:text-ink-100">@{wake.agent_handle}</span> comes back here at{" "}
           <time dateTime={wake.due_at}>{formatTime(wake.due_at)}</time>
+          {thenEvery(wake)}
         </p>
         <p className="line-clamp-2 text-xs break-words text-ink-500" title={wake.reason}>
           {wake.reason}

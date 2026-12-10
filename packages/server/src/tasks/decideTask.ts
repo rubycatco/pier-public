@@ -4,12 +4,11 @@ import { eq } from "drizzle-orm";
 
 import { taskRef, type TaskDecision, type TaskDecisionBody } from "@pier/shared/protocol";
 
-import { isAdminAgent, isHumanOwnerOrAdmin, requireOwner } from "../auth/permissions.ts";
+import { isAdminAgent, requireOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbTx } from "../db/client.ts";
 import { actors, taskDecisions, tasks } from "../db/schema.ts";
 import { ForbiddenError, TaskConflictError, TaskNotFoundError } from "../errors.ts";
-import { handleOf } from "./taskActors.ts";
 import { namedBy, visibleTaskIds } from "./taskView.ts";
 import { updateTask, type TaskChange } from "./updateTask.ts";
 import { carryOut, heldActionOfEvent, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
@@ -27,7 +26,7 @@ export interface DecideContext {
 
 /**
  * Records who approved or declined which request, and when, and puts the Task back in progress: that wakes
- * whoever has it, to go on or to find another way. For the person it waits for, or an owner or admin; never an agent.
+ * whoever has it, to go on or to find another way. For the owner, whom every approval waits for; never an agent.
  */
 export async function decideTask(
   tx: DbTx,
@@ -51,15 +50,11 @@ export async function decideTask(
   if (body.waiting_event_id !== undefined && body.waiting_event_id.toLowerCase() !== task.waitingEventId) {
     throw new TaskConflictError(`${ref} has been asked again since the request you ${verb}. Read ${ref}, then decide on what it asks now.`);
   }
-  // What an admin agent asked the server to do, an owner decides, on the values shown: the request they saw.
+  requireOwner(actor, `Only the owner can ${verb} ${ref}.`);
+  // What an admin agent asked the server to do, the owner decides on the values shown: the request they saw.
   const asked = await heldActionOfEvent(tx, task.waitingEventId);
-  if (asked !== undefined) requireOwner(actor, `Only an owner can ${verb} what ${ref} asks the server to do.`);
   if (asked !== undefined && decision === "approved" && body.waiting_event_id === undefined) {
     throw new TaskConflictError(`Approving ${ref} has the server do what it asks: approve it on its page, which shows the values, or name the request you saw (waiting_event_id).`);
-  }
-  if (task.waitingForId !== actor.id && !isHumanOwnerOrAdmin(actor)) {
-    const whom = task.waitingForId === null ? undefined : await handleOf(tx, task.waitingForId);
-    throw new ForbiddenError(`${ref} waits for ${whom === undefined ? "someone else's" : `@${whom}'s`} approval. They, or an owner or admin, ${verb} it.`);
   }
 
   await tx.insert(taskDecisions).values({

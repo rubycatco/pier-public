@@ -4,7 +4,7 @@
  * manifest the download was checked against, so the command names the file that was saved.
  */
 
-import type { RunnerPackageMetadata } from "@pier/shared/protocol";
+import { INSTALL_SCRIPT_PATH, type RunnerPackageMetadata } from "@pier/shared/protocol";
 
 /** Where browsers save downloads unless told otherwise; the page says to change it when it differs. */
 export const DOWNLOADS_FOLDER = "~/Downloads";
@@ -23,6 +23,14 @@ export function cliInstallCommand(target: Pick<RunnerPackageMetadata, "version">
     `PIER_URL=${shellWord(serverUrl)} pier daemon login`,
     "pier daemon install",
   ].join(" && ");
+}
+
+/**
+ * The one command that adds a computer, on macOS and Linux, for a package that supports it (`installScript`): fetches
+ * this server's install script and names this server to it, as the address the owner opened.
+ */
+export function installScriptCommand(serverOrigin: string): string {
+  return `curl -fsSL ${shellWord(`${serverOrigin}${INSTALL_SCRIPT_PATH}`)} | sh -s -- ${shellWord(serverOrigin)}`;
 }
 
 /** One shell word: plain ones as they are, anything else single-quoted. */

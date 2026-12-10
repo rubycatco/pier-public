@@ -291,7 +291,7 @@ onThisPlatform("a Run the server starts", () => {
         run_id: RUN_ID,
         outcome: "error",
         error_class: "unsupported_runtime",
-        reason: 'This daemon runs claude, codex, and antigravity, not "gemini".',
+        reason: 'This daemon runs claude, codex, antigravity, and pi, not "gemini".',
         usage: { input_new: 0, cache_read: 0, cache_write: 0, output: 0 },
       },
     ]);
@@ -729,6 +729,7 @@ onThisPlatform("what the runtimes here offer", () => {
         claude: { status: "unavailable", reason: "It cannot list its models." },
         codex: { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "high"], default: true }] },
         antigravity: { status: "unavailable", reason: "agy is not installed" },
+        pi: { status: "unavailable", reason: "It cannot list its models." },
       },
     };
     expect(sentOf("runner:models")).toEqual([expected]);
@@ -739,6 +740,34 @@ onThisPlatform("what the runtimes here offer", () => {
     await untilSent("runner:models", 2);
     expect(server.connections[1]?.frames.at(-1)).toEqual(expected);
     expect(asked).toBe(1);
+  });
+});
+
+describe("the machine's memory and disk", () => {
+  it("are read once connected and on each interval after, each failed reading sent as null", async () => {
+    const runtime = scriptedDriver(() => {});
+    const readings = [
+      { memory: { total: 16, available: 7 }, disk: { path: "~/.pier", total: 100, used: 40, free: 60 } },
+      { memory: null, disk: { path: "~/.pier", total: 100, used: 41, free: 59 } },
+    ];
+    const asked: string[] = [];
+    await daemon(runtime, {
+      machineReportMs: 30,
+      readMachine: async (pierHome) => {
+        asked.push(pierHome);
+        return readings[Math.min(asked.length - 1, readings.length - 1)]!;
+      },
+    });
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await untilSent("runner:machine", 2);
+    expect(sentOf("runner:machine").slice(0, 2)).toEqual(readings.map((reading) => ({ type: "runner:machine", ...reading })));
+    expect(asked[0]).toBe(home);
+
+    // A new connection hears it too.
+    server.drop();
+    await untilSent("runner:ready", 2);
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await server.until(() => server.connections[1]?.frames.some((frame) => frame.type === "runner:machine") === true);
   });
 });
 
@@ -872,7 +901,7 @@ describe("a runtime's account usage, when the server asks", () => {
           type: "runtime:usage",
           request_id: "u-5",
           runtime: "opencode",
-          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, and antigravity, not "opencode".' },
+          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, and pi, not "opencode".' },
         },
       ]),
     );

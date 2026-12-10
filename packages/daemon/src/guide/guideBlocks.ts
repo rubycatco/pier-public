@@ -2,28 +2,34 @@
  * The blocks that show a session the guide of the channel it works in: the Doc an owner bound to the channel
  * (docs/SESSION_MEMORY_CACHE.md, constraint 3).
  *
- * `<channel-guide>`: the Doc, once per session, after `<memory-index>` and before what woke the agent. When it is
- * longer than the allowance, it is cut where a heading begins, and the headings left out are listed.
+ * `<channel-guide>`: the Doc, once per session, after `<memory-index>` and before what woke the agent. A Doc with
+ * sections is shown as its opening and its numbered outline, and the session reads a section when it needs it
+ * (`pier doc show D-n --section <n>`, T-203). A Doc without sections is shown whole, cut at the allowance.
  *
  * `<channel-guide-update>`: what changed in the Doc since the version the session was shown, as a diff.
  *
- * Both state facts and ask for nothing. Their whole text, escaping and the list of headings included, keeps to
- * one allowance in estimated tokens, the measure every limit on what an agent is shown uses.
+ * Both state facts and ask for nothing. Their whole text, escaping and the outline included, keeps to one
+ * allowance in estimated tokens, the measure every limit on what an agent is shown uses.
  */
 
 import { structuredPatch } from "diff";
 
-import { escapePierTags, estimateTokens, lengthWithinTokens, type ChannelGuideSnapshot } from "@pier/shared/protocol";
+import {
+  docStructure,
+  escapePierTags,
+  estimateTokens,
+  formatSectionLine,
+  lengthWithinTokens,
+  topLevelOf,
+  type ChannelGuideSnapshot,
+  type DocSection,
+} from "@pier/shared/protocol";
 
 /** How much of a guide, or of a change to it, a session is shown: as much as of MEMORY.md. */
 export const GUIDE_TOKEN_LIMIT = 4_000;
 
 /** A cut that would lose more than this share of the allowance to reach a line end is made mid-line instead. */
 const LINE_BOUNDARY_FLOOR = 0.8;
-/** A cut at a heading that would show less than this share of the allowance is made at a line end instead. */
-const HEADING_BOUNDARY_FLOOR = 0.5;
-/** At most this share of the allowance goes to listing the headings left out. */
-const INDEX_SHARE = 0.25;
 
 const utf8Bytes = (text: string): number => Buffer.byteLength(text, "utf8");
 
@@ -44,77 +50,78 @@ function prefixWithin(text: string, tokenLimit: number): string {
   return text.slice(0, lineEnd >= end * LINE_BOUNDARY_FLOOR ? lineEnd : end);
 }
 
-interface Heading {
-  /** Where its line starts in the text. */
-  readonly offset: number;
-  readonly line: string;
-}
+/** At most this share of the allowance goes to a guide's title. */
+const TITLE_SHARE = 0.1;
+/** At most this share of the allowance is kept for the outline before the opening takes the rest. */
+const OUTLINE_SHARE = 0.25;
 
-const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const HEADING = /^ {0,3}#{1,6}(?:[ \t]|$)/;
+/** What the session is told about reading the sections, and the whole outline, in the block. */
+const sectionsLine = (doc: string): string => `[Sections, one at a time: pier doc show ${doc} --section <n>]`;
+const outlineLine = (doc: string): string => `[Not all headings are listed: pier doc show ${doc} --outline lists them]`;
+const openingGoesOn = (doc: string): string => `[The opening goes on: pier doc show ${doc}]`;
 
-/** The Markdown headings of the text, in order. A `#` line inside a fenced code block is no heading. */
-export function headingsOf(text: string): Heading[] {
-  const headings: Heading[] = [];
-  let fence: string | undefined;
-  let offset = 0;
-  for (const line of text.split("\n")) {
-    const marker = FENCE.exec(line)?.[1];
-    if (marker !== undefined && fence === undefined) fence = marker;
-    else if (marker !== undefined && fence !== undefined && marker[0] === fence[0] && marker.length >= fence.length) fence = undefined;
-    else if (fence === undefined && HEADING.test(line)) headings.push({ offset, line: line.trim() });
-    offset += line.length + 1;
+/** What lines cost as shown, each with its line end. */
+const costOfLines = (lines: readonly string[]): number => lines.reduce((sum, line) => sum + estimateTokens(line) + 1, 0);
+
+const closeGuide = (body: string): string => `${body}\n</channel-guide>`;
+
+/**
+ * The outline within the allowance: every heading when they fit; else those down to the deepest level that fits
+ * whole; else as many top-level headings as fit. Numbers are those of the whole outline.
+ */
+function outlineWithin(sections: readonly DocSection[], tokenLimit: number): { readonly text: string; readonly complete: boolean } {
+  const top = topLevelOf(sections);
+  const linesOf = (chosen: readonly DocSection[]): string[] => chosen.map((section) => escapePierTags(formatSectionLine(section, top)));
+  for (let level = 6; level >= top; level -= 1) {
+    const lines = linesOf(sections.filter((section) => section.level <= level));
+    if (costOfLines(lines) <= tokenLimit) return { text: lines.join("\n"), complete: lines.length === sections.length };
   }
-  return headings;
-}
-
-const INDEX_TITLE = "[not shown here, by heading]";
-const more = (count: number): string => `[and ${count} more ${count === 1 ? "heading" : "headings"}]`;
-
-/** The headings left out, as many as fit in the allowance, and how many more there are. */
-function indexWithin(headings: readonly Heading[], tokenLimit: number): string {
-  if (headings.length === 0) return "";
-  const reserve = estimateTokens(more(headings.length)) + 1;
-  const lines = [INDEX_TITLE];
-  let spent = estimateTokens(INDEX_TITLE) + 1;
-  for (const heading of headings) {
-    const line = escapePierTags(heading.line);
-    const cost = estimateTokens(line) + 1;
-    // The last one needs no room for saying how many more there are.
-    const room = lines.length === headings.length ? tokenLimit : tokenLimit - reserve;
-    if (spent + cost > room) break;
+  const lines: string[] = [];
+  let spent = 0;
+  for (const line of linesOf(sections.filter((section) => section.level === top))) {
+    spent += estimateTokens(line) + 1;
+    if (spent > tokenLimit) break;
     lines.push(line);
-    spent += cost;
   }
-  const left = headings.length - (lines.length - 1);
-  return left === 0 ? lines.join("\n") : [...lines, more(left)].join("\n");
+  return { text: lines.join("\n"), complete: false };
 }
 
-/** The `<channel-guide>` block for the guide as it stands. */
+/**
+ * The `<channel-guide>` block for the guide as it stands. A guide with sections is shown as its title, its opening
+ * and its outline, whatever its length: what every session must know goes in the opening, and the sections are read
+ * when needed. A guide without sections is shown whole, cut at the allowance.
+ */
 export function channelGuideBlock(guide: ChannelGuideSnapshot, tokenLimit: number = GUIDE_TOKEN_LIMIT): string {
   const content = guide.content.trimEnd();
   const opening = (facts: string): string => `<channel-guide channel="${guide.channel}" doc="${guide.doc}" version="${guide.version}" bytes="${utf8Bytes(content)}" ${facts}>`;
-  if (shownTokens(content) <= tokenLimit) {
-    return `${opening('complete="true"')}\n${escapePierTags(content)}\n</channel-guide>`;
+  const { title, opening: lead, sections } = docStructure(content);
+
+  if (sections.length === 0) {
+    if (shownTokens(content) <= tokenLimit) return closeGuide(`${opening('complete="true"')}\n${escapePierTags(content)}`);
+    const shown = prefixWithin(content, tokenLimit).trimEnd();
+    return closeGuide(`${opening(`complete="false" shown_bytes="${utf8Bytes(shown)}" rest="pier doc show ${guide.doc}"`)}\n${escapePierTags(shown)}`);
   }
 
-  const headings = headingsOf(content);
-  const reserve = Math.min(estimateTokens(indexWithin(headings, Number.MAX_SAFE_INTEGER)), Math.floor(tokenLimit * INDEX_SHARE));
-  // A blank line between the text and the list of headings.
-  const textLimit = tokenLimit - reserve - 1;
-  let cut = prefixWithin(content, textLimit).length;
-  const lastHeading = headings.filter((heading) => heading.offset > 0 && heading.offset <= cut).at(-1);
-  if (lastHeading !== undefined && shownTokens(content.slice(0, lastHeading.offset)) >= textLimit * HEADING_BOUNDARY_FLOOR) {
-    cut = lastHeading.offset;
-  }
-  const shown = content.slice(0, cut).trimEnd();
-  const escaped = escapePierTags(shown);
-  const index = indexWithin(
-    headings.filter((heading) => heading.offset >= cut),
-    tokenLimit - estimateTokens(escaped) - 1,
-  );
-  const body = [escaped, index].filter((part) => part !== "").join("\n\n");
-  return `${opening(`complete="false" shown_bytes="${utf8Bytes(shown)}" rest="pier doc show ${guide.doc}"`)}\n${body}\n</channel-guide>`;
+  // A title is a line, however long it is written: it gets no more than a share of the allowance.
+  const shownTitle = title === null ? "" : prefixWithin(title, Math.floor(tokenLimit * TITLE_SHARE));
+  // The lines always shown: the title, how to read a section, and how to list every heading should some be left out.
+  const fixed = [shownTitle, sectionsLine(guide.doc), outlineLine(guide.doc), openingGoesOn(guide.doc)];
+  // Each part is set off by a blank line: two line ends.
+  const available = tokenLimit - fixed.reduce((sum, line) => sum + shownTokens(line) + 2, 0);
+  const full = outlineWithin(sections, Number.MAX_SAFE_INTEGER);
+  const outlineReserve = Math.min(estimateTokens(full.text), Math.floor(available * OUTLINE_SHARE));
+  const shownLead = lead === "" ? "" : prefixWithin(lead, Math.max(0, available - outlineReserve)).trimEnd();
+  const escapedLead = escapePierTags(shownLead);
+  const outline = outlineWithin(sections, available - estimateTokens(escapedLead));
+
+  const body = [
+    escapePierTags(shownTitle),
+    escapedLead,
+    shownLead.length < lead.length ? openingGoesOn(guide.doc) : "",
+    [sectionsLine(guide.doc), outline.text].filter((part) => part !== "").join("\n"),
+    outline.complete ? "" : outlineLine(guide.doc),
+  ].filter((part) => part !== "");
+  return closeGuide(`${opening(`complete="false" shown="opening and outline" sections="${sections.length}"`)}\n${body.join("\n\n")}`);
 }
 
 /**

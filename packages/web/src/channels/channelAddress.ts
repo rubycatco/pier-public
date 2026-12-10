@@ -8,7 +8,7 @@
  * leaks its drafts or sends into the replacement channel.
  */
 
-import type { ChannelsResponse, ConversationDto, ThreadsResponse } from "@pier/shared/protocol";
+import { UUID_PATTERN, type ChannelsResponse, type ConversationDto, type ThreadsResponse } from "@pier/shared/protocol";
 
 import { hashForTarget, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
@@ -20,6 +20,7 @@ export interface ResolvedChannelView {
   readonly conversationId: string | undefined;
   readonly kind: ConversationDto["kind"] | undefined;
   readonly isChannel: boolean;
+  readonly isDm: boolean;
   readonly isArchived: boolean;
   readonly archivedAt: string | null;
   /** Immutable target (`conversation.id` once known, else the route target) for sends, reads, wakes, and thread list fetches. */
@@ -28,11 +29,15 @@ export interface ResolvedChannelView {
   readonly draftKey: string;
   /** Open channel `#name` when this exact conversation id is currently an open channel; undefined once archived. */
   readonly openChannel: string | undefined;
+  /** Direct conversation `@handle` once known (or from an `@handle` route target), even when opened via immutable DM UUID. */
+  readonly dmTarget: string | undefined;
+  /** Open parent conversation target that supports threads (`#name` for an open channel, `@handle` for a direct message). */
+  readonly threadParent: string | undefined;
   /** Matching entry from the open-channels list, strictly by immutable id once loaded. */
   readonly channelInfo: OpenChannelEntry | undefined;
   /** Display channel label without leading `#` (or `Thread` for a standalone archived thread opened by UUID). */
   readonly displayName: string;
-  /** Display `#name` (or fallback target) used in placeholders, back links, and copy. */
+  /** Display `#name` or `@handle` (or fallback target) used in placeholders, back links, and copy. */
   readonly channelLabel: string;
   readonly channelKind: "channel" | "private";
 }
@@ -49,6 +54,7 @@ export function resolveChannelView({
   const conversationId = conversation?.id;
   const kind = conversation?.kind;
   const isChannel = kind === "channel" || kind === "private";
+  const isDm = kind === "dm";
   const archivedAt = conversation?.archived_at ?? null;
   const isArchived = archivedAt !== null;
 
@@ -81,29 +87,43 @@ export function resolveChannelView({
     openChannel = routeTarget;
   }
 
+  const dmTarget =
+    isDm && conversation?.target.startsWith("@")
+      ? conversation.target
+      : (isDm || conversation === undefined) && routeTarget.startsWith("@")
+        ? routeTarget
+        : undefined;
+  const threadParent = openChannel ?? dmTarget;
+
   const addressTarget = conversationId ?? routeTarget;
-  const draftKey = isChannel && conversationId !== undefined ? conversationId : routeTarget;
+  const draftKey = isChannel && conversationId !== undefined ? conversationId : (dmTarget ?? routeTarget);
   const channelKind: "channel" | "private" =
     kind === "private" || channelInfo?.kind === "private" ? "private" : "channel";
   const displayName =
     isChannel || routeTarget.startsWith("#")
       ? (conversation?.name ?? channelBareName(openChannel ?? routeTarget))
-      : kind === "thread"
-        ? "Thread"
-        : routeTarget;
+      : isDm && dmTarget !== undefined
+        ? dmTarget
+        : kind === "thread"
+          ? "Thread"
+          : routeTarget;
   const channelLabel =
     openChannel ??
+    dmTarget ??
     (isChannel && conversation?.name !== null && conversation?.name !== undefined ? `#${conversation.name}` : routeTarget);
 
   return {
     conversationId,
     kind,
     isChannel,
+    isDm,
     isArchived,
     archivedAt,
     addressTarget,
     draftKey,
     openChannel,
+    dmTarget,
+    threadParent,
     channelInfo,
     displayName,
     channelLabel,
@@ -112,9 +132,9 @@ export function resolveChannelView({
 }
 
 /**
- * Fragment URL for opening the thread under message `seq` in a channel.
- * Open channels link to `#/c/<channel>:<seq>`; archived channels link only to
- * existing threads using the immutable UUID target returned by `/threads`.
+ * Fragment URL for opening the thread under message `seq` in a channel or direct message.
+ * Open channels link to `#/c/<channel>:<seq>`, direct messages to `#/dm/<handle>:<seq>`,
+ * and archived channels link only to existing threads using the immutable UUID target returned by `/threads`.
  */
 export function resolveChannelThreadHref(
   seq: number,
@@ -138,18 +158,43 @@ export function resolveChannelThreadHref(
   return undefined;
 }
 
+/**
+ * Fragment URL copied for sharing a thread link with someone else.
+ * Direct-message targets (`@handle:<seq>`) are caller-relative, so copied DM thread links
+ * always use the immutable `<dm-id>:<seq>` form (`#/t/<dm-id>%3A<seq>`) and are omitted
+ * until `conversationId` is known.
+ */
+export function resolveChannelThreadCopyHref(
+  seq: number,
+  listed: Pick<ListedThreadEntry, "target"> | undefined,
+  options: {
+    readonly isArchived: boolean;
+    readonly isDm?: boolean | undefined;
+    readonly openChannel: string | undefined;
+    readonly conversationId: string | undefined;
+    readonly hasReplies?: boolean | undefined;
+  },
+): string | undefined {
+  if (options.isDm === true || options.openChannel?.startsWith("@") === true) {
+    return options.conversationId !== undefined ? hashForTarget(`${options.conversationId}:${seq}`) : undefined;
+  }
+  return resolveChannelThreadHref(seq, listed, options);
+}
+
 export interface ResolvedThreadAddresses {
-  /** Immutable channel id once loaded, used for root message reads and attachment uploads. */
+  /** Immutable parent conversation id once loaded, used for root message reads and attachment uploads. */
   readonly channelAddress: string;
-  /** Immutable `<channelId>:<seq>` once `channelId` is known, used for timeline query key and unstarted thread fetches. */
+  /** Immutable `<parentId>:<seq>` once `channelId` is known, used for timeline query key and unstarted thread fetches. */
   readonly timelineTarget: string;
-  /** Immutable target for sends, read cursors, and wakes (`threadId` > `listedThreadTarget` > `timelineTarget`). */
+  /** Immutable target for sends, read cursors, and wakes (`threadId` > UUID `listedThreadTarget` > `timelineTarget`). */
   readonly actionTarget: string;
-  /** Draft storage key (`<channelId>:<seq>` once `channelId` is known) isolated from any replacement channel. */
+  /** Draft storage key (`<parentId>:<seq>` once `channelId` is known) isolated from any replacement channel. */
   readonly draftKey: string;
-  /** URL hash pointing to this thread (or immutable thread UUID once archived). */
+  /** URL hash pointing to this thread in the current user's browser (or immutable thread UUID once archived). */
   readonly threadHash: string;
-  /** URL hash pointing back to the parent channel (`#/t/<channelId>` once archived). */
+  /** Shareable URL hash for "Copy thread link": immutable `<dmId>:<seq>` for DMs (never `@handle:<seq>`), else `threadHash`. */
+  readonly copyThreadHash: string | undefined;
+  /** URL hash pointing back to the parent conversation (`#/t/<channelId>` once archived). */
   readonly backHash: string;
 }
 
@@ -160,6 +205,7 @@ export function resolveThreadAddresses({
   threadId,
   listedThreadTarget,
   isArchived,
+  isDm = channel.startsWith("@"),
 }: {
   readonly channel: string;
   readonly seq: number;
@@ -167,13 +213,21 @@ export function resolveThreadAddresses({
   readonly threadId: string | undefined;
   readonly listedThreadTarget: string | undefined;
   readonly isArchived: boolean;
+  readonly isDm?: boolean | undefined;
 }): ResolvedThreadAddresses {
   const channelAddress = channelId ?? channel;
   const timelineTarget = channelId !== undefined ? `${channelId}:${seq}` : threadTarget(channel, seq);
-  const actionTarget = threadId ?? listedThreadTarget ?? timelineTarget;
+  const immutableListed =
+    listedThreadTarget !== undefined && UUID_PATTERN.test(listedThreadTarget) ? listedThreadTarget : undefined;
+  const actionTarget = threadId ?? immutableListed ?? timelineTarget;
   const threadHash = isArchived
     ? hashForTarget(threadId ?? listedThreadTarget ?? timelineTarget)
     : hashForTarget(threadTarget(channel, seq));
+  const copyThreadHash = isDm
+    ? channelId !== undefined
+      ? hashForTarget(`${channelId}:${seq}`)
+      : undefined
+    : threadHash;
   const backHash = isArchived && channelId !== undefined ? hashForTarget(channelId) : hashForTarget(channel);
 
   return {
@@ -182,6 +236,7 @@ export function resolveThreadAddresses({
     actionTarget,
     draftKey: timelineTarget,
     threadHash,
+    copyThreadHash,
     backHash,
   };
 }

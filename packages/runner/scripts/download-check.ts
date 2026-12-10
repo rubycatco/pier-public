@@ -24,7 +24,7 @@ const metadata = await fetch(metadataUrl, { headers });
 assert.equal(metadata.status, 200);
 const target = (await metadata.json()) as RunnerPackageMetadata;
 const ci = JSON.parse(await readFile(new URL("../../../build/runner-package/manifest.json", import.meta.url), "utf8"));
-assert.deepEqual({ version: target.version, gitSha: target.gitSha, sha256: target.sha256 }, ci);
+assert.deepEqual({ version: target.version, gitSha: target.gitSha, sha256: target.sha256, installScript: target.installScript }, ci);
 assert(target.protocols.includes(1));
 assert.equal(target.url, `${RUNNER_PACKAGE_PATH}/${ci.sha256}.tgz`);
 const url = new URL(target.url, origin);

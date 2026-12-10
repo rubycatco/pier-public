@@ -4,7 +4,7 @@
  * returns are scheduled and who comes back soonest.
  */
 
-import type { WakeDto } from "@pier/shared/protocol";
+import { describeStoredEvery, type WakeDto } from "@pier/shared/protocol";
 
 export interface WakesSummary {
   readonly count: number;
@@ -18,6 +18,32 @@ export interface WakesSummary {
 
 const collapseLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
+/** Orders pending wakes soonest `due_at` first, breaking ties by ascending wake `number`. */
+export function sortWakesSoonestFirst(wakes: readonly WakeDto[]): WakeDto[] {
+  return wakes.toSorted((one, other) => {
+    const a = Date.parse(one.due_at);
+    const b = Date.parse(other.due_at);
+    const diff = a - b;
+    if (Number.isFinite(diff) && diff !== 0) return diff;
+    if (Number.isNaN(a) !== Number.isNaN(b)) return Number.isNaN(a) ? 1 : -1;
+    return one.number - other.number;
+  });
+}
+
+/** After when a wake comes due next: the rule it comes back by, such as `, then every day at 00:20 UTC`; empty for one that comes due once. */
+export const thenEvery = (wake: Pick<WakeDto, "every">): string =>
+  wake.every === undefined || wake.every === null ? "" : `, then ${describeStoredEvery(wake.every)}`;
+
+/**
+ * The wakes that come back by a rule, for Manage: by agent, then soonest first. Those that come due once are left
+ * out; they are shown in their conversations.
+ */
+export function repeatingWakes(wakes: readonly WakeDto[]): WakeDto[] {
+  const repeating = wakes.filter((wake) => wake.every !== undefined && wake.every !== null);
+  // A stable sort keeps each agent's wakes soonest first.
+  return sortWakesSoonestFirst(repeating).toSorted((one, other) => one.agent_handle.localeCompare(other.agent_handle));
+}
+
 /**
  * Summarizes 1 or more pending wakes for a conversation into a compact single
  * line, ordering soonest return first. Returns `undefined` when `wakes` is empty.
@@ -28,10 +54,7 @@ export function summarizeWakes(
 ): WakesSummary | undefined {
   if (wakes.length === 0) return undefined;
 
-  const ordered = wakes.toSorted((one, other) => {
-    const diff = Date.parse(one.due_at) - Date.parse(other.due_at);
-    return diff !== 0 ? diff : one.number - other.number;
-  });
+  const ordered = sortWakesSoonestFirst(wakes);
   const soonest = ordered[0];
   if (soonest === undefined) return undefined;
 
@@ -39,7 +62,7 @@ export function summarizeWakes(
   const cleanReason = collapseLine(soonest.reason);
 
   if (ordered.length === 1) {
-    const headline = `@${soonest.agent_handle} comes back at ${soonestAt}`;
+    const headline = `@${soonest.agent_handle} comes back at ${soonestAt}${thenEvery(soonest)}`;
     const detail = cleanReason !== "" ? cleanReason : undefined;
     return {
       count: 1,

@@ -32,6 +32,14 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain(`"May I delete the old backups (<link>)? Approve and I delete them"`);
   });
 
+  it("asks for a reply to a message in a channel or a direct conversation in the thread under it", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("When replying to a message in a channel or a direct conversation, send to the thread under that message, even for its first reply.");
+    expect(prompt).toContain("reply to [12] in #general by sending to `'#general:12'`, and to [12] in your direct conversation with @handle by sending to `@handle:12`.");
+    expect(prompt).toContain("Send to the channel or direct conversation itself only to start a new topic: there, each message is a topic of its own, so answer it in its thread.");
+    expect(prompt).toContain("In a thread, Task, or Doc, reply to the same target.");
+  });
+
   // That every command it names exists is checked against the one list of them, in tests/commands.test.ts.
   it("names the commands of the workflows agents need", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });

@@ -55,7 +55,9 @@ import {
   type ManagedAgentView,
   type ManagedChannelView,
 } from "../manage/manageView.ts";
-import { cliFileName, cliInstallCommand, DOWNLOADS_FOLDER } from "../manage/cliInstall.ts";
+import { describeComputerMachine } from "../manage/computerMachine.ts";
+import { repeatingWakes, thenEvery } from "../runs/wakesSummary.ts";
+import { cliFileName, cliInstallCommand, DOWNLOADS_FOLDER, installScriptCommand } from "../manage/cliInstall.ts";
 import {
   hashForAgentDetails,
   hashForConversation,
@@ -107,6 +109,7 @@ import {
 import { saveBlobAs } from "./ImagePreview.tsx";
 import { MENU_ITEM, POP, reportFailure, Select, SURFACE } from "./kit.tsx";
 import { RuntimeUsage } from "./RuntimeUsage.tsx";
+import { StopButton } from "./Runs.tsx";
 import {
   messageOf,
   useActors,
@@ -118,6 +121,7 @@ import {
   useRunners,
   useRuns,
   useSession,
+  useWakes,
   useWorkspaceUsage,
 } from "./session.ts";
 
@@ -156,26 +160,15 @@ function SearchIcon() {
   );
 }
 
-/** An owner's settings: token usage entry, the computers that run agents, the agents, and who is in which channel. */
+/** Workspace settings: token usage entry, the computers that run agents, the agents, and who is in which channel. */
 export function Manage({ pairCode }: { readonly pairCode: string | undefined }) {
-  const { me } = useSession();
-  const isOwner = me.kind === "human" && me.role === "owner";
   return (
     <>
       <header className={HEADER}>
         <BackLink />
         <h1 className="text-[15px] font-semibold">Manage</h1>
       </header>
-      {isOwner ? (
-        <OwnerManage pairCode={pairCode} />
-      ) : (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto w-full max-w-4xl space-y-5 px-3 py-3.5 sm:px-5 sm:py-4">
-            <p className="text-sm text-ink-500">Only an owner manages computers, agents and channels.</p>
-            <DisplayTimeZoneSection />
-          </div>
-        </div>
-      )}
+      <OwnerManage pairCode={pairCode} />
     </>
   );
 }
@@ -253,6 +246,8 @@ function OwnerManage({ pairCode }: { readonly pairCode: string | undefined }) {
           onFilterOpenChange={setAgentFilterOpen}
         />
 
+        <RepeatingWakes />
+
         <Channels
           channelsQuery={channelsQuery}
           managedAgents={agentsQuery.data?.agents ?? []}
@@ -261,6 +256,52 @@ function OwnerManage({ pairCode }: { readonly pairCode: string | undefined }) {
         <DisplayTimeZoneSection />
       </div>
     </div>
+  );
+}
+
+/**
+ * The wakes agents set to come back again and again (`pier wake --every`), wherever the owner can see: one list
+ * to find them all and call any off. The rule is in UTC, as the agent set it; the next time in this browser's.
+ */
+function RepeatingWakes() {
+  const { api } = useSession();
+  const queries = useQueryClient();
+  const all = useWakes().data?.wakes;
+  const wakes = useMemo(() => repeatingWakes(all ?? []), [all]);
+  if (wakes.length === 0) return null;
+  return (
+    <section id="manage-repeating-wakes" aria-labelledby="manage-repeating-wakes-heading" className="border-t border-ink-200 pt-4 dark:border-ink-800">
+      <SectionHead id="manage-repeating-wakes-heading" title="Repeating wakes" count={wakes.length} />
+      <p className={NOTE}>Agents come back to these conversations by a rule they set with pier wake --every, until it is called off.</p>
+      <ul className="mt-2 divide-y divide-ink-100 dark:divide-ink-900">
+        {wakes.map((wake) => (
+          <li key={wake.number} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2">
+            <StopButton
+              label="Call off"
+              ariaLabel={`Call off wake ${wake.number} of @${wake.agent_handle}`}
+              confirm="Call it off now"
+              busy="Calling off…"
+              stop={() => api.cancelWake(wake.number).then(() => queries.invalidateQueries({ queryKey: ["wakes"] }))}
+            >
+              <p className="text-sm break-words text-ink-600 dark:text-ink-400">
+                <a className="font-medium text-ink-900 hover:underline dark:text-ink-100" href={hashForTarget(`@${wake.agent_handle}`)}>
+                  @{wake.agent_handle}
+                </a>{" "}
+                comes back to{" "}
+                <a className={LINK} href={hashForConversation(wake.conversation)}>
+                  {wake.conversation.target}
+                </a>{" "}
+                at <time dateTime={wake.due_at}>{formatTime(wake.due_at)}</time>
+                {thenEvery(wake)} <span className="text-ink-400">(wake {wake.number})</span>
+              </p>
+              <p className="line-clamp-2 text-xs break-words text-ink-500" title={wake.reason}>
+                {wake.reason}
+              </p>
+            </StopButton>
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -816,6 +857,7 @@ function ComputerRow({
               </span>
             ))}
           </div>
+          <ComputerMachine runner={runner} />
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
@@ -1077,6 +1119,29 @@ function ComputerRow({
  * Renames a computer, by its id. Everything that keeps a computer keeps its id, so only what is shown changes, and
  * what `--runner` takes; its old name is free at once.
  */
+/** Its memory and disk as last read, each with how long ago; nothing for a daemon that never reported them. */
+function ComputerMachine({ runner }: { readonly runner: RunnerDto }) {
+  const hasReading = runner.machine.memory !== null || runner.machine.disk !== null;
+  const nowMs = useNow(hasReading, 30_000);
+  const view = describeComputerMachine(runner, new Date(nowMs), (iso) => formatTime(iso));
+  if (view === null) return null;
+  return (
+    <p className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 tabular-nums dark:text-ink-400">
+      {view.items.map((item) => (
+        <span
+          key={item.kind}
+          title={item.title}
+          className={item.low ? "font-medium text-amber-800 dark:text-amber-300" : undefined}
+        >
+          {item.text}
+          {view.updated === null && <span className="text-ink-400 dark:text-ink-500"> · {item.updated}</span>}
+        </span>
+      ))}
+      {view.updated !== null && <span className="text-ink-400 dark:text-ink-500">{view.updated}</span>}
+    </p>
+  );
+}
+
 function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone(): void }) {
   const { api } = useSession();
   const queries = useQueryClient();
@@ -1422,9 +1487,9 @@ function AddComputer({ initialCode, onDone }: { readonly initialCode: string; on
 }
 
 /**
- * Step 1 of Add a computer: the CLI this server offers, checked before it is saved, and the one command that
- * installs it, logs the computer in and runs its daemon as a service. File name and command come from the same
- * manifest. Nothing here holds up the approval below.
+ * Step 1 of Add a computer: the one command that installs the package this server offers, pairs the computer and runs
+ * its daemon as a service. A package from before the install script is installed by hand instead: saved here, its
+ * SHA-256 checked first, then one command for the file. Nothing here holds up the approval below.
  */
 function InstallCli() {
   const { api } = useSession();
@@ -1433,7 +1498,8 @@ function InstallCli() {
   const [downloadProblem, setDownloadProblem] = useState<string>();
   const [copied, setCopied] = useState(false);
   const target = offered.data ?? undefined;
-  const command = target === undefined ? undefined : cliInstallCommand(target, location.origin);
+  const oneLine = target?.installScript === true;
+  const command = target === undefined ? undefined : oneLine ? installScriptCommand(location.origin) : cliInstallCommand(target, location.origin);
 
   const download = (): void => {
     if (target === undefined) return;
@@ -1482,6 +1548,32 @@ function InstallCli() {
           This server has not released a CLI package yet. Until it does, a computer runs the daemon from a copy of the
           Pier repository: see {checkoutSteps}.
         </p>
+      ) : oneLine ? (
+        <>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm">In a terminal on that computer, macOS or Linux, run</p>
+            <button
+              type="button"
+              onClick={copyCommand}
+              aria-label="Copy install command"
+              className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
+            >
+              {copied ? "Copied" : "Copy command"}
+            </button>
+          </div>
+          <pre className="rounded-md bg-white px-2.5 py-1.5 font-mono text-xs break-all whitespace-pre-wrap ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800">
+            {command}
+          </pre>
+          <p className={NOTE}>
+            It prints an 8-letter code: enter it below, and approve only a code shown on your own computer. Then it
+            installs Pier {target.version}, its SHA-256 checked, and runs the daemon as a service (launchd on macOS,
+            systemd on Linux): it starts when you log in and is restarted when it exits, so the terminal can be closed.
+            It uses Node.js 24 or later when the computer has it, and otherwise fetches Node.js for Pier alone. The
+            computer also needs a signed-in agent runtime: Claude Code, Codex or Antigravity. Run the same command
+            again to upgrade: it waits for the agents’ turns to end.
+          </p>
+          <p className={NOTE}>Running it from a copy of the Pier repository instead? See {checkoutSteps}.</p>
+        </>
       ) : (
         <>
           <p className={NOTE}>
@@ -2723,7 +2815,7 @@ function ExpandedOpenChannel({
 }) {
   const { api } = useSession();
   const refresh = useRefresh();
-  const { channel, name, kind, attention, formerNames } = row;
+  const { channel, name, kind, formerNames } = row;
   const actions = useChannelSettingsActions(name);
   const visibility = channelVisibilityCopy(kind);
   const [renaming, setRenaming] = useState(false);
@@ -2850,8 +2942,6 @@ function ExpandedOpenChannel({
       <ChannelJoinedRoster
         channelId={channel.id}
         channelName={name}
-        mayReadRoster
-        attentionSummary={attention}
         actions={actions}
       />
     </div>

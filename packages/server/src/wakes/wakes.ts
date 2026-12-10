@@ -13,13 +13,25 @@
  * A wake counts as a hop of agents waking agents. An agent that has come back
  * `depthLimit` times since a person's message may not set another; one that was
  * allowed to set a wake is woken by it whatever the limit is by then.
+ *
+ * `pier wake --every day@00:20 "..."` sets one that comes back by a rule: when it
+ * comes due, its row is not marked but moved on to the next time the rule names.
+ * Every return is at the hop at which it was set, one more than the Run that set
+ * it, until a person speaks there: the rule decides how often, never what came of
+ * the last return.
  */
 
 import { and, asc, eq, gt, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
 
 import {
+  describeEvery,
+  describeStoredEvery,
+  everyText,
   formatDuration,
   formatMinute,
+  nextEvery,
+  parseEvery,
+  type EveryRule,
   type MessageDto,
   type SetWakeBody,
   type WakeDto,
@@ -29,7 +41,7 @@ import type { Actor } from "../auth/tokens.ts";
 import { assertNotArchived, findConversation, isNotArchived, isRootOfConversation, parseTarget, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { actors, conversations, messages, tasks, wakes } from "../db/schema.ts";
+import { actors, conversations, messages, readStates, tasks, wakes } from "../db/schema.ts";
 import {
   ConversationArchivedError,
   ConversationNotFoundError,
@@ -41,7 +53,7 @@ import {
 import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
-import { DEFAULT_WAKE_DEPTH_LIMIT, SELF_WAKE, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, handledSeq, SELF_WAKE, WAKES_ASSIGNEE } from "../runs/wake.ts";
 
 export interface WakeLimits {
   /** A Run this many hops of agents waking agents away from a person's message sets no further wake. */
@@ -69,9 +81,9 @@ export async function ownWakesStillToCome(
   db: DbPool | DbTx,
   agentId: string,
   conversationId: string,
-): Promise<{ readonly number: number; readonly dueAt: Date; readonly reason: string }[]> {
+): Promise<{ readonly number: number; readonly dueAt: Date; readonly reason: string; readonly every: string | null }[]> {
   return db
-    .select({ number: wakes.wakeNumber, dueAt: wakes.dueAt, reason: wakes.reason })
+    .select({ number: wakes.wakeNumber, dueAt: wakes.dueAt, reason: wakes.reason, every: wakes.every })
     .from(wakes)
     .where(and(eq(wakes.agentId, agentId), eq(wakes.conversationId, conversationId), stillToCome))
     .orderBy(...soonestFirst);
@@ -96,6 +108,7 @@ function selectWakes(db: DbPool, viewerId: string) {
       agentHandle: actors.handle,
       dueAt: wakes.dueAt,
       reason: wakes.reason,
+      every: wakes.every,
       createdAt: wakes.createdAt,
       conversationId: conversations.id,
       conversationKind: conversations.kind,
@@ -117,6 +130,7 @@ const toWakeDto = (row: WakeRow): WakeDto => ({
   due_at: row.dueAt.toISOString(),
   reason: row.reason,
   created_at: row.createdAt.toISOString(),
+  every: row.every,
 });
 
 async function wakeAsSeenBy(tx: DbTx, viewerId: string, wakeId: string): Promise<WakeDto> {
@@ -137,9 +151,10 @@ export interface WakeSet extends WakeChange {
 }
 
 /**
- * Sets a wake for the agent, in the conversation its Run is in: once `in_seconds` have passed, the agent is
- * woken there with its reason. Refused when the agent has come back as often as it may without a person
- * speaking, when it asks for longer than a wake may wait, and when it has as many still to come as it may.
+ * Sets a wake for the agent, in the conversation its Run is in: once `in_seconds` have passed, or at every time
+ * the rule `every` names, the agent is woken there with its reason. Refused when the agent has come back as
+ * often as it may without a person speaking, when it asks for longer than a wake may wait or for a rule that is
+ * not one, and when it has as many still to come as it may.
  */
 export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits: WakeLimits, now: Date): Promise<WakeSet> {
   if (agent.kind !== "agent") throw new ForbiddenError("Only an agent sets a wake, for itself.");
@@ -154,7 +169,14 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
         "A person's message starts the count over: say where things stand, and wait for one.",
     );
   }
-  if (body.in_seconds * 1_000 > limits.maxDelayMs) {
+  let rule: EveryRule | undefined;
+  if (body.every !== undefined) {
+    const parsed = parseEvery(body.every);
+    if ("error" in parsed) throw new InvalidRequestError(`No wake was set. ${parsed.error}`);
+    rule = parsed.rule;
+  } else if (body.in_seconds === undefined) {
+    throw new InvalidRequestError("Say either in how long to come back (in_seconds) or by which rule (every).");
+  } else if (body.in_seconds * 1_000 > limits.maxDelayMs) {
     throw new WakeRefusedError(`No wake was set. A wake waits ${formatDuration(limits.maxDelayMs / 1_000)} at most.`);
   }
 
@@ -179,7 +201,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
   await assertNotArchived(tx, conversation, conversation.target);
   const [place] = await tx.select({ lastSeq: conversations.lastSeq }).from(conversations).where(eq(conversations.id, conversation.id));
-  const dueAt = new Date(now.getTime() + body.in_seconds * 1_000);
+  const dueAt = rule === undefined ? new Date(now.getTime() + (body.in_seconds ?? 0) * 1_000) : nextEvery(rule, now, now);
   const [wake] = await tx
     .insert(wakes)
     .values({
@@ -187,6 +209,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
       conversationId: conversation.id,
       dueAt,
       reason: body.reason,
+      every: rule === undefined ? null : everyText(rule),
       wakeDepth: run.wakeDepth + 1,
       setSeq: place?.lastSeq ?? 0,
       createdAt: now,
@@ -197,7 +220,10 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   const event = await record(tx, {
     conversationId: conversation.id,
     senderId: agent.id,
-    content: `will come back here at ${formatMinute(dueAt.toISOString())}, in ${formatDuration(body.in_seconds)} (wake ${wake.number}): ${body.reason}`,
+    content:
+      rule === undefined
+        ? `will come back here at ${formatMinute(dueAt.toISOString())}, in ${formatDuration(body.in_seconds ?? 0)} (wake ${wake.number}): ${body.reason}`
+        : `will come back here ${describeEvery(rule)}, first at ${formatMinute(dueAt.toISOString())} (wake ${wake.number}): ${body.reason}`,
     metadata: about(wake.number),
     wakeDepth: run.wakeDepth + 1,
   });
@@ -228,6 +254,7 @@ export async function cancelWake(tx: DbTx, actor: Actor, wakeNumber: number, now
       agentHandle: actors.handle,
       conversationId: wakes.conversationId,
       dueAt: wakes.dueAt,
+      every: wakes.every,
       wakeDepth: wakes.wakeDepth,
       firedAt: wakes.firedAt,
       canceledAt: wakes.canceledAt,
@@ -254,7 +281,10 @@ export async function cancelWake(tx: DbTx, actor: Actor, wakeNumber: number, now
   const event = await record(tx, {
     conversationId: wake.conversationId,
     senderId: actor.id,
-    content: `called off ${own ? "its" : `@${wake.agentHandle}'s`} return at ${formatMinute(wake.dueAt.toISOString())} (wake ${wakeNumber})`,
+    content:
+      wake.every === null
+        ? `called off ${own ? "its" : `@${wake.agentHandle}'s`} return at ${formatMinute(wake.dueAt.toISOString())} (wake ${wakeNumber})`
+        : `called off ${own ? "its" : `@${wake.agentHandle}'s`} return ${describeStoredEvery(wake.every)} (wake ${wakeNumber})`,
     metadata: about(wakeNumber),
     // Whoever calls it off, this line starts nothing.
     wakeDepth: wake.wakeDepth,
@@ -281,8 +311,9 @@ export async function listWakes(db: DbPool, actor: Actor, options: { readonly co
 
 /**
  * Posts the event of every wake whose time has come, each in a transaction of its own, and answers with the
- * conversations it posted into. Safe to call as often as one likes: a wake's row is locked and looked at
- * again before anything is posted, so each wake has one event however many passes find it due.
+ * conversations it posted into, or where a wake with a rule was moved on without a post. Safe to call as often as one likes: a wake's row is locked and looked at
+ * again before anything is posted, so each wake has one event however many passes find it due, and a wake
+ * with a rule one for each time it comes due.
  */
 export async function fireDueWakes(db: DbPool, now: Date): Promise<string[]> {
   const due = await db
@@ -303,9 +334,17 @@ export async function fireDueWakes(db: DbPool, now: Date): Promise<string[]> {
   return postedIn;
 }
 
-/** The conversation the wake's event was posted in; undefined when the wake was no longer to come, or had nothing to come back to. */
-async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<string | undefined> {
-  const [wake] = await tx.select().from(wakes).where(and(eq(wakes.id, wakeId), stillToCome)).for("update");
+/**
+ * The conversation the wake's event was posted in, or a wake with a rule was moved on in; undefined when the wake
+ * was no longer due, or had nothing to come back to. Exported for tests: a pass calls it through `fireDueWakes`.
+ */
+export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<string | undefined> {
+  // Due is asked again under the lock: a wake with a rule that another pass has just moved on is still to come.
+  const [wake] = await tx
+    .select()
+    .from(wakes)
+    .where(and(eq(wakes.id, wakeId), stillToCome, lte(wakes.dueAt, now)))
+    .for("update");
   if (wake === undefined) return undefined;
 
   const [place] = await tx
@@ -352,6 +391,10 @@ async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<string | u
   // notices, such as that of a failed Run, are stored with depth 0 too. What the person said, or did to the
   // Task whose workroom this is, counts; a line that a person's action left for nobody, such as that of
   // calling off another wake, does not.
+  const parsed = wake.every === null ? undefined : parseEvery(wake.every);
+  const rule = parsed !== undefined && "rule" in parsed ? parsed.rule : undefined;
+  if (parsed !== undefined && rule === undefined) console.error(`Wake ${wake.wakeNumber} has a rule this server cannot read, ${JSON.stringify(wake.every)}: it comes back this once.`);
+
   const [spoken] = await tx
     .select({ id: messages.id })
     .from(messages)
@@ -366,13 +409,56 @@ async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<string | u
     )
     .limit(1);
 
-  await record(tx, {
+  const wakeDepth = spoken === undefined ? wake.wakeDepth : 1;
+  if (rule === undefined) {
+    await record(tx, {
+      conversationId: wake.conversationId,
+      senderId: wake.agentId,
+      content: `is back, as it said at ${formatMinute(wake.createdAt.toISOString())} (wake ${wake.wakeNumber}): ${wake.reason}`,
+      metadata: { ...about(wake.wakeNumber), ...SELF_WAKE },
+      wakeDepth,
+    });
+    await tx.update(wakes).set({ firedAt: now }).where(eq(wakes.id, wake.id));
+    return wake.conversationId;
+  }
+
+  // A return the agent has not been given yet is still to be done: the agent comes back once, for the list as it
+  // is then, not once for every time that came while it could not be woken.
+  const next = { dueAt: nextEvery(rule, wake.dueAt, now), wakeDepth };
+  if (await notYetGiven(tx, wake)) {
+    await tx.update(wakes).set(next).where(eq(wakes.id, wake.id));
+    // Nothing is posted, but the pages that show when it comes back next are to look again.
+    return wake.conversationId;
+  }
+  const event = await record(tx, {
     conversationId: wake.conversationId,
     senderId: wake.agentId,
-    content: `is back, as it said at ${formatMinute(wake.createdAt.toISOString())} (wake ${wake.wakeNumber}): ${wake.reason}`,
+    content: `is back, as it comes ${describeEvery(rule)} (wake ${wake.wakeNumber}): ${wake.reason}`,
     metadata: { ...about(wake.wakeNumber), ...SELF_WAKE },
-    wakeDepth: spoken === undefined ? wake.wakeDepth : 1,
+    wakeDepth,
   });
-  await tx.update(wakes).set({ firedAt: now }).where(eq(wakes.id, wake.id));
+  // Once a person has spoken, every later return starts the hops over too; and the next one need only look at
+  // what is said from here on.
+  await tx.update(wakes).set({ ...next, setSeq: event.convSeq }).where(eq(wakes.id, wake.id));
   return wake.conversationId;
+}
+
+/** True when an earlier return of this wake is posted and not yet given to the agent, nor read by it. */
+async function notYetGiven(tx: DbTx, wake: typeof wakes.$inferSelect): Promise<boolean> {
+  const [waiting] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .leftJoin(
+      readStates,
+      and(eq(readStates.actorId, wake.agentId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, wake.conversationId)),
+    )
+    .where(
+      and(
+        eq(messages.conversationId, wake.conversationId),
+        gt(messages.convSeq, handledSeq),
+        sql`${messages.metadata} @> ${JSON.stringify({ ...about(wake.wakeNumber), ...SELF_WAKE })}::jsonb`,
+      ),
+    )
+    .limit(1);
+  return waiting !== undefined;
 }

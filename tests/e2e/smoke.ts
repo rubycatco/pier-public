@@ -5,7 +5,7 @@
  * expected to answer, in the thread under the mention or in the channel. By
  * default a script plays the agent, so the check needs no model, login or
  * tokens and proves the plumbing only. With
- * `--runtime claude`, `codex` or `antigravity` the agent is this machine's real
+ * `--runtime claude`, `codex`, `antigravity` or `pi` the agent is this machine's real
  * runtime: that also proves the runtime starts, reads Pier's prompt and uses
  * the `pier` command, and shows what the second turn read from the prompt cache.
  *
@@ -20,14 +20,15 @@ import { messagesOf, readStatesOf, runsOf, threadMessagesOf } from "../../packag
 import buildCli from "./buildCli.ts";
 import { eventually, startStack, type AgentScript, type Stack } from "./stack.ts";
 
-const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravity] [--model <name>]
+const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravity|pi] [--model <name>]
 
   scripted (default)  A script plays the agent. No model is called.
-  claude, codex,      The agent is this machine's Claude Code, Codex or Antigravity
-  antigravity (agy)   (agy), with your login. It runs as you, without asking before
-                      it acts, and spends tokens.
+  claude, codex,      The agent is this machine's Claude Code, Codex, Antigravity
+  antigravity (agy),  (agy) or pi, with your login. It runs as you, without asking
+  pi                  before it acts, and spends tokens.
   --model <name>      With a real runtime: the runtime's own name of the model to use,
-                      such as gpt-6.2-sol. Without it the runtime uses its configured default.`;
+                      such as gpt-6.2-sol or google-ai-ultra/gemini-4-neon. Without it
+                      the runtime uses its configured default.`;
 
 const { values } = parseArgs({
   options: { runtime: { type: "string", default: "scripted" }, model: { type: "string" }, help: { type: "boolean", short: "h" } },

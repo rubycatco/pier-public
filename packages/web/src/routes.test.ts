@@ -6,6 +6,7 @@ import {
   CHANNELS_HASH,
   DEBUG_HASH,
   debugHashFromLocation,
+  dmParentOfThread,
   hashForActivity,
   hashForAgentDetails,
   hashForBoard,
@@ -17,6 +18,7 @@ import {
   hashForTarget,
   INBOX_HASH,
   internalHashFromHref,
+  isDmThreadConversation,
   isImplicitRootHash,
   isPlainLeftClick,
   MANAGE_HASH,
@@ -225,7 +227,15 @@ describe("threads", () => {
     // Under a direct message, the thread opens beside the direct conversation.
     expect(threadOf("@keel:3")).toEqual({ channel: "@keel", seq: 3 });
     expect(streamOf("@keel:3")).toBe("@keel");
+    expect(dmParentOfThread("@keel:3")).toBe("@keel");
+    expect(dmParentOfThread("#general:12")).toBeUndefined();
+    expect(dmParentOfThread("@keel")).toBeUndefined();
+    expect(dmParentOfThread(`${channelId}:12`)).toBeUndefined();
+    expect(isDmThreadConversation({ kind: "thread", target: "@keel:3" })).toBe(true);
+    expect(isDmThreadConversation({ kind: "thread", target: "#general:12" })).toBe(false);
+    expect(isDmThreadConversation({ kind: "dm", target: "@keel" })).toBe(false);
     expect(placeFromHash("#/dm/keel%3A3")).toEqual({ kind: "conversation", target: "@keel:3" });
+    expect(placeFromHash("#/dm/keel%3A3?details=1")).toEqual({ kind: "conversation", target: "@keel", details: true });
   });
 
   it.each(["#general", "@keel", "@:3", "#general:0", "#general:x", "T-4:2", "#:3"])("are not what %s names", (target) => {
@@ -248,6 +258,7 @@ describe("hashForConversation", () => {
     expect(hashForConversation({ kind: "task", target: "T-76" })).toBe("#/t/T-76");
     expect(hashForConversation({ kind: "channel", target: "#dev" })).toBe("#/c/dev");
     expect(hashForConversation({ kind: "thread", target: "#dev:133" })).toBe("#/c/dev%3A133");
+    expect(hashForConversation({ kind: "thread", target: "@max:12" })).toBe("#/dm/max%3A12");
     expect(hashForConversation({ kind: "dm", target: "@max" })).toBe("#/dm/max");
   });
 });

@@ -39,7 +39,7 @@ describe("the way to ask a Run", () => {
   });
 
   it("is not there at all for whom may never ask, nor before the server has said", () => {
-    expect(askEntry({ available: false, allowed: false, reason: "Only the owner of the machine…" })).toEqual({ kind: "hidden" });
+    expect(askEntry({ available: false, allowed: false, reason: "Only a person can ask a side question." })).toEqual({ kind: "hidden" });
     expect(askEntry(undefined)).toEqual({ kind: "hidden" });
     // A server that does not say who may ask offers nothing rather than too much.
     expect(askEntry({ available: false, reason: "old" } as never)).toEqual({ kind: "hidden" });

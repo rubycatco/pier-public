@@ -570,6 +570,48 @@ export interface RunnerModelsFrame {
   readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>>;
 }
 
+/**
+ * The machine's memory as its daemon read it, in bytes. `available` is what new work can still get without
+ * swapping: on Linux MemAvailable within the cgroups' hard limits, on macOS what Activity Monitor leaves out of
+ * "Memory Used" (app memory, wired and compressed).
+ */
+export interface MachineMemoryReading {
+  readonly total: number;
+  readonly available: number;
+}
+
+/**
+ * The disk holding the daemon's state directory (`path`, normally `~/.pier`) as its daemon read it, in bytes:
+ * `used` is what is taken, `free` what an ordinary process may still write. On a disk with reserved blocks the two
+ * add up to less than `total`.
+ */
+export interface MachineDiskReading {
+  readonly path: string;
+  readonly total: number;
+  readonly used: number;
+  readonly free: number;
+}
+
+/** Longest `MachineDiskReading.path` a daemon sends. */
+export const MACHINE_DISK_PATH_LIMIT = 1_000;
+
+/** A reading as the server keeps it, with when it arrived (by the server's clock). */
+export type MachineMemoryDto = MachineMemoryReading & { readonly read_at: string };
+export type MachineDiskDto = MachineDiskReading & { readonly read_at: string };
+
+/**
+ * The machine's memory and disk, sent once connected and every `MACHINE_REPORT_INTERVAL_MS` after. A reading that
+ * failed is null: the server keeps the last one that did not.
+ */
+export interface RunnerMachineFrame {
+  readonly type: "runner:machine";
+  readonly memory: MachineMemoryReading | null;
+  readonly disk: MachineDiskReading | null;
+}
+
+/** How often a connected daemon reports its machine's memory and disk. */
+export const MACHINE_REPORT_INTERVAL_MS = 60_000;
+
 /** The daemon is shutting down: give it no new Runs. */
 export interface RunnerDrainingFrame {
   readonly type: "runner:draining";
@@ -591,5 +633,6 @@ export type DaemonFrame =
   | PongFrame
   | RunnerDrainingFrame
   | RunnerModelsFrame
+  | RunnerMachineFrame
   | RuntimeUsageFrame
   | RuntimeLimitResetResultFrame;

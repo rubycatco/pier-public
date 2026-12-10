@@ -19,7 +19,7 @@ import {
 } from "../docs/docEditDrafts.ts";
 import { clearPersistedDrafts, createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
 import { titleAttentionCount } from "../messages/inboxSummary.ts";
-import { KnownChannelsContext } from "../messages/Markdown.tsx";
+import { PierRefsContext } from "../messages/Markdown.tsx";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { refreshEverything, timelineKey } from "../messages/timelineStore.ts";
@@ -528,6 +528,10 @@ function Shell({
   const channelsList = channelsQuery.data?.channels;
   const firstChannel = channelsList?.at(0)?.target;
   const knownChannels = useMemo(() => channelNamesFromList(channelsList), [channelsList]);
+  const pierRefsContext = useMemo(
+    () => ({ knownChannels, myHandle: me.handle }),
+    [knownChannels, me.handle],
+  );
   const inboxQuery = useInbox();
   const inbox = inboxQuery.data;
   const runsQuery = useRuns();
@@ -690,7 +694,7 @@ function Shell({
   ]);
 
   return (
-    <KnownChannelsContext value={knownChannels}>
+    <PierRefsContext value={pierRefsContext}>
       <KeyboardShortcutsProvider
         shortcutsOpen={shortcutsOpen}
         onSetShortcutsOpen={(next) => {
@@ -823,6 +827,6 @@ function Shell({
         />
       </div>
     </KeyboardShortcutsProvider>
-    </KnownChannelsContext>
+    </PierRefsContext>
   );
 }

@@ -16,6 +16,7 @@ export const PIER_COMMANDS = {
   watch: [],
   members: [],
   actors: [],
+  manual: [],
   agents: ["create", "set"],
   runners: ["pause", "resume", "rename"],
   runs: ["stop", "logs", "ask"],

@@ -41,6 +41,11 @@ const CASES: readonly { readonly name: string; readonly text: string; readonly m
   { name: "a quote inside a list item is no mention", text: "- 引用：\n  > @marlow 说\n- @pick 跟进", mentions: ["pick"] },
   { name: "offsets survive text before the code", text: "中文 `@a` 然后 @b", mentions: ["b"] },
   { name: "offsets survive emoji, tabs and CRLF", text: "🙂\t`@a`\r\n> @b\r\n\r\n𝒳 @c", mentions: ["c"] },
+  {
+    name: "a dm:a+b:seq citation is not a mention while a trailing @handle still is",
+    text: "dm:carol+pick:110 [2] @sam",
+    mentions: ["sam"],
+  },
   // Too deep to parse quickly (the parser is quadratic in nesting, and overflows its stack): matched as written.
   { name: "a pathologically deep nesting is matched as written", text: `${"- ".repeat(50_000)}\`@x\``, mentions: ["x"] },
   { name: "ordinary nesting is still parsed", text: `${"- ".repeat(50)}\`@x\``, mentions: [] },
@@ -74,15 +79,15 @@ function collectLinks(node: MdastNode, out: { readonly url: string | undefined; 
 }
 
 describe("pierRefs mention linkification matches server mentionedHandles on auto-linkable prose", () => {
-  const allHandles = new Set(["marlow", "v50", "tibo", "pick", "max", "a", "b", "c", "x", "bad"]);
+  const allHandles = new Set(["marlow", "v50", "tibo", "pick", "max", "sam", "carol", "a", "b", "c", "x", "bad"]);
 
   it.each(RENDERABLE_CASES)("$name", ({ text, mentions }) => {
     const tree = parseMarkdown(text) as MdastNode;
-    pierRefs({ mentionedHandles: allHandles })(tree);
+    pierRefs({ mentionedHandles: allHandles, myHandle: "carol" })(tree);
     const linked = [
       ...new Set(
         collectLinks(tree)
-          .map((link) => pierRefTag(link.url, link.label))
+          .map((link) => pierRefTag(link.url, link.label, { myHandle: "carol" }))
           .filter((tag) => tag?.kind === "mention")
           .map((tag) => tag.handle),
       ),

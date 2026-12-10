@@ -4,11 +4,11 @@
  * which `pier daemon login` adds a computer without carrying a token to it.
  */
 
-import type { RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
+import type { MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
 import type { CredentialLimitDto } from "./index.ts";
 
 /** The runtimes a daemon can start (its `RUNTIME_KINDS`); it refuses any other when a Run starts. */
-export const AGENT_RUNTIMES = ["claude", "codex", "antigravity"] as const;
+export const AGENT_RUNTIMES = ["claude", "codex", "antigravity", "pi"] as const;
 
 /**
  * Default `task_slots` per runtime on a computer when none is stored in `runners.config.task_slots`:
@@ -68,7 +68,12 @@ export interface RunnerPackageMetadata {
   readonly sha256: string;
   readonly url: string;
   readonly protocols: readonly number[];
+  /** The package can be installed by the one command of `INSTALL_SCRIPT_PATH`; older ones only by hand. */
+  readonly installScript: boolean;
 }
+
+/** The script that adds a computer in one command: `curl -fsSL <server>/install.sh | sh -s -- <server>`. */
+export const INSTALL_SCRIPT_PATH = "/install.sh";
 
 /** A computer that runs agents. */
 export interface RunnerDto {
@@ -101,6 +106,14 @@ export interface RunnerDto {
    * is kept for Runs outside Tasks (`1 + task_slots` total per runtime).
    */
   readonly task_slots: number;
+  /**
+   * Its memory and disk as its daemon last read them, each with when; kept while it is offline. Null for one its
+   * daemon never read, such as from a daemon too old to report them.
+   */
+  readonly machine: {
+    readonly memory: MachineMemoryDto | null;
+    readonly disk: MachineDiskDto | null;
+  };
 }
 
 /** `GET /api/runners`. */

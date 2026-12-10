@@ -186,14 +186,14 @@ export interface ThreadWorkingSummary {
 
 /**
  * Groups live at-work Runs (`starting` / `running`; `idle` excluded) working inside
- * threads of `channel` (`#name:<seq>`) by parent message `conv_seq`.
+ * threads of `channel` (`#name:<seq>` or `@handle:<seq>`) by parent message `conv_seq`.
  */
 export function activeThreadRunsBySeq(
   channel: string | undefined,
   runs: readonly RunDto[],
 ): ReadonlyMap<number, ThreadWorkingSummary> {
   const result = new Map<number, ThreadWorkingSummary>();
-  if (channel === undefined || !channel.startsWith("#")) return result;
+  if (channel === undefined || (!channel.startsWith("#") && !channel.startsWith("@"))) return result;
 
   const grouped = new Map<number, { target: string; runs: RunDto[] }>();
   for (const run of runs) {
@@ -291,7 +291,7 @@ export function summarizeChannelHeaderUnreadThreads(
   inboxBySeq: ReadonlyMap<number, Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "topic">>,
   openThreadSeq?: number | undefined,
 ): ChannelHeaderUnreadThreads | null {
-  if (channel === undefined || !channel.startsWith("#") || inboxBySeq.size === 0) return null;
+  if (channel === undefined || (!channel.startsWith("#") && !channel.startsWith("@")) || inboxBySeq.size === 0) return null;
 
   const entries: {
     readonly seq: number;

@@ -134,13 +134,8 @@ export async function announceRelease(
 
   const batch = await batchOf(db, release, commit, builtAt);
   if (batch.length === 0) return [];
-  // Messages need a sender, and Pier has no actor of its own: the first owner stands in (messages/byServer.ts).
-  const [owner] = await db
-    .select({ id: actors.id })
-    .from(actors)
-    .where(humanOwnerRows)
-    .orderBy(asc(actors.createdAt), asc(actors.id))
-    .limit(1);
+  // Messages need a sender, and Pier has no actor of its own: the owner stands in (messages/byServer.ts).
+  const [owner] = await db.select({ id: actors.id }).from(actors).where(humanOwnerRows).limit(1);
   if (owner === undefined) throw new Error("No owner to record what went live under.");
 
   const build = `${commit} ${builtAt}`;

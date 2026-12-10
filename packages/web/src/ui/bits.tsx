@@ -417,6 +417,8 @@ const ICONS = {
   plus: "M12 5v14M5 12h14",
   close: "M6 6l12 12M18 6L6 18",
   shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5",
+  clock: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
+  alert: "M12 7.5v5M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
 } as const;
 
 /** A line icon, as tall as the text around it unless sized. */

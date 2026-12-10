@@ -122,9 +122,7 @@ export function formatFingerRole(kind: ActorKind, role: ActorRole | undefined): 
   if (kind === "agent") {
     return role === "admin" ? "admin agent" : "agent";
   }
-  if (role === "owner") return "owner";
-  if (role === "admin") return "admin";
-  return "member";
+  return "owner";
 }
 
 /** Formats an agent's runtime harness, optional model, and optional reasoning effort into one compact line. */

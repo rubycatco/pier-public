@@ -3,7 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { BackgroundProcessDto, BackgroundProcessesResponse, ServerFrame } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { createActor, createPgliteDatabase, seedWorkspace } from "../db/testing.ts";
+import { createPgliteDatabase, seedWorkspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
 import { createBackgroundRegistry } from "./backgroundRegistry.ts";
@@ -28,10 +28,9 @@ const processOf = (id: string, name: string): BackgroundProcessDto => ({
 });
 
 describe("background processes on the server", () => {
-  it("are listed to whoever manages their machine, and stopped by asking that machine's daemon", async () => {
+  it("are listed to the owner, on every machine, and stopped by asking that machine's daemon", async () => {
     const mine = await database.db.transaction(seedWorkspace);
     const theirs = await database.db.transaction(seedWorkspace);
-    const member = await database.db.transaction((tx) => createActor(tx, "human"));
     const sent: [string, ServerFrame][] = [];
     const connected = new Set([mine.runnerId, theirs.runnerId]);
     const registry = createBackgroundRegistry({
@@ -48,12 +47,11 @@ describe("background processes on the server", () => {
     const list = async (token: string) => (await api.call<BackgroundProcessesResponse>(token, "GET", "/api/background")).body.processes;
     const stop = (token: string, id: string) => api.call(token, "POST", `/api/background/${id}/stop`, { body: {} });
 
-    // Both seeded owners are workspace owners; a plain member manages no machine.
+    // Whichever machine's row names whom, the owner manages them all; an agent uses pier bg for its own.
     expect((await list(mine.owner.token)).map((entry) => entry.id).toSorted()).toEqual(["p1", "p2"]);
-    expect(await list(member.token)).toEqual([]);
     expect((await api.call(mine.agent.token, "GET", "/api/background")).error?.code).toBe("FORBIDDEN");
 
-    expect((await stop(member.token, "p1")).error?.code).toBe("BACKGROUND_NOT_FOUND");
+    expect((await stop(mine.agent.token, "p1")).error?.code).toBe("FORBIDDEN");
     expect((await stop(mine.owner.token, "p1")).status).toBe(200);
     expect(sent).toEqual([[mine.runnerId, { type: "bg:stop", id: "p1" }]]);
 

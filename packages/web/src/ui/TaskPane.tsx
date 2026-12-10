@@ -136,7 +136,7 @@ export function TaskPane({
     task.status === "waiting" &&
     !asking &&
     (task.waiting_note !== null || mayDecide || answerable);
-  const composerPlaceholder = composerPlaceholderForTask(task, me, upperRef);
+  const composerPlaceholder = composerPlaceholderForTask(task, me.handle, upperRef);
   const hasTimeline = timeline.data !== undefined;
 
   // Reveal a single-line truncated title in the sticky header once the full title in TaskOverview scrolls out of view.
@@ -205,7 +205,6 @@ export function TaskPane({
       {showWaitingBanner && task !== undefined && (
         <TaskWaitingBox
           task={task}
-          myHandle={me.handle}
           asking={false}
           mayDecide={mayDecide}
           answerable={answerable}

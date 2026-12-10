@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
-import type { ActorDto, ChannelsResponse, DocDto, InboxEntry } from "@pier/shared/protocol";
+import type { ActorDto, ChannelsResponse, DocDto } from "@pier/shared/protocol";
 
 import {
   buildMobileConversationListModel,
   type MobileActiveItem,
   type MobileDmRailItem,
+  type MobileInboxLookupEntry,
   type MobilePreview,
 } from "../mobileSidebar.ts";
 import { hashForDoc, hashForTarget, RUNS_HASH } from "../routes.ts";
@@ -34,7 +35,7 @@ import { LIVENESS } from "./Sidebar.tsx";
 
 type ListedChannel = ChannelsResponse["channels"][number];
 
-const unreadOf = (entry: InboxEntry | undefined): Unread | undefined =>
+const unreadOf = (entry: MobileInboxLookupEntry | undefined): Unread | undefined =>
   entry === undefined || entry.unread <= 0
     ? undefined
     : { count: entry.unread, capped: entry.unread_capped, mentioned: entry.mentioned };
@@ -374,7 +375,7 @@ export interface MobileConversationListProps {
   readonly unpinnedChannels: readonly ListedChannel[];
   readonly totalChannelCount: number;
   readonly others: readonly ActorDto[];
-  readonly inboxByTarget: ReadonlyMap<string, InboxEntry>;
+  readonly inboxByTarget: ReadonlyMap<string, MobileInboxLookupEntry>;
   readonly channelWorking: ReadonlyMap<string, string>;
   readonly dmWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;

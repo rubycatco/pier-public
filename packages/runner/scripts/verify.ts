@@ -62,6 +62,8 @@ const manifest = JSON.parse(await readFile(join(packageDirectory, "package.json"
   dependencies: Record<string, string>;
 };
 const dependencies = Object.keys(manifest.dependencies);
+/** Imported by the Pi runtime alone, which the package does not bundle or install (tsdown.config.ts): Pi alone is unavailable. */
+const leftOut = (specifier: string): boolean => specifier.startsWith("@earendil-works/") || specifier === "undici";
 
 // --- The bundles ---
 
@@ -82,12 +84,12 @@ for (const file of files.filter((name) => name.endsWith(".js") && name !== "pier
     if (specifier.startsWith("node:")) continue;
     if (specifier.startsWith(".")) {
       if (!files.includes(posix.normalize(specifier))) outside.push(`${file}: ${specifier}`);
-    } else if (!dependencies.some((name) => specifier === name || specifier.startsWith(`${name}/`))) {
+    } else if (!leftOut(specifier) && !dependencies.some((name) => specifier === name || specifier.startsWith(`${name}/`))) {
       outside.push(`${file}: ${specifier}`);
     }
   }
 }
-check(outside.length === 0, `the daemon's files import one another, Node's modules, and what package.json lists, nothing else (${outside.join(", ") || "so"})`);
+check(outside.length === 0, `the daemon's files import one another, Node's modules, what package.json lists and the Pi packages it leaves out, nothing else (${outside.join(", ") || "so"})`);
 
 // --- Pack and install outside the repository ---
 
@@ -186,8 +188,13 @@ try {
   await within(server.until(() => sent("runner:models") !== undefined), 90_000);
   const models = sent("runner:models");
   const statuses = models?.type === "runner:models" ? Object.entries(models.runtimes).map(([kind, catalog]) => `${kind} ${catalog.status}`) : [];
-  const broken = models?.type === "runner:models" ? Object.entries(models.runtimes).filter(([, catalog]) => catalog.status !== "ok" && /Cannot find|ERR_MODULE|is not a function|undefined/.test(JSON.stringify(catalog))) : [];
+  const broken = models?.type === "runner:models" ? Object.entries(models.runtimes).filter(([kind, catalog]) => kind !== "pi" && catalog.status !== "ok" && /Cannot find|ERR_MODULE|is not a function|undefined/.test(JSON.stringify(catalog))) : [];
   check(models !== undefined && broken.length === 0, `the bundled runtimes load and list their models: ${statuses.join(", ") || "no answer"}${broken.length > 0 ? ` (${JSON.stringify(broken)})` : ""}`);
+  const pi = models?.type === "runner:models" ? models.runtimes.pi : undefined;
+  check(
+    pi?.status === "unavailable" && pi.reason.includes("@earendil-works/pi-coding-agent"),
+    `without the Pi packages, Pi says it is unavailable and why: ${JSON.stringify(pi)}`,
+  );
 
   const runId = "6f1c2a52-8d0e-4b8e-9a37-3c0c6f0f2b11";
   server.send({ type: "run:start", run_id: runId, agent_handle: "verify", runtime: "claude", resume: "56f53859-2390-46ad-abe1-c7db97072b91" });

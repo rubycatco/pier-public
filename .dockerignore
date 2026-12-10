@@ -5,6 +5,7 @@
 .amp
 .agents
 docs
+!docs/manual
 tests
 deploy
 *.log

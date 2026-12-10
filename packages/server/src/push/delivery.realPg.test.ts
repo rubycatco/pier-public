@@ -58,7 +58,8 @@ it("delivers the current request once per eligible installation and rechecks tra
   };
   const [phone, tablet] = await Promise.all([device(false), device(true)]);
   expect(phone.publicKey).toBe(tablet.publicKey);
-  const alternate = await db.transaction(tx => createActor(tx, "human"));
+  // Asked of someone else, the request leaves the owner: an agent, since an approval is only ever the owner's.
+  const alternate = await db.transaction(tx => createActor(tx, "agent"));
   const room = await db.transaction(tx => createConversation(tx, { kind: "private" }, [ws.owner.id, ws.agent.id, alternate.id]));
   const task = (await api.createTask(ws.owner, { title: "Review", assignee: ws.agent.handle, home: `#${room.name}` })).body.task;
   const change = async (body: object) => expect((await api.updateTask(ws.agent, task.ref, body)).status).toBe(200);
@@ -78,7 +79,7 @@ it("delivers the current request once per eligible installation and rechecks tra
   expect(await db.select().from(pushDeliveries)).toHaveLength(2);
   await change({ waiting_note: "Updated question" });
   expect(await db.select().from(pushDeliveries)).toHaveLength(2);
-  await change({ waiting_for: alternate.handle });
+  await change({ waiting_on: "answer", waiting_for: alternate.handle });
   expect(await db.select().from(pushDeliveries)).toHaveLength(0);
   await drain();
   expect(received).toHaveLength(0);

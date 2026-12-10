@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   activeSidebarFooterPlace,
   buildChannelWorkingLabels,
+  buildDmInboxSummaryByTarget,
   buildPinnedSidebarEntries,
   channelBareName,
   createChannelPinController,
@@ -256,9 +257,8 @@ describe("channelBareName", () => {
 });
 
 describe("sidebarFooterPlaces", () => {
-  it("shows Runs, Debug, and Manage to human owners with live work counts and active state", () => {
+  it("shows Runs, Debug, and Manage with live work counts and active state", () => {
     const items = sidebarFooterPlaces({
-      actor: { kind: "human", role: "owner" },
       place: { kind: "debug", filters: { agent: "max" } },
       atWorkCount: 3,
     });
@@ -290,38 +290,16 @@ describe("sidebarFooterPlaces", () => {
     expect(activeSidebarFooterPlace(items)?.label).toBe("Debug");
 
     const usageItems = sidebarFooterPlaces({
-      actor: { kind: "human", role: "owner" },
       place: { kind: "manage_usage", filters: {} },
       atWorkCount: 0,
     });
     expect(activeSidebarFooterPlace(usageItems)?.label).toBe("Manage");
-  });
 
-  it("hides Debug and Manage from non-owner humans and agents while keeping Runs", () => {
-    for (const actor of [
-      { kind: "human", role: "member" },
-      { kind: "human", role: "admin" },
-      { kind: "agent", role: "owner" },
-      { kind: "agent", role: "member" },
-    ] as const) {
-      const items = sidebarFooterPlaces({
-        actor,
-        place: { kind: "conversation", target: "#dev" },
-        atWorkCount: 0,
-      });
-      expect(items).toEqual([
-        {
-          kind: "runs",
-          href: "#/runs",
-          sigil: "runs",
-          label: "Runs",
-          open: false,
-          working: undefined,
-          workingCount: undefined,
-        },
-      ]);
-      expect(activeSidebarFooterPlace(items)).toBeUndefined();
-    }
+    const convItems = sidebarFooterPlaces({
+      place: { kind: "conversation", target: "#dev" },
+      atWorkCount: 0,
+    });
+    expect(activeSidebarFooterPlace(convItems)).toBeUndefined();
   });
 });
 
@@ -704,6 +682,87 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     ).toEqual({
       unread: { count: 3, capped: false, mentioned: false },
       working: "@max is working",
+    });
+  });
+
+  it("rolls DM thread unreads into the parent DM row while suppressing only the exact open stream or thread", () => {
+    const entries = [
+      {
+        conversation: { id: "dm-pick", kind: "dm" as const, name: null, target: "@pick" },
+        unread: 1,
+        unread_capped: false,
+        mentioned: false,
+        last_chat_at: "2026-12-10T07:00:00.000Z",
+        last_message: { sender_handle: "pick", kind: "chat" as const, text: "Main stream ping" },
+      },
+      {
+        conversation: { id: "dm-pick-12", kind: "thread" as const, name: null, target: "@pick:12" },
+        unread: 2,
+        unread_capped: false,
+        mentioned: true,
+        last_chat_at: "2026-12-10T07:05:00.000Z",
+        last_message: { sender_handle: "pick", kind: "chat" as const, text: "Thread reply" },
+      },
+      {
+        conversation: { id: "dm-sam-4", kind: "thread" as const, name: null, target: "@sam:4" },
+        unread: 3,
+        unread_capped: false,
+        mentioned: false,
+        last_chat_at: "2026-12-10T07:06:00.000Z",
+        last_message: { sender_handle: "sam", kind: "chat" as const, text: "Only in thread" },
+      },
+      {
+        conversation: { id: "ch-dev-8", kind: "thread" as const, name: null, target: "#dev:8" },
+        unread: 5,
+        unread_capped: false,
+        mentioned: true,
+        last_chat_at: "2026-12-10T07:07:00.000Z",
+      },
+    ];
+
+    // Elsewhere (`#dev`): `@pick` combines main (1) + thread (2) = 3 with mention and newest thread preview; `@sam` surfaces its 3 thread unreads.
+    const fromElsewhere = buildDmInboxSummaryByTarget(entries, "#dev");
+    expect(fromElsewhere.get("@pick")).toEqual({
+      unread: 3,
+      unread_capped: false,
+      mentioned: true,
+      threadUnread: 2,
+      last_chat_at: "2026-12-10T07:05:00.000Z",
+      last_message: { sender_handle: "pick", kind: "chat", text: "Thread reply" },
+    });
+    expect(fromElsewhere.get("@sam")).toEqual({
+      unread: 3,
+      unread_capped: false,
+      mentioned: false,
+      threadUnread: 3,
+      last_chat_at: "2026-12-10T07:06:00.000Z",
+      last_message: { sender_handle: "sam", kind: "chat", text: "Only in thread" },
+    });
+    expect(fromElsewhere.has("#dev")).toBe(false);
+
+    // Reading `@pick` main stream suppresses only main unread (1), keeping `@pick:12`'s 2 thread unreads visible.
+    const readingMain = buildDmInboxSummaryByTarget(entries, "@pick");
+    expect(readingMain.get("@pick")).toMatchObject({ unread: 2, mentioned: true, threadUnread: 2 });
+
+    // Reading `@sam:4` directly suppresses `@sam:4`'s unread badge so it does not flash.
+    const readingOnlyThread = buildDmInboxSummaryByTarget(entries, "@sam:4");
+    expect(readingOnlyThread.get("@sam")).toMatchObject({ unread: 0, threadUnread: 0 });
+
+    // `summarizeMobileChannelsTab` honors `dmInboxByTarget` when provided, keeping unread DM threads visible while on `@pick`.
+    expect(
+      summarizeMobileChannelsTab({
+        channels: [],
+        others: [{ handle: "pick" }],
+        inboxByTarget: new Map(),
+        dmInboxByTarget: readingMain,
+        channelWorking: new Map(),
+        workingHandles: new Set(),
+        openTarget: "@pick",
+        openSideTask: undefined,
+      }),
+    ).toEqual({
+      unread: { count: 2, capped: false, mentioned: true },
+      working: undefined,
     });
   });
 });
