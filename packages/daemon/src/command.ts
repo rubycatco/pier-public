@@ -88,7 +88,7 @@ const DEFAULT_URL = "http://127.0.0.1:3000";
 /** A week. Longer waits would also overflow Node's timers, which then fire at once. */
 const MAX_IDLE_STOP_MINUTES = 7 * 24 * 60;
 /** Runtimes the daemon can drive; at least one must be on the service's PATH. */
-const RUNTIME_COMMANDS = ["claude", "codex", "agy", "pi"] as const;
+const RUNTIME_COMMANDS = ["claude", "codex", "agy", "pi", "kimi", "dsh"] as const;
 /** Variables install takes along by itself, or must not take from a name. */
 const SET_BY_INSTALL = new Set(["PATH", "PIER_URL", "PIER_RUNNER_TOKEN", "PIER_HOME"]);
 

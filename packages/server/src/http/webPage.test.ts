@@ -1,6 +1,7 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliCompressSync, brotliDecompressSync, gunzipSync, gzipSync } from "node:zlib";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -10,7 +11,9 @@ import type { Database } from "../db/client.ts";
 import { createPgliteDatabase, seedWorkspace } from "../db/testing.ts";
 import { createApp } from "./app.ts";
 
-const PAGE = "<!doctype html><title>Pier</title>";
+const PAGE = "<!doctype html><title>Pier</title><!-- padded content so precompressed output is smaller than raw html -->";
+const SCRIPT = "console.log('pier');\n".repeat(16);
+const FONT_BYTES = new Uint8Array([0x77, 0x4f, 0x46, 0x32, 0x00, 0x01, 0x02, 0x03]);
 
 /** The error code of a response the API answered itself. */
 const errorCode = async (response: Response): Promise<string> => ((await response.json()) as ApiErrorResponse).error.code;
@@ -25,9 +28,15 @@ beforeAll(async () => {
   webRoot = join(outside, "dist");
   await mkdir(join(webRoot, "assets"), { recursive: true });
   await writeFile(join(webRoot, "index.html"), PAGE);
-  await writeFile(join(webRoot, "assets", "app-3f9a.js"), "console.log('pier')");
+  await writeFile(join(webRoot, "index.html.br"), brotliCompressSync(PAGE));
+  await writeFile(join(webRoot, "index.html.gz"), gzipSync(PAGE));
+  await writeFile(join(webRoot, "assets", "app-3f9a.js"), SCRIPT);
+  await writeFile(join(webRoot, "assets", "app-3f9a.js.br"), brotliCompressSync(SCRIPT));
+  await writeFile(join(webRoot, "assets", "app-3f9a.js.gz"), gzipSync(SCRIPT));
+  await writeFile(join(webRoot, "assets", "font-latin.woff2"), FONT_BYTES);
   await writeFile(join(webRoot, "favicon.svg"), "<svg/>");
   await writeFile(join(outside, "secret.txt"), "not for the web");
+  await symlink(join(outside, "secret.txt"), join(webRoot, "escaped-link.txt"));
   app = createApp({ db: database.db, isDraining: () => false, webRoot });
 });
 afterAll(async () => {
@@ -56,9 +65,197 @@ describe("the web page", () => {
     const script = await app.request("/assets/app-3f9a.js");
     const icon = await app.request("/favicon.svg");
 
-    expect([script.status, await script.text()]).toEqual([200, "console.log('pier')"]);
+    expect([script.status, await script.text()]).toEqual([200, SCRIPT]);
     expect(script.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
-    expect([icon.status, icon.headers.get("cache-control")]).toEqual([200, "no-cache"]);
+    expect(script.headers.get("vary")).toBe("Accept-Encoding");
+    expect([icon.status, icon.headers.get("cache-control"), icon.headers.get("vary")]).toEqual([
+      200,
+      "no-cache",
+      "Accept-Encoding",
+    ]);
+  });
+
+  it("negotiates precompressed br and gzip variants per RFC 9110 §12.5.3 while preserving MIME, cache policy, and Vary", async () => {
+    const brScript = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "gzip, deflate, br" },
+    });
+    expect(brScript.status).toBe(200);
+    expect(brScript.headers.get("content-encoding")).toBe("br");
+    expect(brScript.headers.get("vary")).toBe("Accept-Encoding");
+    expect(brScript.headers.get("accept-ranges")).toBe("bytes");
+    expect(brScript.headers.get("content-type")).toContain("text/javascript");
+    expect(brScript.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    const brBytes = Buffer.from(await brScript.arrayBuffer());
+    expect(Number(brScript.headers.get("content-length"))).toBe(brBytes.byteLength);
+    expect(brotliDecompressSync(brBytes).toString("utf8")).toBe(SCRIPT);
+
+    // Higher q-value on gzip beats br; q=0 on br falls back to gzip.
+    const gzipPreferred = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "gzip;q=1.0, br;q=0.5" },
+    });
+    expect(gzipPreferred.headers.get("content-encoding")).toBe("gzip");
+    expect(gzipPreferred.headers.get("vary")).toBe("Accept-Encoding");
+    expect(gunzipSync(Buffer.from(await gzipPreferred.arrayBuffer())).toString("utf8")).toBe(SCRIPT);
+
+    const wildcardMinusBr = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "*;q=0.5, br;q=0" },
+    });
+    expect(wildcardMinusBr.headers.get("content-encoding")).toBe("gzip");
+    expect(wildcardMinusBr.headers.get("vary")).toBe("Accept-Encoding");
+
+    // Identity fallback (absent Accept-Encoding, br/gzip excluded without excluding identity, or identity preferred) carries Vary.
+    for (const header of [undefined, "", "br;q=0, gzip;q=0", "identity;q=1, br;q=0.5"]) {
+      const identityRes = await app.request(
+        "/assets/app-3f9a.js",
+        header === undefined ? undefined : { headers: { "accept-encoding": header } },
+      );
+      expect([header, identityRes.status, identityRes.headers.get("content-encoding")]).toEqual([header, 200, null]);
+      expect(identityRes.headers.get("vary")).toBe("Accept-Encoding");
+      expect(identityRes.headers.get("content-type")).toContain("text/javascript");
+      expect(identityRes.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+      expect(await identityRes.text()).toBe(SCRIPT);
+    }
+
+    // Explicit exclusion of identity with no acceptable variant returns 406 with Vary: Accept-Encoding and no immutable cache header.
+    const rejectedJs = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "*;q=0" },
+    });
+    expect(rejectedJs.status).toBe(406);
+    expect(rejectedJs.headers.get("vary")).toBe("Accept-Encoding");
+    expect(rejectedJs.headers.get("cache-control")).toBeNull();
+
+    const rejectedHead = await app.request("/assets/app-3f9a.js", {
+      method: "HEAD",
+      headers: { "accept-encoding": "*;q=0" },
+    });
+    expect(rejectedHead.status).toBe(406);
+    expect(rejectedHead.headers.get("vary")).toBe("Accept-Encoding");
+    expect((await rejectedHead.arrayBuffer()).byteLength).toBe(0);
+
+    // SPA routes (including trailing-slash routes like /debug/) serve precompressed index.html.
+    for (const spaPath of ["/c/general", "/debug/"]) {
+      const brPage = await app.request(spaPath, { headers: { "accept-encoding": "br, gzip" } });
+      expect([spaPath, brPage.status, brPage.headers.get("content-encoding")]).toEqual([spaPath, 200, "br"]);
+      expect(brPage.headers.get("vary")).toBe("Accept-Encoding");
+      expect(brPage.headers.get("content-type")).toContain("text/html");
+      expect(brPage.headers.get("cache-control")).toBe("no-cache");
+      expect(brotliDecompressSync(Buffer.from(await brPage.arrayBuffer())).toString("utf8")).toBe(PAGE);
+    }
+
+    // HEAD returns negotiated headers and compressed Content-Length with an empty body.
+    const headBr = await app.request("/assets/app-3f9a.js", {
+      method: "HEAD",
+      headers: { "accept-encoding": "br" },
+    });
+    expect(headBr.status).toBe(200);
+    expect(headBr.headers.get("content-encoding")).toBe("br");
+    expect(headBr.headers.get("vary")).toBe("Accept-Encoding");
+    expect(headBr.headers.get("accept-ranges")).toBe("bytes");
+    expect(Number(headBr.headers.get("content-length"))).toBe(brBytes.byteLength);
+    expect((await headBr.arrayBuffer()).byteLength).toBe(0);
+
+    // Identity-only assets (WOFF2) carry Vary: Accept-Encoding on 200 and return 406 when identity is excluded.
+    const fontRes = await app.request("/assets/font-latin.woff2", {
+      headers: { "accept-encoding": "br, gzip" },
+    });
+    expect(fontRes.status).toBe(200);
+    expect(fontRes.headers.get("content-encoding")).toBeNull();
+    expect(fontRes.headers.get("vary")).toBe("Accept-Encoding");
+    expect(fontRes.headers.get("content-type")).toBe("font/woff2");
+    expect(new Uint8Array(await fontRes.arrayBuffer())).toEqual(FONT_BYTES);
+
+    const rejectedFont = await app.request("/assets/font-latin.woff2", {
+      headers: { "accept-encoding": "br, identity;q=0" },
+    });
+    expect(rejectedFont.status).toBe(406);
+    expect(rejectedFont.headers.get("vary")).toBe("Accept-Encoding");
+    expect(rejectedFont.headers.get("cache-control")).toBeNull();
+
+    // Direct and trailing-slash requests for .br/.gz sidecars (and file URLs with trailing slashes) return 404, never 200 or SPA HTML.
+    for (const blocked of [
+      "/assets/app-3f9a.js.br",
+      "/assets/app-3f9a.js.br/",
+      "/assets/app-3f9a.js.gz",
+      "/assets/app-3f9a.js.gz/",
+      "/index.html.br",
+      "/index.html.br/",
+      "/assets/app-3f9a.js/",
+    ]) {
+      const res = await app.request(blocked);
+      expect([blocked, res.status, await errorCode(res)]).toEqual([blocked, 404, "NOT_FOUND"]);
+      expect(res.headers.get("cache-control")).toBeNull();
+    }
+  });
+
+  it("supports single byte-range 206 and 416 responses on both identity and precompressed representations", async () => {
+    const rawLen = Buffer.byteLength(SCRIPT, "utf8");
+    const rawSlice = await app.request("/assets/app-3f9a.js", {
+      headers: { range: "bytes=4-7" },
+    });
+    expect(rawSlice.status).toBe(206);
+    expect(rawSlice.headers.get("content-encoding")).toBeNull();
+    expect(rawSlice.headers.get("vary")).toBe("Accept-Encoding");
+    expect(rawSlice.headers.get("accept-ranges")).toBe("bytes");
+    expect(rawSlice.headers.get("content-range")).toBe(`bytes 4-7/${rawLen}`);
+    expect(rawSlice.headers.get("content-length")).toBe("4");
+    expect(rawSlice.headers.get("cache-control")).toBe("public, max-age=31536000, immutable");
+    expect(await rawSlice.text()).toBe(SCRIPT.slice(4, 8));
+
+    // Large end or suffix values (e.g. int64 max) clamp to the selected representation length (206).
+    const clampedEnd = await app.request("/assets/app-3f9a.js", {
+      headers: { range: "bytes=4-9223372036854775807" },
+    });
+    expect(clampedEnd.status).toBe(206);
+    expect(clampedEnd.headers.get("content-range")).toBe(`bytes 4-${rawLen - 1}/${rawLen}`);
+    expect(clampedEnd.headers.get("content-length")).toBe(String(rawLen - 4));
+    expect(await clampedEnd.text()).toBe(SCRIPT.slice(4));
+
+    const clampedSuffix = await app.request("/assets/app-3f9a.js", {
+      headers: { range: "bytes=-9223372036854775807" },
+    });
+    expect(clampedSuffix.status).toBe(206);
+    expect(clampedSuffix.headers.get("content-range")).toBe(`bytes 0-${rawLen - 1}/${rawLen}`);
+    expect(clampedSuffix.headers.get("content-length")).toBe(String(rawLen));
+    expect(await clampedSuffix.text()).toBe(SCRIPT);
+
+    const rawOutOfBounds = await app.request("/assets/app-3f9a.js", {
+      headers: { range: `bytes=${rawLen}-` },
+    });
+    expect(rawOutOfBounds.status).toBe(416);
+    expect(rawOutOfBounds.headers.get("content-range")).toBe(`bytes */${rawLen}`);
+    expect(rawOutOfBounds.headers.get("vary")).toBe("Accept-Encoding");
+    expect(rawOutOfBounds.headers.get("cache-control")).toBeNull();
+    expect((await rawOutOfBounds.arrayBuffer()).byteLength).toBe(0);
+
+    // Byte ranges on a compressed representation slice the selected .br representation by its exact byte length.
+    const fullBr = brotliCompressSync(SCRIPT);
+    const part1 = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "br", range: "bytes=0-7" },
+    });
+    const part2 = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "br", range: "bytes=8-" },
+    });
+    expect(part1.status).toBe(206);
+    expect(part1.headers.get("content-encoding")).toBe("br");
+    expect(part1.headers.get("vary")).toBe("Accept-Encoding");
+    expect(part1.headers.get("content-range")).toBe(`bytes 0-7/${fullBr.byteLength}`);
+    expect(part1.headers.get("content-length")).toBe("8");
+    expect(part2.status).toBe(206);
+    expect(part2.headers.get("content-encoding")).toBe("br");
+    expect(part2.headers.get("content-range")).toBe(`bytes 8-${fullBr.byteLength - 1}/${fullBr.byteLength}`);
+    const reassembled = Buffer.concat([
+      Buffer.from(await part1.arrayBuffer()),
+      Buffer.from(await part2.arrayBuffer()),
+    ]);
+    expect(brotliDecompressSync(reassembled).toString("utf8")).toBe(SCRIPT);
+
+    const brOutOfBounds = await app.request("/assets/app-3f9a.js", {
+      headers: { "accept-encoding": "br", range: `bytes=${fullBr.byteLength}-` },
+    });
+    expect(brOutOfBounds.status).toBe(416);
+    expect(brOutOfBounds.headers.get("content-encoding")).toBe("br");
+    expect(brOutOfBounds.headers.get("content-range")).toBe(`bytes */${fullBr.byteLength}`);
+    expect(brOutOfBounds.headers.get("vary")).toBe("Accept-Encoding");
   });
 
   it("may load and talk to nothing but its own origin, and may not be framed", async () => {
@@ -90,7 +287,7 @@ describe("the web page", () => {
   });
 
   it("gives nothing from outside its directory", async () => {
-    for (const path of ["/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "/assets/../../secret.txt"]) {
+    for (const path of ["/../secret.txt", "/%2e%2e/secret.txt", "/..%2fsecret.txt", "/assets/../../secret.txt", "/escaped-link.txt"]) {
       const body = await (await app.request(path)).text();
       expect([path, body.includes("not for the web")]).toEqual([path, false]);
     }

@@ -963,10 +963,10 @@ describe("a thread the agent is brought into", () => {
         `[thread starts at 1 in ${channel}] ${owner}  <time>`,
         "  │ the message the thread hangs from",
         "",
-        `[1] ${owner}  <time>`,
+        `[1:1] ${owner}  <time>`,
         "  │ a first reply",
         "",
-        `[2] ${owner}  <time>`,
+        `[1:2] ${owner}  <time>`,
         `  │ ${mention} what do you think?`,
         "</pier-messages>",
       ].join("\n"),
@@ -1016,7 +1016,7 @@ describe("a thread the agent is brought into", () => {
         `The message this thread hangs from, [1] in ${channel}, is too long to show here: pier read '${channel}' --after 0 --limit 1`,
         "",
         `<pier-messages conversation="${thread.target}" thread_in="${channel}">`,
-        `[1] ${owner}  <time>`,
+        `[1:1] ${owner}  <time>`,
         `  │ ${mention} look at this`,
         "</pier-messages>",
       ].join("\n"),
@@ -1040,7 +1040,7 @@ describe("a thread the agent is brought into", () => {
     expect(estimateTokens(delivery?.text ?? "")).toBeLessThan(MAX_INLINE_DELIVERY_TOKENS + 500);
     expect(delivery?.text).toContain(asciiOf(half, "r"));
     expect(delivery?.text).toContain(asciiOf(half));
-    expect(delivery?.text.endsWith(`\n\n1 more message in ${thread.target}, from [2] on, did not fit here: pier read '${thread.target}' --after 1`)).toBe(true);
+    expect(delivery?.text.endsWith(`\n\n1 more message in ${thread.target}, from [1:2] on, did not fit here: pier read '${thread.target}' --after 1`)).toBe(true);
     expect(delivery?.seen[0]?.messages.map((message) => message.conv_seq)).toEqual([1]);
     expect(delivery?.seen[0]).not.toHaveProperty("continuous");
     expect(delivery?.pending).toStrictEqual({ delivered: 2 });
@@ -1077,10 +1077,10 @@ describe("a thread the agent is brought into", () => {
         `[thread starts at 1 in ${channel}] ${owner}  <time>`,
         "  │ the message the thread hangs from",
         "",
-        `[1] ${mention}  <time>`,
+        `[1:1] ${mention}  <time>`,
         "  │ A or B?",
         "",
-        `[2] ${owner}  <time>`,
+        `[1:2] ${owner}  <time>`,
         "  │ B",
         "</pier-messages>",
       ].join("\n"),
@@ -1133,7 +1133,7 @@ describe("a thread the agent is brought into", () => {
     const delivery = await compose(thread.id, { alreadyPending: 1 });
 
     expect(timeless(delivery?.text)).toBe(
-      [wokenBy("a reply in a thread you take part in"), "", `<pier-messages conversation="${thread.target}" thread_in="${channel}">`, `[2] ${owner}  <time>`, "  │ and no mention this time", "</pier-messages>"].join(
+      [wokenBy("a reply in a thread you take part in"), "", `<pier-messages conversation="${thread.target}" thread_in="${channel}">`, `[1:2] ${owner}  <time>`, "  │ and no mention this time", "</pier-messages>"].join(
         "\n",
       ),
     );
@@ -1181,10 +1181,10 @@ describe("a thread the agent has read, where a new session is woken (T-34)", () 
         `[thread starts at 1 in ${channel}] ${owner}  <time>`,
         "  │ the message the thread hangs from",
         "",
-        `[1] ${mention}  <time>`,
+        `[1:1] ${mention}  <time>`,
         "  │ Which one?",
         "",
-        `[2] ${owner}  <time>`,
+        `[1:2] ${owner}  <time>`,
         "  │ The second",
         "</pier-messages>",
         "",
@@ -1220,7 +1220,7 @@ describe("a thread the agent has read, where a new session is woken (T-34)", () 
         wokenBy("a reply in a thread you take part in"),
         "",
         `<pier-messages conversation="${thread.target}" thread_in="${channel}">`,
-        `[2] ${owner}  <time>`,
+        `[1:2] ${owner}  <time>`,
         "  │ The second",
         "</pier-messages>",
       ].join("\n"),
@@ -1345,7 +1345,7 @@ describe("a thread the agent has read, where a new session is woken (T-34)", () 
     expect(delivery?.text).toContain("  │ Which one?");
     expect(delivery?.text).not.toContain("after the long one");
     expect(delivery?.text).not.toContain("the agent's own after it");
-    expect(delivery?.text.endsWith(`2 more messages in ${thread.target}, from [4] on, did not fit here: pier read '${thread.target}' --after 3`)).toBe(true);
+    expect(delivery?.text.endsWith(`2 more messages in ${thread.target}, from [1:4] on, did not fit here: pier read '${thread.target}' --after 3`)).toBe(true);
     expect(delivery?.seen[0]?.messages.map((message) => message.id)).toEqual([question.id, expect.any(String), fits.id]);
     expect(delivery?.pending).toStrictEqual({ delivered: 5, read: { from: 2, to: 3 } });
 

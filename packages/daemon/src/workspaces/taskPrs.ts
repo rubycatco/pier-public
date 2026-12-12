@@ -41,7 +41,7 @@ export const execProgram: Exec = (file, args, { cwd, timeout }) =>
   });
 
 /** What `gh` says of a pull request, as asked for below. */
-interface GhPullRequest {
+export interface GhPullRequest {
   readonly number: number;
   readonly url: string;
   readonly state?: string;
@@ -123,7 +123,7 @@ export function namesTask(message: string, ref: string): boolean {
   return false;
 }
 
-interface Branch {
+export interface Branch {
   readonly repo: string;
   /** Names the branch may have on GitHub: its own, and where it is pushed or tracks. */
   readonly names: ReadonlySet<string>;
@@ -131,11 +131,11 @@ interface Branch {
   readonly head: string | undefined;
 }
 
-class ReadError extends Error {}
+export class ReadError extends Error {}
 
 const firstLine = (text: string): string => text.trim().split("\n").find((line) => line.trim() !== "")?.trim() ?? "";
 
-async function branchOf(exec: Exec, repoPath: string, branch: string): Promise<Branch | undefined> {
+export async function branchOf(exec: Exec, repoPath: string, branch: string): Promise<Branch | undefined> {
   const remote = await exec("git", ["remote", "get-url", "origin"], { cwd: repoPath, timeout: PR_READ_TIMEOUT_MS });
   // No remote called origin (git says so with 2): the repository has no pull requests to wait for.
   if (remote.code === 2 && /no such remote/i.test(remote.stderr)) return undefined;
@@ -154,7 +154,7 @@ async function branchOf(exec: Exec, repoPath: string, branch: string): Promise<B
   return { repo, names, head: head === undefined || head === "" ? undefined : head };
 }
 
-async function gh(exec: Exec, cwd: string, args: readonly string[]): Promise<unknown> {
+export async function gh(exec: Exec, cwd: string, args: readonly string[]): Promise<unknown> {
   const done = await exec("gh", args, { cwd, timeout: PR_READ_TIMEOUT_MS });
   if (done.code !== 0) {
     throw new ReadError(done.code === null ? `gh did not run or did not finish: ${firstLine(done.stderr)}` : `gh said: ${firstLine(done.stderr)}`);
@@ -166,7 +166,7 @@ async function gh(exec: Exec, cwd: string, args: readonly string[]): Promise<unk
   }
 }
 
-function matchOf(pr: GhPullRequest, ref: string, branches: readonly Branch[], repo: string): TaskPullRequestDto["matched_by"] | undefined {
+export function matchOf(pr: GhPullRequest, ref: string, branches: readonly Branch[], repo: string): TaskPullRequestDto["matched_by"] | undefined {
   const same = branches.filter((branch) => branch.repo.toLowerCase() === repo.toLowerCase());
   // A name says nothing of a pull request from a fork, or of one whose head is named as its base (a fork's
   // `main`): a branch that tracks `origin/main` would claim them all.

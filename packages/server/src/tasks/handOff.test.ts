@@ -293,7 +293,7 @@ describe("who sees what a session makes without saying", () => {
     const both = await api.createTask(run.asRun, { title: "Fix it", from_message: fromMessage, home: null });
     expect([both.status, both.error?.message]).toEqual([
       400,
-      `Message ${fromMessage.seq} of ${fromMessage.target} is not seen by everyone. Leave the Home out: a Task's Home is where it came from.`,
+      `Message ${fromMessage.seq} of ${fromMessage.target} is not seen by everyone. Leave the Home out: a Task's Home is where it came from. Only a Task made from a direct conversation may have a public channel or everyone as its Home.`,
     ]);
   });
 
@@ -330,5 +330,67 @@ describe("who sees what a session makes without saying", () => {
     expect((await doc(run.asRun, { home: `#${workspace.channelName}` })).home).toMatchObject({ id: workspace.channelId });
     expect((await doc(agent)).home).toBeNull();
     expect((await doc(owner)).home).toBeNull();
+  });
+});
+
+/** The owner asks the agent in their direct conversation; another agent, not one of the two, is to do it. */
+async function askedInDirect() {
+  const direct = await directConversation();
+  const asked = await api.send(workspace.owner, `@${workspace.agent.handle}`, { content: "the private request: fix the docs page", force: true });
+  expect(asked.status).toBe(201);
+  const other = await inTx((tx) => createActor(tx, "agent"));
+  const seq = asked.body.message.conv_seq;
+  // As the agent names it, and as the owner does.
+  return { direct, asked: asked.body.message, other, from: { target: `@${workspace.owner.handle}`, seq }, fromOwner: { target: `@${workspace.agent.handle}`, seq } };
+}
+const tasksFrom = (caller: Caller, messageId: string) =>
+  api.call<{ tasks: TaskDto[] }>(caller.token, "GET", `/api/tasks?status=all&origin_message_id=${messageId}`);
+
+describe("a Task made from a direct conversation with a Home everyone sees", () => {
+  it("can be given to someone not in it, and reports back there as a Task made from it", async () => {
+    const { direct, asked, other, from } = await askedInDirect();
+    const run = await runIn(direct);
+
+    const task = await make(run.asRun, { from_message: from, home: `#${workspace.channelName}`, assignee: other.handle });
+
+    expect(task.home).toMatchObject({ id: workspace.channelId, kind: "channel" });
+    expect(task.origin_message_id).toBe(asked.id);
+    const said = (await messagesOf(database.db, direct)).at(-1);
+    expect([said?.kind, said?.content]).toEqual(["projection", `${task.ref} was created for @${other.handle}: Fix the flaky test`]);
+    // The two see it under the message; for everyone, too.
+    expect((await tasksFrom(workspace.owner, asked.id)).body.tasks.map((one) => one.ref)).toEqual([task.ref]);
+    expect((await make(run.asRun, { from_message: from, home: null, assignee: other.handle })).home).toBeNull();
+  });
+
+  it("shows whoever does not see the direct conversation neither the message nor that the Task came from it", async () => {
+    const { asked, other, fromOwner } = await askedInDirect();
+    const task = await make(workspace.owner, { from_message: fromOwner, home: `#${workspace.channelName}`, assignee: other.handle });
+
+    expect((await api.task(other, task.ref)).body.task.origin_message_id).toBeNull();
+    expect((await api.task(workspace.owner, task.ref)).body.task.origin_message_id).toBe(asked.id);
+    expect((await tasksFrom(other, asked.id)).body.tasks).toEqual([]);
+
+    const before = await readStatesOf(database.db, other.id);
+    const delivered = await composeDelivery(database.db, { id: other.id, handle: other.handle }, task.workroom_conversation_id, {
+      wakeDepthLimit: 4,
+      firstOfRun: true,
+    });
+    expect(delivered?.text).toContain("Fix the flaky test");
+    expect(delivered?.text).not.toContain("the private request");
+    expect(delivered?.text).not.toContain("From message");
+    expect(delivered?.seen.map((one) => one.conversation_id)).not.toContain(asked.conversation_id);
+    expect(await readStatesOf(database.db, other.id)).toEqual(before);
+    // One of the two is still told where it came from.
+    const theirs = await make(workspace.owner, { from_message: fromOwner, home: `#${workspace.channelName}`, assignee: workspace.agent.handle });
+    expect(await firstDelivery(theirs)).toContain("the private request: fix the docs page");
+  });
+
+  it("may not have a Home that only some see: what it reports back could reach whoever joins later", async () => {
+    const { fromOwner: from, other } = await askedInDirect();
+    const elsewhere = await api.createTask(workspace.owner, { title: "Fix it", from_message: from, home: `@${other.handle}` });
+    expect([elsewhere.status, elsewhere.error?.message]).toEqual([
+      400,
+      `Message ${from.seq} of ${from.target} is not in @${other.handle}. Leave the Home out: a Task's Home is where it came from. Only a Task made from a direct conversation may have a public channel or everyone as its Home.`,
+    ]);
   });
 });

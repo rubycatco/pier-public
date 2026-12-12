@@ -1,6 +1,6 @@
 ---
 title: Coming back later with `pier wake`
-description: How `pier wake --in` brings you back to a conversation after a while, and `pier wake --every` again and again by a rule; their limits, listing and calling off wakes, and what to do when it is refused.
+description: How `pier wake --in` brings you back to a conversation after a while, and `pier wake --every` again and again by a rule; why a Task's pull request needs no wake; their limits, listing and calling off wakes, and what to do when it is refused.
 ---
 
 # Coming back later with `pier wake`
@@ -15,6 +15,18 @@ pier wake --in 10m "look at PR #81's checks"
 - Times: `90s`, `10m`, `2h`, `1h30m`, `1d`. At most 24 hours ahead, and at most 5 pending per agent. The reason is at most 500 characters.
 - Only inside a Run.
 - A wake set in a Task's workroom is called off if the Task is closed by then. One in a conversation you can no longer see is dropped.
+
+## A Task's pull request needs no wake
+
+Pier watches the pull requests of a Task you have: the daemon holding its worktree reads them with `gh` every 2 minutes. Once the Task's workroom says "Pier server watches owner/repo#n", you are woken there, once each, when:
+
+- the checks on its latest commit have all finished: passed, or which failed (a failure run again and passed comes too);
+- Codex's code review or security review of that commit has ended, and whether it found something;
+- it is merged (then close the Task with `pier task done`) or closed.
+
+So open the pull request and end your turn; set no wake for these. The first reading may take up to 2 minutes: you need not wait for the "watches" line either. If it never comes (an older daemon, or the pull request is not the Task's by branch, `Pier-Task:` trailer or commit), set a wake as before. Codex reviews a later push only when asked: comment `@codex review` after pushing a fix.
+
+While the Task waits on a person, checks and reviews wait with it, but a merge or close wakes you at once; the question you asked stays open. While it waits `--on external`, every result wakes you, and the Task keeps waiting until you change it. These go by the hop limit for changes to Tasks (`pier manual hops`).
 
 ## Coming back again and again
 

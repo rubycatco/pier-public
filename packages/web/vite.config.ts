@@ -1,22 +1,30 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile, writeFile } from "node:fs/promises";
 import { posix, relative, resolve, sep } from "node:path";
+import { promisify } from "node:util";
+import { brotliCompress, constants as zlibConstants, gzip } from "node:zlib";
 
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
 import { build, defineConfig, type Plugin, type ResolvedConfig } from "vite";
 
+import {
+  isSharedAppUiModule,
+  shouldPrecacheShellPath,
+  shouldPrecompressPath,
+  vendorChunkName,
+} from "./src/pwa/webBundle.ts";
 import { injectViewSourceBanner } from "./src/pwa/viewSourceBanner.ts";
+
+const brotliCompressAsync = promisify(brotliCompress);
+const gzipAsync = promisify(gzip);
 
 // `pnpm --filter @pier/web dev` serves the page with hot reload and passes the
 // API and the event socket on to a Pier server. In production the server
 // itself serves the built page, so both always share one origin.
 const pierServer = process.env.PIER_URL ?? "http://127.0.0.1:3000";
-
-const ROOT_SHELL_FILE = /\.(?:html|webmanifest|svg|png|ico)$/i;
-const ASSET_SHELL_FILE = /\.(?:js|css|woff2)$/i;
 
 async function collectShellFiles(outDir: string): Promise<{ readonly version: string; readonly manifestPaths: readonly string[] }> {
   const found: string[] = [];
@@ -30,12 +38,7 @@ async function collectShellFiles(outDir: string): Promise<{ readonly version: st
       }
       if (!entry.isFile()) continue;
       const rel = `/${relative(outDir, fullPath).split(sep).join(posix.sep)}`;
-      if (rel === "/sw.js") continue;
-      if (rel.startsWith("/assets/")) {
-        if (ASSET_SHELL_FILE.test(rel)) found.push(rel);
-      } else if (!rel.slice(1).includes("/") && ROOT_SHELL_FILE.test(rel)) {
-        found.push(rel);
-      }
+      if (shouldPrecacheShellPath(rel)) found.push(rel);
     }
   };
   await walk(outDir);
@@ -51,6 +54,50 @@ async function collectShellFiles(outDir: string): Promise<{ readonly version: st
     version: overall.digest("hex").slice(0, 12),
     manifestPaths: found,
   };
+}
+
+/**
+ * Emits maximum-compression `.br` (Brotli quality 11, text mode) and `.gz` (gzip level 9)
+ * sidecars for compressible static assets in `outDir`, skipping any sidecar that does not
+ * shrink the file. Runs after `sw.js` is built so `sw.js` itself is precompressed without
+ * ever entering `PIER_SW_MANIFEST`.
+ */
+async function precompressDist(outDir: string): Promise<void> {
+  const targets: string[] = [];
+  const walk = async (dir: string): Promise<void> => {
+    const entries = await readdir(dir, { withFileTypes: true });
+    for (const entry of entries) {
+      const fullPath = resolve(dir, entry.name);
+      if (entry.isDirectory()) {
+        await walk(fullPath);
+        continue;
+      }
+      if (!entry.isFile()) continue;
+      const rel = `/${relative(outDir, fullPath).split(sep).join(posix.sep)}`;
+      if (shouldPrecompressPath(rel)) targets.push(fullPath);
+    }
+  };
+  await walk(outDir);
+
+  await Promise.all(
+    targets.map(async (fullPath) => {
+      const raw = await readFile(fullPath);
+      const [br, gz] = await Promise.all([
+        brotliCompressAsync(raw, {
+          params: {
+            [zlibConstants.BROTLI_PARAM_QUALITY]: 11,
+            [zlibConstants.BROTLI_PARAM_MODE]: zlibConstants.BROTLI_MODE_TEXT,
+            [zlibConstants.BROTLI_PARAM_SIZE_HINT]: raw.byteLength,
+          },
+        }),
+        gzipAsync(raw, { level: 9 }),
+      ]);
+      const writes: Promise<void>[] = [];
+      if (br.byteLength < raw.byteLength) writes.push(writeFile(`${fullPath}.br`, br));
+      if (gz.byteLength < raw.byteLength) writes.push(writeFile(`${fullPath}.gz`, gz));
+      await Promise.all(writes);
+    }),
+  );
 }
 
 /**
@@ -96,6 +143,7 @@ function pierServiceWorkerPlugin(stamp: string | undefined): Plugin {
           },
         },
       });
+      await precompressDist(outDir);
     },
   };
 }
@@ -150,6 +198,28 @@ const buildStamp = process.env.PIER_BUILD_STAMP;
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), pierViewSourceBannerPlugin(), pierServiceWorkerPlugin(buildStamp)],
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          includeDependenciesRecursively: false,
+          groups: [
+            {
+              debugName: "vendor",
+              priority: 20,
+              name: (moduleId) => vendorChunkName(moduleId),
+            },
+            {
+              debugName: "shared-ui",
+              priority: 10,
+              name: "shared-ui",
+              test: (moduleId) => isSharedAppUiModule(moduleId),
+            },
+          ],
+        },
+      },
+    },
+  },
   server: {
     proxy: {
       // Host is passed through unchanged, so it matches the page's Origin, as the server requires of

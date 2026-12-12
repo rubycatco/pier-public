@@ -1,0 +1,61 @@
+/**
+ * A Task's page (`#/t/T-n`) on a phone. The whole overview pinned above the messages would take half the screen, and
+ * nearly all of it once the keyboard is up, so a phone pins only one line (status and title) and, when the Task
+ * waits for the signed-in person, the box they answer in; the overview itself scrolls away at the top of the
+ * messages, as in the Task pane beside the board.
+ */
+import { useState } from "react";
+
+import { statusLabel } from "../tasks/board.ts";
+import { CHIP, TONE } from "./bits.tsx";
+import { ReferencesChip } from "./References.tsx";
+import { TASK_STATUS_TONE, TaskOverview, TaskWaitingBox, useTaskActions } from "./TaskPanel.tsx";
+
+/** Pinned above a phone's Task messages: one line with the status and title, then the box to answer in when asked. */
+export function TaskPhoneStrip({ taskRef }: { readonly taskRef: string }) {
+  const { task, busy, mayDecide, answerable, deciding, note, asking, setDeciding, setNote, change } = useTaskActions(taskRef);
+  if (task === undefined) return null;
+  const showWaiting = task.status === "waiting" && !asking && (task.waiting_note !== null || mayDecide || answerable);
+  return (
+    <section aria-label={`Task ${task.ref}`} className="shrink-0">
+      <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-ink-200/80 bg-ink-50/50 px-3 py-1.5 dark:border-ink-800 dark:bg-ink-900/50">
+        <span className={`${CHIP} max-w-[55%] min-w-0 shrink-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}><span className="truncate">{statusLabel(task)}</span></span>
+        <p title={task.title} className="min-w-0 flex-1 truncate text-xs font-medium text-ink-700 dark:text-ink-300">
+          {task.title}
+        </p>
+        <ReferencesChip refText={task.ref} compact />
+      </div>
+      {showWaiting && (
+        <TaskWaitingBox
+          task={task}
+          asking={false}
+          mayDecide={mayDecide}
+          answerable={answerable}
+          deciding={deciding}
+          note={note}
+          busy={busy}
+          setDeciding={setDeciding}
+          setNote={setNote}
+          onSubmitDecision={(choice) => void change(choice)}
+          variant="banner"
+        />
+      )}
+    </section>
+  );
+}
+
+/** The Task's overview at the top of a phone's Task messages, scrolling away with them. */
+export function TaskPhoneOverview({ taskRef }: { readonly taskRef: string }) {
+  const actions = useTaskActions(taskRef);
+  const [askOpen, setAskOpen] = useState(false);
+  if (actions.task === undefined) return null;
+  return (
+    <TaskOverview
+      actions={actions}
+      askOpen={askOpen}
+      onToggleAsk={() => setAskOpen((now) => !now)}
+      onCloseAsk={() => setAskOpen(false)}
+      inSidebar
+    />
+  );
+}

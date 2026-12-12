@@ -28,6 +28,7 @@ const USAGE = `Usage: pier-server <command>
                BUCKET_NAME: keep attachments in this S3 bucket instead, such as one fly storage create made; it then also needs
                AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and AWS_REGION (default auto).
                Files already in PIER_DATA_DIR/attachments are copied with node packages/server/src/attachments/copyToBucket.ts.
+               PIER_SLOW_OPERATION_MS (default 200): log HTTP requests and background ticks taking longer than this many milliseconds.
                PIER_RUN_LEASE_SECONDS (default 600): a Run whose daemon reports nothing for this long is ended.
                PIER_WAKE_DEPTH_LIMIT (default 4): how many hops agents may wake each other, and themselves with
                pier wake, before a person has to speak. Changes to Tasks wake up to four times as many.
@@ -46,7 +47,7 @@ const USAGE = `Usage: pier-server <command>
                Asks for it twice at a terminal, otherwise reads it from standard input.
   agent create <handle>
                Add an agent, working on the only runner, in #general.
-               --runtime <name>  claude (default), codex, antigravity or pi
+               --runtime <name>  claude (default), codex, antigravity, pi, kimi or dsh
                --model <name>    the runtime's own name of a model (default: the runtime's default)
                --effort <name>   the runtime's own name of a reasoning effort, such as high (default: the runtime's default)
                --runner <name>   when there is more than one

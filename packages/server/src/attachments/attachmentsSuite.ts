@@ -8,10 +8,13 @@ import { readdir } from "node:fs/promises";
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { MAX_ATTACHMENT_BYTES, attachmentIdOf, type ApiErrorResponse, type AttachmentResponse } from "@pier/shared/protocol";
+import { and, eq } from "drizzle-orm";
+
+import { MAX_ATTACHMENT_BYTES, attachmentIdOf, type ApiErrorResponse, type AttachmentResponse, type SendMessageResponse } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
 import { createActor, createConversation, createPgliteDatabase, seedWorkspace, setRunStatus, startRun, type Workspace } from "../db/testing.ts";
+import { conversations } from "../db/schema.ts";
 import { createApp } from "../http/app.ts";
 import type { FileStore } from "./store.ts";
 
@@ -57,6 +60,22 @@ export function describeAttachments(where: string, open: () => Promise<Backend>)
   }
 
   const download = (caller: Caller, path: string) => app.request(path, { headers: headersOf(caller) });
+  async function send(caller: Caller, target: string, content: string): Promise<SendMessageResponse> {
+    const response = await app.request(`/api/conversations/${encodeURIComponent(target)}/messages`, {
+      method: "POST",
+      headers: headersOf(caller, { "content-type": "application/json" }),
+      body: JSON.stringify({ content }),
+    });
+    const body = (await response.json()) as SendMessageResponse;
+    expect(response.status, JSON.stringify(body)).toBe(201);
+    return body;
+  }
+  /** The threads under the message, made or not: none until its first reply. */
+  const threadsUnder = (messageId: string) =>
+    database.db
+      .select({ id: conversations.id })
+      .from(conversations)
+      .where(and(eq(conversations.kind, "thread"), eq(conversations.parentMessageId, messageId)));
   /** What is kept, and what waits to be: nothing an upload leaves behind is missed. */
   const filesKept = async (): Promise<string[]> => {
     const waiting = await readdir(backend.store.incoming).catch(() => []);
@@ -142,6 +161,53 @@ export function describeAttachments(where: string, open: () => Promise<Backend>)
       }
       expect(await filesKept()).toEqual(before);
       expect((await download(owner, "/api/attachments/not-an-id")).status).toBe(404);
+    });
+
+    it("go under a message that has no reply yet, making no thread until the reply that links them (T-331)", async () => {
+      const { owner, agent, channelName } = await seed();
+      const { message: root } = await send(owner, `#${channelName}`, "What does the log say?");
+      const thread = `#${channelName}:${root.conv_seq}`;
+
+      const made = await upload(agent, `?to=${encodeURIComponent(thread)}&name=log.txt`, Buffer.from("all quiet"), "text/plain");
+
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      // Nothing new for anyone to see or follow until someone replies.
+      expect(await threadsUnder(root.id)).toEqual([]);
+      const { message: reply } = await send(owner, thread, `Here: ${made.body.attachment.markdown}`);
+      expect((await threadsUnder(root.id)).map((row) => row.id)).toEqual([reply.conversation_id]);
+      const got = await download(owner, made.body.attachment.path);
+      expect([got.status, await got.text()]).toEqual([200, "all quiet"]);
+
+      // The same under a direct message, and once the thread exists the file is kept under it.
+      const { message: direct } = await send(owner, `@${agent.handle}`, "Your notes?");
+      const underDirect = await upload(agent, `?to=${encodeURIComponent(`@${owner.handle}:${direct.conv_seq}`)}&name=notes.txt`, Buffer.from("notes"), "text/plain");
+      expect(underDirect.status, JSON.stringify(underDirect.body)).toBe(201);
+      expect(underDirect.body.attachment.conversation_id).toBe(direct.conversation_id);
+      const inThread = await upload(agent, `?to=${encodeURIComponent(thread)}&name=more.txt`, Buffer.from("more"), "text/plain");
+      expect(inThread.body.attachment.conversation_id).toBe(reply.conversation_id);
+    });
+
+    it("refuse a thread that has no reply yet where its message could not be replied to, keeping nothing", async () => {
+      const { owner, agent, channelName } = await seed();
+      const { outsider, room } = await database.db.transaction(async (tx: DbTx) => ({
+        outsider: await createActor(tx, "human"),
+        room: await createConversation(tx, { kind: "private" }, [owner.id]),
+      }));
+      const { message: secret } = await send(owner, `#${room.name}`, "Only for me.");
+      const { message: doomed } = await send(owner, `#${channelName}`, "Archived soon.");
+      const before = await filesKept();
+
+      for (const stranger of [outsider, agent]) {
+        const refused = await upload(stranger, `?to=${encodeURIComponent(`#${room.name}:${secret.conv_seq}`)}`, Buffer.from(`unseen ${stranger.id}`));
+        expect(refused.code).toBe("CONVERSATION_NOT_FOUND");
+      }
+      expect((await upload(owner, `?to=${encodeURIComponent(`#${channelName}:999`)}`, Buffer.from("no such message"))).code).toBe("INVALID_REQUEST");
+      const archived = await app.request(`/api/channels/${doomed.conversation_id}/archive`, { method: "POST", headers: headersOf(owner) });
+      expect(archived.status).toBe(200);
+      expect((await upload(owner, `?to=${doomed.conversation_id}:${doomed.conv_seq}`, Buffer.from("too late"))).code).toBe("CONVERSATION_ARCHIVED");
+      expect(await filesKept()).toEqual(before);
+      expect(await threadsUnder(secret.id)).toEqual([]);
+      expect(await threadsUnder(doomed.id)).toEqual([]);
     });
 
     it("refuse a file larger than the limit as it arrives, keeping none of it, and an upload that names no conversation", async () => {

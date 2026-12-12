@@ -123,6 +123,9 @@ async function setRole(role: "admin" | "member"): Promise<void> {
 }
 
 // One Run, one conversation: the tests are steps and run in order.
+/** The number a message got, from what `pier send` printed. */
+const sentSeq = (output: string): number => Number(/as message (\d+)\./.exec(output)?.[1]);
+
 describe("pier, used by an agent inside a Run", () => {
   it("runs with the Run's own token and neither the runner's nor the owner's", async () => {
     const environment = await runCommand("sh", ["-c", "env"], agentEnv);
@@ -306,6 +309,9 @@ describe("pier, used by an agent inside a Run", () => {
     // Its Run has not seen the question: it is shown it, and the Task keeps waiting.
     const unseen = await asAgent(["task", "answer", plan, "By", "runner."]);
     expect([unseen.code, unseen.stdout]).toEqual([1, expect.stringContaining("  │ in progress → waiting; waits for an answer from")]);
+    // A workroom's messages keep their own numbers: no thread is made up for them (T-234).
+    expect(unseen.stdout).toMatch(/\n\n\[\d+\] @/);
+    expect(unseen.stdout).not.toMatch(/\[\d+:\d+\]/);
     const answered = await asAgent(["task", "answer", plan, "By", "runner."]);
     expect([answered.code, answered.stderr, answered.stdout.split("\n")[0]]).toEqual([0, "", `Answered. ${plan}  Queue view`]);
     expect(answered.stdout).toContain("  status      in progress");
@@ -445,7 +451,7 @@ describe("pier, used by an agent inside a Run", () => {
 
     // Options and words a command takes none of are refused, not ignored.
     const usage = "Run `pier --help` for usage.\n";
-    expect(await asOwner(["doc", "list", "drafts"])).toMatchObject({ code: 2, stdout: "" });
+    expect(await asOwner(["doc", "list", "drafts", "notes"])).toMatchObject({ code: 2, stdout: "" });
     expect(await asAgent(["inbox", "--unread"])).toMatchObject({ code: 2, stderr: `pier: pier inbox takes no arguments, not "--unread".\n${usage}` });
     expect(await asAgent(["actors", "--json-ish"])).toMatchObject({ code: 2 });
     expect(await asOwner(["task", "show", task, "now"])).toMatchObject({
@@ -457,6 +463,110 @@ describe("pier, used by an agent inside a Run", () => {
     expect(await asAgent(["read", channel, "5"])).toMatchObject({ code: 2, stderr: expect.stringContaining("Too many arguments") });
     // Nothing that was refused happened.
     expect((await asOwner(["doc", "show", doc])).stdout).toContain("working");
+  });
+
+  it("reads a message by its reference, with the places that refer to it, and lists each reference (T-212, T-219)", async () => {
+    const task = /^Created (T-\d+)/m.exec((await asOwner(["task", "create", "Referenced", "work"])).stdout)?.[1] ?? "";
+    const root = sentSeq((await asOwner(["send", channel, "--force", "A topic with no replies yet."])).stdout);
+    const cite = sentSeq((await asAgent(["send", task, "--force", `See ${channel}:${root} for ${task}.`])).stdout);
+    expect([task, root > 0, cite > 0]).toEqual([expect.stringMatching(/^T-\d+$/), true, true]);
+
+    // A channel message with no replies: the message, a word on its thread, and what refers to it. No thread is made.
+    const message = await asOwner(["read", `${channel}:${root}`]);
+    expect([message.code, message.stderr]).toEqual([0, ""]);
+    expect(message.stdout).toContain(`${channel}:${root}: message ${root} of ${channel}\n\n[${root}] @${workspace.owner.handle}`);
+    expect(message.stdout).toContain(`No replies yet: pier send '${channel}:${root}' starts its thread.`);
+    expect(message.stdout).toContain(`Referenced in 1 place, latest first:\n  ${task}:${cite}  @${workspace.agent.handle}`);
+    expect(message.stdout).toContain(`│ See ${channel}:${root} for ${task}.`);
+    expect((await asOwner(["read", `${channel}:${root}`])).stdout).toContain("No replies yet");
+    // The agent reads the owner's message by its reference: it is read, so a reply goes out without being held back.
+    expect((await asAgent(["read", `${channel}:${root}`])).code).toBe(0);
+    expect(await asAgent(["send", channel, "Seen it."])).toMatchObject({ code: 0 });
+    // A Task made from the message is one more place there (its reports start the message's thread).
+    const made = /^Created (T-\d+)/m.exec((await asOwner(["task", "create", "Follow", "up", "--from-msg", `${channel}:${root}`])).stdout)?.[1] ?? "";
+    expect(made).toMatch(/^T-\d+$/);
+    expect((await asOwner(["read", `${channel}:${root}`])).stdout).toContain(`Referenced in 2 places, latest first:\n  ${made}  made from this message  `);
+
+    // A message of a Task's workroom: the message, with the few before it.
+    const fromCite = await asOwner(["read", `${task}:${cite}`]);
+    expect(fromCite.stdout).toMatch(new RegExp(`^${task}: messages ${Math.max(1, cite - 2)} to ${cite} of ${cite}\n`));
+    expect(fromCite.stdout).toContain(`[${cite}] @${workspace.agent.handle}`);
+    expect(fromCite.stdout).toContain(`Nothing refers to ${task}:${cite} yet.`);
+    // A small --limit still holds the message itself.
+    expect((await asOwner(["read", `${task}:${cite}`, "--limit", "1"])).stdout).toMatch(new RegExp(`^${task}: message ${cite} of ${cite}\n`));
+    expect(await asOwner(["send", `${task}:${cite}`, "a reply"])).toMatchObject({ code: 1 });
+    expect(await asOwner(["read", `${task}:${cite + 50}`])).toMatchObject({ code: 1, stderr: expect.stringContaining("was not found") });
+
+    // Ten notes in one channel are one place, with the newest of them; --refs lists each of the eleven.
+    let last = 0;
+    for (let note = 1; note <= 10; note += 1) last = sentSeq((await asOwner(["send", channel, "--force", `Note ${note} on ${task}.`])).stdout);
+    const page = await asOwner(["read", task]);
+    expect(page.stdout).toContain(`Referenced in 2 places, latest first:\n  ${channel}:${last}  @${workspace.owner.handle}  `);
+    expect(page.stdout).toContain(`· 10 times in ${channel}\n    │ Note 10 on ${task}.\n  ${task}:${cite}  @${workspace.agent.handle}  `);
+    expect(page.stdout).not.toContain("more places");
+    const all = await asOwner(["read", task, "--refs", "--limit", "4"]);
+    expect(all.stdout.split("\n")[0]).toBe(`${task} is referred to 11 times, newest first:`);
+    expect(all.stdout.trimEnd().split("\n").slice(-2)).toEqual([
+      expect.stringMatching(new RegExp(`^  ${task}:${cite}  @${workspace.agent.handle}  `)),
+      `    │ See ${channel}:${root} for ${task}.`,
+    ]);
+    // Paging on through the workroom repeats no list.
+        expect((await asOwner(["read", task, "--after", "1"])).stdout).not.toContain("Referenced in");
+
+    // --unread lists only what is new since the last read, once; with nothing new it adds nothing (T-218).
+    const quiet = await asOwner(["read", task, "--unread"]);
+    expect(quiet.stdout).toMatch(new RegExp(`^${task}: nothing to show \\(\\d+ messages, read up to \\d+\\)\\.\\n$`));
+    const noted = sentSeq((await asAgent(["send", channel, "--force", `New word on ${task}.`])).stdout);
+    const fresh = await asOwner(["read", task, "--unread"]);
+    expect(fresh.stdout.startsWith(`${quiet.stdout.trimEnd()}\n\nNew references to ${task} since you last read it, in 1 place, latest first:\n`)).toBe(true);
+    expect(fresh.stdout).toMatch(new RegExp(`\\n  ${channel}:${noted}  @${workspace.agent.handle}  .+\\n    │ New word on ${task}\\.\\n$`));
+    expect((await asOwner(["read", task, "--unread"])).stdout).toBe(quiet.stdout);
+
+    // A message with a thread: its thread's read lists what refers to the message, and with --unread what is new.
+    await asAgent(["send", `${channel}:${root}`, "--force", "A reply."]);
+    const thread = await asOwner(["read", `${channel}:${root}`]);
+    expect(thread.stdout).toMatch(/\n\nReferenced in \d+ places?, latest first:\n/);
+    expect(thread.stdout).toContain(`\n  ${task}:${cite}  @${workspace.agent.handle}  `);
+    expect((await asOwner(["read", `${channel}:${root}`, "--unread"])).stdout).not.toContain("New references");
+  });
+
+  it("numbers a thread's replies with the message it hangs from, and sends to a cited reply's thread only (T-234)", async () => {
+    const owner = `@${workspace.owner.handle}`;
+    const root = sentSeq((await asOwner(["send", channel, "--force", "Where should the release notes go?"])).stdout);
+    const thread = `${channel}:${root}`;
+    await asOwner(["send", thread, "In the PR body, I think."]);
+    // Each reply is shown as `<root>:<n>`: nothing shown reads as message 1 of the channel.
+    const read = await asAgent(["read", thread]);
+    expect(read.stdout).toContain(`${thread}: reply 1 of 1\n\n[${root}:1] ${owner}  `);
+    expect(read.stdout).not.toMatch(/^\[1\] .*\n  │ In the PR body/m);
+
+    // A reply that came in the meantime is held back as the thread shows it, and the send says which reply it became.
+    await asOwner(["send", thread, "Or in a Doc?"]);
+    const heldBack = await asAgent(["send", thread, "The PR body, with a section of its own."]);
+    expect([heldBack.code, heldBack.stdout]).toEqual([3, expect.stringContaining(`\n\n[${root}:2] ${owner}  `)]);
+    expect(heldBack.stdout).not.toMatch(/^\[2\] .*\n  │ Or in a Doc/m);
+    const sent = await asAgent(["send", thread, "--send-draft"]);
+    expect([sent.code, sent.stdout.trim()]).toEqual([0, `Sent to ${thread} as reply ${root}:3.`]);
+    expect((await asAgent(["read", thread, "--after", "1"])).stdout.split("\n")[0]).toBe(`${thread}: replies 2 to 3 of 3`);
+
+    // A cited reply opens with `pier read`; as where to send, it is refused, and the refusal names its thread.
+    const cited = await asAgent(["read", `${thread}:2`]);
+    expect([cited.code, cited.stdout]).toEqual([0, expect.stringContaining(`[${root}:2] ${owner}  `)]);
+    const refused = await asAgent(["send", `${thread}:2`, "--force", "Lost?"]);
+    expect([refused.code, refused.stderr]).toEqual([
+      1,
+      expect.stringContaining(`${thread}:2 is reply 2 in the thread ${thread}, and a reply has no thread of its own: send to '${thread}'.`),
+    ]);
+
+    // The same for a direct conversation's thread, cited with both handles: to the agent its thread is `@<owner>:<n>`.
+    const topic = sentSeq((await asOwner(["send", `@${workspace.agent.handle}`, "A question for you."])).stdout);
+    await asOwner(["send", `@${workspace.agent.handle}:${topic}`, "Take your time."]);
+    const dm = `dm:${[workspace.agent.handle, workspace.owner.handle].toSorted().join("+")}:${topic}:1`;
+    expect(await asAgent(["read", dm])).toMatchObject({ code: 0, stdout: expect.stringContaining(`[${topic}:1] ${owner}  `) });
+    expect(await asAgent(["send", dm, "--force", "Lost?"])).toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining(`${dm} is reply 1 in the thread ${owner}:${topic}, and a reply has no thread of its own: send to '${owner}:${topic}'.`),
+    });
   });
 
   it("makes a Doc from standard input, changes it by quoting, and shows who wrote what", async () => {
@@ -484,7 +594,7 @@ describe("pier, used by an agent inside a Run", () => {
     expect(refused.stdout).toContain("│ Ship on Friday.");
     expect((await asAgent(["read", ref])).stdout).toContain(`Changed ${ref} to version 2`);
     // Made in the Run's session in the channel, it has the channel for its Home.
-    expect((await asOwner(["doc", "list"])).stdout).toMatch(new RegExp(`^${ref}\\s+v2\\s+working\\s+${channel}\\s+Release plan$`, "m"));
+    expect((await asOwner(["doc", "list"])).stdout).toMatch(new RegExp(`^\\s*${ref}\\s+v2\\s+working\\s+${channel}\\s+Release plan$`, "m"));
     expect((await asOwner(["doc", "edit", ref, "--old", "a"])).code).toBe(2);
   });
 
@@ -556,6 +666,30 @@ describe("pier, used by an agent inside a Run", () => {
     const held = await asAgent(["doc", "edit", ref, "--old", "Watch the graphs.", "--new", "Watch the error rate."]);
     expect(held.code).toBe(1);
     expect(held.stdout).toContain(`you had not seen [${later}] on the text you are changing`);
+  });
+
+  it("puts Docs in folders, lists them by folder, moves and archives several, and fails when one fails (T-228)", async () => {
+    const created = await asOwner(["doc", "create", "Rollback", "--folder", "/Ops//Release/", "--file", "/dev/null"]);
+    const ref = /Created (D-\d+)/.exec(created.stdout)?.[1] ?? "";
+    expect(created.stdout).toContain(`Created ${ref}  Rollback  in ops/release/`);
+    const other = /Created (D-\d+)/.exec((await asOwner(["doc", "create", "Checklist", "--folder", "ops", "--file", "/dev/null"])).stdout)?.[1] ?? "";
+    expect((await asOwner(["doc", "list", "ops"])).stdout).toMatch(new RegExp(`^ops/\n\\s+${other}\\s.*Checklist\nops/release/\n\\s+${ref}\\s.*Rollback$`, "m"));
+
+    const moved = await asOwner(["doc", "mv", ref, "D-999999", "ops/old"]);
+    expect(moved.code).toBe(1);
+    expect(moved.stdout).toContain(`${ref}  → ops/old/  Rollback`);
+    expect(moved.stdout).toContain("D-999999  not changed:");
+    expect((await asOwner(["doc", "show", ref])).stdout).toContain("in ops/old/)");
+    expect((await asOwner(["doc", "mv", ref, other])).code).toBe(2);
+
+    const archived = await asOwner(["doc", "archive", ref, other]);
+    expect([archived.code, archived.stdout.trim()]).toEqual([0, `${ref}  archived  Rollback\n${other}  archived  Checklist`]);
+    expect((await asOwner(["doc", "list", "ops"])).stdout.trim()).toBe("No Docs in ops.");
+    expect((await asOwner(["doc", "list", "ops", "--archived"])).stdout).toContain(ref);
+    expect((await asOwner(["doc", "settle", ref])).code).toBe(1);
+    expect((await asOwner(["doc", "unarchive", ref])).stdout.trim()).toBe(`${ref}  working  Rollback`);
+    expect((await asOwner(["doc", "mv", ref, "--root"])).stdout.trim()).toBe(`${ref}  → (no folder)  Rollback`);
+    expect((await asOwner(["search", "Checklist", "--folder", "ops"])).stdout).toContain(other);
   });
 
   it("attaches files and downloads them, byte for byte, through the daemon's proxy", async () => {

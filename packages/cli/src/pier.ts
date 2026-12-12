@@ -20,6 +20,16 @@ import {
   type InboxResponse,
   type TasksResponse,
   type ReadMessagesResponse,
+  type RefsResponse,
+  DEFAULT_REFS_PAGE,
+  MAX_REFS_PAGE,
+  messageLabel,
+  namesMessage,
+  parseRef,
+  threadOf,
+  type ThreadOf,
+  REFS_GROUP_PLACE,
+  REFS_PATH,
   type RunsResponse,
   type RunLogsResponse,
   SIDE_QUESTION_LIMITS,
@@ -38,7 +48,7 @@ import { ApiError, connect, UsageError, type Client } from "./api.ts";
 import { atMost, conversationTarget, noArguments } from "./arguments.ts";
 import { attach, download } from "./attachments.ts";
 import { dropDraft, loadDraft, saveDraft, stateDirectory } from "./drafts.ts";
-import { formatActors, formatChannels, formatCreatedChannel, formatGuide, formatMembership, formatRenamed, formatInbox, formatLogEntry, formatMembers, formatMessages, formatRunLogs, formatRuns, formatSearch, formatSideAnswer, formatWatch, withJoined, withNotWoken } from "./format.ts";
+import { formatActors, formatAllRefs, formatNewRefsFooter, formatRefsFooter, formatChannels, formatCreatedChannel, formatGuide, formatMembership, formatRenamed, formatInbox, formatLogEntry, formatMembers, formatMessages, formatRunLogs, formatRuns, formatSearch, formatSideAnswer, formatWatch, withJoined, withNotWoken } from "./format.ts";
 import { DEBUG_HELP, debugCommand } from "./debug.ts";
 import { DOC_HELP, docCommand } from "./doc.ts";
 import { HELP } from "./help.ts";
@@ -81,12 +91,14 @@ async function inbox({ client, show }: Context, args: string[]): Promise<number>
 }
 
 async function search({ client, show }: Context, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { in: { type: "string" }, limit: { type: "string" } } });
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { in: { type: "string" }, folder: { type: "string" }, limit: { type: "string" }, sort: { type: "string" } } });
   const words = positionals.join(" ").trim();
   if (words === "") throw new UsageError("Say what to search for: pier search <words...>.");
   const query = new URLSearchParams({ q: words });
   if (values.in !== undefined) query.set("in", targetFrom(values.in));
+  if (values.folder !== undefined) query.set("folder", values.folder);
   if (values.limit !== undefined) query.set("limit", values.limit);
+  if (values.sort !== undefined) query.set("sort", values.sort);
   show(await client.get<SearchResponse>(`/api/search?${query.toString()}`), formatSearch);
   return EXIT.done;
 }
@@ -312,19 +324,99 @@ async function read({ client, show }: Context, args: string[]): Promise<number> 
       after: { type: "string" },
       before: { type: "string" },
       limit: { type: "string" },
+      refs: { type: "boolean", default: false },
     },
   });
+  atMost(1, positionals, "Name one conversation or message: pier read <target>.");
+  const target = targetFrom(positionals[0]);
+  if (values.refs) {
+    if (values.unread || values.after !== undefined || values.before !== undefined) {
+      throw new UsageError("--refs lists each reference to it, from the newest on; it takes --limit for how many to fetch at a time, not --unread, --after or --before.");
+    }
+    show(await allRefs(client, target, values.limit), formatAllRefs);
+    return EXIT.done;
+  }
   const query = new URLSearchParams();
   if (values.unread) query.set("unread", "true");
   for (const name of ["after", "before", "limit"] as const) {
     const value = values[name];
     if (value !== undefined) query.set(name, value);
   }
+  // Paging on through a conversation repeats neither the message asked about nor what refers to it. A Task, a Doc
+  // and a thread's message come with what refers to them: the newest, or with --unread what is new since (T-218).
+  const paging = values.unread || values.after !== undefined || values.before !== undefined;
+  const refsAsked = values.unread ? "new" : paging ? undefined : "all";
+  const withRefs = (page: URLSearchParams): URLSearchParams =>
+    refsAsked === undefined ? page : new URLSearchParams([...page, ["refs", refsAsked]]);
+  const refsFooter = (refs: RefsResponse | undefined): string =>
+    refs === undefined ? "" : refsAsked === "new" ? formatNewRefsFooter(refs) : formatRefsFooter(refs);
+  const readPage = async (conversation: string, page: URLSearchParams): Promise<ReadMessagesResponse> => {
+    const path = messagesPath(conversation);
+    return client.get<ReadMessagesResponse>(page.size === 0 ? path : `${path}?${page}`);
+  };
 
-  atMost(1, positionals, "Name one conversation: pier read <target>.");
-  const path = messagesPath(targetFrom(positionals[0]));
-  show(await client.get<ReadMessagesResponse>(query.size === 0 ? path : `${path}?${query}`), formatMessages);
+  if (!namesMessage(target)) {
+    const ref = parseRef(target);
+    const page = await readPage(target, ref?.kind === "task" || ref?.kind === "doc" ? withRefs(query) : query);
+    show(page, (shown) => formatMessages(shown) + refsFooter(shown.refs));
+    return EXIT.done;
+  }
+
+  // A message: `T-42:5`, `#general:12`, `#general:12:3`, `@bob:7`, `dm:alice+bob:7:2`.
+  const refs = await refsOf(client, target, DEFAULT_REFS_PAGE);
+  const { conversation, message } = refs;
+  if (message === undefined) throw new Error(`The server named no message for ${target}.`);
+  const footer = paging ? "" : formatRefsFooter(refs);
+  if (conversation.kind === "channel" || conversation.kind === "private" || conversation.kind === "dm") {
+    // A message a thread can be under: the message, then its thread as `pier read` has always read it.
+    const thread = `${conversation.target}:${message.conv_seq}`;
+    // Shown through the read path, so the message counts as read, as any message `pier read` shows does.
+    const root = paging ? undefined : (await readPage(conversation.target, new URLSearchParams({ after: String(message.conv_seq - 1), limit: "1" }))).messages[0];
+    const head = root === undefined ? "" : `${refs.ref}: message ${root.conv_seq} of ${conversation.target}\n\n${formatMessage(root)}\n\n`;
+    if (message.thread_replies === undefined) {
+      show({ ...refs }, () => `${head}No replies yet: pier send '${thread}' starts its thread.${footer}`);
+      return EXIT.done;
+    }
+    // The thread's read keeps where its message's references were last shown.
+    const page = await readPage(thread, withRefs(query));
+    show(page, (shown) => `${head}${formatMessages(shown)}${refsFooter(shown.refs)}`);
+    return EXIT.done;
+  }
+  // A message of a Task's workroom, a Doc's conversation or a thread: the message with a few around it.
+  if (!paging) {
+    const limit = values.limit === undefined ? MESSAGES_AROUND_REFERENCED : Number(values.limit);
+    // Never so many before it that a small --limit leaves the message itself out.
+    const before = Number.isInteger(limit) && limit > 0 ? Math.min(MESSAGES_BEFORE_REFERENCED, limit - 1) : MESSAGES_BEFORE_REFERENCED;
+    query.set("after", String(Math.max(0, message.conv_seq - 1 - before)));
+    if (values.limit === undefined) query.set("limit", String(MESSAGES_AROUND_REFERENCED));
+  }
+  const page = await readPage(conversation.target, query);
+  show({ ...page, refs }, (shown) => formatMessages(shown) + footer);
   return EXIT.done;
+}
+
+/** `pier read T-42:5` shows messages 3 to 9: the message, two before it and four after. `--limit` shows more. */
+const MESSAGES_BEFORE_REFERENCED = 2;
+const MESSAGES_AROUND_REFERENCED = 7;
+
+const refsPath = (target: string, offset: number, limit: number | string, group?: typeof REFS_GROUP_PLACE): string =>
+  `${REFS_PATH}?${new URLSearchParams({ ref: target, offset: String(offset), limit: String(limit), ...(group === undefined ? {} : { group }) })}`;
+
+/** The places that refer to `target`, one row each, the latest first. */
+const refsOf = (client: Client, target: string, limit: number): Promise<RefsResponse> =>
+  client.get<RefsResponse>(refsPath(target, 0, limit, REFS_GROUP_PLACE));
+
+/** Each reference to `target`, fetched `limit` at a time. */
+async function allRefs(client: Client, target: string, limit: string | undefined): Promise<RefsResponse> {
+  const step = limit ?? String(MAX_REFS_PAGE);
+  const first = await client.get<RefsResponse>(refsPath(target, 0, step));
+  const sources = [...first.sources];
+  while (sources.length < first.total) {
+    const next = await client.get<RefsResponse>(refsPath(target, sources.length, step));
+    if (next.sources.length === 0) break;
+    sources.push(...next.sources);
+  }
+  return { ...first, sources };
 }
 
 async function standardInput(): Promise<string> {
@@ -335,18 +427,28 @@ async function standardInput(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8").replace(/\n+$/, "");
 }
 
+/** The thread a send target names (`#general:15`, `@bob:15`): only a thread's target ends in a message's number. */
+const threadSentTo = (target: string): ThreadOf => (namesMessage(target) ? threadOf({ kind: "thread", target }) : undefined);
+
 function heldBack(target: string, refusal: UnseenMessagesResponse): string {
   const count = refusal.unseen.length;
+  const thread = threadSentTo(target);
   const more = refusal.unseen_truncated
     ? `\n\nThese are the oldest ${count}. \`pier read '${target}' --unread\` shows the rest.`
     : "";
   return `Not sent. ${count === 1 ? "A message" : `${count} messages`} arrived in ${target} that you have not seen:
 
-${refusal.unseen.map(formatMessage).join("\n\n")}${more}
+${refusal.unseen.map((message) => formatMessage(message, thread)).join("\n\n")}${more}
 
 Your message is kept as a draft. Once you have read the above, either
   pier send '${target}' --send-draft       send it as you wrote it
   pier send '${target}' --discard-draft    drop it and write another`;
+}
+
+/** `Sent to #general as message 12.`; in a thread, `Sent to #general:12 as reply 12:3.`, a number no one reads as message 3 of #general. */
+function sentAs(target: string, seq: number): string {
+  const thread = threadSentTo(target);
+  return `Sent to ${target} as ${thread === undefined ? "message" : "reply"} ${messageLabel(seq, thread)}.`;
 }
 
 async function send({ client, env, show }: Context, args: string[]): Promise<number> {
@@ -389,7 +491,7 @@ async function send({ client, env, show }: Context, args: string[]): Promise<num
       ...(values.force ? { force: true } : {}),
     });
     dropDraft(directory, target);
-    show(sent, (response) => withNotWoken(withJoined(`Sent to ${target} as message ${response.message.conv_seq}.`, response), response));
+    show(sent, (response) => withNotWoken(withJoined(sentAs(target, response.message.conv_seq), response), response));
     return EXIT.done;
   } catch (error) {
     if (!(error instanceof ApiError) || error.code !== "UNSEEN_MESSAGES") throw error;

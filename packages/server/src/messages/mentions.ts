@@ -30,10 +30,28 @@ const NOT_PROSE = new Set(["inlineCode", "code", "blockquote"]);
  */
 const TOO_DEEP = /^[ \t>*+\-0-9.)]{256}/m;
 
-interface MdastNode {
+export interface MdastNode {
   readonly type: string;
+  readonly value?: string;
   readonly children?: readonly MdastNode[];
-  readonly position?: { readonly start: { readonly offset?: number }; readonly end: { readonly offset?: number } };
+  readonly position?: {
+    readonly start: { readonly line: number; readonly offset?: number };
+    readonly end: { readonly line: number; readonly offset?: number };
+  };
+}
+
+/**
+ * The text's Markdown syntax tree, as the page parses it. A text the parser cannot take, or takes too long over
+ * (`TOO_DEEP`), is one paragraph of plain text, so that nothing in it is lost.
+ */
+export function parseMarkdown(content: string): MdastNode {
+  const plain: MdastNode = { type: "root", children: [{ type: "text", value: content, position: { start: { line: 1, offset: 0 }, end: { line: 1, offset: content.length } } }] };
+  if (TOO_DEEP.test(content)) return plain;
+  try {
+    return parser.parse(content) as MdastNode;
+  } catch {
+    return plain;
+  }
 }
 
 /** The text with everything inside code or a quote replaced by spaces, so that offsets stay where they were. */

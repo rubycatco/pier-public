@@ -12,3 +12,6 @@ coverage/
 # Coding agent runtime state
 .amp/portals/*
 *.tgz
+
+# Screenshots from `pnpm snap`
+.snap/

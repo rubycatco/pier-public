@@ -92,6 +92,47 @@ describe("immutable channel and thread addressing across archive + same-name rec
     expect(newView.channelInfo?.id).toBe(NEW_OPS_ID);
   });
 
+  it("shows another two's direct conversation the owner looks on at read-only, addressed and linked by id (T-235)", () => {
+    const view = resolveChannelView({
+      routeTarget: DM_ID,
+      conversation: { id: DM_ID, kind: "dm", name: null, target: DM_ID, between: ["scout", "tibo"] },
+      openChannels: [],
+    });
+    expect([view.isDm, view.isArchived, view.readOnly, view.between]).toEqual([true, false, true, ["scout", "tibo"]]);
+    expect([view.displayName, view.channelLabel, view.addressTarget]).toEqual(["@scout ↔ @tibo", "@scout ↔ @tibo", DM_ID]);
+    // Neither of the two is the owner's peer: no `@handle` to write to, nor threads addressed by one.
+    expect([view.dmTarget, view.threadParent]).toEqual([undefined, undefined]);
+
+    const own = resolveChannelView({
+      routeTarget: "@keel",
+      conversation: { id: DM_ID, kind: "dm", name: null, target: "@keel" },
+      openChannels: [],
+    });
+    expect([own.readOnly, own.between, own.dmTarget]).toEqual([false, undefined, "@keel"]);
+
+    // Its threads open by `<dm id>:<seq>`, as `/threads` lists them; one with no reply has no link.
+    expect(resolveChannelThreadHref(3, { target: `${DM_ID}:3` }, { isArchived: view.readOnly, openChannel: undefined, conversationId: DM_ID })).toBe(
+      `#/t/${encodeURIComponent(`${DM_ID}:3`)}`,
+    );
+    expect(
+      resolveChannelThreadHref(4, undefined, { isArchived: view.readOnly, openChannel: undefined, conversationId: DM_ID, hasReplies: false }),
+    ).toBeUndefined();
+    const addresses = resolveThreadAddresses({
+      channel: view.channelLabel,
+      seq: 3,
+      channelId: DM_ID,
+      threadId: DM_THREAD_ID,
+      listedThreadTarget: `${DM_ID}:3`,
+      isArchived: view.readOnly,
+      isDm: true,
+    });
+    expect([addresses.threadHash, addresses.backHash, addresses.copyThreadHash]).toEqual([
+      `#/t/${DM_THREAD_ID}`,
+      `#/t/${DM_ID}`,
+      `#/t/${encodeURIComponent(`${DM_ID}:3`)}`,
+    ]);
+  });
+
   it("formats standalone archived threads opened by UUID cleanly", () => {
     const view = resolveChannelView({
       routeTarget: OLD_THREAD_ID,

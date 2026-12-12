@@ -17,6 +17,7 @@ import type { DbPool } from "../db/client.ts";
 import { InvalidRequestError, RunnerNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import type { Orchestrator } from "../runs/orchestrator.ts";
 import type { LiftOutcome, PauseOutcome } from "../runs/runnerPause.ts";
+import { noteCaller, noteErrorCode } from "../slowOperations.ts";
 
 /** The orchestrator's part in pausing: it applies a pause between the frames it sends. */
 export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork">;
@@ -28,7 +29,10 @@ export interface RunnerControlOptions {
   readonly readJson: (c: Context) => Promise<unknown>;
 }
 
-const errorBody = (code: ApiErrorCode, message: string): ApiErrorResponse => ({ error: { code, message } });
+const errorBody = (code: ApiErrorCode, message: string): ApiErrorResponse => {
+  noteErrorCode(code);
+  return { error: { code, message } };
+};
 
 /** The answer to a pause request, or the error it came to. */
 export function pauseAnswer(c: Context, outcome: PauseOutcome): Response {
@@ -54,7 +58,10 @@ function pausedByAnother(c: Context, pause: RunnerPauseDto): Response {
 export function serveRunnerControl<E extends Env>(app: Hono<E>, { db, liveness, pauses, readJson }: RunnerControlOptions): void {
   const runnerOf = async (c: Context): Promise<string | Response> => {
     const runnerId = await authenticateRunner(db, c.req.header("authorization"));
-    if (runnerId !== undefined) return runnerId;
+    if (runnerId !== undefined) {
+      noteCaller("runner");
+      return runnerId;
+    }
     c.header("WWW-Authenticate", "Bearer");
     return c.json(errorBody("UNAUTHENTICATED", "Send this computer's runner token as `Authorization: Bearer <token>`."), 401);
   };

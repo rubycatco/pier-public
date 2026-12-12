@@ -265,6 +265,8 @@ describe("where a Task's new branch starts", () => {
     const started = Date.now();
     const made = await ensureTaskWorktree({ pierHome, taskRef: "T-42", path: repo, setupEnv: GIT_ENV, remoteTimeoutMs: 500 });
 
+    // Real git processes, so real time: the fetch is given 500 ms and the remote would hang for 30 s. Ten
+    // seconds is 20 times the first and a third of the second, so only waiting for the remote reaches it.
     expect(Date.now() - started).toBeLessThan(10_000);
     expect(made.started_from).toMatchObject({ from: "local", remote_skipped: "origin could not be fetched (no answer within 1 s)" });
   });

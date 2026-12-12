@@ -5,11 +5,12 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DaemonFrame, ServerFrame } from "@pier/shared/protocol";
+import type { DaemonFrame, RuntimeCatalogDto, ServerFrame } from "@pier/shared/protocol";
 
 import { daemonFrameSchema, parseWith } from "@pier/shared/core";
 
-import { fitted, startDaemon, type Daemon, type DaemonOptions } from "./daemon.ts";
+import { startDaemon, type Daemon, type DaemonOptions } from "./daemon.ts";
+import { fitted } from "./runtimeModels.ts";
 import { fakeServer, type FakeServer } from "./link/testing.ts";
 import { fileMemory } from "./memory/agentMemory.ts";
 import type { RuntimeDriver } from "./runtime/runtimeSession.ts";
@@ -291,7 +292,7 @@ onThisPlatform("a Run the server starts", () => {
         run_id: RUN_ID,
         outcome: "error",
         error_class: "unsupported_runtime",
-        reason: 'This daemon runs claude, codex, antigravity, and pi, not "gemini".',
+        reason: 'This daemon runs claude, codex, antigravity, pi, kimi, and dsh, not "gemini".',
         usage: { input_new: 0, cache_read: 0, cache_write: 0, output: 0 },
       },
     ]);
@@ -443,8 +444,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", active_run_ids: [], received_through: {}, background: [], features: ["task_prs"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -702,44 +703,95 @@ onThisPlatform("a closed Task's worktree", () => {
   });
 });
 
+const SOL = { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "high"], default: true }] } as const;
+const ASTRA = { status: "ok", models: [{ id: "gpt-6.3-astra", effort_levels: ["low", "ultra"] }, ...SOL.models] } as const;
+const SIGNED_OUT = { status: "unavailable", reason: "It is not logged in on this machine." } as const;
+const codexOf = (frame: DaemonFrame | undefined) => (frame?.type === "runner:models" ? frame.runtimes.codex : undefined);
+const modelsOn = (connection: number) => (server.connections[connection]?.frames ?? []).filter((frame) => frame.type === "runner:models");
+
+/** A daemon whose codex answers from `lists` in turn (the last one for good), and whose other runtimes cannot list. */
+async function listing(lists: readonly RuntimeCatalogDto[], options: Partial<DaemonOptions> = {}) {
+  const runtime = heldTurns();
+  let asked = 0;
+  const codex: RuntimeDriver = {
+    ...runtime.driver,
+    listModels: async (cwd) => {
+      asked += 1;
+      expect(cwd).toBe(home);
+      return lists[Math.min(asked, lists.length) - 1]!;
+    },
+  };
+  await daemon(runtime.driver, {
+    loadDriver: async (kind) => {
+      if (kind === "antigravity") throw new Error("agy is not installed");
+      return kind === "codex" ? codex : runtime.driver;
+    },
+    ...options,
+  });
+  return { asked: () => asked };
+}
+
 onThisPlatform("what the runtimes here offer", () => {
-  it("is asked of each runtime once the server welcomes the daemon, and sent again, not asked again, after a lost connection", async () => {
-    const runtime = heldTurns();
-    let asked = 0;
-    const codex: RuntimeDriver = {
-      ...runtime.driver,
-      listModels: async (cwd) => {
-        asked += 1;
-        expect(cwd).toBe(home);
-        return { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "high"], default: true }] };
-      },
-    };
-    await daemon(runtime.driver, {
-      loadDriver: async (kind) => {
-        if (kind === "antigravity") throw new Error("agy is not installed");
-        return kind === "codex" ? codex : runtime.driver;
-      },
-    });
+  it("is asked of each runtime once the server welcomes the daemon, and asked again on each later connection", async () => {
+    const codex = await listing([SOL, ASTRA]);
 
     server.send({ type: "runner:welcome", live_run_ids: [] });
     await untilSent("runner:models");
-    const expected = {
-      type: "runner:models",
-      runtimes: {
-        claude: { status: "unavailable", reason: "It cannot list its models." },
-        codex: { status: "ok", models: [{ id: "gpt-6.2-sol", effort_levels: ["low", "high"], default: true }] },
-        antigravity: { status: "unavailable", reason: "agy is not installed" },
-        pi: { status: "unavailable", reason: "It cannot list its models." },
+    expect(sentOf("runner:models")).toEqual([
+      {
+        type: "runner:models",
+        runtimes: {
+          claude: { status: "unavailable", reason: "It cannot list its models." },
+          codex: SOL,
+          antigravity: { status: "unavailable", reason: "agy is not installed" },
+          pi: { status: "unavailable", reason: "It cannot list its models." },
+          kimi: { status: "unavailable", reason: "It cannot list its models." },
+          dsh: { status: "unavailable", reason: "It cannot list its models." },
+        },
       },
-    };
-    expect(sentOf("runner:models")).toEqual([expected]);
+    ]);
 
+    // A model the runtime started to offer meanwhile shows on the next connection, without a restart.
     server.drop();
     await untilSent("runner:ready", 2);
     server.send({ type: "runner:welcome", live_run_ids: [] });
-    await untilSent("runner:models", 2);
-    expect(server.connections[1]?.frames.at(-1)).toEqual(expected);
-    expect(asked).toBe(1);
+    await server.until(() => modelsOn(1).length === 1);
+    expect(codexOf(modelsOn(1)[0])).toEqual(ASTRA);
+    expect(codex.asked()).toBe(2);
+  });
+
+  it("is asked again while connected, and sent only when it changed: a new model, or a login that came back", async () => {
+    const codex = await listing([SIGNED_OUT, SIGNED_OUT, SOL, SOL, ASTRA], { runtimeModelsMs: 30 });
+
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await vi.waitFor(() => expect(codex.asked()).toBeGreaterThanOrEqual(6), { timeout: 3_000 });
+    expect(sentOf("runner:models").map(codexOf)).toEqual([SIGNED_OUT, SOL, ASTRA]);
+    expect(server.connections).toHaveLength(1);
+  });
+
+  it("is listed again for a new connection when a listing for the one before is still under way", async () => {
+    const runtime = heldTurns();
+    const answers: ((catalog: RuntimeCatalogDto) => void)[] = [];
+    const codex: RuntimeDriver = { ...runtime.driver, listModels: () => new Promise((resolve) => answers.push(resolve)) };
+    await daemon(runtime.driver, { loadDriver: async (kind) => (kind === "codex" ? codex : runtime.driver) });
+
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    server.drop();
+    await untilSent("runner:ready", 2);
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await sleep(50);
+    // One listing at a time: the new connection waits for the old one's to end.
+    expect(answers).toHaveLength(1);
+
+    answers[0]!(SOL);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[1]!(ASTRA);
+    await server.until(() => modelsOn(1).length === 1);
+    await sleep(50);
+    // The old connection's list is not the new one's first: the new one is sent what was asked for it.
+    expect(modelsOn(0)).toEqual([]);
+    expect(modelsOn(1).map(codexOf)).toEqual([ASTRA]);
   });
 });
 
@@ -787,6 +839,23 @@ describe("what a runtime offers, as the daemon sends it", () => {
     expect(many.status === "ok" && many.models[0]).toEqual({ id: "model-0", effort_levels: ["low", "high"] });
     // Untrimmed, the server refuses the whole frame.
     expect(parseWith(daemonFrameSchema, { ...frame, runtimes: { claude: { status: "unavailable", reason: "x".repeat(5_000) } } }).ok).toBe(false);
+  });
+
+  it("leaves out codex's persistent effort, which a Pier Run does not run", () => {
+    const listed = fitted({
+      status: "ok",
+      models: [
+        { id: "gpt-6.3-astra", effort_levels: ["low", "medium", "ultra", "persistent"], default_effort: "medium" },
+        { id: "someday", effort_levels: ["persistent"], default_effort: "persistent" },
+      ],
+    });
+    expect(listed).toEqual({
+      status: "ok",
+      models: [
+        { id: "gpt-6.3-astra", effort_levels: ["low", "medium", "ultra"], default_effort: "medium" },
+        { id: "someday", effort_levels: [] },
+      ],
+    });
   });
 
   it("says which runtimes can answer a side question", () => {
@@ -901,7 +970,7 @@ describe("a runtime's account usage, when the server asks", () => {
           type: "runtime:usage",
           request_id: "u-5",
           runtime: "opencode",
-          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, and pi, not "opencode".' },
+          usage: { status: "unavailable", reason: 'This daemon runs claude, codex, antigravity, pi, kimi, and dsh, not "opencode".' },
         },
       ]),
     );
@@ -987,6 +1056,36 @@ describe("a Task's pull requests", () => {
     expect(sentOf("task:prs")).toEqual([
       { type: "task:prs", request_id: "p-1", open_prs: [] },
       { type: "task:prs", request_id: "p-2", open_prs: [], error: "gh vanished" },
+    ]);
+  });
+
+  it("are watched when the server asks, each Task answered, and a fault answers them all", async () => {
+    let fail = false;
+    await daemon(scriptedDriver(() => undefined), {
+      watchPrs: async (request) => {
+        if (fail) throw new Error("gh vanished");
+        return request.tasks.map((task) => ({ task_ref: task.task_ref, prs: [] }));
+      },
+    });
+    const tasks = [
+      { task_ref: "T-12", since: "2026-12-10T00:00:00.000Z", workspaces: [{ repo_path: "/repo", branch: "pier/T-12" }] },
+      { task_ref: "T-13", since: "2026-12-10T00:00:00.000Z", workspaces: [{ repo_path: "/repo", branch: "pier/T-13" }] },
+    ];
+    server.send({ type: "task:pr_watch_request", request_id: "w-1", tasks });
+    await untilSent("task:pr_watch", 1);
+    fail = true;
+    server.send({ type: "task:pr_watch_request", request_id: "w-2", tasks });
+    await untilSent("task:pr_watch", 2);
+    expect(sentOf("task:pr_watch")).toEqual([
+      { type: "task:pr_watch", request_id: "w-1", tasks: [{ task_ref: "T-12", prs: [] }, { task_ref: "T-13", prs: [] }] },
+      {
+        type: "task:pr_watch",
+        request_id: "w-2",
+        tasks: [
+          { task_ref: "T-12", prs: [], error: "gh vanished" },
+          { task_ref: "T-13", prs: [], error: "gh vanished" },
+        ],
+      },
     ]);
   });
 });

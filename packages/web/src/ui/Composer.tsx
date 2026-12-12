@@ -14,7 +14,7 @@ import { MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
 import { ApiError } from "../api/client.ts";
 import { enterKeyAction } from "../keyboard.ts";
 import { EMPTY_DRAFT } from "../messages/drafts.ts";
-import { channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
+import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
 import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
 import { AttachButton } from "./Attachments.tsx";
@@ -29,6 +29,8 @@ export interface ComposerProps {
   readonly ariaLabel?: string | undefined;
   /** The conversation files attached here are uploaded to. */
   readonly target: string;
+  /** In a direct message: the other side's handle, told before sending when it is an archived agent (T-239). */
+  readonly dmWith?: string | undefined;
   /** Where an unsent draft is remembered; `target` unless the conversation is a thread that uploads to its channel. */
   readonly draftKey?: string | undefined;
   /** Human-readable display label stored alongside a UUID-keyed draft for the offline draft shell. */
@@ -57,6 +59,7 @@ export function Composer({
   placeholder,
   ariaLabel,
   target,
+  dmWith,
   draftKey,
   draftLabel,
   legacyDraftKey,
@@ -110,7 +113,8 @@ export function Composer({
   const allActors = useActors();
   const notice = useMemo(
     () =>
-      channel === undefined
+      archivedMentionNotice(channel === undefined ? mentionedHandles(text) : draftHandles, allActors.data?.actors, dmWith) ??
+      (channel === undefined
         ? undefined
         : channelMentionNotice(draftHandles, {
             channelTarget: channel.target,
@@ -118,8 +122,8 @@ export function Composer({
             myHandle: me.handle,
             channelActors: channelActors.data?.actors,
             allActors: allActors.data?.actors,
-          }),
-    [draftHandles, channel, me.handle, channelActors.data, allActors.data],
+          })),
+    [draftHandles, channel, me.handle, channelActors.data, allActors.data, dmWith, text],
   );
 
   /** Uploads the files and puts their Markdown where the cursor is, on lines of its own. */
@@ -296,6 +300,22 @@ export function Composer({
 }
 
 /** Read-only footer shown in place of `<Composer>` for archived channels and their threads, preserving any unsent draft for copy/discard. */
+/**
+ * In place of the box to write in, under another two's direct conversation, or a thread under one, that the owner
+ * looks on at (T-235): read-only, and reading it marks nothing read.
+ */
+export function LookOnNotice({ between }: { readonly between: readonly [string, string] }) {
+  return (
+    <p
+      data-look-on-notice
+      className="shrink-0 border-t border-ink-200/80 bg-ink-50/75 px-3 py-2.5 text-xs text-ink-600 sm:px-4 dark:border-ink-800 dark:bg-ink-900/60 dark:text-ink-400"
+    >
+      Read-only: a direct conversation between @{between[0]} and @{between[1]}. You are not part of it, so you cannot
+      write here, and reading it marks nothing read and notifies nobody.
+    </p>
+  );
+}
+
 export function ArchivedComposerNotice({
   draftKey,
   legacyDraftKey,

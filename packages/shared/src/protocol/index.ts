@@ -13,6 +13,7 @@
 import type { BackgroundProcessDto, RunLogEntry, TokenUsage } from "./daemonFrames.ts";
 import type { DocDto, DocStatus } from "./docs.ts";
 import type { ChannelGuideDto } from "./manage.ts";
+import type { RefsResponse } from "./refs.ts";
 import type { TaskStatus, TaskWaitingOn } from "./tasks.ts";
 import type { NotWoken } from "./wakes.ts";
 
@@ -158,6 +159,12 @@ export interface ConversationDto {
   readonly target: string;
   /** When the conversation (or a thread's parent channel) was archived; absent when open. */
   readonly archived_at?: string | null | undefined;
+  /**
+   * The handles of the two of a direct conversation, or of the one a thread is under, sorted: present only when the
+   * owner reads it in the web page without being one of them (T-235). Such a conversation is read-only to the owner,
+   * and `target` is then its id, or `<direct conversation id>:<seq>` for a thread.
+   */
+  readonly between?: readonly [string, string] | undefined;
 }
 
 export interface MessageDto {
@@ -249,9 +256,11 @@ export interface ReadMessagesResponse {
   readonly last_seq: number;
   /** The caller's read cursor after this request. */
   readonly last_read_seq: number;
+  /** With `refs=all|new`: what refers to the Task, the Doc or the thread's message, among what the caller may see. */
+  readonly refs?: RefsResponse | undefined;
 }
 
-/** `GET /api/search?q=<words>[&in=<target>][&limit=<n>]`: messages that contain every word, newest first. */
+/** `GET /api/search?q=<words>[&in=<target>][&limit=<n>][&sort=newest]`: messages that contain every word, the best match first. */
 export interface SearchResult {
   readonly conversation: ConversationDto;
   readonly message: MessageDto;
@@ -271,7 +280,7 @@ export interface SearchResponse {
   readonly results: readonly SearchResult[];
   /** True when more messages matched than `results` holds. */
   readonly truncated: boolean;
-  /** Newest Doc first. */
+  /** The best match first (highest number first with `sort=newest`). */
   readonly docs: readonly SearchDocResult[];
   /** True when more Docs matched than `docs` holds. */
   readonly docs_truncated: boolean;
@@ -292,6 +301,8 @@ export interface SendMessageResponse {
   readonly replayed: boolean;
   /** Agents the message would have woken, had the limit on agents waking agents not been reached. */
   readonly not_woken?: NotWoken | undefined;
+  /** Archived agents the message would have woken (a mention, or a direct message to one), by handle. */
+  readonly not_woken_archived?: readonly string[] | undefined;
   /**
    * Those the message mentioned and put in the channel, not in it until then (the owner's mention in a channel or a
    * thread under one; see `ActorDto.joins_on_mention`). Absent when it put no one there, and on a replay.
@@ -418,6 +429,23 @@ export function inboxAttentionCount(inbox: InboxResponse | undefined): number {
 }
 
 /** `GET /api/channels`: the channels the caller can see, by name. */
+/**
+ * `GET /api/agent-dms`, for the owner signed in to the web page only (T-235): every direct conversation the owner is
+ * not one of the two of, with a message in it or in a thread under it, the latest first. Each is read, never written,
+ * by its id: `GET /api/conversations/<id>/messages`, and its threads as `<id>:<seq>`.
+ */
+export interface AgentDmsResponse {
+  readonly dms: readonly {
+    readonly id: string;
+    /** The handles of the two, sorted. */
+    readonly between: readonly [string, string];
+    /** The direct conversation's own `last_seq`, without its threads. */
+    readonly last_seq: number;
+    /** When the latest message in it, or in a thread under it, was sent. */
+    readonly last_message_at: string;
+  }[];
+}
+
 export interface ChannelsResponse {
   readonly channels: readonly (ConversationDto & {
     readonly member: boolean;
@@ -631,6 +659,8 @@ export interface AgentDetailsResponse {
      * Set while the account of its runtime on its machine waits for a limit. Absent from a server older than this.
      */
     readonly usage_limit?: CredentialLimitDto | null;
+    /** When an owner archived it (`ActorDto.archived_at`); null when it is not. Absent from older servers. */
+    readonly archived_at?: string | null | undefined;
   };
   /** A Run counts, with all it spent, in the periods it started in. */
   readonly usage: {
@@ -662,6 +692,11 @@ export interface ActorDto {
    * itself). Populated on workspace-wide `GET /api/actors`; absent on other endpoints or older servers.
    */
   readonly pinned_at?: string | null | undefined;
+  /**
+   * When an owner archived the agent: nothing wakes it and nobody can give it a Task. Listed only on
+   * `GET /api/actors?archived=include`; null otherwise, and absent from older servers.
+   */
+  readonly archived_at?: string | null | undefined;
 }
 
 /** `GET /api/me`: who the caller's token belongs to. */
@@ -753,16 +788,19 @@ export interface MarkAllReadResponse {
 
 export * from "./attachments.ts";
 export * from "./avatar.ts";
+export * from "./collab.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";
 export * from "./debugReport.ts";
 export * from "./docOutline.ts";
 export * from "./docs.ts";
 export * from "./manage.ts";
+export * from "./refs.ts";
 export * from "./memory.ts";
 export * from "./runtimeUsage.ts";
 export * from "./tasks.ts";
 export * from "./text.ts";
+export * from "./tldr.ts";
 export * from "./traces.ts";
 export * from "./usage.ts";
 export * from "./wakes.ts";

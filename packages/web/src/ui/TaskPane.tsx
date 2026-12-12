@@ -11,8 +11,11 @@ import { composerPlaceholderForTask } from "../tasks/waitingPrompt.ts";
 import { CHIP, LINK, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
+import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useRuns, useSession } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
+import { TaskFlow } from "./TaskFlow.tsx";
+import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, TaskWaitingBox, useTaskActions } from "./TaskPanel.tsx";
 import { Wakes } from "./Wakes.tsx";
@@ -56,6 +59,9 @@ export function TaskPane({
   const queries = useQueryClient();
   const upperRef = taskRef.toUpperCase();
   const actions = useTaskActions(upperRef);
+  // Conversation or Flow (T-250); a Task opened anew starts on its conversation.
+  const [view, setView] = useState<{ readonly ref: string; readonly view: TaskView }>({ ref: upperRef, view: "conversation" });
+  const shown: TaskView = view.ref === upperRef ? view.view : "conversation";
   const {
     task,
     busy,
@@ -162,9 +168,12 @@ export function TaskPane({
       title={upperRef}
       subtitle={
         task !== undefined ? (
-          <span className={`${CHIP} min-w-0 truncate ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
-            {statusLabel(task)}
-          </span>
+          <>
+            <span className={`${CHIP} min-w-0 truncate ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
+              {statusLabel(task)}
+            </span>
+            <ReferencesChip refText={task.ref} compact />
+          </>
         ) : undefined
       }
       headerExtra={
@@ -218,8 +227,11 @@ export function TaskPane({
           variant="banner"
         />
       )}
+      <TaskViewSwitch taskRef={upperRef} view={shown} onChange={(next) => setView({ ref: upperRef, view: next })} />
       <TaskSidebarContext value={onOpenTask}>
-        {timeline.data !== undefined ? (
+        {shown === "flow" ? (
+          <TaskFlow taskRef={upperRef} />
+        ) : timeline.data !== undefined ? (
           <>
             <MessageList
               timeline={timeline.data}

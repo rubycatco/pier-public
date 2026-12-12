@@ -36,7 +36,10 @@ describeWeb("# channel completion in WebKit (T-182)", () => {
       return created;
     });
     memberToken = alice.token;
-    generalName = workspace.channelName;
+    // The seeded home channel is named `channel-<8 hex digits>`, which matches queries such as `#de` and `#12` as a
+    // substring about once in twenty runs. A fixed name keeps every list asserted below independent of that draw.
+    generalName = "general";
+    await apiCall("PATCH", `/api/channels/${encodeURIComponent(workspace.channelName)}`, { name: generalName });
 
     // Joined public and private channels for alice.
     await apiCall("POST", "/api/channels", { name: "design", private: false, members: [memberHandle] });

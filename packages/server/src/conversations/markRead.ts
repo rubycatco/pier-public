@@ -141,7 +141,6 @@ export async function markAllRead(
           target: [readStates.actorId, readStates.targetKind, readStates.targetId],
           set: {
             lastReadSeq: sql`GREATEST(${readStates.lastReadSeq}, excluded.last_read_seq)`,
-            updatedAt: sql`now()`,
           },
         });
       await markReadThroughMany(tx, reader.id, chunk, changes);

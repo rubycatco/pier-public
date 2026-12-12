@@ -16,6 +16,7 @@ import {
   summarizeMobileChannelsTab,
   type CollapsedSectionSummary,
 } from "../sidebar.ts";
+import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
 import { Avatar, Icon, type Unread } from "./bits.tsx";
 import { POP, SURFACE } from "./kit.tsx";
@@ -185,7 +186,7 @@ export function MobileBottomNav({
   }, [desktopSidebar, menuOpen]);
 
   const { effectiveChannels } = useChannelPins();
-  const others = (useActors().data?.actors ?? []).filter((actor) => actor.id !== me.id);
+  const others = (useActors().data?.actors ?? []).filter((actor) => actor.id !== me.id && !isArchived(actor));
   const inboxResponse = useInbox().data;
   const inboxByTarget = useMemo(
     () => new Map(inboxResponse?.entries.map((entry) => [entry.conversation.target, entry])),

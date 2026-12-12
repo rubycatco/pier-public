@@ -8,7 +8,10 @@ import type { MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDt
 import type { CredentialLimitDto } from "./index.ts";
 
 /** The runtimes a daemon can start (its `RUNTIME_KINDS`); it refuses any other when a Run starts. */
-export const AGENT_RUNTIMES = ["claude", "codex", "antigravity", "pi"] as const;
+export const AGENT_RUNTIMES = ["claude", "codex", "antigravity", "pi", "kimi", "dsh"] as const;
+
+/** One of them. */
+export type AgentRuntime = (typeof AGENT_RUNTIMES)[number];
 
 /**
  * Default `task_slots` per runtime on a computer when none is stored in `runners.config.task_slots`:
@@ -149,6 +152,8 @@ export interface ManagedAgentDto {
   readonly channels: readonly string[];
   /** `admin`: it also manages the channels it can see (create, rename, members, guide, watching). Absent from an older server. */
   readonly role?: AgentRole | undefined;
+  /** When an owner archived it; null when it is not. Absent from older servers. */
+  readonly archived_at?: string | null | undefined;
 }
 
 /** What an agent may be: never an owner, which only a person is. */
@@ -173,9 +178,11 @@ export interface CreateAgentBody {
 
 /**
  * `PATCH /api/agents/:handle`. `model: null` and `effort: null` leave them to the runtime; `runner` moves it; `role`
- * makes it an admin, or a member again. Owners only.
+ * makes it an admin, or a member again. `runtime` switches it to another runtime, which ends its idle Runs as a move
+ * does and sets model and effort to the ones given with it, or to the new runtime's defaults. Owners only.
  */
 export interface UpdateAgentBody {
+  readonly runtime?: AgentRuntime | undefined;
   readonly model?: string | null | undefined;
   readonly effort?: string | null | undefined;
   readonly runner?: string | undefined;
@@ -225,6 +232,22 @@ export interface RenameChannelResponse {
     readonly private: boolean;
     readonly former_names: readonly string[];
   };
+}
+
+/**
+ * `POST /api/agents/:handle/archive`: nothing wakes the agent any more, nobody can give it a Task, and lists leave it
+ * out. Its Runs end and the returns it set (`pier wake`) are called off. Refused while it has a Task that is not
+ * closed, or a Task waits for its answer. Owners only. `POST /api/agents/:handle/unarchive` undoes it.
+ */
+export interface ArchiveAgentResponse {
+  readonly agent: {
+    readonly handle: string;
+    /** Null once unarchived. */
+    readonly archived_at: string | null;
+  };
+  /** How many Runs the archive ended, and how many returns it called off. Zero when it was archived already. */
+  readonly ended_runs: number;
+  readonly canceled_wakes: number;
 }
 
 /** `POST /api/channels/:id/archive`: archives the channel. Owners only, addressed by channel id. */

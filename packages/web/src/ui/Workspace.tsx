@@ -58,21 +58,14 @@ import {
 import { Activity } from "./Activity.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
-import { Board } from "./Board.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { Debug } from "./Debug.tsx";
-import { DocPage } from "./DocPage.tsx";
-import { Docs } from "./Docs.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
 import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.tsx";
 import { KitProvider, reportFailure } from "./kit.tsx";
-import { Manage } from "./Manage.tsx";
-import { ManageUsage } from "./ManageUsage.tsx";
+import { LazyPlaceView } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
-import { NotificationTarget } from "./NotificationTarget.tsx";
 import { DeviceNotificationsDialog, useDeviceNotifications } from "./PushSettings.tsx";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
-import { Runs } from "./Runs.tsx";
 import {
   messageOf,
   SessionContext,
@@ -752,31 +745,19 @@ function Shell({
             )}
             {place === undefined ? (
               <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
-            ) : place.kind === "push" ? (
-              <NotificationTarget key={`${place.actorId}/${place.ref}`} actorId={place.actorId} taskRef={place.ref} />
             ) : place.kind === "activity" ? (
               <Activity taskRef={place.taskRef} />
-            ) : place.kind === "board" ? (
-              <Board taskRef={place.taskRef} />
-            ) : place.kind === "docs" ? (
-              <Docs />
-            ) : place.kind === "runs" ? (
-              <Runs />
-            ) : place.kind === "debug" ? (
-              <Debug filters={place.filters} />
-            ) : place.kind === "manage" ? (
-              <Manage pairCode={place.pairCode} />
-            ) : place.kind === "manage_usage" ? (
-              <ManageUsage filters={place.filters} />
-            ) : place.kind === "doc" ? (
-              <DocPage key={place.ref} docRef={place.ref} section={place.section} />
-            ) : (
+            ) : place.kind === "conversation" ? (
               <Conversation
                 key={streamOf(place.target)}
                 target={place.target}
                 openTask={place.taskRef}
                 openDetails={place.details}
+                focusMessage={place.message}
+                taskView={place.flow === true ? "flow" : "conversation"}
               />
+            ) : (
+              <LazyPlaceView place={place} />
             )}
           </main>
         </div>

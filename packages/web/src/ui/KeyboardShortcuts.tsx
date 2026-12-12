@@ -19,12 +19,13 @@ import {
   parentListHashForHash,
   SHORTCUT_SECTIONS,
   shouldNavigateUpOnKey,
+  shouldOpenSearchOnKey,
   shouldToggleShortcutsOnKey,
   type CompositionTracker,
   type EscapeLayerTier,
   type EscapeStack,
 } from "../keyboard.ts";
-import { navigateHash } from "../routes.ts";
+import { navigateHash, placeFromHash, SEARCH_HASH } from "../routes.ts";
 import { ModalDialog } from "./kit.tsx";
 
 const EscapeStackContext = createContext<EscapeStack | undefined>(undefined);
@@ -133,6 +134,19 @@ export function KeyboardShortcutsProvider({
         if (shouldToggleShortcutsOnKey(event, { editableTarget, composing: composingNow, hasBlockingModal })) {
           event.preventDefault();
           setOpenRef.current(!openRef.current);
+        }
+        return;
+      }
+
+      if (event.key === "/") {
+        const target = event.target instanceof Element ? event.target : document.activeElement;
+        const editableTarget = isEditableTarget(target instanceof HTMLElement ? target : target);
+        const hasOpenPopup = document.querySelector(OPEN_POPUP_SELECTOR) !== null;
+        if (shouldOpenSearchOnKey(event, { editableTarget, composing: composingNow, hasOpenPopup })) {
+          event.preventDefault();
+          // On the search page already, the field takes focus and keeps what it holds.
+          if (placeFromHash(location.hash)?.kind === "search") document.querySelector<HTMLInputElement>("[data-search-input]")?.focus();
+          else navigateHash(SEARCH_HASH, "push");
         }
         return;
       }

@@ -3,6 +3,8 @@
  * DOM-free Markdown reference parsing (`messages/pierRefs.ts`).
  */
 
+import type { PierRef } from "@pier/shared/protocol";
+
 const PREFIX_BY_SIGIL = { "#": "c", "@": "dm" } as const;
 
 export function splitHashQuery(hash: string): { readonly path: string; readonly query: string } {
@@ -37,4 +39,41 @@ export function targetFromHash(hash: string): string | undefined {
     return undefined;
   }
   return kind === "c" ? `#${name}` : kind === "dm" ? `@${name}` : name;
+}
+
+/** The fragment that opens `base` with message `seq` of what it shows brought into view (`?m=<seq>`). */
+export function withMessage(base: string, seq: number | undefined): string {
+  if (seq === undefined) return base;
+  return `${base}${base.includes("?") ? "&" : "?"}m=${seq}`;
+}
+
+/** The message number a fragment brings into view (`?m=<seq>`), if any. */
+export function messageFromHash(hash: string): number | undefined {
+  const { query } = splitHashQuery(hash);
+  if (query === "") return undefined;
+  const raw = new URLSearchParams(query).get("m");
+  return raw !== null && /^[1-9]\d{0,14}$/.test(raw) ? Number(raw) : undefined;
+}
+
+/**
+ * The fragment a reference opens (T-212): `T-42:5` the Task's workroom at message 5, `D-12:5` the Doc's
+ * conversation at message 5, `#general:12` the channel with the thread under message 12 beside it, `#general:12:3` that
+ * thread at reply 3, `dm:a+b:7[:2]` the same in the viewer's direct conversation. Undefined for a `dm:` reference
+ * the viewer is not one of the two of.
+ */
+export function hashForRef(ref: PierRef, viewer: string | undefined): string | undefined {
+  switch (ref.kind) {
+    case "task":
+      return withMessage(hashForTarget(`T-${ref.number}`), ref.seq);
+    case "doc":
+      // A Doc's page shows its text; a message of its conversation opens that conversation.
+      return ref.seq === undefined ? hashForDoc(`D-${ref.number}`) : withMessage(hashForTarget(`D-${ref.number}`), ref.seq);
+    case "channel":
+      return withMessage(hashForTarget(ref.seq === undefined ? `#${ref.name}` : `#${ref.name}:${ref.seq}`), ref.reply);
+    case "dm": {
+      const me = viewer?.trim().toLowerCase();
+      const other = me === ref.first ? ref.second : me === ref.second ? ref.first : undefined;
+      return other === undefined ? undefined : withMessage(hashForTarget(`@${other}:${ref.seq}`), ref.reply);
+    }
+  }
 }

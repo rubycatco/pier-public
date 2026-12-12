@@ -40,6 +40,13 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain("In a thread, Task, or Doc, reply to the same target.");
   });
 
+  it("asks for a mermaid diagram, after a one-sentence conclusion, when prose would be hard to follow, and not otherwise", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain("Messages and Docs are Markdown, and Pier draws a ```mermaid code block in them as a diagram.");
+    expect(prompt).toContain("such as steps that branch, how a state changes, what depends on what, or how the parts of a system connect, draw it in one, and put your conclusion in one sentence before it.");
+    expect(prompt).toContain("Do not draw what a sentence or a short list already says.");
+  });
+
   // That every command it names exists is checked against the one list of them, in tests/commands.test.ts.
   it("names the commands of the workflows agents need", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });

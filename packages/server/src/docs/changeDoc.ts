@@ -18,6 +18,7 @@ import {
   type CreateDocBody,
   type DocCommentDto,
   type DocDto,
+  type DocStatus,
   type EditDocBody,
   type KeptDocBlock,
   type MessageDto,
@@ -86,7 +87,7 @@ export async function createDoc(tx: DbTx, creator: Actor, body: CreateDocBody): 
   if (conversation === undefined) throw new Error("INSERT ... RETURNING produced no row");
   const [doc] = await tx
     .insert(docs)
-    .values({ conversationId: conversation.id, title: body.title, createdBy: creator.id })
+    .values({ conversationId: conversation.id, title: body.title, folder: body.folder ?? null, createdBy: creator.id })
     .returning({ id: docs.id, number: docs.docNumber });
   if (doc === undefined) throw new Error("INSERT ... RETURNING produced no row");
 
@@ -289,25 +290,39 @@ export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body
 }
 
 /**
- * Settles the Doc at its latest version, or puts it back to `working`. Settling
- * locks nothing: the next change is refused once, and goes through when sent
- * again with `reopen`.
+ * Settles the Doc at its latest version, puts it back to `working`, archives or unarchives it, and moves it
+ * to a folder. Settling locks nothing: the next change is refused once, and goes through when sent again
+ * with `reopen`. Unarchiving makes an archived Doc `working`, and leaves any other as it is. A move is
+ * tidying, not a change to the Doc: no version, no event, no new `updated_at`, no follow, and a settled
+ * Doc stays settled.
  */
 export async function updateDoc(tx: DbTx, actor: Actor, reference: string, body: UpdateDocBody): Promise<DocChange> {
   const doc = await lockDoc(tx, actor, reference);
-  if (doc.status === "archived") throw new InvalidRequestError(`${doc.ref} is archived.`);
-  if (doc.status === body.status) return { doc: await getDoc(tx, actor.id, doc.id), event: undefined };
+  if (body.status !== undefined && doc.status === "archived") {
+    throw new InvalidRequestError(`${doc.ref} is archived: unarchive it first, which makes it working.`);
+  }
+  const status: DocStatus =
+    body.archived === true ? "archived" : body.archived === false ? (doc.status === "archived" ? "working" : doc.status) : (body.status ?? doc.status);
+
+  if (body.folder !== undefined) {
+    await tx
+      .update(docs)
+      .set({ folder: body.folder })
+      .where(and(eq(docs.id, doc.id), sql`${docs.folder} IS DISTINCT FROM ${body.folder}`));
+  }
+  if (status === doc.status) return { doc: await getDoc(tx, actor.id, doc.id), event: undefined };
 
   await tx
     .update(docs)
-    .set({ status: body.status, ...(body.status === "settled" ? { settledVersion: doc.version } : {}), updatedAt: sql`now()` })
+    .set({ status, ...(status === "settled" ? { settledVersion: doc.version } : {}), updatedAt: sql`now()` })
     .where(eq(docs.id, doc.id));
   const event = await appendMessage(tx, {
     conversationId: doc.conversationId,
     senderId: actor.id,
     kind: "event",
-    content: body.status === "settled" ? `Settled ${doc.ref} at version ${doc.version}` : `${doc.ref} is working again`,
-    metadata: { [DOC_STATUS_EVENT_KEY]: body.status },
+    content:
+      status === "settled" ? `Settled ${doc.ref} at version ${doc.version}` : status === "archived" ? `Archived ${doc.ref}` : `${doc.ref} is working again`,
+    metadata: { [DOC_STATUS_EVENT_KEY]: status },
     wakeDepth: doc.wakeDepth,
     countsUnread: true,
     breaksFreshness: false,

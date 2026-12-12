@@ -248,7 +248,7 @@ describeWeb("Public Doc .txt twin discovery and @media print RFC-memo paper styl
       expect(docPrintMetrics.articleOverflowY).toBe("visible");
       expect(docPrintMetrics.bodyBg).toBe("rgb(255, 255, 255)");
       expect(docPrintMetrics.proseColor).toBe("rgb(17, 17, 17)");
-      expect(docPrintMetrics.proseFontFamily.toLowerCase()).toContain("serif");
+      expect(docPrintMetrics.proseFontFamily.toLowerCase()).toContain("pingfang sc");
       expect(docPrintMetrics.h2BreakAfter).toBe("avoid");
       expect(docPrintMetrics.preWhiteSpace).toBe("pre-wrap");
       expect(docPrintMetrics.preBreakInside).toBe("avoid");

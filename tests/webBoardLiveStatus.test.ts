@@ -7,6 +7,7 @@
  * - Flags only agent-assigned `in_progress` Tasks with `No active Run or wake` when all live signals
  *   are confirmed empty; never flags `Asking @agent` (`waiting` projected into In progress), human-assigned
  *   Tasks, older-server payloads omitting queue state, or stale cached empty arrays after a query failure.
+ * - Puts a Task nobody works on until its wake in the Back later column, and back in In progress once due (T-254).
  */
 
 import { expect } from "vitest";
@@ -197,6 +198,11 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(cardAText).toContain("+1");
       expect(cardAText).toContain("Check PR CI and Codex review");
       expect(cardAText).not.toContain("No active Run or wake");
+      // Nobody works on taskA until its wake: it sits in Back later (T-254); taskB stays In progress.
+      const cardIn = (column: string, ref: string) =>
+        page.locator(`section[aria-labelledby="board-column-${column}"] [data-task-card="${ref}"]`);
+      await expect.poll(async () => cardIn("back_later", taskA.ref).count()).toBe(1);
+      expect(await cardIn("in_progress", taskB.ref).count()).toBe(1);
 
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
       expect((await card(taskB.ref).textContent()) ?? "").toContain("No active Run or wake");
@@ -230,6 +236,9 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
         idempotency_key: "t201-refresh-1",
       });
       await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Due now");
+      // A due wake moves the card back to In progress without a reload.
+      expect(await cardIn("in_progress", taskA.ref).count()).toBe(1);
+      expect(await cardIn("back_later", taskA.ref).count()).toBe(0);
 
       // Step 3: Wake fired and queued because task slots are full -> shows `Waiting for a slot`.
       wakesPayload = { wakes: [] };
@@ -347,4 +356,29 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await context.close();
     }
   }, 35_000);
+
+  it("gives a phone one nearly screen-wide column of cards at a time and shrinks empty ones to a rail (T-328)", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      const columns = page.locator('section[aria-labelledby^="board-column-"]');
+      await columns.first().waitFor();
+      let full = 0;
+      for (const column of await columns.all()) {
+        const width = (await column.boundingBox())?.width ?? 0;
+        if ((await column.locator("[data-task-card]").count()) === 0) {
+          expect(width).toBeLessThanOrEqual(48);
+        } else {
+          full += 1;
+          expect(width).toBeGreaterThan(280);
+          expect(width).toBeLessThanOrEqual(320);
+        }
+      }
+      expect(full).toBeGreaterThan(0);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
 });

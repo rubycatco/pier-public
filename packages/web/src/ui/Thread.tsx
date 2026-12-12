@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { resolveThreadAddresses } from "../channels/channelAddress.ts";
+import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
+import { messageRefFor } from "../messages/messageRef.ts";
 import { mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { ownMessageReceipts } from "../messages/receipts.ts";
 import {
@@ -38,12 +40,24 @@ import {
   TONE,
   Working,
 } from "./bits.tsx";
-import { ArchivedComposerNotice, Composer } from "./Composer.tsx";
+import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { Tip } from "./kit.tsx";
-import { copySelfMentionHandle, MessageList, MessageMoreMenu, MessageReceiptsDialog, OriginTaskChips } from "./MessageList.tsx";
+import { bringIntoView } from "./focusMessage.ts";
+import {
+  copySelfMentionHandle,
+  type LocateMessageRequest,
+  MessageList,
+  MessageMoreMenu,
+  MessageReceiptsDialog,
+  OriginTaskChips,
+} from "./MessageList.tsx";
+import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useChannels, useRuns, useSession, useTimelineTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
 import { Wakes } from "./Wakes.tsx";
+
+/** The thread's starting message is a message: its long blocks of code fold, as in the stream (T-321). */
+const ROOT_CODE_FOLD: CodeFold = {};
 
 const report = (error: unknown): void => console.error("Updating the thread failed:", error);
 
@@ -68,6 +82,7 @@ function ThreadParentSubtitle({
   channel,
   kind,
   isDm,
+  lookOn,
   dmPeer,
   backHref,
   onLocate,
@@ -75,6 +90,8 @@ function ThreadParentSubtitle({
   readonly channel: string;
   readonly kind: ChannelVisibilityKind;
   readonly isDm: boolean;
+  /** Another two's direct conversation the owner looks on at: `channel` names the two, and no one is the peer. */
+  readonly lookOn: boolean;
   readonly dmPeer?: ActorDto | undefined;
   readonly backHref: string;
   readonly onLocate?: (() => void) | undefined;
@@ -99,7 +116,9 @@ function ThreadParentSubtitle({
       }
       className={`inline-flex min-w-0 items-center gap-1 text-sm ${LINK}`}
     >
-      {isDm ? (
+      {lookOn ? (
+        <span className="truncate">{channel}</span>
+      ) : isDm ? (
         <>
           <Avatar handle={peerHandle} agent={dmPeer?.kind === "agent"} size="icon-sm" seed={dmPeer?.avatar_seed} />
           <span className="truncate">{channel}</span>
@@ -133,11 +152,18 @@ export interface ThreadProps {
   readonly channelNotStarted?: boolean | undefined;
   readonly channelArchived?: boolean | undefined;
   readonly channelArchivedAt?: string | null | undefined;
+  /**
+   * The two of the direct conversation the thread is under, when it is another two's the owner looks on at
+   * (T-235): the thread is then read-only. Taken from the parent, as a thread with no reply yet has nothing of its own.
+   */
+  readonly lookOn?: readonly [string, string] | undefined;
   readonly channelError?: unknown;
   /** Immutable target returned by `/threads` for this thread, if already created. */
   readonly listedThreadTarget?: string | undefined;
   /** The `conv_seq` of the message the thread is under. */
   readonly seq: number;
+  /** A reply to bring into view (`?m=<seq>`, T-212). */
+  readonly focusReply?: number | undefined;
   /** Known reply counts from the channel's `/threads` summary, if loaded. */
   readonly counts?: ThreadReplyCounts | undefined;
   /** Expanded across 90% of the main workspace width. */
@@ -165,9 +191,11 @@ export function Thread({
   channelNotStarted = false,
   channelArchived = false,
   channelArchivedAt = null,
+  lookOn,
   channelError = null,
   listedThreadTarget,
   seq,
+  focusReply,
   counts,
   maximized,
   hidden = false,
@@ -205,6 +233,10 @@ export function Thread({
   const threadId = timeline.data?.conversation?.id;
   const effectiveArchivedAt = timeline.data?.conversation?.archived_at ?? channelArchivedAt;
   const isArchived = channelArchived || effectiveArchivedAt !== null;
+  /** Archived, or looked on at: nothing is written, marked read or woken from here, and it is addressed by id. */
+  const readOnly = isArchived || lookOn !== undefined;
+  /** The target of the conversation the root message is in, for its reference: the channel's id once read-only. */
+  const rootRefTarget = readOnly && channelId !== undefined ? channelId : channel;
   const addresses = useMemo(
     () =>
       resolveThreadAddresses({
@@ -213,10 +245,10 @@ export function Thread({
         channelId,
         threadId,
         listedThreadTarget,
-        isArchived,
+        isArchived: readOnly,
         isDm,
       }),
-    [channel, seq, channelId, threadId, listedThreadTarget, isArchived, isDm],
+    [channel, seq, channelId, threadId, listedThreadTarget, readOnly, isDm],
   );
   const working = runs.filter((run) => run.status !== "idle" && threadId !== undefined && run.conversation?.id === threadId);
 
@@ -224,7 +256,7 @@ export function Thread({
   const markedSeq = useRef(0);
   const onSeen = useCallback(
     (seen: number): Promise<void> => {
-      if (isArchived) return Promise.resolve();
+      if (readOnly) return Promise.resolve();
       const before = Math.max(markedSeq.current, readAtOpen);
       if (seen <= before) return Promise.resolve();
       markedSeq.current = seen;
@@ -239,8 +271,27 @@ export function Thread({
         },
       );
     },
-    [api, queries, addresses.actionTarget, isArchived, readAtOpen],
+    [api, queries, addresses.actionTarget, readOnly, readAtOpen],
   );
+
+  // `?m=<seq>` (T-212): once the replies are loaded, bring that one into view.
+  const [locateRequest, setLocateRequest] = useState<LocateMessageRequest | undefined>(undefined);
+  const locateNonceRef = useRef(0);
+  const focusedRef = useRef<number | undefined>(undefined);
+  const repliesLoaded = timeline.data !== undefined;
+  useEffect(() => {
+    if (focusReply === undefined) {
+      focusedRef.current = undefined;
+      return;
+    }
+    if (!repliesLoaded || focusedRef.current === focusReply) return;
+    focusedRef.current = focusReply;
+    void bringIntoView(api, queries, queryTarget, focusReply).then((found) => {
+      if (found === undefined) return;
+      locateNonceRef.current += 1;
+      setLocateRequest({ seq: found, nonce: locateNonceRef.current });
+    }, report);
+  }, [api, queries, queryTarget, focusReply, repliesLoaded]);
 
   const onLoadEarlier = useCallback(() => loadEarlier(api, queries, queryTarget), [api, queries, queryTarget]);
   const onLoadToUnread = useCallback(() => loadEarlierToUnread(api, queries, queryTarget), [api, queries, queryTarget]);
@@ -313,6 +364,7 @@ export function Thread({
           actors={actors}
           me={me}
           channel={channel}
+          rootTarget={rootRefTarget}
           copyThreadHash={addresses.copyThreadHash}
           originTasks={rootTasksByOrigin.get(liveRootMessage.id)}
           debugOpen={debugMessageId === liveRootMessage.id}
@@ -355,6 +407,7 @@ export function Thread({
             channel={channel}
             kind={channelKind}
             isDm={isDm}
+            lookOn={lookOn !== undefined}
             dmPeer={dmPeer}
             backHref={addresses.backHash}
             onLocate={onLocateRoot}
@@ -365,7 +418,9 @@ export function Thread({
           <span className="shrink-0 font-mono text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">
             #{seq}
           </span>
+          <ReferencesChip refText={messageRefFor(rootRefTarget, seq, me.handle)} compact enabled={lookOn === undefined} />
           {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
+          {lookOn !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
         </span>
       }
       headerExtra={
@@ -420,12 +475,15 @@ export function Thread({
             onLoadToUnread={onLoadToUnread}
             onSeen={onSeen}
             enclosingThreadHash={addresses.copyThreadHash}
+            locateRequest={locateRequest}
             head={head}
             onDebug={onDebugReply}
             debugMessageId={debugMessageId}
           />
-          {timeline.data.conversation !== undefined && !isArchived && <Wakes target={addresses.actionTarget} />}
-          {isArchived ? (
+          {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addresses.actionTarget} />}
+          {lookOn !== undefined ? (
+            <LookOnNotice between={lookOn} />
+          ) : isArchived ? (
             <ArchivedComposerNotice
               draftKey={addresses.draftKey}
               legacyDraftKey={canShowArchivedLegacyDraft ? legacyThreadDraftKey : undefined}
@@ -464,6 +522,7 @@ function RootMessage({
   actors,
   me,
   channel,
+  rootTarget,
   copyThreadHash,
   originTasks,
   debugOpen,
@@ -477,6 +536,8 @@ function RootMessage({
   readonly actors: ReadonlyMap<string, ActorDto>;
   readonly me: Pick<ActorDto, "id" | "handle">;
   readonly channel: string;
+  /** The target of the conversation the root message is in, for its reference: the channel's id once archived. */
+  readonly rootTarget: string;
   readonly copyThreadHash: string | undefined;
   readonly originTasks: readonly TaskDto[] | undefined;
   readonly debugOpen: boolean;
@@ -528,7 +589,7 @@ function RootMessage({
           )}
         </p>
         <div className="mt-1 text-sm">
-          <Markdown text={message.content} mentions={markdownMentions} />
+          <Markdown text={message.content} mentions={markdownMentions} codeFold={ROOT_CODE_FOLD} />
         </div>
         {originTasks !== undefined && originTasks.length > 0 && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
@@ -543,6 +604,7 @@ function RootMessage({
         onReceipts={onReceipts}
         copyText={message.content}
         copyLink={copyThreadHash !== undefined ? { hash: copyThreadHash, label: "Copy thread link" } : undefined}
+        refTarget={rootTarget}
       />
     </div>
   );

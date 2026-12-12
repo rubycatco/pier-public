@@ -10,7 +10,10 @@ import { internalHashFromHref } from "../routes.ts";
 import { AttachmentImage, AttachmentLink, isAttachmentPath, MarkdownAttachmentContext } from "../ui/Attachments.tsx";
 import { MemberFingerPopover } from "../ui/MemberFingerCard.tsx";
 import { PlaceLink } from "../ui/TaskLink.tsx";
+import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
+import { autolinkEnd } from "./autolinkEnd.ts";
+import { codeBlockInfo } from "./codeBlock.ts";
 import { diagramSource } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
@@ -202,7 +205,9 @@ function DocPreBlock({
     <pre>{children}</pre>
   ) : (() => {
     const source = diagramSource(node);
-    return source === undefined ? <pre>{children}</pre> : <Diagram key={source} source={source} />;
+    if (source !== undefined) return <Diagram key={source} source={source} />;
+    const code = codeBlockInfo(node);
+    return code === undefined ? <pre>{children}</pre> : <CodeBlock info={code}>{children}</CodeBlock>;
   })();
   if (block === undefined) return rendered;
   return (
@@ -425,7 +430,7 @@ function createComponents(deferMedia: boolean, enableDocReading: boolean): Compo
         </a>
       );
     },
-    // A block of Mermaid is drawn; any other code is shown as code.
+    // A block of Mermaid is drawn; any other code is shown as code, coloured when its language is known.
     pre: ({ node, children }) => <DocPreBlock node={node} deferMedia={deferMedia}>{children}</DocPreBlock>,
   };
 
@@ -460,6 +465,7 @@ export const Markdown = memo(function Markdown({
   myHandle,
   mentions,
   docReading,
+  codeFold,
 }: {
   readonly text: string;
   readonly breaks?: boolean;
@@ -472,6 +478,8 @@ export const Markdown = memo(function Markdown({
   readonly mentions?: MarkdownMentionOptions | undefined;
   /** Optional Doc reading enhancements: heading anchors, section copy buttons, block targeting, and inline comment badges. */
   readonly docReading?: DocReadingOptions | undefined;
+  /** Given for a message's body: its long blocks of code fold until opened (T-321). Elsewhere they show whole. */
+  readonly codeFold?: CodeFold | undefined;
 }) {
   const refsContext = useContext(PierRefsContext);
   const activeChannels = knownChannels ?? refsContext?.knownChannels;
@@ -486,7 +494,7 @@ export const Markdown = memo(function Markdown({
       activeChannels === undefined && activeMyHandle === undefined && mentionedHandles === undefined
         ? pierRefs
         : ([pierRefs, { knownChannels: activeChannels, myHandle: activeMyHandle, mentionedHandles }] as const);
-    return breaks ? [remarkGfm, refsPlugin, remarkBreaks] : [remarkGfm, refsPlugin];
+    return breaks ? [remarkGfm, autolinkEnd, refsPlugin, remarkBreaks] : [remarkGfm, autolinkEnd, refsPlugin];
   }, [breaks, activeChannels, activeMyHandle, mentionedHandles]);
   const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
   const docPlugin = docReading?.scope.plugin;
@@ -507,6 +515,7 @@ export const Markdown = memo(function Markdown({
       <MarkdownMentionsContext value={mentions}>
         <MarkdownViewerHandleContext value={activeMyHandle}>
           <DocReadingContext value={docReading}>
+            <CodeFoldContext value={codeFold}>
             <div className="markdown">
               <ReactMarkdown
                 remarkPlugins={remarkPlugins as Parameters<typeof ReactMarkdown>[0]["remarkPlugins"]}
@@ -516,6 +525,7 @@ export const Markdown = memo(function Markdown({
                 {text}
               </ReactMarkdown>
             </div>
+            </CodeFoldContext>
           </DocReadingContext>
         </MarkdownViewerHandleContext>
       </MarkdownMentionsContext>

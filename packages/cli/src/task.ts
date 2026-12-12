@@ -1,7 +1,7 @@
 /** `pier task ...`: Tasks, their status and what they wait for. */
 
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
@@ -35,7 +35,9 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --home <target>              whoever sees this conversation sees the Task
       --everyone                   everyone sees the Task
                                    (neither: in a Run, whoever sees the conversation its session is in; otherwise everyone)
-      --from-msg <target>:<seq>    the message it comes from, such as general:12; its conversation is the Home
+      --from-msg <target>:<seq>    the message it comes from, such as general:12; its conversation is the Home.
+                                   From a direct conversation, --home a public channel or --everyone may
+                                   name another Home, so that someone not in it can take the Task
       --brief <file|->             what whoever takes the Task needs to know beyond its title (- is standard input):
                                    said in the workroom together with the Task, so its session starts with it
       --depends-on <T-n>           a Task that must be done first (repeatable)
@@ -172,9 +174,6 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
   if (title === "") throw new UsageError("Give the Task a title.");
   const home = values.home;
   if (values.everyone && home !== undefined) throw new UsageError("Use --home or --everyone, not both.");
-  if (values.everyone && values["from-msg"] !== undefined) {
-    throw new UsageError("Use --from-msg or --everyone, not both: a Task's Home is where the message it comes from is.");
-  }
   const body: CreateTaskBody = {
     title,
     ...(home === undefined ? {} : { home: conversationTarget(home) }),
@@ -276,8 +275,19 @@ async function workspace({ client, env, show }: TaskContext, args: string[]): Pr
     );
   }
   const request: TaskWorkspaceRequest = { path: resolve(positionals[0] ?? ".") };
-  show(await client.post<TaskWorkspaceResponse>(LOCAL_TASK_WORKSPACE_PATH, request), formatTaskWorkspace);
+  const response = await client.post<TaskWorkspaceResponse>(LOCAL_TASK_WORKSPACE_PATH, request);
+  show(response, (made) => formatTaskWorkspace(made, repositoryGuide(made.workspace.path)));
   return EXIT.done;
+}
+
+/** The worktree's AGENTS.md, when it is a file: the runtime started elsewhere, so it is told where the guide is. */
+function repositoryGuide(worktree: string): string | undefined {
+  const guide = join(worktree, "AGENTS.md");
+  try {
+    return statSync(guide).isFile() ? guide : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function block(context: TaskContext, args: string[]): Promise<number> {
@@ -339,7 +349,7 @@ async function answer({ client, show }: TaskContext, args: string[]): Promise<nu
       [
         `Not answered: ${positionals[0]} asks something you have not seen yet:`,
         "",
-        ...refusal.unseen.map(formatMessage),
+        ...refusal.unseen.map((message) => formatMessage(message)),
         "",
         "If your answer still stands, answer again.",
       ].join("\n"),

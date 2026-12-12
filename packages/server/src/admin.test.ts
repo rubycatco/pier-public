@@ -199,6 +199,8 @@ describe("adding a computer by pairing it from the web page", () => {
   });
 });
 
+const reefNow = (response: { body: ManagedAgentsResponse }) => response.body.agents.find((a) => a.handle === "reef");
+
 describe("managing computers, agents and channels from the web page", () => {
 
   it("lists the computers, which are online, and who works on each", async () => {
@@ -267,6 +269,7 @@ describe("managing computers, agents and channels from the web page", () => {
       runner_id: localId,
       role: "member",
       channels: ["design"],
+      archived_at: null,
     });
     // Each is changed on its own: clearing the model leaves the effort as it was.
     const cleared = await api.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { model: null } });
@@ -300,6 +303,47 @@ describe("managing computers, agents and channels from the web page", () => {
     expect(ended).toEqual([{ id: run!.id, runnerId: reef!.runnerId }]);
     const [row] = await database.db.select({ status: runs.status }).from(runs).where(eq(runs.id, run!.id));
     expect(row?.status).toBe("stopped");
+  });
+
+  it("switches an agent to another runtime once it is not at work, ending its Runs at rest and leaving its past Runs to the old one (T-217)", async () => {
+    await api.call(owner(), "PATCH", "/api/agents/reef", { body: { model: "gpt-6.2-sol", effort: "high" } });
+    const [reef] = await database.db.select({ id: actors.id, runnerId: actors.defaultRunnerId }).from(actors).where(eq(actors.handle, "reef"));
+    const [general] = await database.db.select({ id: conversations.id }).from(conversations).where(eq(conversations.name, "general"));
+    const [run] = await database.db
+      .insert(runs)
+      .values({ agentId: reef!.id, targetConversationId: general!.id, runnerId: reef!.runnerId!, status: "running", runtime: "codex" })
+      .returning({ id: runs.id });
+    const ended: string[] = [];
+    const page = apiClient(createApp({ db: database.db, isDraining: () => false, onRunEnded: (r) => ended.push(r.id) }));
+    const runRow = async () => (await database.db.select({ status: runs.status, runtime: runs.runtime }).from(runs).where(eq(runs.id, run!.id)))[0];
+
+    const atWork = await page.call(owner(), "PATCH", "/api/agents/reef", { body: { runtime: "kimi" } });
+    expect(atWork.error?.message).toBe(`@reef is at work (Run ${run!.id}). Wait for it to finish, or stop it with pier runs stop, then switch its runtime.`);
+    expect(await agentRow("reef")).toMatchObject({ runtime: "codex", model: "gpt-6.2-sol" });
+
+    await database.db.update(runs).set({ status: "idle" }).where(eq(runs.id, run!.id));
+    // The old runtime's model and effort do not carry over: the ones given with the switch, or none.
+    const switched = await page.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { runtime: "kimi", model: "kimi-k3" } });
+    expect(reefNow(switched)).toMatchObject({ runtime: "kimi", model: "kimi-k3", effort: null });
+    expect(ended).toEqual([run!.id]);
+    expect(await runRow()).toEqual({ status: "stopped", runtime: "codex" });
+
+    // The runtime it has already: only what else is given changes, and no Run ends.
+    const [again] = await database.db
+      .insert(runs)
+      .values({ agentId: reef!.id, targetConversationId: general!.id, runnerId: reef!.runnerId!, status: "idle", runtime: "kimi" })
+      .returning({ id: runs.id });
+    const same = await page.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { runtime: "kimi", effort: "high" } });
+    expect(reefNow(same)).toMatchObject({ runtime: "kimi", model: "kimi-k3", effort: "high" });
+    expect(ended).toEqual([run!.id]);
+    await database.db.update(runs).set({ status: "stopped" }).where(eq(runs.id, again!.id));
+
+    const toDsh = await page.call<ManagedAgentsResponse>(owner(), "PATCH", "/api/agents/reef", { body: { runtime: "dsh" } });
+    expect(reefNow(toDsh)).toMatchObject({ runtime: "dsh", model: null, effort: null });
+    expect((await page.call(owner(), "PATCH", "/api/agents/reef", { body: { runtime: "gemini" } })).error?.code).toBe("INVALID_REQUEST");
+    const notOwner = await inTx((tx) => issueActorToken(tx, scoutId()));
+    expect((await page.call(notOwner, "PATCH", "/api/agents/reef", { body: { runtime: "claude" } })).status).toBe(403);
+    await page.call(owner(), "PATCH", "/api/agents/reef", { body: { runtime: "codex" } });
   });
 
   it("makes a channel, and puts people and agents in it and takes them out", async () => {

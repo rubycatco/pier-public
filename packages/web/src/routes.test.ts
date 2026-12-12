@@ -15,8 +15,12 @@ import {
   hashForDebug,
   hashForDoc,
   hashForManageUsage,
+  hashForSearch,
   hashForTarget,
+  hashForCollab,
+  hashForTaskView,
   INBOX_HASH,
+  hashForDocs,
   internalHashFromHref,
   isDmThreadConversation,
   isImplicitRootHash,
@@ -25,6 +29,7 @@ import {
   MANAGE_USAGE_HASH,
   placeFromHash,
   RUNS_HASH,
+  SEARCH_HASH,
   streamOf,
   targetFromHash,
   taskRefFromHref,
@@ -74,6 +79,8 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/activity?task=T-0")).toEqual({ kind: "activity" });
     expect(placeFromHash(BOARD_HASH)).toEqual({ kind: "board" });
     expect(placeFromHash(RUNS_HASH)).toEqual({ kind: "runs" });
+    expect(placeFromHash("#/agent-dms")).toEqual({ kind: "agent_dms" });
+    expect(placeFromHash("#/agent-dms?x=1")).toBeUndefined();
     expect(placeFromHash("#/c/runs")).toEqual({ kind: "conversation", target: "#runs" });
     expect(targetFromHash(BOARD_HASH)).toBeUndefined();
     expect(placeFromHash(hashForTarget("T-42"))).toEqual({ kind: "conversation", target: "T-42" });
@@ -191,6 +198,23 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/pair/<script>")).toBeUndefined();
   });
 
+  it("names the search page with its words and order, so a search can be shared and Back returns to it", () => {
+    expect(hashForSearch()).toBe(SEARCH_HASH);
+    expect(hashForSearch({ q: "  " })).toBe("#/search");
+    expect(hashForSearch({ q: " fly 部署 " })).toBe("#/search?q=fly%20%E9%83%A8%E7%BD%B2");
+    expect(hashForSearch({ q: "a+b & c", sort: "newest" })).toBe("#/search?q=a%2Bb%20%26%20c&sort=newest");
+    expect(hashForSearch({ q: "fly", sort: "relevance" })).toBe("#/search?q=fly");
+    expect(placeFromHash("#/search")).toEqual({ kind: "search", q: "", sort: "relevance" });
+    expect(placeFromHash("#/search?q=fly%20%E9%83%A8%E7%BD%B2")).toEqual({ kind: "search", q: "fly 部署", sort: "relevance" });
+    expect(placeFromHash("#/search?q=fly+deploy&sort=newest")).toEqual({ kind: "search", q: "fly deploy", sort: "newest" });
+    expect(placeFromHash("#/search?q=fly&sort=oldest")).toEqual({ kind: "search", q: "fly", sort: "relevance" });
+    for (const q of ["fly 部署", "a+b & c", "100% #general @keel"]) {
+      expect(placeFromHash(hashForSearch({ q, sort: "newest" }))).toEqual({ kind: "search", q, sort: "newest" });
+    }
+    expect(internalHashFromHref("#/search?q=fly")).toBe("#/search?q=fly");
+    expect(placeFromHash("#/c/search")).toEqual({ kind: "conversation", target: "#search" });
+  });
+
   it("names the owner's wake trace page, with optional agent, conversation and Run filters, and maps /debug paths to it", () => {
     const convId = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
     const runId = "2c5f39cb-3fb2-42e3-994f-1127e4ddb538";
@@ -263,6 +287,35 @@ describe("hashForConversation", () => {
   });
 });
 
+describe("Docs list folders and status tabs in the fragment", () => {
+  it("writes and reads a folder, Unfiled and a status tab, Active being the default", () => {
+    expect(hashForDocs()).toBe("#/docs");
+    expect(hashForDocs({ status: "active" })).toBe("#/docs");
+    expect(hashForDocs({ folder: "pier/release" })).toBe("#/docs?folder=pier/release");
+    expect(hashForDocs({ folder: null, status: "archived" })).toBe("#/docs?unfiled=1&status=archived");
+    expect(hashForDocs({ folder: "设计 notes", status: "settled" })).toBe(
+      "#/docs?folder=%E8%AE%BE%E8%AE%A1+notes&status=settled",
+    );
+
+    expect(placeFromHash("#/docs")).toEqual({ kind: "docs" });
+    expect(placeFromHash("#/docs?folder=pier/release")).toEqual({ kind: "docs", folder: "pier/release" });
+    expect(placeFromHash(hashForDocs({ folder: "设计 notes", status: "settled" }))).toEqual({
+      kind: "docs",
+      folder: "设计 notes",
+      status: "settled",
+    });
+    expect(placeFromHash("#/docs?unfiled=1&status=archived")).toEqual({ kind: "docs", folder: null, status: "archived" });
+  });
+
+  it("stores a folder as the server would, and ignores what names none", () => {
+    expect(placeFromHash("#/docs?folder=/Pier//Release/")).toEqual({ kind: "docs", folder: "pier/release" });
+    expect(placeFromHash("#/docs?folder=../x")).toEqual({ kind: "docs" });
+    expect(placeFromHash("#/docs?folder=")).toEqual({ kind: "docs" });
+    expect(placeFromHash("#/docs?status=active")).toEqual({ kind: "docs" });
+    expect(placeFromHash("#/docs?status=nope&other=1")).toEqual({ kind: "docs" });
+  });
+});
+
 describe("Doc section links and same-origin hash normalization", () => {
   it("encodes and parses ?section= on Doc routes while preserving plain Doc URLs", () => {
     expect(hashForDoc("d-7")).toBe("#/d/D-7");
@@ -305,5 +358,37 @@ describe("Doc section links and same-origin hash normalization", () => {
     expect(internalHashFromHref("https://github.com/rubycatco/pier/#/d/D-7", origin)).toBeUndefined();
     expect(internalHashFromHref("#not-a-place", origin)).toBeUndefined();
     expect(internalHashFromHref(undefined, origin)).toBeUndefined();
+  });
+});
+
+describe("a message brought into view (?m=, T-212)", () => {
+  it("carries the message on a conversation, a Task's workroom and a thread, and ignores anything else", () => {
+    expect(placeFromHash("#/t/T-12?m=5")).toEqual({ kind: "conversation", target: "T-12", message: 5 });
+    expect(placeFromHash("#/t/D-12?m=5")).toEqual({ kind: "conversation", target: "D-12", message: 5 });
+    expect(placeFromHash("#/c/general%3A12?m=3")).toEqual({ kind: "conversation", target: "#general:12", message: 3 });
+    expect(placeFromHash("#/dm/bob%3A7?m=2")).toEqual({ kind: "conversation", target: "@bob:7", message: 2 });
+    expect(placeFromHash("#/c/general%3A12")).toEqual({ kind: "conversation", target: "#general:12" });
+    expect(placeFromHash("#/t/T-12?m=0")).toEqual({ kind: "conversation", target: "T-12" });
+    expect(placeFromHash("#/t/T-12?m=x")).toEqual({ kind: "conversation", target: "T-12" });
+  });
+});
+
+describe("a Task's Flow (?v=flow, T-250)", () => {
+  it("opens a Task's page on its Flow, and only a Task's", () => {
+    expect(hashForTaskView("t-42", "flow")).toBe("#/t/T-42?v=flow");
+    expect(hashForTaskView("T-42", "conversation")).toBe(hashForTarget("T-42"));
+    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", flow: true });
+    expect(placeFromHash("#/t/D-12?v=flow")).toEqual({ kind: "conversation", target: "D-12" });
+    expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
+  });
+});
+
+describe("the collaboration map (#/collab, T-251)", () => {
+  it("names its period unless it is the default 7 days", () => {
+    expect(hashForCollab()).toBe("#/collab");
+    expect(hashForCollab("today")).toBe("#/collab?period=today");
+    expect(placeFromHash("#/collab")).toEqual({ kind: "collab", period: "7d" });
+    expect(placeFromHash("#/collab?period=30d")).toEqual({ kind: "collab", period: "30d" });
+    expect(placeFromHash("#/collab?period=year")).toEqual({ kind: "collab", period: "7d" });
   });
 });

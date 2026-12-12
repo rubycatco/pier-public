@@ -4,18 +4,20 @@ import {
   formatMinute,
   type CredentialLimitDto,
   type DocContentResponse,
+  type DocDto,
   docStructure,
   type MessageDto,
   type QueuedWakeDto,
   type ReadMessagesResponse,
+  type RefSourceDto,
   type RunDto,
   type TaskDto,
   type TaskWorkspaceResponse,
   type WakeDto,
 } from "@pier/shared/protocol";
 
-import { formatDoc, formatDocOutline, formatDocSection, formatSectionNotFound } from "./format.ts";
-import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, withJoined, withNotWoken } from "./format.ts";
+import { formatAllRefs, formatDoc, formatDocOutline, formatDocs, formatDocSection, formatRefsFooter, formatSectionNotFound } from "./format.ts";
+import { audienceOf, formatActors, formatAudience, formatChannels, formatCreatedChannel, formatMembership, formatGuide, formatInbox, formatRenamed, formatMembers, formatMessages, formatRuns, formatSearch, formatTask, formatTaskWorkspace, formatWakeCanceled, formatWakeSet, formatWakes, formatWatch, withJoined, withNotWoken } from "./format.ts";
 
 const answer = (changes: Partial<TaskWorkspaceResponse> = {}): TaskWorkspaceResponse => ({
   task_ref: "T-42",
@@ -92,9 +94,32 @@ describe("threads in what pier prints", () => {
     );
   });
 
+  it("numbers a thread's replies with the message it hangs from, so none reads as a message of the conversation above (T-234)", () => {
+    const thread = { id: "55555555-5555-4555-8555-555555555555", kind: "thread", name: null, target: "@alice:15" } as const;
+    expect(formatMessages(page(thread, [message(13), message(14)]))).toBe(
+      [
+        "@alice:15: replies 13 to 14 of 2",
+        "",
+        "[15:13] @luo  2026-12-06 13:42 UTC\n  │ message 13",
+        "",
+        "[15:14] @luo  2026-12-06 13:42 UTC\n  │ message 14",
+      ].join("\n"),
+    );
+    expect(formatMessages(page(thread, []))).toBe("@alice:15: nothing to show (0 replies, read up to 0).");
+    // A thread known only by its id (under an archived channel): which message it hangs from is not shown, so `reply`.
+    const archived = { ...thread, target: thread.id };
+    expect(formatMessages(page(archived, [message(14)])).split("\n").slice(0, 3)).toEqual([
+      `${thread.id}: reply 14 of 1`,
+      "",
+      "[reply 14] @luo  2026-12-06 13:42 UTC",
+    ]);
+    const found = formatSearch({ results: [{ conversation: thread, message: message(14) }], truncated: false, docs: [], docs_truncated: false });
+    expect(found).toContain("@alice:15\n[15:14] @luo  ");
+  });
+
   it("names a thread by its target, in a page of it and in the inbox", () => {
     const thread = { id: "33333333-3333-4333-8333-333333333333", kind: "thread", name: null, target: "#dev:1" } as const;
-    expect(formatMessages(page(thread, [message(1)])).split("\n")[0]).toBe("#dev:1: message 1 of 1");
+    expect(formatMessages(page(thread, [message(1)])).split("\n")[0]).toBe("#dev:1: reply 1 of 1");
     expect(formatInbox({ entries: [{ conversation: thread, unread: 2, unread_capped: false, mentioned: false, last_chat_at: "2026-12-06T13:42:00.000Z" }] })).toBe(
       "thread #dev:1  2 unread",
     );
@@ -194,6 +219,25 @@ describe("a receipt for a mention that put someone in the channel", () => {
     expect(withJoined("Sent to #dev:3 as message 2.", { joined: { channel: "dev", handles: ["keel", "v50"] } })).toBe(
       "Sent to #dev:3 as message 2.\nAdded @keel, @v50 to #dev: mentioned there, and not in it until now.",
     );
+  });
+});
+
+describe("where pier task workspace points to the repository's guide", () => {
+  const GUIDE = "Read /home/luo/.pier/worktrees/T-42/app/AGENTS.md before editing this worktree.";
+
+  it("ends a new worktree's answer with the guide's path", () => {
+    expect(formatTaskWorkspace(answer(), "/home/luo/.pier/worktrees/T-42/app/AGENTS.md")).toBe(`${WHERE}${FRESH}\n${GUIDE}`);
+  });
+
+  it("ends the answer for a worktree the Task had with it too, since a later session needs it as well", () => {
+    expect(formatTaskWorkspace(answer({ created: false }), "/home/luo/.pier/worktrees/T-42/app/AGENTS.md")).toBe(
+      `${WHERE}T-42 had this worktree already. It is as it was left.\n${GUIDE}`,
+    );
+  });
+
+  it("prints as before when the repository has no guide", () => {
+    expect(formatTaskWorkspace(answer({ created: false }))).toBe(`${WHERE}T-42 had this worktree already. It is as it was left.`);
+    expect(formatTaskWorkspace(answer())).toBe(WHERE + FRESH);
   });
 });
 
@@ -711,5 +755,101 @@ describe("what pier doc show prints of a part of a Doc (T-203)", () => {
 
   it("prints the whole Doc as before", () => {
     expect(formatDoc(docOf("Line.\n"), false)).toBe("D-2  Guide  (version 7, working)\n\n│ Line.\n│ ");
+  });
+});
+
+describe("what refers to something (T-212, T-219)", () => {
+  const at = "2026-12-10T08:00:00.000Z";
+  const shown = formatMinute(at);
+  const conversation = { id: "c", kind: "task" as const, name: null, target: "T-42" };
+  const places: RefSourceDto[] = [
+    { ref: "D-34", kind: "doc", conversation_target: "D-34", title: "Log", line: 3, excerpt: "- Mon: T-42", at, count: 6 },
+    { ref: "#general:12:3", kind: "message", conversation_target: "#general:12", seq: 3, sender_handle: "bob", excerpt: "on T-42", at, count: 3 },
+    { ref: "T-50:4", kind: "message", conversation_target: "T-50", seq: 4, sender_handle: "max", excerpt: "waits for T-42", at, count: 1 },
+  ];
+
+  it("lists each place once with how many times it refers there, and how to list each reference past the page", () => {
+    expect(formatRefsFooter({ ref: "T-42", conversation, sources: places, total: 11, offset: 0 })).toBe(
+      [
+        "",
+        "",
+        "Referenced in 11 places, latest first:",
+        `  D-34  "Log"  ${shown}  · 6 times in D-34`,
+        "    │ - Mon: T-42",
+        `  #general:12:3  @bob  ${shown}  · 3 times in #general:12`,
+        "    │ on T-42",
+        `  T-50:4  @max  ${shown}`,
+        "    │ waits for T-42",
+        "And 8 more places: pier read 'T-42' --refs lists each reference, the oldest last.",
+      ].join("\n"),
+    );
+  });
+
+  it("says a Task was made from the message, on its own or with what its workroom says of it", () => {
+    const made: RefSourceDto = { ref: "T-60", kind: "task", conversation_target: "T-60", title: "Cache it", excerpt: "Cache it", at, count: 1, made_from: true };
+    const cited: RefSourceDto = { ref: "T-60:4", kind: "message", conversation_target: "T-60", seq: 4, sender_handle: "max", excerpt: "As #general:30 asked", at, count: 2, made_from: true };
+    const channelConversation = { ...conversation, kind: "channel" as const, target: "#general" };
+    expect(formatRefsFooter({ ref: "#general:30", conversation: channelConversation, sources: [made], total: 1, offset: 0 })).toContain(
+      `Referenced in 1 place, latest first:\n  T-60  made from this message  ${shown}\n    │ Cache it`,
+    );
+    expect(formatRefsFooter({ ref: "#general:30", conversation: channelConversation, sources: [cited], total: 1, offset: 0 })).toContain(
+      `  T-60:4  @max  ${shown}  · 2 times in T-60, T-60 was made from this message\n    │ As #general:30 asked`,
+    );
+  });
+
+  it("lists each reference, a Doc's line by its number", () => {
+    const line = { ref: "D-34", kind: "doc" as const, conversation_target: "D-34", title: "Log", line: 4, excerpt: "- Tue: T-42", at };
+    expect(formatAllRefs({ ref: "T-42", conversation, sources: [line], total: 1, offset: 0 })).toBe(
+      `T-42 is referred to once, newest first:\n  D-34  "Log"  line 4  ${shown}\n    │ - Tue: T-42`,
+    );
+  });
+});
+
+const listed = (ref: string, folder: string | null, title: string, status: DocDto["status"] = "working"): DocDto => ({
+  ...docOf("").doc,
+  ref,
+  folder,
+  title,
+  status,
+  home: folder === null ? null : { id: "c1", kind: "channel", name: "dev", target: "#dev" },
+});
+
+describe("what pier doc list prints (T-228)", () => {
+  it("is the plain table while no Doc is in a folder", () => {
+    expect(formatDocs({ docs: [listed("D-3", null, "Three"), listed("D-2", null, "Two", "settled")] }).split("\n")).toEqual([
+      "D-3  v7  working    Three",
+      "D-2  v7  settled    Two",
+    ]);
+  });
+
+  it("groups by folder in the folders' order, newest first in each, with the Docs in none last", () => {
+    const docs = [
+      listed("D-9", "pier/release", "Rollback"),
+      listed("D-8", null, "Loose note"),
+      listed("D-7", "pier", "Guide"),
+      listed("D-5", "pier/release", "Checklist", "settled"),
+    ];
+    expect(formatDocs({ docs }).split("\n")).toEqual([
+      "pier/",
+      "  D-7  v7  working  #dev  Guide",
+      "pier/release/",
+      "  D-9  v7  working  #dev  Rollback",
+      "  D-5  v7  settled  #dev  Checklist",
+      "(no folder)",
+      "  D-8  v7  working        Loose note",
+    ]);
+  });
+
+  it("says what was looked for when nothing is listed", () => {
+    expect(formatDocs({ docs: [] })).toBe("No Docs.");
+    expect(formatDocs({ docs: [] }, { folder: "pier" })).toBe("No Docs in pier.");
+    expect(formatDocs({ docs: [] }, { archived: true })).toBe("No archived Docs.");
+  });
+
+  it("names the folder in the heading of pier doc show", () => {
+    const doc = docOf("Text\n");
+    expect(formatDoc({ ...doc, doc: { ...doc.doc, folder: "pier/release" } }, false).split("\n")[0]).toBe(
+      "D-2  Guide  (version 7, working, in pier/release/)",
+    );
   });
 });

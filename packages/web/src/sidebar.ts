@@ -28,6 +28,7 @@ import {
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
 import {
   ACTIVITY_HASH,
+  AGENT_DMS_HASH,
   CHANNELS_HASH,
   DEBUG_HASH,
   dmParentOfThread,
@@ -572,13 +573,13 @@ export function channelBareName(
 
 // --- Bottom account menu workspace destinations ---
 
-export type SidebarFooterPlaceKind = "runs" | "debug" | "manage";
+export type SidebarFooterPlaceKind = "runs" | "debug" | "agent_dms" | "manage";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
   readonly sigil: SidebarFooterPlaceKind;
-  readonly label: "Runs" | "Debug" | "Manage";
+  readonly label: "Runs" | "Debug" | "Agent DMs" | "Manage";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -611,6 +612,13 @@ export function sidebarFooterPlaces(options: {
       sigil: "debug",
       label: "Debug",
       open: place?.kind === "debug",
+    },
+    {
+      kind: "agent_dms",
+      href: AGENT_DMS_HASH,
+      sigil: "agent_dms",
+      label: "Agent DMs",
+      open: place?.kind === "agent_dms",
     },
     {
       kind: "manage",
@@ -700,16 +708,21 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
     case "push":
       return "activity";
     case "board":
+    // Reached from the Board's header.
+    case "collab":
       return "board";
     case "docs":
     case "doc":
       return "docs";
     case "runs":
     case "debug":
+    case "agent_dms":
     case "manage":
     case "manage_usage":
       return "more";
     case "conversation":
+    // Phones reach search from the Channels list's filter.
+    case "search":
       return "channels";
   }
 }

@@ -45,6 +45,9 @@ import {
   type SendMessageBody,
   type SendMessageResponse,
   type TaskBlockedResponse,
+  type TaskFlowResponse,
+  type CollabResponse,
+  type CollabItemsResponse,
   type TaskResponse,
   type ThreadsResponse,
   type TasksResponse,
@@ -193,6 +196,13 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<TaskResponse>(caller.token, "PUT", `/api/tasks/${reference}/workspaces`, { body, headers: credentials(caller) }),
     task: (caller: Caller, reference: string) =>
       call<TaskResponse>(caller.token, "GET", `/api/tasks/${reference}`, { headers: credentials(caller) }),
+    taskFlow: (caller: Caller, reference: string) =>
+      call<TaskFlowResponse>(caller.token, "GET", `/api/tasks/${reference}/flow`, { headers: credentials(caller) }),
+    /** `query` is a raw query string such as `?since=…`. */
+    collab: (caller: PublicationCaller, query: string) =>
+      call<CollabResponse>(bearerOf(caller), "GET", `/api/collab${query}`, { headers: credentials(caller) }),
+    collabItems: (caller: PublicationCaller, query: string) =>
+      call<CollabItemsResponse>(bearerOf(caller), "GET", `/api/collab/items${query}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?ready=true`. */
     tasks: (caller: Caller, query = "") =>
       call<TasksResponse>(caller.token, "GET", `/api/tasks${query}`, { headers: credentials(caller) }),

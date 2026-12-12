@@ -158,7 +158,7 @@ export function describeAgentHealth({
   };
 }
 
-const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi" };
+const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude Code", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness" };
 
 /** The harness by the name people know it under; one Pier does not know keeps the name it was given. */
 export const runtimeName = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;

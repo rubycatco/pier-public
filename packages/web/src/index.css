@@ -6,7 +6,9 @@
  * focus, the selection, the underline under a link. Everything else is ink; states get muted tones.
  *
  * Type: IBM Plex Sans for the instruments, IBM Plex Mono for refs and codes (T-2, D-1, run ids), Source
- * Serif 4 for reading (Docs and the wordmark). All self-hosted: the page loads nothing from elsewhere.
+ * Serif 4 for the wordmark. Docs are read in Plex Sans with PingFang SC right behind it (--font-reading): most
+ * Docs are Chinese, and a Latin serif sends every Han character to Songti, thin and pale on screen (T-240).
+ * All self-hosted: the page loads nothing from elsewhere.
  */
 @theme {
   --font-sans:
@@ -14,6 +16,11 @@
     "Noto Sans CJK SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   --font-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
   --font-serif: "Source Serif 4 Variable", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+  /* As --font-sans, but Han characters always take simplified Chinese forms, whatever the system's languages. */
+  --font-reading:
+    "IBM Plex Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
+    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --font-reading-mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
 
   /* Ink: warm paper at the light end, blue-black ink at the dark end. Every neutral in the page. */
   --color-ink-50: oklch(98.5% 0.004 85);
@@ -142,14 +149,157 @@
   @apply border-l-2 border-ink-300 pl-3 text-ink-600 dark:border-ink-600 dark:text-ink-400;
 }
 .markdown code {
-  @apply rounded bg-ink-100 px-1 py-0.5 text-ink-800 dark:text-ink-200 font-mono text-[0.875em] dark:bg-ink-800;
+  @apply rounded bg-ink-100 px-1 py-0.5 text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:text-ink-100 font-mono text-[0.875em] dark:bg-ink-800 dark:ring-ink-700/70;
 }
 .markdown pre {
   @apply max-w-full overflow-x-auto rounded-lg bg-ink-50 p-3 text-[13px] ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800;
   overflow-wrap: normal;
 }
 .markdown pre code {
-  @apply bg-transparent p-0 text-inherit;
+  @apply bg-transparent p-0 text-inherit ring-0;
+}
+
+/*
+ * A block of code (messages/CodeBlock.tsx): the language and the Copy button sit
+ * in a strip above the code, outside what scrolls sideways, so they never cover
+ * it. The language is drawn from `data-lang`, so selecting or copying the block
+ * takes only the code. Colours: each one is at least 4.5:1 on the block's
+ * background in both schemes; print always takes the light ones.
+ */
+.code-block {
+  --code-keyword: oklch(50% 0.17 34);
+  --code-string: oklch(50% 0.13 150);
+  --code-number: oklch(50% 0.14 265);
+  --code-title: oklch(48% 0.16 300);
+  --code-type: oklch(50% 0.1 205);
+  --code-attr: oklch(50% 0.12 250);
+  --code-comment: var(--color-ink-500);
+  --code-meta: oklch(52% 0.11 75);
+  --code-variable: oklch(50% 0.13 15);
+  --code-addition: oklch(48% 0.13 150);
+  --code-deletion: oklch(50% 0.17 25);
+  @apply relative;
+}
+/* Screen only: printed on paper, code keeps the light colours whatever the scheme. */
+@media screen and (prefers-color-scheme: dark) {
+  .code-block {
+    --code-keyword: oklch(76% 0.13 40);
+    --code-string: oklch(80% 0.13 150);
+    --code-number: oklch(78% 0.11 255);
+    --code-title: oklch(78% 0.12 300);
+    --code-type: oklch(80% 0.1 200);
+    --code-attr: oklch(78% 0.1 240);
+    --code-comment: oklch(68% 0.012 70);
+    --code-meta: oklch(80% 0.1 80);
+    --code-variable: oklch(78% 0.12 15);
+    --code-addition: oklch(80% 0.13 150);
+    --code-deletion: oklch(74% 0.15 25);
+  }
+}
+.markdown .code-block > pre {
+  @apply pt-7 text-ink-800 dark:text-ink-200;
+}
+/* A long block of code in a message, folded (T-321): its first lines, fading out above `Show all N lines`. */
+.markdown .code-block[data-code-fold="folded"] > pre {
+  overflow-y: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
+}
+.code-block-tools {
+  @apply pointer-events-none absolute top-1 right-1 flex h-6 items-center gap-1.5 font-sans text-[11px] leading-none select-none;
+}
+.code-block-tools[data-lang]::before {
+  @apply max-w-32 truncate px-1 font-mono tracking-wide text-ink-500 dark:text-ink-400;
+  content: attr(data-lang);
+}
+.code-block-copy {
+  @apply pointer-events-auto inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded px-1 text-ink-500 opacity-0 transition-opacity hover:bg-ink-200/70 hover:text-ink-800 focus-visible:opacity-100 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100;
+}
+.code-block:hover .code-block-copy,
+.code-block-copy[data-copied] {
+  @apply opacity-100;
+}
+.code-block-copy[data-copied] {
+  @apply text-signal-700 dark:text-signal-300;
+}
+@media (hover: none) {
+  .code-block-copy {
+    @apply opacity-100;
+  }
+}
+.hljs-comment,
+.hljs-quote {
+  color: var(--code-comment);
+  font-style: italic;
+}
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-section,
+.hljs-name,
+.hljs-meta .hljs-keyword {
+  color: var(--code-keyword);
+}
+.hljs-string,
+.hljs-regexp,
+.hljs-char,
+.hljs-meta .hljs-string,
+.hljs-template-tag,
+.hljs-code {
+  color: var(--code-string);
+}
+.hljs-number,
+.hljs-literal,
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link {
+  color: var(--code-number);
+}
+.hljs-title,
+.hljs-title.function_ {
+  color: var(--code-title);
+}
+.hljs-type,
+.hljs-built_in,
+.hljs-title.class_,
+.hljs-selector-class,
+.hljs-selector-id {
+  color: var(--code-type);
+}
+.hljs-attr,
+.hljs-attribute,
+.hljs-property,
+.hljs-selector-attr,
+.hljs-selector-pseudo {
+  color: var(--code-attr);
+}
+.hljs-meta,
+.hljs-meta.prompt_ {
+  color: var(--code-meta);
+}
+.hljs-variable,
+.hljs-template-variable,
+.hljs-subst,
+.hljs-variable.language_ {
+  color: var(--code-variable);
+}
+.hljs-addition {
+  color: var(--code-addition);
+  background: color-mix(in oklab, var(--code-addition) 10%, transparent);
+  display: inline-block;
+  min-width: 100%;
+}
+.hljs-deletion {
+  color: var(--code-deletion);
+  background: color-mix(in oklab, var(--code-deletion) 10%, transparent);
+  display: inline-block;
+  min-width: 100%;
+}
+.hljs-strong {
+  font-weight: 600;
+}
+.hljs-emphasis {
+  font-style: italic;
 }
 .markdown table {
   @apply block max-w-full overflow-x-auto border-collapse text-sm;
@@ -228,17 +378,29 @@
   }
 }
 
+/*
+ * A Doc's text, set for Chinese mixed with English (T-240): 17px, line height 1.8, and 40em to a line
+ * (42.5rem = 680px, about 40 Han characters; the masthead in DocPage.tsx shares the width). Han and Latin
+ * get a little space between them where the browser can (text-autospace), never inside code.
+ */
 .doc-prose {
-  @apply max-w-[48rem] font-serif text-[1.0625rem] leading-[1.65];
+  @apply max-w-[42.5rem] font-reading text-[1.0625rem] leading-[1.8];
+  text-autospace: normal;
 }
 .doc-prose .markdown {
   line-height: inherit;
 }
 .doc-prose .markdown > * + * {
-  margin-top: 0.85rem;
+  margin-top: 1em;
+}
+.doc-prose .markdown li + li {
+  margin-top: 0.3em;
 }
 .doc-prose .markdown :is(h1, h2, h3) {
-  @apply mt-8 leading-tight font-semibold tracking-[-0.01em];
+  @apply mt-8 leading-[1.4] font-semibold;
+}
+.doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * {
+  margin-top: 0.5em;
 }
 .doc-prose .markdown > :first-child {
   margin-top: 0;
@@ -249,20 +411,23 @@
 .doc-prose .markdown h2 {
   @apply text-[1.3rem];
 }
+.doc-prose .markdown h3 {
+  @apply text-[1.125rem];
+}
 /*
  * Opening status / conclusion / next-step summary callouts (either the very first block
  * or immediately following a leading H1, as in D-1, D-7 and D-18).
  */
 .doc-prose .markdown > blockquote:first-child,
 .doc-prose .markdown > h1:first-child + blockquote {
-  @apply rounded-r-md border-l-[3px] border-signal-500 bg-signal-50/70 px-3.5 py-2.5 font-sans text-[0.9375rem] leading-[1.6] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:border-signal-400 dark:bg-ink-800/75 dark:text-ink-100 dark:ring-ink-700/80;
+  @apply rounded-r-md border-l-[3px] border-signal-500 bg-signal-50/70 px-3.5 py-2.5 text-[0.9375rem] leading-[1.75] text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:border-signal-400 dark:bg-ink-800/75 dark:text-ink-100 dark:ring-ink-700/80;
 }
 /*
  * Keep multi-column tables readable on narrow viewports by scrolling horizontally inside
  * the table box rather than crushing CJK columns into 1-character vertical strips.
  */
 .doc-prose .markdown table {
-  @apply font-sans text-[0.875rem] leading-normal;
+  @apply text-[0.875rem] leading-[1.65];
 }
 .doc-prose .markdown :is(th, td) {
   @apply px-2.5 py-1.5 align-top;
@@ -272,7 +437,10 @@
   min-width: 8.5rem;
 }
 .doc-prose :is(code, pre) {
-  @apply font-mono;
+  @apply font-reading-mono;
+}
+.doc-prose :is(code, pre, .diagram) {
+  text-autospace: no-autospace;
 }
 
 [data-doc-highlighted="true"] {
@@ -664,9 +832,9 @@ th[data-doc-highlighted="true"] {
 
   .doc-prose {
     max-width: none !important;
-    font-family: var(--font-serif) !important;
-    font-size: 11.5pt !important;
-    line-height: 1.62 !important;
+    font-family: var(--font-reading) !important;
+    font-size: 11pt !important;
+    line-height: 1.75 !important;
     color: #111111 !important;
   }
 
@@ -720,6 +888,14 @@ th[data-doc-highlighted="true"] {
 
   .doc-prose .markdown pre code {
     background: transparent !important;
+  }
+
+  .code-block-tools {
+    display: none !important;
+  }
+
+  .doc-prose .markdown .code-block > pre {
+    padding-top: 0.75rem !important;
   }
 
   .doc-prose .markdown table {

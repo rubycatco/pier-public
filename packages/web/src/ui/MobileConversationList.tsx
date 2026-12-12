@@ -9,7 +9,7 @@ import {
   type MobileInboxLookupEntry,
   type MobilePreview,
 } from "../mobileSidebar.ts";
-import { hashForDoc, hashForTarget, RUNS_HASH } from "../routes.ts";
+import { hashForDoc, hashForSearch, hashForTarget, RUNS_HASH } from "../routes.ts";
 import {
   channelBareName,
   summarizeCollapsedSection,
@@ -25,7 +25,6 @@ import {
   type ChannelVisibilityKind,
   Icon,
   PierMark,
-  REF,
   type Unread,
   UnreadBadge,
   Working,
@@ -74,6 +73,7 @@ function MobileActiveRow({
     <li>
       <a
         href={item.href}
+        title={item.kind === "doc" ? `${item.doc.ref} · ${item.doc.title}` : undefined}
         data-mobile-active-item={item.key}
         className={`flex flex-col gap-0.5 px-2.5 py-1.5 transition-colors hover:bg-ink-100/70 active:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/60 dark:active:bg-ink-800 ${
           isMentioned ? "bg-red-50/45 dark:bg-red-950/20" : ""
@@ -86,7 +86,10 @@ function MobileActiveRow({
               className="size-3.5 shrink-0 text-ink-500 dark:text-ink-400"
             />
           ) : item.kind === "doc" ? (
-            <span className={REF}>{item.doc.ref}</span>
+            <>
+              <Icon name="docs" className="size-3.5 shrink-0 text-ink-500 dark:text-ink-400" />
+              <span className="sr-only">{item.doc.ref} </span>
+            </>
           ) : (
             <Avatar
               handle={item.actor.handle}
@@ -303,7 +306,8 @@ function MobileDocRow({
         }`}
       >
         <span className="flex min-w-0 items-center gap-2">
-          <span className={REF}>{doc.ref}</span>
+          <Icon name="docs" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
+          <span className="sr-only">{doc.ref} </span>
           <span className="min-w-0 flex-1 truncate">{doc.title}</span>
           {isPrivateHome && <span className="sr-only"> (private channel)</span>}
           {timeLabel !== undefined && (
@@ -381,6 +385,20 @@ export interface MobileConversationListProps {
   readonly workingHandles: ReadonlySet<string>;
   readonly dmsSummary: CollapsedSectionSummary;
   onToggleSection(section: SidebarSectionId): void;
+}
+
+/** The filter's words taken to the search page, for the messages and Docs that hold them: a phone's way to search. */
+function SearchEverywhereLink({ query }: { readonly query: string }) {
+  return (
+    <a
+      href={hashForSearch({ q: query })}
+      data-mobile-search-link=""
+      className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-600 underline decoration-signal-400 underline-offset-[3px] dark:text-ink-300 dark:decoration-signal-500"
+    >
+      <Icon name="search" className="size-3.5 text-ink-400 dark:text-ink-500" />
+      Search messages and Docs for “{query.trim()}”
+    </a>
+  );
 }
 
 /**
@@ -555,6 +573,7 @@ export function MobileConversationList({
               <p className="text-sm text-ink-500 dark:text-ink-400">
                 No conversations matching “{filterQuery.trim()}”.
               </p>
+              <SearchEverywhereLink query={filterQuery} />
               <button
                 type="button"
                 onClick={() => setFilterQuery("")}
@@ -613,6 +632,9 @@ export function MobileConversationList({
                   </ul>
                 </section>
               )}
+              <p className="px-2">
+                <SearchEverywhereLink query={filterQuery} />
+              </p>
             </div>
           )
         ) : (

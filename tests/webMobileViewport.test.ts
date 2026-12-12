@@ -8,13 +8,13 @@
 
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { deflateSync } from "node:zlib";
 
 import { expect } from "vitest";
 
 import { startDaemon, type Daemon } from "../packages/daemon/src/daemon.ts";
 import { heldTurns, scriptedDriver } from "../packages/daemon/src/runtime/testing.ts";
 import * as schema from "../packages/server/src/db/schema.ts";
+import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
 import {
   createActor,
   setAgentRuntime,
@@ -26,6 +26,7 @@ import type { TaskMergedPrDto } from "../packages/shared/src/protocol/index.ts";
 import { hashForDoc, hashForTarget } from "../packages/web/src/routeHash.ts";
 
 import { seedAgentMemory } from "./web/agentMemory.ts";
+import { buildSolidPng } from "./web/png.ts";
 import { describeWeb, webTests } from "./web/harness.ts";
 
 const repositoryRoot = fileURLToPath(new URL("..", import.meta.url));
@@ -62,55 +63,6 @@ const TEST_RELEASE: RuntimeRelease = {
 
 const docFillerParagraphs = (tag: string): string =>
   Array.from({ length: 6 }, (_, idx) => `${tag} 段落 ${idx + 1}：用于真实滚屏高度验收的长文档正文内容。`).join("\n\n");
-
-/** Builds a valid RGB PNG without external tools so wide image attachments are tested anywhere. */
-function buildSolidPng(width: number, height: number): Buffer {
-  const crcTable = new Uint32Array(256);
-  for (let n = 0; n < 256; n += 1) {
-    let c = n;
-    for (let k = 0; k < 8; k += 1) c = (c & 1) !== 0 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-    crcTable[n] = c >>> 0;
-  }
-  const crc32 = (bytes: Buffer): number => {
-    let crc = 0xffffffff;
-    for (const byte of bytes) crc = (crcTable[(crc ^ byte) & 0xff] ?? 0) ^ (crc >>> 8);
-    return (crc ^ 0xffffffff) >>> 0;
-  };
-  const chunk = (type: string, data: Buffer): Buffer => {
-    const typeBytes = Buffer.from(type, "ascii");
-    const len = Buffer.alloc(4);
-    len.writeUInt32BE(data.length, 0);
-    const body = Buffer.concat([typeBytes, data]);
-    const tail = Buffer.alloc(4);
-    tail.writeUInt32BE(crc32(body), 0);
-    return Buffer.concat([len, body, tail]);
-  };
-
-  const ihdr = Buffer.alloc(13);
-  ihdr.writeUInt32BE(width, 0);
-  ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8;
-  ihdr[9] = 2;
-
-  const rowStride = 1 + width * 3;
-  const raw = Buffer.alloc(rowStride * height);
-  for (let y = 0; y < height; y += 1) {
-    const offset = y * rowStride;
-    raw[offset] = 0;
-    for (let x = 0; x < width; x += 1) {
-      raw[offset + 1 + x * 3] = 0x1e;
-      raw[offset + 2 + x * 3] = 0x3a;
-      raw[offset + 3 + x * 3] = 0x5f;
-    }
-  }
-
-  return Buffer.concat([
-    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-    chunk("IHDR", ihdr),
-    chunk("IDAT", deflateSync(raw)),
-    chunk("IEND", Buffer.alloc(0)),
-  ]);
-}
 
 interface ViewportCheckResult {
   readonly clientWidth: number;
@@ -1712,12 +1664,21 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       "",
       ...Array.from({ length: 28 }, (_, index) => `- Finding ${index + 1}: Checked scroll anchor, thread badge contrast, and viewport height budget across viewports.`),
     ];
-    const msg2 = await callApi<{ message: { conv_seq: number } }>(
-      "POST",
-      `/api/conversations/${encodeURIComponent(denseChannel)}/messages`,
-      { content: tallReportLines.join("\n") },
-      longDisplayAgent.token,
-    );
+    // An agent's tall message without a TL;DR line, as stored before T-241 made agents start one with it: the server
+    // now refuses to take it from `pier send`, and the page still clamps it by height.
+    const storedByAgent = async (content: string) => ({
+      message: await database.db.transaction((tx) =>
+        appendMessage(tx, {
+          conversationId: msg1.message.conversation_id,
+          senderId: longDisplayAgent.id,
+          kind: "chat",
+          content,
+          countsUnread: true,
+          breaksFreshness: true,
+        }),
+      ).then((stored) => ({ conv_seq: stored.convSeq })),
+    });
+    const msg2 = await storedByAgent(tallReportLines.join("\n"));
 
     // 3. Message #3 & #4 (Today, same sender within 5 minutes -> #4 is `continued: true`):
     //    #3 cross-references `#dense-stream:1` and known `#general`, plus non-links `#123` and `#e5ecf0`.
@@ -1745,13 +1706,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       "",
       `See clipped tail reference ${docRef} for full details.`,
     ];
-    await callApi("GET", `/api/conversations/${encodeURIComponent(denseChannel)}/messages?limit=50`, undefined, longDisplayAgent.token);
-    const msg5 = await callApi<{ message: { conv_seq: number } }>(
-      "POST",
-      `/api/conversations/${encodeURIComponent(denseChannel)}/messages`,
-      { content: bottomTallLines.join("\n") },
-      longDisplayAgent.token,
-    );
+    const msg5 = await storedByAgent(bottomTallLines.join("\n"));
 
     // Seed 2 pending `pier wake` entries in `denseChannel` (including a long unbroken URL reason).
     await database.db.insert(schema.wakes).values([
@@ -2667,7 +2622,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.evaluate(`localStorage.getItem("pier.docCommentsCollapsed")`)).toBe("1");
       expect(await page.evaluate(`document.activeElement?.getAttribute("aria-controls")`)).toBe("doc-comments");
 
-      // At the exact same 1280x800 viewport, collapsing Comments promotes the left side ToC rail and widens `.doc-prose`.
+      // At the exact same 1280x800 viewport, collapsing Comments promotes the left side ToC rail and widens `.doc-prose`
+      // to its full measure (42.5rem = 680px, about 40 Han characters to a line; T-240).
       const afterCollapse = (await page.evaluate(`(() => ({
         topDisplay: getComputedStyle(document.querySelector('.doc-toc-top')).display,
         sideDisplay: getComputedStyle(document.querySelector('.doc-toc-side')).display,
@@ -2675,7 +2631,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       }))()`)) as { topDisplay: string; sideDisplay: string; proseWidth: number };
       expect(afterCollapse.topDisplay).toBe("none");
       expect(afterCollapse.sideDisplay).toBe("flex");
-      expect(afterCollapse.proseWidth).toBeGreaterThan(beforeCollapse.proseWidth + 80);
+      expect(afterCollapse.proseWidth).toBeGreaterThan(beforeCollapse.proseWidth);
+      expect(afterCollapse.proseWidth).toBe(680);
 
       // Clicking the inline `[n]` badge in prose automatically expands Comments and highlights that comment card.
       await page.getByRole("button", { name: `Jump to comment ${anchored.comment.number}` }).click();

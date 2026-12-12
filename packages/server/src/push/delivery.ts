@@ -1,6 +1,7 @@
 import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { generateRequestDetails } from "web-push";
 import { inboxAttentionCount, type TaskPush } from "@pier/shared/protocol";
+import { timeTick } from "../slowOperations.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, pushDeliveries, pushSubscriptions, tasks, webSessions } from "../db/schema.ts";
@@ -85,11 +86,11 @@ export function startPushDelivery(db: DbPool) {
   let pending: Promise<void> | undefined;
   const poll = () => {
     if (stopped || pending) return;
-    pending = (async () => {
+    pending = timeTick("push_delivery", async () => {
       while (await deliverNextPush(db)) {
         if (stopped) break;
       }
-    })().catch(() => console.error("Checking the Web Push queue failed.")).finally(() => { pending = undefined; });
+    }).catch(() => console.error("Checking the Web Push queue failed.")).finally(() => { pending = undefined; });
   };
   const timer = setInterval(poll, 3000);
   timer.unref();

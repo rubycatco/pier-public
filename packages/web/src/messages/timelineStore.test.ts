@@ -1055,3 +1055,19 @@ describe("what the server announces", () => {
     await expect(applyChange(api, queries, { type: "channels:updated" })).resolves.toBeUndefined();
   });
 });
+
+describe("what refers to a Task, a Doc or a message (T-212)", () => {
+  it("is fetched again when a message arrives anywhere or a Doc changes", async () => {
+    const { api } = serverWith({});
+    const queries = new QueryClient();
+    for (const event of [
+      { type: "conv:updated", conversation_id: "00000000-0000-4000-8000-000000000001" },
+      { type: "doc:updated", doc_id: "00000000-0000-4000-8000-000000000002" },
+    ] as const) {
+      queries.setQueryData(["refs", "T-1"], { pages: [], pageParams: [] });
+      expect(queries.getQueryState(["refs", "T-1"])?.isInvalidated).toBe(false);
+      await applyChange(api, queries, event as Parameters<typeof applyChange>[2]);
+      expect(queries.getQueryState(["refs", "T-1"])?.isInvalidated, event.type).toBe(true);
+    }
+  });
+});

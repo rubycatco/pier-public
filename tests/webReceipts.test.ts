@@ -64,7 +64,8 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
     agentCharlie = seeded.c;
     channelA = seeded.channelA;
     channelB = seeded.channelB;
-  });
+    // Starting the shared server and browser counts toward this hook; the default 10 s is short on a busy machine.
+  }, 60_000);
 
   it(
     "scenario A (desktop + keyboard): shows inline receipt only on the latest own message with recipients and preserves each message's own receipt state in ⋯ -> Receipts",
@@ -116,6 +117,8 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         await signIn(page, workspace.owner.token);
         await page.goto(`${server.url}/#/c/${encodeURIComponent("receipts-a")}`, { waitUntil: "networkidle" });
         await page.locator(`li[data-conv-seq="${broadcastOwn.conv_seq}"]`).waitFor();
+        const focusedLabel = async () =>
+          (await page.evaluate('document.activeElement?.getAttribute("aria-label") ?? ""')) as string;
 
         // Exactly one persistent inline receipt in the timeline, on secondOwn, with plain words and no checkmarks.
         const inlineReceipts = page.locator('[data-message-receipts="inline"]');
@@ -131,11 +134,16 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
           await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
           expect(await page.getByRole("menuitem", { name: "Receipts" }).count()).toBe(0);
           await page.keyboard.press("Escape");
+          // The menu gives focus back to its ⋯ button a moment after it closes. Wait for that, or the late
+          // return takes focus from the next button and Enter opens this message's menu again.
+          await page.getByRole("menu").waitFor({ state: "detached" });
+          await expect.poll(focusedLabel, { timeout: 5_000 }).toBe(`More actions for message ${seq}`);
         }
 
         // Keyboard flow on firstOwn: focus ⋯ button -> Enter -> select "Receipts" -> shows Not received yet -> Escape restores focus to ⋯ button.
         const firstMoreButton = page.getByRole("button", { name: `More actions for message ${firstOwn.conv_seq}` });
         await firstMoreButton.focus();
+        await expect.poll(focusedLabel, { timeout: 5_000 }).toBe(`More actions for message ${firstOwn.conv_seq}`);
         await page.keyboard.press("Enter");
         const receiptsMenuItem = page.getByRole("menuitem", { name: "Receipts" });
         await receiptsMenuItem.waitFor();
@@ -150,12 +158,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
 
         await page.keyboard.press("Escape");
         await expect.poll(async () => dialog.isVisible(), { timeout: 5_000 }).toBe(false);
-        await expect
-          .poll(
-            async () => (await page.evaluate('document.activeElement?.getAttribute("aria-label") ?? ""')) as string,
-            { timeout: 5_000 },
-          )
-          .toBe(`More actions for message ${firstOwn.conv_seq}`);
+        await expect.poll(focusedLabel, { timeout: 5_000 }).toBe(`More actions for message ${firstOwn.conv_seq}`);
 
         // Inspecting secondOwn via ⋯ -> Receipts shows Seen.
         await page.locator(`li[data-conv-seq="${secondOwn.conv_seq}"]`).hover();

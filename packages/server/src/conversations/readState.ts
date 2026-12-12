@@ -39,7 +39,7 @@ export async function advanceReadCursor(
     })
     .onConflictDoUpdate({
       target: [readStates.actorId, readStates.targetKind, readStates.targetId],
-      set: { lastReadSeq: sql`GREATEST(${readStates.lastReadSeq}, excluded.last_read_seq)`, updatedAt: sql`now()` },
+      set: { lastReadSeq: sql`GREATEST(${readStates.lastReadSeq}, excluded.last_read_seq)` },
     })
     .returning({ lastReadSeq: readStates.lastReadSeq });
   if (state === undefined) throw new Error("Upserting a read cursor returned no row");
@@ -80,6 +80,6 @@ export async function unfollow(tx: DbTx, actorId: string, conversationId: string
     .values({ actorId, targetKind: "conv", targetId: conversationId, following: false })
     .onConflictDoUpdate({
       target: [readStates.actorId, readStates.targetKind, readStates.targetId],
-      set: { following: false, updatedAt: sql`now()` },
+      set: { following: false },
     });
 }

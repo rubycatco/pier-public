@@ -4,7 +4,7 @@ import type { ListTasksQuery } from "@pier/shared/core";
 import { OPEN_TASK_STATUSES, TASK_STATUSES, taskNumberOf, type TasksResponse, type TaskStatus } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { findListedHome } from "../conversations/access.ts";
+import { findListedHome, messageVisibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { conversations, tasks } from "../db/schema.ts";
 import { releasePrLookupOf } from "../release.ts";
@@ -56,7 +56,8 @@ export async function listTasks(
     conditions.push(sql`${tasks.labels} @> ${JSON.stringify(label)}::jsonb`);
   }
   if (query.origin_message_id !== undefined) {
-    conditions.push(inArray(tasks.originMessageId, [...query.origin_message_id]));
+    // Only by a message the reader sees: who cannot see it is not told which Tasks came from it.
+    conditions.push(inArray(tasks.originMessageId, [...query.origin_message_id]), messageVisibleTo(actor.id, tasks.originMessageId));
   }
   if (query.ref !== undefined) {
     const numbers = query.ref.flatMap((text) => {

@@ -34,8 +34,10 @@ import {
   TONE,
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
-import { MessageTracePane, type MessageTraceTarget } from "./MessageTracePane.tsx";
-import { StopButton, Transcript } from "./Runs.tsx";
+import { LazyMessageTracePaneSlot } from "./LazyPanels.tsx";
+import type { MessageTraceTarget } from "./MessageTracePane.tsx";
+import { Transcript } from "./Runs.tsx";
+import { StopButton } from "./StopButton.tsx";
 import {
   messageOf,
   useActors,
@@ -396,7 +398,7 @@ export function Debug({ filters }: DebugProps) {
       </div>
 
       {inspectedEvent !== undefined && (
-        <MessageTracePane
+        <LazyMessageTracePaneSlot
           key={inspectedEvent.messageId}
           target={inspectedEvent}
           maximized={maximized}

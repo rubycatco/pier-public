@@ -298,29 +298,25 @@ describe("publicMarkdown renderer", () => {
     expect(fnTxt.length).toBeLessThan(50_000);
 
     // 500 nested `>` blockquote markers + 2,000 lazy-continuation lines (~4.5 KB input)
-    // and 200 nested `- ` list markers + 2,000 lazy-continuation lines render in a single pass.
+    // and 200 nested `- ` list markers + 2,000 lazy-continuation lines stay bounded: without the nesting caps
+    // these render to about 2 MB and 800 KB. The length is what the caps change; the time to render is the same
+    // with or without them, so no time is asserted here.
     const lazyLines = Array.from({ length: 2_000 }, (_, i) => `l${i}`).join("\n");
     const deepQuotes = `${">".repeat(500)} start\n${lazyLines}`;
-    const quoteStarted = performance.now();
     const quoteTxt = renderPublicPreviewText({
       title: "Bounded Deep Blockquotes",
       content: deepQuotes,
       byline: null,
     });
-    const quoteElapsedMs = performance.now() - quoteStarted;
     expect(quoteTxt.length).toBeLessThan(60_000);
-    expect(quoteElapsedMs).toBeLessThan(250);
     expect(quoteTxt).toContain("> > > > > > > > start");
 
     const deepLists = `${"- ".repeat(200)}item\n${lazyLines}`;
-    const listStarted = performance.now();
     const listTxt = renderPublicPreviewText({
       title: "Bounded Deep Lists",
       content: deepLists,
       byline: null,
     });
-    const listElapsedMs = performance.now() - listStarted;
     expect(listTxt.length).toBeLessThan(60_000);
-    expect(listElapsedMs).toBeLessThan(250);
   });
 });

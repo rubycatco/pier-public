@@ -5,8 +5,9 @@
  *   node scripts/verify.ts [--tarball /path/to/downloaded.tgz] [--keep]
  *
  * The installed binaries run from a temporary directory with a fresh home. npm fetches the
- * public dependencies. A loopback server and a stand-in Claude CLI exercise the daemon and
- * its side-question adapter without a paired runner or a live model.
+ * public dependencies, and the pi CLI the daemon takes Pi's packages from. A loopback server
+ * and a stand-in Claude CLI exercise the daemon and its side-question adapter without a paired
+ * runner or a live model.
  */
 
 import { execFile, spawn } from "node:child_process";
@@ -18,9 +19,10 @@ import { delimiter, dirname, join, posix, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs, promisify } from "node:util";
 
-import type { DaemonFrame } from "@pier/shared/protocol";
+import { AGENT_RUNTIMES, type DaemonFrame } from "@pier/shared/protocol";
 
 import { fakeServer } from "../../daemon/src/link/testing.ts";
+import { PI_PACKAGES_MINIMUM } from "../../daemon/src/runtime/piPackages.ts";
 
 const packageDirectory = fileURLToPath(new URL("..", import.meta.url));
 const dist = join(packageDirectory, "dist");
@@ -62,14 +64,16 @@ const manifest = JSON.parse(await readFile(join(packageDirectory, "package.json"
   dependencies: Record<string, string>;
 };
 const dependencies = Object.keys(manifest.dependencies);
-/** Imported by the Pi runtime alone, which the package does not bundle or install (tsdown.config.ts): Pi alone is unavailable. */
+/** Imported by the Pi runtime alone, which the package does not bundle or install (tsdown.config.ts): the daemon takes them from pi's own npm installation. */
 const leftOut = (specifier: string): boolean => specifier.startsWith("@earendil-works/") || specifier === "undici";
 
 // --- The bundles ---
 
 const files = (await readdir(dist)).toSorted();
+// A method named import, such as `loader.import("…")` in the source of DeepSeek Harness's bridge (a string OAR hands
+// to dsh, which loads its own packages with it), is no import of the bundle's.
 const specifiers = (source: string): string[] =>
-  [...source.matchAll(/(?:^|[\s;}])(?:import|export)\s[^;]*?\sfrom\s*"([^"]+)"|\bimport\s*\(\s*"([^"]+)"\s*\)|^import\s*"([^"]+)"/gm)].map(
+  [...source.matchAll(/(?:^|[\s;}])(?:import|export)\s[^;]*?\sfrom\s*"([^"]+)"|(?<![.\w$])import\s*\(\s*"([^"]+)"\s*\)|^import\s*"([^"]+)"/gm)].map(
     ([, from, dynamic, bare]) => from ?? dynamic ?? bare ?? "",
   );
 check(files.includes("pier.js") && files.includes("daemon.js") && files.includes("THIRD_PARTY_LICENSES.md"), "dist/ holds pier.js, daemon.js and the licences of what is bundled");
@@ -164,13 +168,17 @@ try {
 
   // --- The daemon runs its runtimes, and prepares a Run, from the version directory ---
 
+  // The oldest pi the daemon takes Pi's packages from, installed as its owner would.
+  const pi = join(scratch, "pi");
+  await run("npm", ["install", "--global", "--prefix", pi, "--no-audit", "--no-fund", `@earendil-works/pi-coding-agent@${PI_PACKAGES_MINIMUM}`], { cwd: scratch, env: cleanEnv({}) });
+
   const server = await fakeServer();
   servers.push(server);
   const claude = join(scratch, "claude");
   await cp(new URL("./fixtures/claude.cjs", import.meta.url), claude);
   const daemon = spawn(process.execPath, [current, "daemon", "run"], {
     cwd: scratch,
-    env: cleanEnv({ PIER_HOME: pierHome, PIER_URL: server.url, PIER_RUNNER_TOKEN: "verify", OAR_CLAUDE_BIN: claude }),
+    env: cleanEnv({ PIER_HOME: pierHome, PIER_URL: server.url, PIER_RUNNER_TOKEN: "verify", OAR_CLAUDE_BIN: claude, PATH: [join(pi, "bin"), cleanEnv({}).PATH].join(delimiter) }),
     stdio: ["ignore", "pipe", "pipe"],
   });
   child = daemon;
@@ -188,12 +196,15 @@ try {
   await within(server.until(() => sent("runner:models") !== undefined), 90_000);
   const models = sent("runner:models");
   const statuses = models?.type === "runner:models" ? Object.entries(models.runtimes).map(([kind, catalog]) => `${kind} ${catalog.status}`) : [];
-  const broken = models?.type === "runner:models" ? Object.entries(models.runtimes).filter(([kind, catalog]) => kind !== "pi" && catalog.status !== "ok" && /Cannot find|ERR_MODULE|is not a function|undefined/.test(JSON.stringify(catalog))) : [];
+  const broken = models?.type === "runner:models" ? Object.entries(models.runtimes).filter(([, catalog]) => catalog.status !== "ok" && /Cannot find|ERR_MODULE|is not a function|undefined/.test(JSON.stringify(catalog))) : [];
   check(models !== undefined && broken.length === 0, `the bundled runtimes load and list their models: ${statuses.join(", ") || "no answer"}${broken.length > 0 ? ` (${JSON.stringify(broken)})` : ""}`);
-  const pi = models?.type === "runner:models" ? models.runtimes.pi : undefined;
+  // A runtime the daemon leaves out of its answer would pass the check above unseen.
+  const missing = models?.type === "runner:models" ? AGENT_RUNTIMES.filter((kind) => !Object.hasOwn(models.runtimes, kind)) : [...AGENT_RUNTIMES];
+  check(missing.length === 0, `and every runtime a server may ask for answers: ${missing.length === 0 ? AGENT_RUNTIMES.join(", ") : `${missing.join(", ")} missing`}`);
+  const piCatalog = models?.type === "runner:models" ? models.runtimes.pi : undefined;
   check(
-    pi?.status === "unavailable" && pi.reason.includes("@earendil-works/pi-coding-agent"),
-    `without the Pi packages, Pi says it is unavailable and why: ${JSON.stringify(pi)}`,
+    piCatalog?.status === "unavailable" && piCatalog.reason.includes("/login"),
+    `with pi ${PI_PACKAGES_MINIMUM} from npm on its PATH, the daemon loads Pi's packages from it and asks pi, signed in nowhere, for its models: ${JSON.stringify(piCatalog)}`,
   );
 
   const runId = "6f1c2a52-8d0e-4b8e-9a37-3c0c6f0f2b11";

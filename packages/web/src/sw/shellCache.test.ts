@@ -138,6 +138,49 @@ describe("Service Worker static shell routing and cache lifecycle", () => {
     expect(await caches.keys()).toEqual(["custom-other-cache", shellCacheName("v2"), shellCacheName("v3")]);
   });
 
+  it("reuses unchanged content-hashed /assets/* from prior shell caches while still reloading unhashed shell files", async () => {
+    const caches = createMemoryCaches();
+    const fetched: string[] = [];
+    const fakeFetch: typeof fetch = async (input) => {
+      const path = typeof input === "string" ? input : input instanceof URL ? input.pathname : new URL(input.url).pathname;
+      fetched.push(path);
+      return new Response(`net:${path}`, { status: 200 });
+    };
+
+    await installShellCache(caches, fakeFetch, "v1", [
+      "/index.html",
+      "/manifest.webmanifest",
+      "/assets/vendor-react-same.js",
+      "/assets/ibm-plex-sans-latin-wght-normal-same.woff2",
+      "/assets/index-v1.js",
+    ]);
+    fetched.length = 0;
+
+    // Build v2 keeps the same vendor and font hashes and changes only the app entry script.
+    await installShellCache(caches, fakeFetch, "v2", [
+      "/index.html",
+      "/manifest.webmanifest",
+      "/assets/vendor-react-same.js",
+      "/assets/ibm-plex-sans-latin-wght-normal-same.woff2",
+      "/assets/index-v2.js",
+    ]);
+
+    expect(fetched.toSorted()).toEqual(["/assets/index-v2.js", "/index.html", "/manifest.webmanifest"]);
+
+    // Even after v1 is purged on a later deploy, v2 retains its own cloned copy of the reused assets.
+    await installShellCache(caches, fakeFetch, "v3", [
+      "/index.html",
+      "/assets/vendor-react-same.js",
+      "/assets/index-v3.js",
+    ]);
+    await activateShellCache(caches, "v3", 1);
+
+    const v2Cache = await caches.open(shellCacheName("v2"));
+    expect(await (await v2Cache.match("/assets/vendor-react-same.js"))?.text()).toBe("net:/assets/vendor-react-same.js");
+    const v3Cache = await caches.open(shellCacheName("v3"));
+    expect(await (await v3Cache.match("/assets/vendor-react-same.js"))?.text()).toBe("net:/assets/vendor-react-same.js");
+  });
+
   it("serves network HTML when online, keeps cached shell atomic, falls back offline, and serves prior lazy chunks", async () => {
     const caches = createMemoryCaches();
     await (await caches.open(shellCacheName("v1"))).put(CANONICAL_SHELL_HTML, new Response("<html>v1</html>"));

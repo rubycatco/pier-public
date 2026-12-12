@@ -396,6 +396,8 @@ const PUBLIC_PREVIEW_CSS = `
   --muted: #5d6472;
   --accent: #d96426;
   --accent-soft: #fbf1ea;
+  --font-reading: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  --font-code: ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -413,13 +415,14 @@ html, body { margin: 0; padding: 0; }
 body {
   background: var(--bg);
   color: var(--ink);
-  font-family: "Iowan Old Style", "Palatino Linotype", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
+  font-family: var(--font-reading);
   font-size: 17px;
-  line-height: 1.7;
+  line-height: 1.8;
   -webkit-font-smoothing: antialiased;
 }
 .pub-page {
-  max-width: 44rem;
+  /* About 40 Han characters to a line (40em at 17px; Chinese mixed with English, T-240), plus the page's padding. */
+  max-width: calc(40em + 3rem);
   margin: 0 auto;
   padding: 3rem 1.5rem 4.5rem;
 }
@@ -492,9 +495,9 @@ body {
 .pub-toc-indent-2 { padding-left: 1.8rem; font-size: 0.76rem; }
 @media (min-width: 68rem) {
   .pub-page-with-toc {
-    max-width: 63rem;
+    max-width: calc(14rem + 3rem + 40em + 3rem);
     display: grid;
-    grid-template-columns: 14rem minmax(0, 44rem);
+    grid-template-columns: 14rem minmax(0, 40em);
     gap: 3rem;
     align-items: start;
     justify-content: center;
@@ -518,9 +521,8 @@ body {
 .pub-title {
   margin: 0;
   font-size: 2rem;
-  line-height: 1.25;
+  line-height: 1.3;
   font-weight: 600;
-  letter-spacing: -0.015em;
   overflow-wrap: anywhere;
 }
 .pub-byline {
@@ -529,15 +531,14 @@ body {
   font-size: 0.875rem;
   color: var(--muted);
 }
-.pub-body { overflow-wrap: anywhere; }
-.pub-body > * + * { margin-top: 0.95rem; }
+.pub-body { overflow-wrap: anywhere; text-autospace: normal; }
+.pub-body > * + * { margin-top: 1em; }
 .pub-body > :first-child { margin-top: 0; }
 .pub-body h1, .pub-body h2, .pub-body h3, .pub-body h4, .pub-body h5, .pub-body h6 {
   margin-top: 1.9rem;
   margin-bottom: 0.5rem;
-  line-height: 1.3;
+  line-height: 1.4;
   font-weight: 600;
-  letter-spacing: -0.01em;
   scroll-margin-top: 1.25rem;
 }
 .pub-body h1 { font-size: 1.65rem; }
@@ -545,7 +546,7 @@ body {
 .pub-body h3 { font-size: 1.12rem; }
 .pub-body p { margin: 0; }
 .pub-body ul, .pub-body ol { margin: 0; padding-left: 1.6rem; }
-.pub-body li + li { margin-top: 0.25rem; }
+.pub-body li + li { margin-top: 0.3em; }
 .pub-body ul.pub-task-list { list-style: none; padding-left: 0.25rem; }
 .pub-check {
   font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
@@ -566,17 +567,11 @@ body {
   border-radius: 0 6px 6px 0;
   background: var(--accent-soft);
   color: var(--ink);
-  font-family: ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-family: var(--font-reading);
   font-size: 0.94rem;
-  line-height: 1.6;
+  line-height: 1.75;
 }
-.pub-body code {
-  font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.86em;
-  background: var(--surface);
-  padding: 0.12em 0.35em;
-  border-radius: 4px;
-}
+.pub-body code { font-family: var(--font-code); font-size: 0.86em; background: var(--surface); padding: 0.12em 0.35em; border-radius: 4px; }
 .pub-body pre {
   margin: 0;
   padding: 0.9rem 1rem;
@@ -589,12 +584,17 @@ body {
   line-height: 1.55;
 }
 .pub-body pre code { background: transparent; padding: 0; font-size: inherit; }
+.pub-body code, .pub-body pre { text-autospace: no-autospace; }
+/* After the margin resets above, which used to cancel the space between blocks; then less space under a heading. */
+.pub-body > * + :is(p, ul, ol, blockquote, pre) { margin-top: 1em; }
+.pub-body > :is(h1, h2, h3, h4, h5, h6) + * { margin-top: 0.5em; }
 .pub-table-wrap { overflow-x: auto; max-width: 100%; }
 .pub-body table {
   border-collapse: collapse;
   width: 100%;
-  font-family: ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Noto Sans CJK SC", sans-serif;
+  font-family: var(--font-reading);
   font-size: 0.9rem;
+  line-height: 1.65;
 }
 .pub-body th, .pub-body td {
   border: 1px solid var(--border);
@@ -665,8 +665,8 @@ body {
   html, body {
     background: #ffffff !important;
     color: #111111 !important;
-    font-size: 11.5pt;
-    line-height: 1.6;
+    font-size: 11pt;
+    line-height: 1.75;
   }
   .pub-page, .pub-page-with-toc {
     display: block !important;

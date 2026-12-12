@@ -4,9 +4,9 @@
  * words (runs/systemPrompt.ts); where the runtime can turn a tool off, the
  * daemon turns it off as well, so that the rule does not rest on the words.
  *
- * Names are the runtime's own. Only Claude Code has a list: Codex can turn off
- * MCP tools alone and refuses every other name, and Antigravity cannot turn off
- * any (OAR 0.144.0). This selects tools and is no sandbox: a shell command can
+ * Names are the runtime's own. Claude Code and DeepSeek Harness have lists: Codex
+ * can turn off MCP tools alone and refuses every other name, and Antigravity, Pi
+ * and Kimi cannot turn off any (OAR 0.147.0). This selects tools and is no sandbox: a shell command can
  * still publish or schedule.
  *
  * Claude Code ignores a name it does not know, without an error, and a new
@@ -45,8 +45,26 @@ const CLAUDE_DENIED_TOOLS: readonly string[] = [
   "ExitWorktree",
 ];
 
+/**
+ * DeepSeek Harness's tools of the same kinds. Its `acp` profile, which OAR boots, mounts none of them in 0.2.2-rc.5,
+ * but the machine owner's own profile patches can, and DSH accepts a name it does not have. Names from DSH's
+ * tool catalog (`docs/tool-catalog.md` in `@deepseek-ai/dsh`).
+ */
+const DSH_DENIED_TOOLS: readonly string[] = [
+  // Timers: Pier decides when a session runs, and `pier wake` is how an agent comes back.
+  "schedule_create",
+  "schedule_edit",
+  "schedule_list",
+  "schedule_view",
+  // A question nobody at the machine will answer: an agent asks in Pier.
+  "ask_user_question",
+  // A checkout Pier does not know: the Task's next session looks for its work where `pier task workspace` put it.
+  "create_worktree",
+];
+
 const DENIED_TOOLS: Readonly<Record<string, readonly string[]>> = {
   claude: CLAUDE_DENIED_TOOLS,
+  dsh: DSH_DENIED_TOOLS,
 };
 
 /** The tools to turn off in a session of this runtime; none for a runtime without a list. */

@@ -14,9 +14,11 @@ import {
   DOCS_HASH,
   hashForDoc,
   hashForTarget,
+  SEARCH_HASH,
   streamOf,
   type Place,
 } from "../routes.ts";
+import { isArchived } from "../agents/archived.ts";
 import { buildDmWorkingLabels, type MobileInboxLookupEntry } from "../mobileSidebar.ts";
 import {
   activeSidebarFooterPlace,
@@ -40,7 +42,6 @@ import {
   CHIP,
   Icon,
   PinIcon,
-  REF,
   TONE,
   type Unread,
   UnreadBadge,
@@ -93,7 +94,7 @@ const rowTone = (open: boolean, hasAttention: boolean, quiet = false): string =>
 interface NavItemProps {
   readonly href: string;
   readonly open: boolean;
-  readonly sigil: "activity" | "board" | "docs";
+  readonly sigil: "activity" | "board" | "docs" | "search";
   readonly label: string;
   readonly action?: SidebarActionIndicator | undefined;
 }
@@ -197,7 +198,8 @@ function DocSidebarItem({
         aria-current={current ? "page" : undefined}
         className={`flex min-w-0 flex-1 items-center gap-2 rounded-md py-1.5 pr-2 pl-2 group-hover:pr-8 group-focus-within:pr-8 pointer-coarse:min-h-11 pointer-coarse:group-hover:pr-2 pointer-coarse:group-focus-within:pr-2 text-sm transition-colors ${rowTone(open, hasAttention)}`}
       >
-        <span className={REF}>{doc.ref}</span>
+        <Icon name="docs" className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
+        <span className="sr-only">{doc.ref} </span>
         <span className="truncate">{doc.title}</span>
         {isPrivateHome && <span className="sr-only"> (private channel)</span>}
         {working !== undefined && <Working label={working} />}
@@ -499,7 +501,9 @@ export function Sidebar({
   const { collapsed, toggle: toggleSection } = useSidebarCollapsed();
   const { effectiveChannels, pinnedIds, isPinned, togglePin } = useChannelPins();
   const { effectiveDocs, pinnedDocRefSet } = useDocPins();
-  const { effectiveOthers, pinnedActorIds, isDmPinned } = useDmPins();
+  const { effectiveOthers: everyOther, pinnedActorIds, isDmPinned } = useDmPins();
+  // An archived agent's direct message is left out, pinned or not; its pin, and links to it, stay.
+  const effectiveOthers = useMemo(() => everyOther.filter((actor) => !isArchived(actor)), [everyOther]);
   const navRef = useRef<HTMLElement>(null);
   const handingFocusToDialogRef = useRef(false);
   const pendingFocusPinRef = useRef<{ readonly id: string; readonly kind: "channel" | "doc" | "dm" } | undefined>(undefined);
@@ -682,6 +686,7 @@ export function Sidebar({
               <NavItem href={ACTIVITY_HASH} open={activityOpen} sigil="activity" label="Activity" action={activityAction} />
               <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" action={boardAction} />
               <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />
+              <NavItem href={SEARCH_HASH} open={place?.kind === "search"} sigil="search" label="Search" />
             </ul>
             {pinnedEntries.length > 0 && (
               <SidebarSection

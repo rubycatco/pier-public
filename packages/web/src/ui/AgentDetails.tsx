@@ -41,6 +41,7 @@ import {
   Working,
 } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { AGENT_DETAILS_ID } from "./LazySlot.tsx";
 import { LimitNotice, Transcript } from "./Runs.tsx";
 import { SidePane } from "./SidePane.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
@@ -55,9 +56,6 @@ import {
 
 const UNSET = "text-ink-500 dark:text-ink-400";
 const SECTION_HEADING = "text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400";
-
-/** The `id` of the scrollable panel body, referenced by the header `Details` toggle button. */
-export const AGENT_DETAILS_ID = "agent-details";
 
 const RUNNER_DOT: Readonly<Record<AgentRunnerState, { readonly dot: string; readonly label: string }>> = {
   online: { dot: "bg-emerald-500", label: "online" },

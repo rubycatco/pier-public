@@ -3,12 +3,13 @@
  * the look is ours, from the same tokens as everything else. Reach for these before hand-rolling
  * a popup.
  */
+import { Autocomplete } from "@base-ui/react/autocomplete";
 import { Dialog } from "@base-ui/react/dialog";
 import { Menu } from "@base-ui/react/menu";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { useRef, type ReactElement, type ReactNode, type Ref } from "react";
+import { useRef, type KeyboardEvent, type ReactElement, type ReactNode, type Ref } from "react";
 
 import { Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
@@ -104,6 +105,62 @@ export function Select<Value>({
         </BaseSelect.Positioner>
       </BaseSelect.Portal>
     </BaseSelect.Root>
+  );
+}
+
+/**
+ * A text field that suggests from a list as it is typed into, such as the folders Docs are in; what is
+ * typed need not be one of them.
+ */
+export function SuggestInput({
+  label,
+  value,
+  onChange,
+  suggestions,
+  placeholder,
+  disabled = false,
+  className = "",
+  inputRef,
+  onKeyDown,
+}: {
+  readonly label: string;
+  readonly value: string;
+  onChange(value: string): void;
+  readonly suggestions: readonly string[];
+  readonly placeholder?: string;
+  readonly disabled?: boolean;
+  readonly className?: string;
+  readonly inputRef?: Ref<HTMLInputElement> | undefined;
+  readonly onKeyDown?: ((event: KeyboardEvent<HTMLInputElement>) => void) | undefined;
+}) {
+  return (
+    <Autocomplete.Root items={suggestions} value={value} onValueChange={onChange} openOnInputClick>
+      <Autocomplete.Input
+        ref={inputRef}
+        aria-label={label}
+        placeholder={placeholder}
+        disabled={disabled}
+        autoComplete="off"
+        spellCheck={false}
+        className={className}
+        onKeyDown={onKeyDown}
+      />
+      <Autocomplete.Portal>
+        <Autocomplete.Positioner className="z-50 outline-none" sideOffset={4} align="start">
+          <Autocomplete.Popup
+            className={`${SURFACE} ${POP} max-h-[min(16rem,var(--available-height))] min-w-[var(--anchor-width)] max-w-[calc(100vw-1rem)] overflow-y-auto p-1 data-empty:hidden`}
+          >
+            <Autocomplete.List>
+              {(suggestion: string) => (
+                <Autocomplete.Item key={suggestion} value={suggestion} className={`${MENU_ITEM} min-w-0 break-all`}>
+                  {suggestion}
+                </Autocomplete.Item>
+              )}
+            </Autocomplete.List>
+          </Autocomplete.Popup>
+        </Autocomplete.Positioner>
+      </Autocomplete.Portal>
+    </Autocomplete.Root>
   );
 }
 

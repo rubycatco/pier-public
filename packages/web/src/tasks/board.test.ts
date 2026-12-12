@@ -100,8 +100,8 @@ describe("the board's columns", () => {
       runs: [],
     });
 
-    expect(columns.map((column) => column.title)).toEqual(["Backlog", "To do", "In progress", "Waiting", "Closed"]);
-    expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], waiting: ["T-8"], closed: ["T-2", "T-1"] });
+    expect(columns.map((column) => column.title)).toEqual(["Backlog", "To do", "In progress", "Waiting", "Back later", "Closed"]);
+    expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], back_later: [], waiting: ["T-8"], closed: ["T-2", "T-1"] });
   });
 
   it("order closed Tasks by when they were last changed, not by their number", () => {
@@ -120,7 +120,7 @@ describe("the board's columns", () => {
   });
 
   it("are all there when there are no Tasks, and cover every status a Task can have", () => {
-    expect(refsOf(arrangeBoard({ open: [], closed: [], inbox: [], runs: [] }))).toEqual({ backlog: [], todo: [], in_progress: [], waiting: [], closed: [] });
+    expect(refsOf(arrangeBoard({ open: [], closed: [], inbox: [], runs: [] }))).toEqual({ backlog: [], todo: [], in_progress: [], back_later: [], waiting: [], closed: [] });
 
     const everyStatus = TASK_STATUSES.map((status, index) => task(index + 1, status));
     const columns = arrangeBoard({
@@ -130,7 +130,7 @@ describe("the board's columns", () => {
       runs: [],
     });
     expect(columns.flatMap((column) => column.cards)).toHaveLength(TASK_STATUSES.length);
-    expect(BOARD_COLUMNS).toHaveLength(5);
+    expect(BOARD_COLUMNS).toHaveLength(6);
   });
 });
 
@@ -276,7 +276,7 @@ describe("a Task that asks another agent", () => {
     const columns = arrangeBoard({ open: [asking, askingAPerson, task(9, "waiting", { waiting_on: "external" }), task(8, "in_progress")], closed: [], inbox: [], runs: [] });
     expect(refsOf(columns)).toMatchObject({ in_progress: ["T-11", "T-8"], waiting: ["T-10", "T-9"] });
     expect([asking, askingAPerson].map(columnOf)).toEqual(["in_progress", "waiting"]);
-    expect(visibleBoardColumns(columns, "all")).toHaveLength(5);
+    expect(visibleBoardColumns(columns, "all")).toHaveLength(6);
     expect(visibleBoardColumns(arrangeBoard({ open: [askingAPerson], closed: [], inbox: [], runs: [], me: "tao" }), "waiting_on_me").map((col) => col.id)).toEqual(["waiting"]);
     expect(visibleBoardColumns(arrangeBoard({ open: [], closed: [], inbox: [], runs: [], me: "tao" }), "waiting_on_me").map((col) => col.id)).toEqual(["waiting"]);
     expect(visibleBoardColumns(columns, "not_in_build").map((col) => col.id)).toEqual(["closed"]);
@@ -427,6 +427,8 @@ describe("New Task dialog options and request payload (T-155)", () => {
     const assignees = newTaskAssigneeOptions([
       { handle: "tao", kind: "human" },
       { handle: "max", kind: "agent" },
+      // Archived (T-239): nobody can give it a Task.
+      { handle: "magpie", kind: "agent", archived_at: "2026-12-11T10:00:00.000Z" },
     ]);
     expect(assignees).toEqual([
       { value: null, label: "For nobody yet" },
@@ -573,10 +575,10 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
       viewerKind: "human",
       tasksFresh: true,
       me: "tao",
+      now: nowMs,
     });
-    const inProgress = columns.find((col) => col.id === "in_progress")?.cards ?? [];
-    const cardA = inProgress.find((card) => card.task.ref === "T-201");
-    const cardB = inProgress.find((card) => card.task.ref === "T-202");
+    const cardA = columns.find((col) => col.id === "back_later")?.cards.find((card) => card.task.ref === "T-201");
+    const cardB = columns.find((col) => col.id === "in_progress")?.cards.find((card) => card.task.ref === "T-202");
 
     expect(cardA?.scheduledWakes.map((wake) => wake.number)).toEqual([10]);
     expect(cardA?.unattended).toBe(false);
@@ -716,5 +718,95 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
     expect(fallbackCard.working).toBe(true);
     expect(fallbackCard.scheduledWakes).toEqual([]);
     expect(fallbackCard.unattended).toBe(false);
+  });
+});
+
+/** A pending wake in Task `number`'s own workroom. */
+const later = (number: number, at: string, agent = "sam"): WakeDto => wakeIn(number, `room-${number}`, agent, at, `Check ${number}`);
+
+describe("the Back later column (T-254)", () => {
+  const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
+  const agents = new Set(["sam", "tibo"]);
+  const human = { closed: [], inbox: [], agents, viewerKind: "human" as const, tasksFresh: true, me: "tao", now: nowMs };
+
+  it("holds in-progress Tasks nobody works on until a wake to come, soonest back first, and leaves the rest where they were", () => {
+    const columns = arrangeBoard({
+      ...human,
+      open: [
+        task(1, "in_progress", { assignee: "sam", queued_wake: null }),
+        task(2, "in_progress", { assignee: "sam", queued_wake: null }),
+        task(3, "waiting", { assignee: "sam", waiting_on: "answer", waiting_for: "tibo", waiting_for_kind: "agent", queued_wake: null }),
+        task(4, "waiting", { assignee: "sam", waiting_on: "answer", waiting_for: "tao", waiting_for_kind: "human", queued_wake: null }),
+        task(5, "waiting", { assignee: "sam", waiting_on: "external", queued_wake: null }),
+        task(6, "todo", { assignee: "sam", queued_wake: null }),
+        task(7, "in_progress", { assignee: "sam", queued_wake: null }),
+        task(8, "in_progress", { assignee: "sam", queued_wake: null }),
+        task(9, "in_progress", { assignee: "sam", queued_wake: null }),
+        task(10, "waiting", { assignee: "sam", waiting_on: "answer", waiting_for: "tibo", waiting_for_kind: "agent", queued_wake: null }),
+      ],
+      runs: [runIn("room-7", "running")],
+      queued: [],
+      wakes: [
+        later(1, "2026-12-10T18:00:00.000Z"),
+        later(2, "2026-12-10T13:00:00.000Z", "tibo"),
+        later(3, "2026-12-10T15:00:00.000Z"),
+        later(4, "2026-12-10T13:00:00.000Z"),
+        later(5, "2026-12-10T13:00:00.000Z"),
+        later(6, "2026-12-10T13:00:00.000Z"),
+        later(7, "2026-12-10T13:00:00.000Z"),
+      ],
+    });
+
+    expect(refsOf(columns)).toEqual({
+      backlog: [],
+      todo: ["T-6"],
+      in_progress: ["T-7", "T-8", "T-9", "T-10"],
+      back_later: ["T-2", "T-3", "T-1"],
+      waiting: ["T-4", "T-5"],
+      closed: [],
+    });
+    const backLater = columns.find((column) => column.id === "back_later")?.cards ?? [];
+    expect(backLater.map((card) => card.scheduledWakes[0]?.agent_handle)).toEqual(["tibo", "sam", "sam"]);
+    expect(backLater.every((card) => !card.unattended)).toBe(true);
+  });
+
+  it("goes back to In progress once its soonest wake is due, even with another still to come, or once a Run is queued or at work", () => {
+    const current = task(1, "in_progress", { assignee: "sam", queued_wake: null });
+    const wakes = [later(1, "2026-12-10T12:00:00.000Z"), { ...later(1, "2026-12-10T16:00:00.000Z"), number: 2 }];
+    const columnsAt = (now: number, sources: Partial<Parameters<typeof arrangeBoard>[0]> = {}) =>
+      refsOf(arrangeBoard({ ...human, open: [current], runs: [], queued: [], wakes, now, ...sources }));
+
+    expect(columnsAt(nowMs - 1).back_later).toEqual(["T-1"]);
+    expect(columnsAt(nowMs).in_progress).toEqual(["T-1"]);
+    expect(columnsAt(nowMs - 1, { runs: [runIn("room-1", "running")] }).in_progress).toEqual(["T-1"]);
+    const queuedSlot: QueuedWakeDto = {
+      agent_handle: "sam",
+      runner_id: "runner-mini",
+      runner_name: "mini",
+      runtime: "claude",
+      for_task: true,
+      conversation: { id: "room-1", kind: "task", name: null, target: "T-1" },
+      reason: "no_task_slot",
+      since: "2026-12-10T11:59:00.000Z",
+      until: null,
+      held_by: [],
+    };
+    expect(columnsAt(nowMs - 1, { queued: [queuedSlot] }).in_progress).toEqual(["T-1"]);
+  });
+
+  it("stays in In progress on an agent's board, and while what runs or waits is unknown even from the Task itself", () => {
+    const known = task(1, "in_progress", { assignee: "sam", queued_wake: null, active_run: null });
+    const unknown = task(1, "in_progress", { assignee: "sam" });
+    const wakes = [later(1, "2026-12-10T15:00:00.000Z")];
+    const where = (open: TaskDto, sources: Partial<Parameters<typeof arrangeBoard>[0]>) =>
+      refsOf(arrangeBoard({ ...human, open: [open], runs: [], queued: [], wakes, ...sources }));
+
+    expect(where(known, { viewerKind: "agent" }).in_progress).toEqual(["T-1"]);
+    expect(where(known, { wakes: undefined }).in_progress).toEqual(["T-1"]);
+    // Runs or the queue failed to load: the Task's own snapshot says nothing runs and nothing is queued.
+    expect(where(known, { runs: undefined, queued: undefined }).back_later).toEqual(["T-1"]);
+    expect(where(unknown, { runs: undefined }).in_progress).toEqual(["T-1"]);
+    expect(where(unknown, { queued: undefined }).in_progress).toEqual(["T-1"]);
+    expect(where({ ...known, active_run: undefined }, { runs: undefined }).in_progress).toEqual(["T-1"]);
   });
 });

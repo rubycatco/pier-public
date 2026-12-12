@@ -10,29 +10,33 @@ import {
   type FormEvent,
 } from "react";
 
-import { MAX_DOC_TITLE_LENGTH } from "@pier/shared/protocol";
+import { MAX_DOC_TITLE_LENGTH, type ConversationDto } from "@pier/shared/protocol";
 
 import {
   arrangeDocsIndex,
+  buildDocFolderTree,
+  checkDocFolderInput,
   DEFAULT_DOC_INDEX_FILTER,
+  docFolderTreeHas,
+  flattenDocFolderTree,
+  knownDocFolders,
+  mergeDocLists,
+  type DocFolderSelection,
   describeDocsIndexSummary,
   describeEmptyDocsFilter,
   docStepForKey,
   stepDocRef,
   type DocIndexFilter,
-  type DocIndexRowView,
   type DocIndexSort,
   type DocIndexStatusFilter,
 } from "../docs/docsIndex.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { hashForDoc } from "../routes.ts";
+import { channelBareName } from "../sidebar.ts";
+import { hashForDoc, hashForDocs, navigateHash, type DocsStatusTab } from "../routes.ts";
 import {
   ALERT,
   BackLink,
-  ChannelIcon,
-  CHIP,
   FIELD,
-  formatTime,
   HEADER,
   Icon,
   ICON_BUTTON_SM,
@@ -41,15 +45,27 @@ import {
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
-  REF,
-  TONE,
-  UnreadBadge,
 } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import {
+  DocFolderBreadcrumb,
+  DocFolderField,
+  DocFolderTreeNav,
+  readFoldersHidden,
+  writeFoldersHidden,
+} from "./DocFolder.tsx";
+import { DocIndexRow } from "./DocsRow.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
-import { messageOf, useChannels, useDocInbox, useDocPins, useDocs, useInbox, useSession } from "./session.ts";
-
-const STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
+import {
+  messageOf,
+  useChannels,
+  useDocInbox,
+  useDocPins,
+  useDocs,
+  useFolderDocs,
+  useInbox,
+  useSession,
+} from "./session.ts";
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
@@ -94,106 +110,31 @@ function SearchIcon() {
   );
 }
 
-function rowSurfaceClass(row: DocIndexRowView): string {
-  if (row.needsMe) {
-    return "border-l-amber-500 bg-amber-50/35 hover:bg-amber-50/70 dark:bg-amber-950/20 dark:hover:bg-amber-950/35";
-  }
-  if (row.hasUnread) {
-    return "border-l-signal-500 bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
-  }
-  return "border-l-transparent bg-white hover:bg-ink-50/85 dark:bg-transparent dark:hover:bg-ink-800/45";
+/** A Home as a person reads it: an archived channel's target is its id, its name being free again. */
+function homeName(home: ConversationDto): string {
+  return home.kind === "dm" ? home.target : `#${channelBareName(home)}`;
 }
 
-function DocIndexRow({
-  row,
-  onRegisterRow,
-}: {
-  readonly row: DocIndexRowView;
-  onRegisterRow(ref: string, element: HTMLAnchorElement | null): void;
-}) {
-  const { doc } = row;
-  return (
-    <li>
-      <a
-        ref={(element) => onRegisterRow(doc.ref, element)}
-        href={hashForDoc(doc.ref)}
-        data-doc-row={doc.ref}
-        className={`block min-h-11 border-l-[3px] px-3 py-2.5 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
-      >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="w-13 shrink-0">
-            <span className={REF}>{doc.ref}</span>
-          </span>
-          <span
-            className={`min-w-0 flex-1 truncate text-sm ${
-              row.hasUnread
-                ? "font-semibold text-ink-950 dark:text-white"
-                : "font-medium text-ink-900 dark:text-ink-100"
-            }`}
-          >
-            {doc.title}
-          </span>
-          <span className="flex shrink-0 items-center gap-1.5">
-            {row.hasDraft && <span className={`${CHIP} ${TONE.amber}`}>draft</span>}
-            {doc.public_preview_active === true && <span className={`${CHIP} ${TONE.emerald}`}>public</span>}
-            <span className={`${CHIP} ${STATUS_TONE[doc.status]}`}>{doc.status}</span>
-            <UnreadBadge unread={row.unread} />
-          </span>
-        </div>
-        <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500 sm:pl-15.5 dark:text-ink-400">
-          {doc.home !== null ? (
-            <span className="inline-flex max-w-44 min-w-0 items-center gap-0.5">
-              <ChannelIcon
-                kind={row.isPrivateHome ? "private" : "channel"}
-                className="size-3 shrink-0 text-ink-400 dark:text-ink-500"
-              />
-              <span className="truncate">{row.homeLabel}</span>
-              {doc.home.archived_at != null && <span className="shrink-0 text-ink-400 dark:text-ink-500">(archived)</span>}
-              {row.isPrivateHome && <span className="sr-only"> (private channel)</span>}
-            </span>
-          ) : (
-            <span>Everyone</span>
-          )}
-          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-            <span aria-hidden="true" className="font-sans text-ink-300 dark:text-ink-600">
-              ·
-            </span>
-            <span>
-              v{doc.version}
-              {doc.status === "working" && doc.settled_version !== null ? ` (settled v${doc.settled_version})` : ""}
-            </span>
-          </span>
-          <span className="inline-flex min-w-0 items-center gap-1.5">
-            <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
-              ·
-            </span>
-            <span className="max-w-36 truncate">@{doc.created_by}</span>
-          </span>
-          {doc.open_comments > 0 && (
-            <span className="inline-flex items-center gap-1.5">
-              <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
-                ·
-              </span>
-              <span className={row.needsMe ? "font-medium text-amber-700 dark:text-amber-400" : ""}>
-                {doc.open_comments} open {doc.open_comments === 1 ? "comment" : "comments"}
-              </span>
-            </span>
-          )}
-          <span className="ml-auto shrink-0 font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
-            {formatTime(doc.updated_at)}
-          </span>
-        </div>
-      </a>
-    </li>
-  );
+/** Where a new Doc's Home picker starts: the Home the list is filtered to, as its own target. */
+function homeOfFilter(home: string, homesSeen: ReadonlyMap<string, ConversationDto>): ConversationDto | null | undefined {
+  if (home === "everyone") return null;
+  if (!home.startsWith("home:")) return undefined;
+  return homesSeen.get(home.slice("home:".length));
 }
 
 /** Every Doc the user may see, searchable and grouped with pinned Docs on top, plus an inline form to create one. */
-export function Docs() {
+export function Docs({
+  folder,
+  status = "active",
+}: {
+  /** The folder `#/docs?folder=` names (`null`: `?unfiled=1`); all Docs when absent. */
+  readonly folder?: string | null | undefined;
+  readonly status?: DocsStatusTab | undefined;
+} = {}) {
   const { api, docDrafts } = useSession();
   const queries = useQueryClient();
   const docsQuery = useDocs();
-  const { effectiveDocs } = useDocPins();
+  const { effectiveDocs: workspaceDocs } = useDocPins();
   const channels = useChannels().data?.channels ?? [];
   const inboxResponse = useInbox().data;
   const docInbox = useDocInbox();
@@ -224,9 +165,49 @@ export function Docs() {
   const [creating, setCreating] = useState(false);
   const [title, setTitle] = useState("");
   const [newDocHome, setNewDocHome] = useState<string | null>(null);
+  /** A Home the picker cannot offer as one of the channels: a direct conversation, an archived or private channel. */
+  const [newDocExtraHome, setNewDocExtraHome] = useState<ConversationDto | undefined>();
+  const [newDocFolder, setNewDocFolder] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
-  const [filter, setFilter] = useState<DocIndexFilter>(DEFAULT_DOC_INDEX_FILTER);
+  // Status and folder live in the fragment (`#/docs?folder=…&status=…`); the rest is the page's own.
+  const [localFilter, setFilter] = useState<DocIndexFilter>(DEFAULT_DOC_INDEX_FILTER);
+  const filter = useMemo<DocIndexFilter>(() => ({ ...localFilter, status, folder }), [folder, localFilter, status]);
+  const [foldersHidden, setFoldersHidden] = useState(readFoldersHidden);
+
+  const goTo = useCallback(
+    (next: { readonly folder?: DocFolderSelection; readonly status?: DocsStatusTab }, mode: "push" | "replace") => {
+      navigateHash(
+        hashForDocs({
+          folder: "folder" in next ? next.folder : folder,
+          status: "status" in next ? next.status : status,
+        }),
+        mode,
+      );
+    },
+    [folder, status],
+  );
+  const setStatus = useCallback((next: DocsStatusTab) => goTo({ status: next }, "replace"), [goTo]);
+
+  // A named folder is asked of the server as well, with the Home and status it can narrow by, so Docs older
+  // than the newest 200 that the workspace list leaves out are found in it (a Doc's breadcrumb leads here).
+  const homeId = filter.home.startsWith("home:") ? filter.home.slice("home:".length) : undefined;
+  const folderQuery = useMemo(
+    () =>
+      typeof folder === "string"
+        ? { folder, home: homeId, status: status === "archived" ? ("archived" as const) : ("active" as const) }
+        : undefined,
+    [folder, homeId, status],
+  );
+  const { docs: folderDocs, pending: folderPending, error: folderError } = useFolderDocs(folderQuery);
+  const effectiveDocs = useMemo(() => mergeDocLists(workspaceDocs, folderDocs), [folderDocs, workspaceDocs]);
+  // Every Home seen while the page is open, so a Home chosen while a folder query brought its only Docs in stays
+  // chosen (with its target, for New Doc) after leaving that folder.
+  const homesSeenRef = useRef(new Map<string, ConversationDto>());
+  const homesSeen = useMemo(() => {
+    for (const doc of effectiveDocs) if (doc.home !== null) homesSeenRef.current.set(doc.home.id, doc.home);
+    return new Map(homesSeenRef.current);
+  }, [effectiveDocs]);
 
   const newDocButtonRef = useRef<HTMLButtonElement>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
@@ -238,6 +219,12 @@ export function Docs() {
   const isLoaded = docsQuery.data !== undefined;
   const isEmptyWorkspace = isLoaded && effectiveDocs.length === 0;
   const showCreateCard = creating || isEmptyWorkspace;
+  const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
+
+  // With no Docs yet the form is shown without New Doc being pressed: it starts in the folder the address names.
+  useEffect(() => {
+    if (isEmptyWorkspace && !creating) setNewDocFolder(typeof folder === "string" ? folder : "");
+  }, [creating, folder, isEmptyWorkspace]);
   const lastFetchedMissingUnreadKeyRef = useRef("");
 
   // When an unpinned Doc older than the 200-Doc initial slice receives a Discussion-only message (`conv:updated`),
@@ -297,8 +284,9 @@ export function Docs() {
         inboxByRef,
         draftRefs,
         filter,
+        keptHome: homeId === undefined ? undefined : homesSeen.get(homeId),
       }),
-    [draftRefs, effectiveDocs, filter, inboxByRef],
+    [draftRefs, effectiveDocs, filter, homeId, homesSeen, inboxByRef],
   );
 
   const registerRow = useCallback((ref: string, element: HTMLAnchorElement | null) => {
@@ -350,9 +338,25 @@ export function Docs() {
     }
   };
 
+  const newDocFolderCheck = checkDocFolderInput(newDocFolder);
+  const newDocHomeArchived =
+    newDocHome !== null && newDocExtraHome?.target === newDocHome && newDocExtraHome.archived_at != null;
+
+  /** Opens the form in the place the list shows: its Home and its folder. */
+  const openCreateCard = (): void => {
+    const home = homeOfFilter(filter.home, homesSeen) ?? null;
+    setNewDocHome(home === null ? null : home.target);
+    setNewDocExtraHome(home !== null && !channels.some((channel) => channel.target === home.target) ? home : undefined);
+    setNewDocFolder(typeof folder === "string" ? folder : "");
+    setError(undefined);
+    pendingFocusTitleInputRef.current = true;
+    setCreating(true);
+  };
+
   const onCreate = (event: FormEvent): void => {
     event.preventDefault();
     if (title.trim() === "" || busy) return;
+    if (!newDocFolderCheck.ok || newDocHomeArchived) return;
     setBusy(true);
     setError(undefined);
     api
@@ -360,6 +364,7 @@ export function Docs() {
         title: title.trim(),
         content: "",
         ...(newDocHome === null ? {} : { home: newDocHome }),
+        ...(newDocFolderCheck.folder === null ? {} : { folder: newDocFolderCheck.folder }),
       })
       .then(({ doc }) => {
         setTitle("");
@@ -384,7 +389,8 @@ export function Docs() {
     { value: "active", label: "Active", count: arranged.counts.active },
     { value: "working", label: "Working", count: arranged.counts.working },
     { value: "settled", label: "Settled", count: arranged.counts.settled },
-    ...(arranged.counts.totalArchived > 0 || filter.status === "archived"
+    // A named folder's archives may be older than the list holds, asked of the server only on that tab: always offer it.
+    ...(arranged.counts.totalArchived > 0 || filter.status === "archived" || typeof folder === "string"
       ? [{ value: "archived" as const, label: "Archived", count: arranged.counts.archived }]
       : []),
   ];
@@ -392,12 +398,44 @@ export function Docs() {
   const effectiveHomeFilter =
     filter.home === "all" || arranged.homeOptions.some((option) => option.value === filter.home) ? filter.home : "all";
 
+  const folderTree = useMemo(
+    () => buildDocFolderTree(effectiveDocs, { home: effectiveHomeFilter, status }),
+    [effectiveDocs, effectiveHomeFilter, status],
+  );
+  const hasFolders = folders.length > 0 || folder !== undefined;
+  const showTree = isLoaded && !isEmptyWorkspace && hasFolders && !foldersHidden;
+  const hideFolders = (hidden: boolean): void => {
+    writeFoldersHidden(hidden);
+    setFoldersHidden(hidden);
+  };
+  const folderPickerValue = folder === undefined ? "all" : folder === null ? "unfiled" : `folder:${folder}`;
+  const folderPickerOptions = useMemo<readonly SelectOption<string>[]>(() => {
+    const options: SelectOption<string>[] = [{ value: "all", label: `All folders (${folderTree.total})` }];
+    for (const option of flattenDocFolderTree(folderTree)) {
+      options.push({ value: `folder:${option.path}`, label: `${option.path} (${option.count})` });
+    }
+    // The folder named in the address stays choosable after the tree has lost it (moved away, other Home or tab).
+    if (typeof folder === "string" && !docFolderTreeHas(folderTree, folder)) {
+      options.push({ value: `folder:${folder}`, label: `${folder} (0)` });
+    }
+    if (folderTree.unfiled > 0 || folder === null) options.push({ value: "unfiled", label: `Unfiled (${folderTree.unfiled})` });
+    return options;
+  }, [folder, folderTree]);
+
   const newDocHomeOptions = useMemo<readonly SelectOption<string | null>[]>(
     () => [
       { value: null, label: "For everyone" },
       ...channels.map((channel) => ({ value: channel.target, label: `In ${channel.target}` })),
+      ...(newDocExtraHome === undefined || channels.some((channel) => channel.target === newDocExtraHome.target)
+        ? []
+        : [
+            {
+              value: newDocExtraHome.target,
+              label: `In ${homeName(newDocExtraHome)}${newDocExtraHome.archived_at != null ? " (archived)" : ""}`,
+            },
+          ]),
     ],
-    [channels],
+    [channels, newDocExtraHome],
   );
 
   const emptyNotice = useMemo(
@@ -437,9 +475,7 @@ export function Docs() {
                 if (showCreateCard) {
                   closeCreateCard();
                 } else {
-                  setError(undefined);
-                  pendingFocusTitleInputRef.current = true;
-                  setCreating(true);
+                  openCreateCard();
                 }
               }}
             >
@@ -451,7 +487,13 @@ export function Docs() {
       </header>
 
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto w-full max-w-4xl space-y-3.5 px-3 py-3 sm:px-5 sm:py-4">
+        <div className="flex w-full gap-6 px-3 py-3 sm:px-5 sm:py-4">
+          {showTree && (
+            <aside className="sticky top-0 hidden max-h-[calc(100dvh-7rem)] w-56 shrink-0 self-start overflow-y-auto md:block">
+              <DocFolderTreeNav tree={folderTree} selection={folder} status={status} onHide={() => hideFolders(true)} />
+            </aside>
+          )}
+          <div className="min-w-0 flex-1 space-y-3.5">
           {showCreateCard && (
             <form
               onSubmit={onCreate}
@@ -468,7 +510,16 @@ export function Docs() {
                   value={title}
                   onChange={(event) => setTitle(event.target.value)}
                 />
-                {channels.length > 0 && (
+                <DocFolderField
+                  label="Folder of the new Doc"
+                  value={newDocFolder}
+                  onChange={setNewDocFolder}
+                  folders={folders}
+                  disabled={busy}
+                  className="basis-44"
+                  inputClassName={FIELD}
+                />
+                {newDocHomeOptions.length > 1 && (
                   <Select
                     label="Home channel of the new Doc"
                     value={newDocHome}
@@ -478,7 +529,11 @@ export function Docs() {
                     className={`${FIELD} max-w-full min-w-36`}
                   />
                 )}
-                <button type="submit" className={PRIMARY_BUTTON} disabled={busy || title.trim() === ""}>
+                <button
+                  type="submit"
+                  className={PRIMARY_BUTTON}
+                  disabled={busy || title.trim() === "" || !newDocFolderCheck.ok || newDocHomeArchived}
+                >
                   {busy ? "Creating…" : "Create"}
                 </button>
                 {!isEmptyWorkspace && (
@@ -487,6 +542,12 @@ export function Docs() {
                   </button>
                 )}
               </div>
+              {newDocHomeArchived && (
+                <p role="alert" className={`${ALERT} mt-2`}>
+                  {newDocExtraHome === undefined ? newDocHome : homeName(newDocExtraHome)} is archived: choose another Home for the
+                  new Doc.
+                </p>
+              )}
               {error !== undefined && (
                 <p role="alert" className={`${ALERT} mt-2`}>
                   {error}
@@ -506,6 +567,7 @@ export function Docs() {
           ) : (
             <>
               <div className="space-y-2.5">
+                {folder !== undefined && <DocFolderBreadcrumb folder={folder} status={status} current />}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="relative flex min-w-0 flex-1 basis-56 items-center">
                     <span className="pointer-events-none absolute left-2.5 flex items-center">
@@ -546,6 +608,26 @@ export function Docs() {
                       className={`${FIELD} max-w-full min-w-36`}
                     />
                   )}
+                  {hasFolders && (
+                    <Select
+                      label="Filter Docs by folder"
+                      value={folderPickerValue}
+                      options={folderPickerOptions}
+                      onChange={(value) =>
+                        goTo(
+                          { folder: value === "all" ? undefined : value === "unfiled" ? null : value.slice("folder:".length) },
+                          "push",
+                        )
+                      }
+                      className={`${FIELD} max-w-full min-w-36 ${foldersHidden ? "" : "md:hidden"}`}
+                    />
+                  )}
+                  {hasFolders && foldersHidden && (
+                    <button type="button" className={`${QUIET_BUTTON} max-md:hidden`} onClick={() => hideFolders(false)}>
+                      <Icon name="folder" className="size-3.5" />
+                      <span>Show folders</span>
+                    </button>
+                  )}
                   <Select
                     label="Sort Docs"
                     value={filter.sort}
@@ -568,7 +650,7 @@ export function Docs() {
                           key={tab.value}
                           type="button"
                           aria-pressed={active}
-                          onClick={() => setFilter((current) => ({ ...current, status: tab.value }))}
+                          onClick={() => setStatus(tab.value)}
                           className={`inline-flex h-5 items-center justify-center gap-1 rounded-sm px-2 sm:px-2.5 text-xs font-medium transition-colors ${
                             active
                               ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
@@ -616,9 +698,14 @@ export function Docs() {
                 </div>
               </div>
 
-              {waitingForDocInbox ? (
+              {folderError !== null && (
+                <p role="alert" className={ALERT}>
+                  Older Docs in this folder could not be loaded: {messageOf(folderError)}
+                </p>
+              )}
+              {waitingForDocInbox || (folderPending && arranged.totalVisible === 0) ? (
                 <p className="p-2 text-sm text-ink-500">
-                  {docInbox.error === null ? "Loading…" : messageOf(docInbox.error)}
+                  {waitingForDocInbox && docInbox.error !== null ? messageOf(docInbox.error) : "Loading…"}
                 </p>
               ) : arranged.totalVisible === 0 ? (
                 <div className="rounded-lg border border-dashed border-ink-200 px-4 py-10 text-center dark:border-ink-800">
@@ -629,13 +716,13 @@ export function Docs() {
                       className={OUTLINE_BUTTON}
                       onClick={() => {
                         if (emptyNotice.action === "show_archived") {
-                          setFilter((current) => ({
-                            ...current,
-                            status: "archived",
-                            ...(current.query.trim() !== "" ? { unreadOnly: false } : {}),
-                          }));
+                          if (filter.query.trim() !== "") setFilter((current) => ({ ...current, unreadOnly: false }));
+                          setStatus("archived");
+                        } else if (emptyNotice.action === "all_folders") {
+                          goTo({ folder: undefined }, "push");
                         } else {
                           setFilter((current) => ({ ...DEFAULT_DOC_INDEX_FILTER, sort: current.sort }));
+                          navigateHash(hashForDocs(), "replace");
                         }
                       }}
                     >
@@ -653,7 +740,7 @@ export function Docs() {
                       </h2>
                       <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
                         {arranged.pinnedRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} onRegisterRow={registerRow} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} />
                         ))}
                       </ul>
                     </section>
@@ -674,7 +761,7 @@ export function Docs() {
                       )}
                       <ul className="divide-y divide-ink-200/70 overflow-hidden rounded-lg border border-ink-200/90 bg-white shadow-xs dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/55">
                         {arranged.mainRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} onRegisterRow={registerRow} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} />
                         ))}
                       </ul>
                     </section>
@@ -683,6 +770,7 @@ export function Docs() {
               )}
             </>
           )}
+          </div>
         </div>
       </div>
     </>

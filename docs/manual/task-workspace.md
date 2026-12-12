@@ -32,3 +32,5 @@ When the work goes into a pull request, the Task is done once that is merged. `p
 - An open one: refused with `PR_NOT_MERGED`, and the refusal suggests the command to wait for the merge: `pier task block T-n --on answer --for @<who merges>`.
 - The daemon cannot check (offline, `gh` failing): `PR_CHECK_FAILED`; try again later.
 - A daemon too old to check lets it through, and the record says it was not checked.
+
+Pull requests found by the same rules are watched while the Task is open: their checks, Codex's reviews and the merge wake you in the Task (`pier manual wakes`).

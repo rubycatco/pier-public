@@ -3,12 +3,14 @@ import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
 import type { ReadMessagesQuery } from "@pier/shared/core";
 import type { ReadMessagesResponse } from "@pier/shared/protocol";
 
+import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, isThreadParent, parseTarget, threadParentOf, type Target } from "../conversations/access.ts";
 import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { messages } from "../db/schema.ts";
-import { ConversationNotFoundError } from "../errors.ts";
+import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
+import { refsWithRead } from "../refs/withRead.ts";
 import { selectMessages, toMessageDto, type MessageRow } from "./queries.ts";
 import { markReadMessages, withReceipts, type ReceiptChanges } from "./receipts.ts";
 
@@ -29,9 +31,19 @@ export async function readMessages(
   changes: ReceiptChanges = new Set(),
 ): Promise<ReadMessagesResponse> {
   const target = parseTarget(targetText);
-  const conversation = await findConversation(tx, reader.id, target);
+  const conversation = await findConversation(tx, reader.id, target, { observe: isOwnerWebSession(reader) });
   if (conversation === undefined) throw await notFound(tx, reader, target, targetText);
 
+  if (query.refs !== undefined && query.peek === "true") {
+    throw new InvalidRequestError("refs= keeps where the references were last shown to you, so it does not go with peek=true.");
+  }
+  // The owner looking on at two others' direct conversation only reads it: nothing of theirs is moved or marked.
+  const looksOn = conversation.between !== undefined;
+  if (query.refs !== undefined && looksOn) {
+    throw new InvalidRequestError(
+      `refs= keeps where the references were last shown to you, so it does not go with ${conversation.target}, which you only look on at.`,
+    );
+  }
   const cursor = await lastReadSeq(tx, reader.id, conversation.id);
   const inConversation = eq(messages.conversationId, conversation.id);
   const after = query.unread === "true" ? cursor : query.after;
@@ -53,7 +65,7 @@ export async function readMessages(
   const first = page.at(0);
   const last = page.at(-1);
   const continuesFromCursor = first !== undefined && last !== undefined && first.convSeq <= cursor + 1;
-  const reads = query.peek !== "true";
+  const reads = query.peek !== "true" && !looksOn;
 
   const readThrough =
     reads && continuesFromCursor && last.convSeq > cursor ? await advanceReadCursor(tx, reader.id, conversation, last.convSeq) : cursor;
@@ -67,6 +79,8 @@ export async function readMessages(
     );
   }
 
+  const refs = query.refs === undefined ? undefined : await refsWithRead(tx, reader, conversation, query.refs);
+
   return {
     conversation: {
       id: conversation.id,
@@ -74,11 +88,14 @@ export async function readMessages(
       name: conversation.name,
       target: conversation.target,
       ...(conversation.archivedAt === null ? {} : { archived_at: conversation.archivedAt.toISOString() }),
+      ...(conversation.between === undefined ? {} : { between: conversation.between }),
     },
     messages: await withReceipts(tx, page.map(toMessageDto)),
     // A message may have committed after the conversation row was read.
     last_seq: Math.max(conversation.lastSeq, last?.convSeq ?? 0),
-    last_read_seq: readThrough,
+    // Whoever only looks on has nothing unread there: nothing in it was meant for them.
+    last_read_seq: looksOn ? Math.max(conversation.lastSeq, last?.convSeq ?? 0) : readThrough,
+    ...(refs === undefined ? {} : { refs }),
   };
 }
 

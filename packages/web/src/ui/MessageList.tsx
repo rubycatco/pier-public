@@ -7,7 +7,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FocusEvent,
   type MouseEvent,
   type ReactNode,
   type RefObject,
@@ -83,6 +82,7 @@ import {
 } from "./bits.tsx";
 import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "./kit.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
+import { MessageRefsProvider, useReferenceActions } from "./References.tsx";
 import {
   messageOf,
   useCoarsePointer,
@@ -92,17 +92,11 @@ import {
   useSession,
   useTimelineTasks,
 } from "./session.ts";
+import { CollapsibleMessageBody } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
-
-/** Natural height threshold above which a top-level channel message collapses behind a gradient fade. */
-export const LONG_MESSAGE_COLLAPSE_THRESHOLD_PX = 420;
-/** Clamped preview height for a collapsed top-level channel message. */
-export const LONG_MESSAGE_CLAMP_HEIGHT_PX = 300;
-/** Height of the bottom fade mask (`3.5rem`) on a collapsed top-level channel message. */
-const LONG_MESSAGE_FADE_PX = 56;
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
   if (!(target instanceof Element)) return false;
@@ -154,7 +148,7 @@ export function copySelfMentionHandle(handle: string): void {
   copyMessageClipboard(value, `Copied ${value}`, "Could not copy handle");
 }
 
-/** "⋯" action menu for a message or event row: copy text/link for chat messages, sender receipts, plus owners-only wake trace Debug. */
+/** "⋯" action menu for a message or event row: copy text/link/reference, what refers to it, sender receipts, plus owners-only wake trace Debug. */
 export function MessageMoreMenu({
   message,
   selected,
@@ -162,6 +156,7 @@ export function MessageMoreMenu({
   onReceipts,
   copyText,
   copyLink,
+  refTarget,
   variant = "row",
 }: {
   readonly message: MessageDto;
@@ -170,9 +165,12 @@ export function MessageMoreMenu({
   readonly onReceipts?: ((message: MessageDto, opener?: HTMLElement | null) => void) | undefined;
   readonly copyText?: string | undefined;
   readonly copyLink?: { readonly hash: string; readonly label?: string | undefined } | undefined;
+  /** The target of the conversation the message is in, where it differs from the list's (a thread's root message). */
+  readonly refTarget?: string | undefined;
   readonly variant?: MoreMenuVariant;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
+  const referenceActions = useReferenceActions(message.conv_seq, refTarget, triggerRef, copyMessageClipboard);
   const actions: MenuAction[] = [];
   if (copyText !== undefined) {
     actions.push({
@@ -191,6 +189,7 @@ export function MessageMoreMenu({
         ),
     });
   }
+  actions.push(...referenceActions);
   if (onReceipts !== undefined) {
     actions.push({
       label: "Receipts",
@@ -910,163 +909,6 @@ function ActivityGroupRows({
   );
 }
 
-type PendingBodyToggle =
-  | { readonly kind: "expand"; readonly rowTopBefore: number | undefined }
-  | { readonly kind: "expand-focus"; readonly rowTopBefore: number | undefined; readonly focused: HTMLElement }
-  | { readonly kind: "collapse" };
-
-/**
- * Wraps a message's `<Markdown>` body: in a channel's top-level stream (`collapsible === true`),
- * messages taller than `LONG_MESSAGE_COLLAPSE_THRESHOLD_PX` collapse behind a soft bottom alpha mask
- * with `Show full message` / `Show less` controls; threads, Tasks, and DMs always render in full.
- */
-function CollapsibleMessageBody({
-  text,
-  mentions,
-  collapsible,
-  rowRef,
-  onUserResize,
-}: {
-  readonly text: string;
-  readonly mentions: MarkdownMentionOptions | undefined;
-  readonly collapsible: boolean;
-  readonly rowRef: RefObject<HTMLLIElement | null>;
-  readonly onUserResize?: (() => void) | undefined;
-}) {
-  const clampRef = useRef<HTMLDivElement>(null);
-  const innerRef = useRef<HTMLDivElement>(null);
-  const pendingToggleRef = useRef<PendingBodyToggle | undefined>(undefined);
-  const [tall, setTall] = useState(false);
-  const [expanded, setExpanded] = useState(false);
-
-  useLayoutEffect(() => {
-    if (!collapsible) {
-      setTall(false);
-      return;
-    }
-    const element = innerRef.current;
-    if (element === null) return;
-    const sync = (): void => {
-      setTall(element.offsetHeight > LONG_MESSAGE_COLLAPSE_THRESHOLD_PX);
-    };
-    sync();
-    const observer = new ResizeObserver(sync);
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [collapsible, text]);
-
-  useLayoutEffect(() => {
-    const pending = pendingToggleRef.current;
-    if (pending === undefined) return;
-    pendingToggleRef.current = undefined;
-
-    if (clampRef.current !== null) clampRef.current.scrollTop = 0;
-    const row = rowRef.current;
-    const scroller = row?.closest<HTMLElement>("[data-message-scroller]") ?? null;
-
-    if (scroller !== null && row !== null) {
-      if (pending.kind === "collapse") {
-        const scrollerTop = scroller.getBoundingClientRect().top;
-        const rowTop = row.getBoundingClientRect().top;
-        if (rowTop < scrollerTop) {
-          scroller.scrollTop += rowTop - scrollerTop;
-        }
-      } else {
-        if (pending.rowTopBefore !== undefined) {
-          const delta = row.getBoundingClientRect().top - pending.rowTopBefore;
-          if (Math.abs(delta) > 0.5) scroller.scrollTop += delta;
-        }
-        if (pending.kind === "expand-focus" && pending.focused.isConnected) {
-          const scrollerRect = scroller.getBoundingClientRect();
-          const targetRect = pending.focused.getBoundingClientRect();
-          if (targetRect.bottom > scrollerRect.bottom) {
-            scroller.scrollTop += targetRect.bottom - scrollerRect.bottom + 24;
-          } else if (targetRect.top < scrollerRect.top) {
-            scroller.scrollTop += targetRect.top - scrollerRect.top - 24;
-          }
-        }
-      }
-    }
-
-    // Update `place` and `useStayAtEnd` synchronously before `ResizeObserver` runs so expanding the
-    // bottom message preserves the reader's position in the preview instead of jumping to `scrollHeight`.
-    onUserResize?.();
-  }, [expanded, onUserResize, rowRef]);
-
-  if (!collapsible) {
-    return (
-      <div className="text-sm">
-        <Markdown text={text} mentions={mentions} />
-      </div>
-    );
-  }
-
-  const clamped = tall && !expanded;
-  const toggle = (): void => {
-    if (expanded) {
-      pendingToggleRef.current = { kind: "collapse" };
-      setExpanded(false);
-    } else {
-      pendingToggleRef.current = {
-        kind: "expand",
-        rowTopBefore: rowRef.current?.getBoundingClientRect().top,
-      };
-      setExpanded(true);
-    }
-  };
-
-  const handleClampedFocus = (event: FocusEvent<HTMLDivElement>): void => {
-    const wrapper = clampRef.current;
-    const inner = innerRef.current;
-    const target = event.target;
-    if (wrapper === null || inner === null || !(target instanceof HTMLElement) || target === wrapper) return;
-    const naturalBottom = target.getBoundingClientRect().bottom - inner.getBoundingClientRect().top;
-    if (wrapper.scrollTop > 0 || naturalBottom > LONG_MESSAGE_CLAMP_HEIGHT_PX - LONG_MESSAGE_FADE_PX) {
-      wrapper.scrollTop = 0;
-      pendingToggleRef.current = {
-        kind: "expand-focus",
-        rowTopBefore: rowRef.current?.getBoundingClientRect().top,
-        focused: target,
-      };
-      setExpanded(true);
-    }
-  };
-
-  return (
-    <div>
-      <div
-        ref={clampRef}
-        data-message-body-clamp={clamped ? "collapsed" : tall ? "expanded" : undefined}
-        onFocusCapture={clamped ? handleClampedFocus : undefined}
-        style={clamped ? { maxHeight: `${LONG_MESSAGE_CLAMP_HEIGHT_PX}px` } : undefined}
-        className={
-          clamped
-            ? "overflow-hidden [mask-image:linear-gradient(to_bottom,#000_calc(100%-3.5rem),transparent)] [-webkit-mask-image:linear-gradient(to_bottom,#000_calc(100%-3.5rem),transparent)]"
-            : undefined
-        }
-      >
-        <div ref={innerRef} className="text-sm">
-          <Markdown text={text} mentions={mentions} />
-        </div>
-      </div>
-      {tall && (
-        <button
-          type="button"
-          data-long-message-toggle={expanded ? "collapse" : "expand"}
-          aria-expanded={expanded}
-          onClick={toggle}
-          className="mt-1 inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-signal-700 transition-colors hover:bg-signal-50 hover:text-signal-800 dark:text-signal-400 dark:hover:bg-signal-950/50 dark:hover:text-signal-300"
-        >
-          <span aria-hidden="true" className="text-[10px]">
-            {expanded ? "▴" : "▾"}
-          </span>
-          {expanded ? "Show less" : "Show full message"}
-        </button>
-      )}
-    </div>
-  );
-}
-
 interface ChatRowProps {
   readonly message: MessageDto;
   readonly sender: ActorDto | undefined;
@@ -1285,6 +1127,7 @@ function ChatRow({
           text={message.content}
           mentions={markdownMentions}
           collapsible={threads !== undefined}
+          located={located}
           rowRef={rowRef}
           onUserResize={onUserBodyResize}
         />
@@ -1962,6 +1805,7 @@ export function MessageList({
   const busyLoadingEarlier = loadingEarlier || seekingUnread;
 
   return (
+    <MessageRefsProvider target={timeline.conversation?.target}>
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {earlierUnread && (
         <div
@@ -2130,5 +1974,6 @@ export function MessageList({
         onClose={closeReceiptsDialog}
       />
     </div>
+    </MessageRefsProvider>
   );
 }

@@ -15,6 +15,7 @@ import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 import type { ReceiptsQuery } from "@pier/shared/core";
 import type { ConversationKind, ReceiptDto, ReceiptState, ReceiptsResponse } from "@pier/shared/protocol";
 
+import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, parseTarget } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
@@ -227,7 +228,7 @@ export async function withReceipts<T extends { readonly id: string }>(db: DbPool
 
 /** `GET /api/conversations/:target/receipts`: the receipts of the messages in a stretch of the conversation. */
 export async function readReceipts(db: DbPool, reader: Actor, targetText: string, query: ReceiptsQuery): Promise<ReceiptsResponse> {
-  const conversation = await findConversation(db, reader.id, parseTarget(targetText));
+  const conversation = await findConversation(db, reader.id, parseTarget(targetText), { observe: isOwnerWebSession(reader) });
   if (conversation === undefined) throw new ConversationNotFoundError(targetText);
   const inStretch = await db
     .selectDistinct({ id: messages.id })

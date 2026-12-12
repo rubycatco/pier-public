@@ -35,11 +35,13 @@ import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, Icon, LINK, OUTLIN
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, Select } from "./kit.tsx";
+import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useCoarsePointer, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
+import { isArchived } from "../agents/archived.ts";
 
 export const TASK_STATUS_TONE = {
   backlog: TONE.neutral,
@@ -619,7 +621,10 @@ export function TaskOverview({
             disabled={busy}
             options={[
               { value: null, label: "nobody" },
-              ...actors.map((actor) => ({ value: actor.handle, label: `@${actor.handle}${actor.kind === "agent" ? " (agent)" : ""}` })),
+              // An archived agent can be given no Task; one that had this Task still shows as having it.
+              ...actors
+                .filter((actor) => !isArchived(actor) || actor.handle === task.assignee)
+                .map((actor) => ({ value: actor.handle, label: `@${actor.handle}${actor.kind === "agent" ? " (agent)" : ""}` })),
             ]}
             onChange={(assignee) => void change({ assignee })}
             className="max-w-full border-transparent px-1.5 py-0.5 text-xs font-medium text-ink-700 hover:border-ink-200 dark:text-ink-200 dark:hover:border-ink-700"
@@ -641,6 +646,7 @@ export function TaskOverview({
             Board
           </a>
         )}
+        {!inSidebar && <ReferencesChip refText={task.ref} />}
       </p>
       {askOpen && askRun !== undefined && (
         <div className="mt-2.5">

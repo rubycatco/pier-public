@@ -14,6 +14,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { daemonFrameSchema, parseFrame } from "@pier/shared/core";
 import { HEARTBEAT_INTERVAL_MS, type DaemonFrame, type ServerFrame } from "@pier/shared/protocol";
 
+import { timeTick } from "../slowOperations.ts";
 import { authenticateRunner } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { refuseUpgrade, type UpgradeHandler } from "../http/upgrades.ts";
@@ -97,14 +98,15 @@ export function createDaemonHub(options: DaemonHubOptions): DaemonHub {
     );
   };
 
-  const heartbeat = setInterval(() => {
+  const ping = () => {
     const silentSince = Date.now() - 3 * heartbeatMs;
     for (const { socket, lastHeardAt } of connections.values()) {
       // `terminate` fires `close`, which reports the disconnect.
       if (lastHeardAt < silentSince) socket.terminate();
       else transmit(socket, { type: "ping" });
     }
-  }, heartbeatMs);
+  };
+  const heartbeat = setInterval(() => timeTick("daemon_heartbeat", ping), heartbeatMs);
   heartbeat.unref();
 
   return {

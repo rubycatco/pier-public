@@ -22,6 +22,7 @@ import {
   type RenameChannelResponse,
   type UnarchiveChannelBody,
   type UnarchiveChannelResponse,
+  type ArchiveAgentResponse,
   type ChannelMembersResponse,
   type ChannelMembershipResponse,
   type CreateAgentBody,
@@ -43,6 +44,7 @@ import {
   type ApiErrorCode,
   type ApiErrorResponse,
   type ChangelogResponse,
+  type AgentDmsResponse,
   type ChannelsResponse,
   type CreateDocBody,
   type CreateDocCommentBody,
@@ -53,6 +55,7 @@ import {
   type DocContentResponse,
   type DocPublicationStateResponse,
   type DocResponse,
+  type DocListStatus,
   type DocsResponse,
   type DocStatus,
   type MarkDocReadBody,
@@ -83,6 +86,9 @@ import {
   type RunsResponse,
   type SendMessageBody,
   type SendMessageResponse,
+  type TaskFlowResponse,
+  type CollabResponse,
+  type CollabItemsResponse,
   type TaskResponse,
   type TasksResponse,
   type ThreadsResponse,
@@ -94,6 +100,9 @@ import {
   type WakeTracesResponse,
   type WatchBody,
   type WatchResponse,
+  REFS_PATH,
+  type RefsResponse,
+  type SearchResponse,
 } from "@pier/shared/protocol";
 
 import { forgetPushBinding } from "../pwa/pushSettings.ts";
@@ -124,6 +133,12 @@ export const isUnauthenticatedError = (error: unknown): boolean =>
  * Which page of a conversation to read. With neither bound, the newest messages.
  * The page never moves its user's read cursor by fetching: it says what was read with `markRead`.
  */
+/** How `GET /api/refs` lists: one row per place, or only one place's references. */
+export interface RefsView {
+  readonly group?: "place" | undefined;
+  readonly place?: string | undefined;
+}
+
 export interface PageQuery {
   readonly after?: number;
   readonly before?: number;
@@ -166,6 +181,8 @@ export interface Api {
   agentMemoryLog(handle: string, rev: string): Promise<AgentMemoryLogResponse>;
   agentMemoryCommit(handle: string, sha: string): Promise<AgentMemoryCommitResponse>;
   channels(options?: { readonly archived?: "include" | undefined }): Promise<ChannelsResponse>;
+  /** The direct conversations of two others, which the owner reads in the page (T-235). For the owner only. */
+  agentDms(): Promise<AgentDmsResponse>;
   // An owner's settings (protocol/manage.ts).
   runners(): Promise<RunnersResponse>;
   updateRunner(runnerId: string, body: UpdateRunnerBody): Promise<RunnerResponse>;
@@ -183,6 +200,10 @@ export interface Api {
   managedAgents(): Promise<ManagedAgentsResponse>;
   createAgent(body: CreateAgentBody): Promise<unknown>;
   updateAgent(handle: string, body: UpdateAgentBody): Promise<ManagedAgentsResponse>;
+  /** Archives an agent: nothing wakes it and nobody can give it a Task. Owners only. */
+  archiveAgent(handle: string): Promise<ArchiveAgentResponse>;
+  /** Unarchives an agent, with all it had. Owners only. */
+  unarchiveAgent(handle: string): Promise<ArchiveAgentResponse>;
   createChannel(body: CreateChannelBody): Promise<unknown>;
   /** Renames a channel. Owners only. Its old name still names it while it is open. */
   renameChannel(name: string, to: string): Promise<RenameChannelResponse>;
@@ -232,6 +253,11 @@ export interface Api {
   markAllRead(kind: InboxReadKind): Promise<MarkAllReadResponse>;
   /** The threads under a channel's messages, with how many replies each has. */
   threads(target: string): Promise<ThreadsResponse>;
+  /** What refers to a Task, a Doc or a message (`T-42`, `#general:12:3`), newest first, from `offset` on. Marks nothing read. */
+  /** What refers to `ref`: each reference, one place's (`place`), or one row per place (`group`). */
+  refs(ref: string, offset: number, limit: number, view?: RefsView): Promise<RefsResponse>;
+  /** Messages and Docs that hold every word of `q`, the best match first or (`newest`) the newest first. Marks nothing read. */
+  search(q: string, sort?: "relevance" | "newest"): Promise<SearchResponse>;
   /** The receipts of the conversation's messages from `fromSeq` to `toSeq`. */
   receipts(target: string, fromSeq: number, toSeq: number): Promise<ReceiptsResponse>;
   /** Tasks the caller may see, newest first: those not closed, or those done and canceled. */
@@ -245,13 +271,25 @@ export interface Api {
   /** Visible `done` Tasks with at least one merged pull request not listed in this server build, however old. */
   tasksUndeployed(): Promise<TasksResponse>;
   task(ref: string): Promise<TaskResponse>;
+  /** How the Task went: who had its next move, from when to when (T-250). */
+  taskFlow(ref: string): Promise<TaskFlowResponse>;
+  /** Who reached whom from `since` up to now (T-251). */
+  collab(since: string): Promise<CollabResponse>;
+  /** Each time `from` reached `to`, over the span `collab` answered for. */
+  collabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string }): Promise<CollabItemsResponse>;
   createTask(body: CreateTaskBody): Promise<TaskResponse>;
   updateTask(ref: string, body: UpdateTaskBody): Promise<TaskResponse>;
   /** Answers what the Task asks the caller; it goes back to work. */
   answerTask(ref: string, body: TaskAnswerBody): Promise<TaskResponse>;
   /** Approves, or declines, what the Task waits for; either way it goes back to work. */
   decideTask(ref: string, verb: "approve" | "decline", body: TaskDecisionBody): Promise<TaskResponse>;
-  docs(): Promise<DocsResponse>;
+  /**
+   * Visible Docs, newest 200 plus older pinned or unread ones; narrowed first, when given, to a folder and
+   * those under it, a Home (by conversation id) and `active` or `archived`.
+   */
+  docs(query?: DocsQuery): Promise<DocsResponse>;
+  /** Moves a Doc to a folder (null: none), or archives (`true`) or unarchives (`false`) it. */
+  updateDoc(ref: string, body: { readonly folder: string | null } | { readonly archived: boolean }): Promise<DocResponse>;
   doc(ref: string): Promise<DocContentResponse>;
   createDoc(body: CreateDocBody): Promise<DocResponse>;
   /** Writes the whole Doc over `base_version`; refusals carry their details in `ApiError.body`. */
@@ -283,6 +321,13 @@ export interface Api {
   attach(to: string, file: File): Promise<AttachmentResponse>;
   /** An attachment's bytes, by its path `/api/attachments/<id>/<name>`. */
   attachment(path: string): Promise<Blob>;
+}
+
+export interface DocsQuery {
+  readonly folder?: string | undefined;
+  /** A Home's conversation id. */
+  readonly home?: string | undefined;
+  readonly status?: DocListStatus | undefined;
 }
 
 export interface ApiOptions {
@@ -363,7 +408,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     },
     me: () => call("GET", "/api/me"),
     updateMe: (body) => call("PATCH", "/api/me", body),
-    actors: (target) => call("GET", target === undefined ? "/api/actors" : `/api/actors?target=${encodeURIComponent(target)}`),
+    // Archived agents too: the page names them in what they wrote, and leaves them out where one picks someone.
+    actors: (target) => call("GET", target === undefined ? "/api/actors?archived=include" : `/api/actors?target=${encodeURIComponent(target)}`),
     agent: (handle) => call("GET", `/api/agents/${encodeURIComponent(handle)}`),
     agentUsage(handle, filter) {
       const query = new URLSearchParams();
@@ -384,6 +430,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     agentMemoryLog: (handle, rev) => call("GET", `${agentMemoryPath(handle)}/log?${new URLSearchParams({ rev }).toString()}`),
     agentMemoryCommit: (handle, sha) => call("GET", `${agentMemoryPath(handle)}/commits/${encodeURIComponent(sha)}`),
     channels: (query) => call("GET", query?.archived === "include" ? "/api/channels?archived=include" : "/api/channels"),
+    agentDms: () => call("GET", "/api/agent-dms"),
     runners: () => call("GET", "/api/runners"),
     updateRunner: (runnerId, body) => call("PATCH", `/api/runners/${encodeURIComponent(runnerId)}`, body),
     async runnerPackage() {
@@ -415,6 +462,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     managedAgents: () => call("GET", "/api/agents"),
     createAgent: (body) => call("POST", "/api/agents", body),
     updateAgent: (handle, body) => call("PATCH", `/api/agents/${encodeURIComponent(handle)}`, body),
+    archiveAgent: (handle) => call("POST", `/api/agents/${encodeURIComponent(handle)}/archive`, {}),
+    unarchiveAgent: (handle) => call("POST", `/api/agents/${encodeURIComponent(handle)}/unarchive`, {}),
     createChannel: (body) => call("POST", "/api/channels", body),
     renameChannel: (name, to) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, { name: to }),
     archiveChannel: (id) => call("POST", `/api/channels/${encodeURIComponent(id)}/archive`, {}),
@@ -462,6 +511,19 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     markRead: (target, upToSeq) => call("POST", conversationPath(target, "read"), { up_to_seq: upToSeq }),
     markAllRead: (kind) => call("POST", "/api/inbox/read", { kind }),
     threads: (target) => call("GET", conversationPath(target, "threads")),
+    refs: (ref, offset, limit, view = {}) =>
+      call(
+        "GET",
+        `${REFS_PATH}?${new URLSearchParams({
+          ref,
+          offset: String(offset),
+          limit: String(limit),
+          ...(view.group === undefined ? {} : { group: view.group }),
+          ...(view.place === undefined ? {} : { place: view.place }),
+        }).toString()}`,
+      ),
+    search: (q, sort = "relevance") =>
+      call("GET", `/api/search?${new URLSearchParams({ q, ...(sort === "relevance" ? {} : { sort }) }).toString()}`),
     receipts: (target, fromSeq, toSeq) =>
       call("GET", `${conversationPath(target, "receipts")}?${new URLSearchParams({ from_seq: String(fromSeq), to_seq: String(toSeq) }).toString()}`),
     tasks: (which, limit) => call("GET", `/api/tasks?${new URLSearchParams({ status: TASK_STATUS_QUERY[which], limit: String(limit) }).toString()}`),
@@ -488,11 +550,22 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     tasksWaitingOnMe: () => call("GET", "/api/tasks?waiting_for=me&limit=200"),
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
+    taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
+    collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
+    collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
     createTask: (body) => call("POST", "/api/tasks", body),
     updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
     answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
     decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
-    docs: () => call("GET", "/api/docs"),
+    docs(query) {
+      const params = new URLSearchParams();
+      if (query?.folder !== undefined) params.set("folder", query.folder);
+      if (query?.home !== undefined) params.set("home", query.home);
+      if (query?.status !== undefined) params.set("status", query.status);
+      const search = params.toString();
+      return call("GET", search === "" ? "/api/docs" : `/api/docs?${search}`);
+    },
+    updateDoc: (ref, body) => call("PATCH", docPath(ref), body),
     doc: (ref) => call("GET", docPath(ref)),
     createDoc: (body) => call("POST", "/api/docs", body),
     submitDoc: (ref, body) => call("PUT", `${docPath(ref)}/content`, body),

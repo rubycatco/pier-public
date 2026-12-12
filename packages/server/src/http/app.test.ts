@@ -260,7 +260,7 @@ const search = async (caller: TestActor, query: Record<string, string>) => {
 };
 
 describe("searching", () => {
-  it("finds messages with every word in any case, newest first, only where the searcher can look", async () => {
+  it("finds messages with every word in any case, newest first when asked, only where the searcher can look", async () => {
     const { owner, agent, channelName } = await seed();
     const outsider = await human();
     const room = `room-${randomUUID().slice(0, 8)}`;
@@ -269,14 +269,14 @@ describe("searching", () => {
     await say(owner, `#${channelName}`, `Deploy BROKE ${tag}`, `deploy only ${tag}`, `broke only ${tag}`, `部署失败了 ${tag}`);
     await say(owner, `#${room}`, `deploy broke again ${tag}`);
 
-    const both = await search(owner, { q: `broke   deploy ${tag}` });
+    const both = await search(owner, { q: `broke   deploy ${tag}`, sort: "newest" });
     expect([both.texts, both.targets]).toEqual([[`deploy broke again ${tag}`, `Deploy BROKE ${tag}`], [`#${room}`, `#${channelName}`]]);
     expect((await search(outsider, { q: `broke deploy ${tag}` })).texts).toEqual([`Deploy BROKE ${tag}`]);
     expect((await search(agent, { q: `失败 ${tag}` })).texts).toEqual([`部署失败了 ${tag}`]);
     expect((await search(owner, { q: `deploy ${tag}`, in: `#${room}` })).texts).toEqual([`deploy broke again ${tag}`]);
     expect((await search(outsider, { q: tag, in: `#${room}` })).status).toBe(404);
 
-    const firstTwo = await search(owner, { q: tag, limit: "2" });
+    const firstTwo = await search(owner, { q: tag, limit: "2", sort: "newest" });
     expect([firstTwo.texts, firstTwo.body.truncated]).toEqual([[`deploy broke again ${tag}`, `部署失败了 ${tag}`], true]);
     expect((await search(owner, { q: tag, limit: "5" })).body.truncated).toBe(false);
     // Searching is not reading: what it shows stays unread.
@@ -308,7 +308,7 @@ describe("searching", () => {
     const refs = (found: Awaited<ReturnType<typeof search>>) => found.body.docs.map((result) => result.doc.ref);
 
     // One word in the title, the other in the text.
-    const both = await search(owner, { q: `ROLLBACK plan ${tag}` });
+    const both = await search(owner, { q: `ROLLBACK plan ${tag}`, sort: "newest" });
     expect(refs(both)).toEqual([secret.body.doc.ref, open.body.doc.ref]);
     expect(both.body.docs[1]?.lines).toEqual(["First rollback step.", `${long.slice(0, 200)}…`, "Another rollback."]);
     expect(refs(await search(outsider, { q: `rollback ${tag}` }))).toEqual([open.body.doc.ref]);
@@ -321,6 +321,75 @@ describe("searching", () => {
     expect(rewritten.status).toBe(200);
     expect(refs(await search(outsider, { q: `rollback ${tag}` }))).toEqual([]);
     expect(refs(await search(outsider, { q: `forward ${tag}` }))).toEqual([open.body.doc.ref]);
+  });
+});
+
+describe("searching by relevance", () => {
+  it("puts the message that is about the words before a newer one that only mentions them", async () => {
+    const { owner, channelName } = await seed();
+    const fly = `fly${randomUUID().slice(0, 8)}`;
+    await say(
+      owner,
+      `#${channelName}`,
+      `部署 ${fly} 的步骤：先 ${fly} deploy，部署前看 ${fly} status，部署失败就 ${fly} releases 回滚，再部署一次。`,
+      `${fly} 部署好了`,
+    );
+
+    // Within the channel, which holds just these two: most messages elsewhere in the test database are a few words,
+    // which makes any long one long.
+    const there = { q: `${fly} 部署`, limit: "1", in: `#${channelName}` };
+    expect((await search(owner, there)).texts).toEqual([
+      `部署 ${fly} 的步骤：先 ${fly} deploy，部署前看 ${fly} status，部署失败就 ${fly} releases 回滚，再部署一次。`,
+    ]);
+    expect((await search(owner, { ...there, sort: "newest" })).texts).toEqual([`${fly} 部署好了`]);
+    expect((await search(owner, { q: `${fly} 部署`, sort: "bogus" })).status).toBe(400);
+  });
+
+  it("tells one mention from ten when every message holds the words, and puts the newer first when they score alike", async () => {
+    const { owner, channelName } = await seed();
+    const tag = randomUUID().slice(0, 8);
+    const filler = Array.from({ length: 20 }, (_, index) => `部署 ${tag} 第 ${String(index).padStart(2, "0")} 条，没有别的。`);
+    await say(owner, `#${channelName}`, `部署${"，部署".repeat(9)} ${tag}`, ...filler, `部署 ${tag} 一次 ${"。".repeat(14)}`, `部署 ${tag} 同分 A`, `部署 ${tag} 同分 B`);
+
+    const found = await search(owner, { q: `部署 ${tag}`, limit: "3" });
+    expect(found.texts?.[0]).toBe(`部署${"，部署".repeat(9)} ${tag}`);
+    // The same length and the same words score the same: the newer first.
+    const alike = await search(owner, { q: `部署 ${tag} 同分` });
+    expect(alike.texts).toEqual([`部署 ${tag} 同分 B`, `部署 ${tag} 同分 A`]);
+  });
+
+  it("weighs a word by how rare it is among what the searcher can see, not among what is hidden", async () => {
+    const { owner, channelName } = await seed();
+    const outsider = await human();
+    const room = `room-${randomUUID().slice(0, 8)}`;
+    await inTx((tx) => createConversation(tx, { kind: "private", name: room }, [owner.id]));
+    const tag = randomUUID().slice(0, 8);
+    const [one, two] = [`x1${tag}`, `x2${tag}`];
+    await say(owner, `#${room}`, ...Array.from({ length: 40 }, () => `${two} hidden`));
+    await say(owner, `#${channelName}`, ...Array.from({ length: 20 }, () => `${one} filler`));
+    const mostlyTwo = `${two} ${two} ${two} ${two} ${two} ${one}`;
+    const mostlyOne = `${one} ${one} ${one} ${one} ${one} ${two}`;
+    await say(owner, `#${channelName}`, mostlyTwo, mostlyOne);
+
+    // The outsider sees `two` in two messages and `one` in twenty-two: `two` is the rarer, and weighs more.
+    expect((await search(outsider, { q: `${one} ${two}` })).texts).toEqual([mostlyTwo, mostlyOne]);
+    // The owner also sees forty more with `two`: now `one` is the rarer.
+    expect((await search(owner, { q: `${one} ${two}` })).texts).toEqual([mostlyOne, mostlyTwo]);
+    // Searching in the channel weighs them by the channel alone.
+    expect((await search(owner, { q: `${one} ${two}`, in: `#${channelName}` })).texts).toEqual([mostlyTwo, mostlyOne]);
+  });
+
+  it("ranks a Doc with the word in its title before one that has it once in its text", async () => {
+    const { owner, channelName } = await seed();
+    const tag = randomUUID().slice(0, 8);
+    const word = `canary${tag}`;
+    const titled = await api.createDoc(owner, { title: `${word} rollout`, content: "How the rollout goes.\n", home: `#${channelName}` });
+    const mentioned = await api.createDoc(owner, { title: `Notes ${tag}`, content: `Once we tried ${word} here.\n`, home: `#${channelName}` });
+    expect([titled.status, mentioned.status]).toEqual([201, 201]);
+
+    const refs = (found: Awaited<ReturnType<typeof search>>) => found.body.docs.map((result) => result.doc.ref);
+    expect(refs(await search(owner, { q: word }))).toEqual([titled.body.doc.ref, mentioned.body.doc.ref]);
+    expect(refs(await search(owner, { q: word, sort: "newest" }))).toEqual([mentioned.body.doc.ref, titled.body.doc.ref]);
   });
 });
 
@@ -388,6 +457,61 @@ describe("sending", () => {
     const rejected = await api.call(owner.token, "POST", `/api/conversations/%23${channelName}/messages`, { body });
 
     expect([rejected.status, rejected.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+  });
+});
+
+/** A long message (shared `tldr.ts`) that starts with this line. */
+const long = (first: string): string => `${first}\n\n${"细节".repeat(450)}`;
+
+describe("the TL;DR rule", () => {
+  it("refuses an agent's long message without a TL;DR line, says how to fix it, and takes it with one", async () => {
+    const { owner, agent, channelName } = await seed();
+    const target = `#${channelName}`;
+
+    const refused = await api.send(agent, target, long("Here is everything I found."));
+    expect([refused.status, refused.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    expect(refused.error?.message).toContain('Make its first line "TL;DR: "');
+    expect(seqs(await api.read(owner, target))).toEqual([]);
+
+    const sent = await api.send(agent, target, long("TL;DR：找到原因了，请合并 PR #81"));
+    expect(sent.status).toBe(201);
+    // The same in a direct conversation.
+    expect((await api.send(agent, `@${owner.handle}`, long("No summary here"))).status).toBe(400);
+  });
+
+  it("lets a short message from an agent and a long one from a person through", async () => {
+    const { owner, agent, channelName } = await seed();
+    const target = `#${channelName}`;
+
+    expect((await api.send(agent, target, "细节".repeat(100))).status).toBe(201);
+    await api.read(agent, target, "?unread=true");
+    expect((await api.send(owner, target, long("A person's long note"))).status).toBe(201);
+  });
+
+  it("refuses it before the Freshness Gate, and also when forced", async () => {
+    const { owner, agent, channelName } = await seed();
+    const target = `#${channelName}`;
+    await say(owner, target, "status?");
+
+    const unseen = await api.send(agent, target, long("Unread messages wait, but this is checked first."));
+    const forced = await api.send(agent, target, { content: long("Forced, but still long."), force: true });
+
+    expect([unseen.status, unseen.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    expect([forced.status, forced.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    expect(seqs(await api.read(owner, target))).toEqual([1]);
+  });
+
+  it("still replays a long message stored before the rule to a retry with its idempotency key", async () => {
+    const { owner, agent, channelId } = await seed();
+    const content = long("Written before the rule.");
+    await inTx((tx) => appendMessage(tx, stored(channelId, agent, { content, idempotencyKey: "report-7" })));
+
+    const retry = await api.send(agent, channelId, { content, idempotency_key: "report-7" });
+
+    expect([retry.status, retry.body.replayed, retry.body.message.content]).toEqual([200, true, content]);
+    expect(seqs(await api.read(owner, channelId))).toEqual([1]);
+    // A new key is a new message, and held to the rule.
+    expect((await api.send(agent, channelId, { content, idempotency_key: "report-8" })).status).toBe(400);
   });
 });
 
@@ -665,13 +789,13 @@ describe("who is here", () => {
 
     expect(actors).toEqual(
       expect.arrayContaining([
-        { id: workspace.ownerId, handle: workspace.owner.handle, kind: "human", display_name: workspace.owner.handle, description: null, runtime: null, avatar_seed: null, role: "owner", pinned_at: null },
-        { id: workspace.agentId, handle: workspace.agent.handle, kind: "agent", display_name: workspace.agent.handle, description: null, runtime: "claude", avatar_seed: null, role: "member", pinned_at: null },
-        { id: named.id, handle: named.handle, kind: "human", display_name: "Someone Else", description: null, runtime: null, avatar_seed: null, role: "member", pinned_at: null },
+        { id: workspace.ownerId, handle: workspace.owner.handle, kind: "human", display_name: workspace.owner.handle, description: null, runtime: null, avatar_seed: null, role: "owner", pinned_at: null, archived_at: null },
+        { id: workspace.agentId, handle: workspace.agent.handle, kind: "agent", display_name: workspace.agent.handle, description: null, runtime: "claude", avatar_seed: null, role: "member", pinned_at: null, archived_at: null },
+        { id: named.id, handle: named.handle, kind: "human", display_name: "Someone Else", description: null, runtime: null, avatar_seed: null, role: "member", pinned_at: null, archived_at: null },
       ]),
     );
     expect(actors.map((actor) => actor.handle)).toEqual(actors.map((actor) => actor.handle).toSorted());
-    expect(Object.keys(actors[0] ?? {}).toSorted()).toEqual(["avatar_seed", "description", "display_name", "handle", "id", "kind", "pinned_at", "role", "runtime"]);
+    expect(Object.keys(actors[0] ?? {}).toSorted()).toEqual(["archived_at", "avatar_seed", "description", "display_name", "handle", "id", "kind", "pinned_at", "role", "runtime"]);
   });
 
   it("says of an agent what runs it and what it is for, to anyone, and nothing of where it is or works", async () => {
@@ -691,6 +815,7 @@ describe("who is here", () => {
       avatar_seed: null,
       role: "member",
       pinned_at: null,
+      archived_at: null,
     });
     expect(actors.some((actor) => actor.id === workspace.agentId)).toBe(true);
   });

@@ -3,6 +3,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Database, DbPool } from "../db/client.ts";
 import {
+  actors,
   conversationMembers,
   conversations,
   docs,
@@ -153,6 +154,7 @@ async function referenceFindUnreadNeeds(db: DbPool, wakeDepthLimit: number): Pro
       LEFT JOIN "read_states"
         ON "read_states"."actor_id" = "actors"."id" AND "read_states"."target_kind" = 'conv' AND "read_states"."target_id" = "conversations"."id"
       WHERE "actors"."kind" = 'agent'
+        AND "actors"."archived_at" IS NULL
         AND "conversations"."archived_at" IS NULL
         AND ("conversations"."kind" <> 'thread' OR "root"."archived_at" IS NULL)
         AND "conversations"."last_seq" > GREATEST(coalesce("read_states"."last_read_seq", 0), coalesce("read_states"."last_delivered_seq", 0))
@@ -710,5 +712,220 @@ describe("findNeeds optimization equivalence and edge cases", () => {
 
     const needs = await expectMatchesReferenceAndNeedsAgent();
     expect(needs.length).toBeGreaterThanOrEqual(8);
+  });
+
+  it("handles missing read_states cursors, multiple unread mentions and self-wakes, and archived agents", async () => {
+    const workspace = await database.db.transaction((tx) => seedWorkspace(tx));
+    let multiMentionChannelId = "";
+    let noCursorMentionChannelId = "";
+    let noCursorSelfWakeConvId = "";
+    let noCursorTaskWorkroomId = "";
+    let firstUnreadMentionAt: Date | undefined;
+    let unreadMentionSeqs: number[] = [];
+    let activeAgentId = "";
+    let archivedAgentId = "";
+
+    await database.db.transaction(async (tx) => {
+      activeAgentId = workspace.agentId;
+      const archivedAgent = await createActor(tx, "agent", {
+        defaultRunnerId: workspace.runnerId,
+        runtime: "claude",
+      });
+      archivedAgentId = archivedAgent.id;
+
+      // 1. Multiple unread mentions in one conversation: one handled mention before the cursor,
+      //    two unread mentions (different timestamps), and one depth-capped mention after them.
+      //    Verifies `max(conv_seq)` only filters candidates while `since` and `causes` keep all unread causes.
+      const multiMentionChannel = await createConversation(tx, { kind: "channel", name: "multi-mention" }, [
+        workspace.ownerId,
+        activeAgentId,
+        archivedAgentId,
+      ]);
+      multiMentionChannelId = multiMentionChannel.id;
+      await appendMessage(tx, {
+        conversationId: multiMentionChannel.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "handled mention before cursor",
+        mentions: [activeAgentId, archivedAgentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await tx.insert(readStates).values({
+        actorId: activeAgentId,
+        targetKind: "conv",
+        targetId: multiMentionChannel.id,
+        lastReadSeq: 1,
+        lastDeliveredSeq: 1,
+      });
+      const firstUnread = await appendMessage(tx, {
+        conversationId: multiMentionChannel.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "first unread mention",
+        mentions: [activeAgentId, archivedAgentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      const secondUnread = await appendMessage(tx, {
+        conversationId: multiMentionChannel.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "second unread mention",
+        mentions: [activeAgentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: multiMentionChannel.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "mention at depth limit",
+        mentions: [activeAgentId],
+        wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT,
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      firstUnreadMentionAt = new Date("2026-12-10T01:00:00Z");
+      await tx.update(messages).set({ createdAt: firstUnreadMentionAt }).where(eq(messages.id, firstUnread.id));
+      await tx.update(messages).set({ createdAt: new Date("2026-12-10T02:00:00Z") }).where(eq(messages.id, secondUnread.id));
+      unreadMentionSeqs = [firstUnread.convSeq, secondUnread.convSeq];
+
+      // 2. Unread mention with NO `read_states` row at all (tests coalesce after LEFT JOIN conv_read_states).
+      const noCursorMentionChannel = await createConversation(tx, { kind: "channel", name: "no-cursor-mention" }, [
+        workspace.ownerId,
+        activeAgentId,
+        archivedAgentId,
+      ]);
+      noCursorMentionChannelId = noCursorMentionChannel.id;
+      await appendMessage(tx, {
+        conversationId: noCursorMentionChannel.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "mention with no read state",
+        mentions: [activeAgentId, archivedAgentId],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 3. Multiple self-wakes with NO `read_states` row at all (for both active and archived agents).
+      const noCursorSelfWake = await createConversation(tx, { kind: "channel", name: "no-cursor-self-wake" }, [
+        workspace.ownerId,
+        activeAgentId,
+        archivedAgentId,
+      ]);
+      noCursorSelfWakeConvId = noCursorSelfWake.id;
+      await appendMessage(tx, {
+        conversationId: noCursorSelfWake.id,
+        senderId: activeAgentId,
+        kind: "event",
+        content: "self wake 1",
+        metadata: SELF_WAKE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+      await appendMessage(tx, {
+        conversationId: noCursorSelfWake.id,
+        senderId: activeAgentId,
+        kind: "event",
+        content: "self wake 2",
+        metadata: SELF_WAKE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+      await appendMessage(tx, {
+        conversationId: noCursorSelfWake.id,
+        senderId: archivedAgentId,
+        kind: "event",
+        content: "archived agent self wake",
+        metadata: SELF_WAKE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      // 4. Closed Task with NO `read_states` row that received chat from someone else (Branch 3 coalesce).
+      const noCursorTask = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: activeAgentId,
+        status: "done",
+      });
+      noCursorTaskWorkroomId = noCursorTask.workroomId;
+      await appendMessage(tx, {
+        conversationId: noCursorTask.workroomId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "chat on closed task with no read state",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+
+      // 5. Archived agent with DM, followed thread, and assigned active Task — none may wake it.
+      const archivedDmKey = [workspace.ownerId, archivedAgentId].toSorted().join(":");
+      const archivedDm = await createConversation(tx, { kind: "dm", dmKey: archivedDmKey }, [workspace.ownerId, archivedAgentId]);
+      await appendMessage(tx, {
+        conversationId: archivedDm.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "dm to archived agent",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      const rootMsg = await appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "root for archived follower",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      const archivedThread = await createConversation(tx, {
+        kind: "thread",
+        parentConversationId: workspace.channelId,
+        parentMessageId: rootMsg.id,
+      });
+      await tx.insert(readStates).values({
+        actorId: archivedAgentId,
+        targetKind: "conv",
+        targetId: archivedThread.id,
+        following: true,
+      });
+      await appendMessage(tx, {
+        conversationId: archivedThread.id,
+        senderId: workspace.ownerId,
+        kind: "chat",
+        content: "reply for archived follower",
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      const archivedTask = await insertTask(tx, workspace.ownerId, {
+        homeId: workspace.channelId,
+        assigneeId: archivedAgentId,
+        status: "in_progress",
+      });
+      await appendMessage(tx, {
+        conversationId: archivedTask.workroomId,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content: "assigned before archive",
+        metadata: WAKES_ASSIGNEE,
+        countsUnread: false,
+        breaksFreshness: false,
+      });
+
+      await tx.update(actors).set({ archivedAt: new Date("2026-12-11T12:00:00Z") }).where(eq(actors.id, archivedAgentId));
+    });
+
+    const needs = await expectMatchesReferenceAndNeedsAgent();
+    expect(needs.some((n) => n.agentId === archivedAgentId)).toBe(false);
+
+    const multiNeed = needs.find((n) => n.agentId === activeAgentId && n.conversationId === multiMentionChannelId);
+    expect(multiNeed).toBeDefined();
+    expect(multiNeed?.since).toEqual(firstUnreadMentionAt);
+    expect(multiNeed?.causes.map((c) => c.convSeq)).toEqual(unreadMentionSeqs);
+
+    expect(needs.some((n) => n.agentId === activeAgentId && n.conversationId === noCursorMentionChannelId)).toBe(true);
+    const selfWakeNeed = needs.find((n) => n.agentId === activeAgentId && n.conversationId === noCursorSelfWakeConvId);
+    expect(selfWakeNeed?.causes.map((c) => c.convSeq)).toEqual([1, 2]);
+    expect(needs.some((n) => n.agentId === activeAgentId && n.conversationId === noCursorTaskWorkroomId)).toBe(true);
   });
 });

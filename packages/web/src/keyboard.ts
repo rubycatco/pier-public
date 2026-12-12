@@ -7,7 +7,7 @@
  * - A two-tier LIFO `Escape` layer stack (`"overlay"` above `"pane"`) so each physical `Esc` press
  *   dismisses strictly the topmost active form or right sidebar regardless of where focus sits.
  * - `?` shortcut eligibility outside editable controls and popups, global `u` ("up to parent list")
- *   navigation from Docs, threads, and standalone Tasks, plus the reference table shown in the
+ *   navigation from Docs, threads, and standalone Tasks, global `/` to search, plus the reference table shown in the
  *   Keyboard Shortcuts dialog.
  */
 
@@ -292,6 +292,15 @@ export function shouldNavigateUpOnKey(event: KeyEventLike, options: UpNavigation
   return true;
 }
 
+/** True when pressing `/` should open the search page, or bring focus to its field when it is open. */
+export function shouldOpenSearchOnKey(event: KeyEventLike, options: UpNavigationKeyOptions): boolean {
+  if (event.key !== "/" || event.defaultPrevented === true || event.repeat === true) return false;
+  if (event.metaKey === true || event.ctrlKey === true || event.altKey === true) return false;
+  if (isImeComposing(event, options.composing)) return false;
+  if (options.editableTarget || options.hasOpenPopup === true) return false;
+  return true;
+}
+
 /**
  * Resolves the parent list or channel fragment for global `u` ("up") navigation:
  * - Doc page (`#/d/D-n` or `#/docs/D-n`) -> `#/docs`
@@ -351,6 +360,10 @@ export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
       {
         keys: [["U"]],
         description: "Return to the parent list or channel from a Doc, thread, or standalone Task.",
+      },
+      {
+        keys: [["/"]],
+        description: "Search messages and Docs.",
       },
       {
         keys: [["?"]],

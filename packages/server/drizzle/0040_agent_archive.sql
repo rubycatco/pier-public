@@ -1,0 +1,2 @@
+ALTER TABLE "actors" ADD COLUMN "archived_at" timestamp with time zone;--> statement-breakpoint
+ALTER TABLE "actors" ADD CONSTRAINT "actors_archived_agent_check" CHECK ("actors"."archived_at" IS NULL OR "actors"."kind" = 'agent');

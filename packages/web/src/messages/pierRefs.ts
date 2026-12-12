@@ -1,20 +1,32 @@
 /**
- * Turns standalone `T-n`, `D-n`, `#channel:seq`, known `#channel`,
- * `dm:<a>+<b>:<seq>`, and counted `@handle` references in Markdown prose into
- * internal Pier links (`#/t/T-n`, `#/d/D-n`, `#/c/name%3Aseq`, `#/c/name`,
- * `#/dm/other%3Aseq`, `#/dm/handle`), leaving code spans, code blocks,
- * existing links, URLs, pure numbers, CSS hex colors, and quoted `dm:` or
- * `@handle` references untouched.
+ * Turns the references of the shared grammar (`@pier/shared/protocol` refs.ts, T-212) in Markdown prose into
+ * internal Pier links: `T-n` and `D-n` (`#/t/T-n`, `#/d/D-n`), `T-n:k` and `D-n:k` (the same with `?m=k`),
+ * `#channel:seq` and `#channel:seq:k` (`#/c/name%3Aseq`, with `?m=k`), known `#channel` (`#/c/name`),
+ * `dm:<a>+<b>:<seq>[:<k>]` (`#/dm/other%3Aseq`, with `?m=k`), and counted `@handle` mentions (`#/dm/handle`),
+ * leaving code spans, code blocks, existing links, URLs, pure numbers, CSS hex colors, and quoted `dm:` or
+ * `@handle` references untouched. The server finds back-references with the same grammar and walk
+ * (`refsInMarkdown`), so what links here is what counts there.
  */
 
-import { HANDLE_PATTERN, type ActorDto } from "@pier/shared/protocol";
+import {
+  formatRef,
+  HANDLE_PATTERN,
+  parseRef,
+  REF_PATTERN_GROUPS,
+  REF_PATTERN_SOURCE,
+  REF_SKIP_NODE_TYPES,
+  refOfMatch,
+  type ActorDto,
+} from "@pier/shared/protocol";
 
-import { hashForDoc, hashForTarget, targetFromHash } from "../routeHash.ts";
+import { hashForRef, hashForTarget, splitHashQuery, targetFromHash } from "../routeHash.ts";
+import { isAutolinkTail } from "./autolinkEnd.ts";
 import { MENTION_PATTERN_SOURCE } from "./mention.ts";
 
 export interface MdastNode {
   readonly type: string;
   readonly value?: string;
+  readonly data?: unknown;
   readonly url?: string;
   children?: MdastNode[];
 }
@@ -37,48 +49,16 @@ export type PierRefTag =
   | { readonly kind: "task" | "doc" | "thread" | "channel"; readonly ref: string }
   | { readonly kind: "mention"; readonly ref: string; readonly handle: string };
 
-const SKIP_TYPES = new Set([
-  "code",
-  "inlineCode",
-  "link",
-  "linkReference",
-  "definition",
-  "image",
-  "imageReference",
-  "html",
-]);
-
-const HAS_ASCII_LOWER = /[a-z]/;
-const CHANNEL_REF_LABEL = /^#([a-z0-9][a-z0-9_-]{0,31})(?::([1-9]\d{0,14}))?$/;
-const DM_THREAD_REF_LABEL = /^dm:([a-z0-9][a-z0-9_-]{0,31})\+([a-z0-9][a-z0-9_-]{0,31}):([1-9]\d{0,14})$/;
 const MENTION_REF_LABEL = /^@([A-Za-z0-9][A-Za-z0-9_-]{0,31})$/;
+const HAS_ASCII_LOWER = /[a-z]/;
 
 /**
- * Matches either:
- * 1. Standalone uppercase `T-n` or `D-n` (`1`..`999999999999999`):
- *    - Not preceded by an ASCII word character, `-`, `/`, `@` or `#` (rejects `GPT-4`, `ID-5`, `pier/T-40`, `#T-9`).
- *    - Not followed by an ASCII word character, `-` or `/` (rejects `T-12a`, `T-12_1`, `T-12-fix`, `T-40/pier`),
- *      nor `.` followed by an ASCII alphanumeric (rejects `T-12.5`, `T-12.md`, while allowing `See T-12.`).
- * 2. Lowercase `#channel:seq` or `#channel` candidates:
- *    - Not preceded by an ASCII word character or URL/path/sigil punctuation `_/@#.:?&=-` (rejects URL fragments
- *      like `https://example.com/page#dev`, `/docs#dev:1`, `##dev`, `@#dev`, `?ch=#dev`).
- *    - Not followed by `[A-Za-z0-9_/-]`, `:[A-Za-z0-9_/-]` (rejects `#dev:0`, `#dev:01`, `#dev:foo`, `#dev:12:3`,
- *      `#Dev` while allowing `In #dev:12: we agreed`), or `\.[A-Za-z0-9]` (rejects `#dev.md`, `#dev:12.5`).
- * 3. Lowercase `dm:<a>+<b>:<seq>` DM thread citations (`a < b`, with the signed-in viewer as one of the two):
- *    - Not preceded by an ASCII word character or URL/path/sigil punctuation `_/@#.:?&+=-`.
- *    - Not followed by `[A-Za-z0-9_/+-]`, `:[A-Za-z0-9_/-]`, or `\.[A-Za-z0-9]`.
- *    - Active only in prose outside code, links, and `>` blockquotes when `myHandle` is provided.
- * 4. `@handle` mentions using the exact boundary pattern of `packages/server/src/messages/mentions.ts`:
- *    - Active only in prose outside code, links, and `>` blockquotes, and only when the lowercase handle is in
- *      `mentionedHandles` (derived from the server's `message.mentions`).
+ * The shared reference grammar (`REF_PATTERN_SOURCE`, whose boundaries it documents), then `@handle` mentions
+ * with the exact boundary pattern of `packages/server/src/messages/mentions.ts`, active only in prose outside
+ * code, links, and `>` blockquotes, and only when the lowercase handle is in `mentionedHandles`.
  */
-const PIER_REF_IN_TEXT = new RegExp(
-  `(?<![A-Za-z0-9_/@#-])([TD]-[1-9]\\d{0,14})(?![A-Za-z0-9_/-]|\\.[A-Za-z0-9])` +
-    `|(?<![A-Za-z0-9_/@#.:?&=-])#([a-z0-9][a-z0-9_-]{0,31})(?::([1-9]\\d{0,14}))?(?![A-Za-z0-9_/-]|:[A-Za-z0-9_/-]|\\.[A-Za-z0-9])` +
-    `|(?<![A-Za-z0-9_/@#.:?&+=-])dm:([a-z0-9][a-z0-9_-]{0,31})\\+([a-z0-9][a-z0-9_-]{0,31}):([1-9]\\d{0,14})(?![A-Za-z0-9_/+-]|:[A-Za-z0-9_/-]|\\.[A-Za-z0-9])` +
-    `|${MENTION_PATTERN_SOURCE}`,
-  "g",
-);
+const PIER_REF_IN_TEXT = new RegExp(`${REF_PATTERN_SOURCE}|${MENTION_PATTERN_SOURCE}`, "g");
+const MENTION_GROUP = REF_PATTERN_GROUPS + 1;
 
 /** Maps `message.mentions` actor IDs to lowercase-handle metadata for decorating valid message mentions. */
 export function mentionedActorsForMessage(
@@ -134,60 +114,25 @@ function normalizeViewerHandle(myHandle: string | undefined): string | undefined
   return normalized === undefined || normalized === "" ? undefined : normalized;
 }
 
-/**
- * Resolves `dm:<a>+<b>:<seq>` to the viewer's DM thread target (`@<other>:<seq>`)
- * when `a < b` in alphabetical order and the viewer is one of the two participants.
- */
-function dmThreadTargetForViewer(
-  first: string,
-  second: string,
-  seq: string,
-  viewer: string | undefined,
-): string | undefined {
-  if (viewer === undefined || !(first < second)) return undefined;
-  if (first === viewer) return `@${second}:${seq}`;
-  if (second === viewer) return `@${first}:${seq}`;
-  return undefined;
-}
-
 function resolveMatchedRef(
-  match: RegExpExecArray,
+  match: RegExpExecArray | RegExpMatchArray,
   knownChannels: ReadonlySet<string> | undefined,
   viewer: string | undefined,
   mentionedHandles: ReadonlySet<string> | ReadonlyMap<string, unknown> | undefined,
 ): { readonly label: string; readonly href: string } | undefined {
-  const taskOrDoc = match[1];
-  if (taskOrDoc !== undefined) {
-    return {
-      label: taskOrDoc,
-      href: taskOrDoc.startsWith("D-") ? hashForDoc(taskOrDoc) : hashForTarget(taskOrDoc),
-    };
+  const rawHandle = match[MENTION_GROUP];
+  if (rawHandle !== undefined) {
+    if (mentionedHandles === undefined) return undefined;
+    const normalized = rawHandle.toLowerCase();
+    if (!mentionedHandles.has(normalized)) return undefined;
+    return { label: `@${rawHandle}`, href: hashForTarget(`@${normalized}`) };
   }
-  const channel = match[2];
-  const seq = match[3];
-  if (channel !== undefined) {
-    if (!HAS_ASCII_LOWER.test(channel)) return undefined;
-    if (seq !== undefined) {
-      const label = `#${channel}:${seq}`;
-      return { label, href: hashForTarget(label) };
-    }
-    if (knownChannels === undefined || !knownChannels.has(channel)) return undefined;
-    const label = `#${channel}`;
-    return { label, href: hashForTarget(label) };
-  }
-  const dmFirst = match[4];
-  const dmSecond = match[5];
-  const dmSeq = match[6];
-  if (dmFirst !== undefined && dmSecond !== undefined && dmSeq !== undefined) {
-    const target = dmThreadTargetForViewer(dmFirst, dmSecond, dmSeq, viewer);
-    if (target === undefined) return undefined;
-    return { label: `dm:${dmFirst}+${dmSecond}:${dmSeq}`, href: hashForTarget(target) };
-  }
-  const rawHandle = match[7];
-  if (rawHandle === undefined || mentionedHandles === undefined) return undefined;
-  const normalized = rawHandle.toLowerCase();
-  if (!mentionedHandles.has(normalized)) return undefined;
-  return { label: `@${rawHandle}`, href: hashForTarget(`@${normalized}`) };
+  const ref = refOfMatch(match);
+  if (ref === undefined) return undefined;
+  // A whole channel links only when the workspace knows it, so `#123` or `#todo` in prose stays text.
+  if (ref.kind === "channel" && ref.seq === undefined && (knownChannels === undefined || !knownChannels.has(ref.name))) return undefined;
+  const href = hashForRef(ref, viewer);
+  return href === undefined ? undefined : { label: match[0], href };
 }
 
 function splitTextNode(
@@ -195,6 +140,7 @@ function splitTextNode(
   knownChannels: ReadonlySet<string> | undefined,
   viewer: string | undefined,
   mentionedHandles: ReadonlySet<string> | ReadonlyMap<string, unknown> | undefined,
+  mentionsOnly: boolean,
 ): MdastNode[] | undefined {
   PIER_REF_IN_TEXT.lastIndex = 0;
   let cursor = 0;
@@ -202,6 +148,7 @@ function splitTextNode(
   for (const match of text.matchAll(PIER_REF_IN_TEXT)) {
     const index = match.index;
     if (index === undefined) continue;
+    if (mentionsOnly && match[MENTION_GROUP] === undefined) continue;
     const resolved = resolveMatchedRef(match, knownChannels, viewer, mentionedHandles);
     if (resolved === undefined) continue;
     nodes ??= [];
@@ -224,7 +171,7 @@ function transform(
   viewer: string | undefined,
   mentionedHandles: ReadonlySet<string> | ReadonlyMap<string, unknown> | undefined,
 ): void {
-  if (SKIP_TYPES.has(node.type) || !Array.isArray(node.children)) return;
+  if (REF_SKIP_NODE_TYPES.has(node.type) || !Array.isArray(node.children)) return;
   // Blockquotes never count `@handle` mentions on the server (T-79) and leave `dm:a+b:seq` citations plain,
   // while T-n/D-n/#channel refs still link there.
   const activeViewer = node.type === "blockquote" ? undefined : viewer;
@@ -233,7 +180,8 @@ function transform(
   let changed = false;
   for (const child of node.children) {
     if (child.type === "text" && typeof child.value === "string") {
-      const split = splitTextNode(child.value, knownChannels, activeViewer, activeMentions);
+      // Text cut off a bare address (`autolinkEnd`) was inside a link for the server's references, not for its mentions.
+      const split = splitTextNode(child.value, knownChannels, activeViewer, activeMentions, isAutolinkTail(child));
       if (split !== undefined) {
         next.push(...split);
         changed = true;
@@ -255,11 +203,24 @@ export function pierRefs(options?: PierRefsOptions): (tree: MdastNode) => void {
   return (tree: MdastNode) => transform(tree, knownChannels, viewer, mentionedHandles);
 }
 
+function decodedHash(hash: string): string | undefined {
+  try {
+    return decodeURIComponent(hash);
+  } catch {
+    return undefined;
+  }
+}
+
+/** True when two fragments name the same place, `%3A` and `:` alike. */
+function sameHash(a: string, b: string): boolean {
+  const left = decodedHash(a);
+  return left !== undefined && left === decodedHash(b);
+}
+
 /**
- * Recognizes a link whose address and visible label name the same `T-n`,
- * `D-n`, `#channel:seq`, `#channel`, viewer-resolved `dm:<a>+<b>:<seq>`, or
- * `@handle` reference, so `Markdown` renders it as a compact inline tag rather
- * than an underlined prose link.
+ * Recognizes a link whose address and visible label name the same reference of the shared grammar (`T-n`,
+ * `D-n:k`, `#channel`, `#channel:seq:k`, viewer-resolved `dm:<a>+<b>:<seq>`) or `@handle`, so `Markdown` renders
+ * it as a compact inline tag rather than an underlined prose link.
  */
 export function pierRefTag(
   href: string | undefined,
@@ -267,35 +228,15 @@ export function pierRefTag(
   options?: { readonly myHandle?: string | undefined },
 ): PierRefTag | undefined {
   if (href === undefined) return undefined;
-  if (/^T-[1-9]\d{0,14}$/.test(label) && href === hashForTarget(label)) {
-    return { kind: "task", ref: label };
-  }
-  if (/^D-[1-9]\d{0,14}$/.test(label) && href === hashForDoc(label)) {
-    return { kind: "doc", ref: label };
-  }
-  const channelMatch = CHANNEL_REF_LABEL.exec(label);
-  if (
-    channelMatch?.[1] !== undefined &&
-    HAS_ASCII_LOWER.test(channelMatch[1]) &&
-    !href.includes("?") &&
-    targetFromHash(href) === label
-  ) {
-    return { kind: channelMatch[2] === undefined ? "channel" : "thread", ref: label };
-  }
-  const dmMatch = DM_THREAD_REF_LABEL.exec(label);
-  if (
-    dmMatch?.[1] !== undefined &&
-    dmMatch[2] !== undefined &&
-    dmMatch[3] !== undefined &&
-    !href.includes("?")
-  ) {
-    const expected = dmThreadTargetForViewer(dmMatch[1], dmMatch[2], dmMatch[3], normalizeViewerHandle(options?.myHandle));
-    if (expected !== undefined && targetFromHash(href) === expected) {
-      return { kind: "thread", ref: label };
-    }
+  const ref = parseRef(label);
+  // Only a label written as the grammar writes it: `t-12` or `#Dev` stays a prose link.
+  const expected = ref === undefined || formatRef(ref) !== label ? undefined : hashForRef(ref, normalizeViewerHandle(options?.myHandle));
+  if (ref !== undefined && expected !== undefined && sameHash(expected, href)) {
+    const kind = ref.kind === "task" || ref.kind === "doc" ? ref.kind : ref.kind === "channel" && ref.seq === undefined ? "channel" : "thread";
+    return { kind, ref: label };
   }
   const mentionMatch = MENTION_REF_LABEL.exec(label);
-  if (mentionMatch?.[1] !== undefined && !href.includes("?")) {
+  if (mentionMatch?.[1] !== undefined && splitHashQuery(href).query === "") {
     const handle = mentionMatch[1].toLowerCase();
     if (targetFromHash(href)?.toLowerCase() === `@${handle}`) {
       return { kind: "mention", ref: `@${handle}`, handle };

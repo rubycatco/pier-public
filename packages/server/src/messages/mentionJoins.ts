@@ -9,7 +9,7 @@
  * Each join is recorded in the channel as an event that counts as no news, sent by the owner who mentioned.
  */
 
-import { and, asc, eq, inArray, ne, notExists } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, ne, notExists } from "drizzle-orm";
 
 import type { ActorKind, ActorRole } from "@pier/shared/protocol";
 
@@ -78,6 +78,8 @@ export async function joinMentioned(
       and(
         inArray(actors.handle, [...handles]),
         ne(actors.id, sender.id),
+        // A mention puts no archived agent anywhere: it is told it is archived instead (runs/notWoken.ts).
+        isNull(actors.archivedAt),
         notExists(
           tx
             .select({ one: conversationMembers.actorId })

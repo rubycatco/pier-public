@@ -14,7 +14,9 @@ import {
   escapePierTags,
   estimateTokens,
   formatMinute,
+  messageLabel,
   QUOTE_GUTTER,
+  threadOf,
   type DeliveredMessages,
   type TaskDecisionDto,
   type TaskDto,
@@ -98,7 +100,7 @@ export async function composeTaskBlock(
   const origin = task.origin_message_id === null ? undefined : await originOf(db, agent.id, task.origin_message_id);
   const seen: DeliveredMessages[] = [];
   if (origin !== undefined) {
-    const from = `From message [${origin.convSeq}] in ${origin.target} by @${origin.senderHandle}`;
+    const from = `From message [${messageLabel(origin.convSeq, threadOf(origin))}] in ${origin.target} by @${origin.senderHandle}`;
     if (estimateTokens(origin.content) > MAX_ORIGIN_MESSAGE_TOKENS) {
       lines.push(`${from}, too long to show here: pier read '${origin.target}' --after ${origin.convSeq - 1}`);
     } else {
@@ -134,6 +136,7 @@ function originOf(db: DbPool, agentId: string, messageId: string) {
       content: messages.content,
       senderHandle: actors.handle,
       conversationId: conversations.id,
+      kind: conversations.kind,
       target: targetFor(agentId),
       lastReadSeq: sql<number>`coalesce(${readStates.lastReadSeq}, 0)`.mapWith(Number),
     })

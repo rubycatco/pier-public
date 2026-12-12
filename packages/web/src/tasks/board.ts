@@ -21,13 +21,19 @@ import {
 
 import { activeRunForTask, queuedWakeForTask, type ShownTaskQueuedWake } from "../runs/activity.ts";
 import { sortWakesSoonestFirst } from "../runs/wakesSummary.ts";
+import { isArchived } from "../agents/archived.ts";
 
-/** Left to right. Done and canceled Tasks share the last column. */
+/**
+ * Left to right. Done and canceled Tasks share the last column. `back_later` is no status of its own: it holds the
+ * Tasks that are in progress (or ask another agent) but that nobody works on until a pending `pier wake` comes due.
+ * It sits after Waiting, so the Tasks being worked on and those waiting for someone are side by side.
+ */
 export const BOARD_COLUMNS = [
   { id: "backlog", title: "Backlog" },
   { id: "todo", title: "To do" },
   { id: "in_progress", title: "In progress" },
   { id: "waiting", title: "Waiting" },
+  { id: "back_later", title: "Back later" },
   { id: "closed", title: "Closed" },
 ] as const;
 export type BoardColumnId = (typeof BOARD_COLUMNS)[number]["id"];
@@ -95,6 +101,8 @@ export interface BoardSources {
   readonly tasksFresh?: boolean | undefined;
   /** Handle of the signed-in person, so Tasks waiting on them are pinned and highlighted in Waiting. */
   readonly me?: string | undefined;
+  /** The time the board is arranged for, so a wake that comes due moves its card back to In progress. */
+  readonly now?: number | undefined;
 }
 
 /** `"all"`, `"none"` (unassigned), or `"@<handle>"`. */
@@ -139,8 +147,8 @@ export const mayDecideApproval = (
   task: Pick<TaskDto, "status" | "waiting_on">,
 ): boolean => task.status === "waiting" && task.waiting_on === "approval";
 
-/** The column a Task is in. */
-export function columnOf(task: Pick<TaskDto, "status" | "waiting_for_kind">): BoardColumnId {
+/** The column a Task is in by its status alone; `arrangeBoard` may move an in-progress one to `back_later`. */
+export function columnOf(task: Pick<TaskDto, "status" | "waiting_for_kind">): Exclude<BoardColumnId, "back_later"> {
   if (task.status === "done" || task.status === "canceled") return "closed";
   return asksAnAgent(task) ? "in_progress" : task.status;
 }
@@ -310,9 +318,32 @@ export function cardFor(
 }
 
 /**
+ * When the in-progress Task on `card` comes back, in epoch ms, if it belongs in `back_later`: a person's board
+ * knows there is no Run at work on it and none queued (live, or from the Task's snapshot), and its soonest pending
+ * `pier wake` is still to come. Otherwise undefined, and the card stays in In progress. An agent's board sees only
+ * its own wakes, so it never moves a card here.
+ */
+export function backLaterAt(
+  card: TaskCard,
+  sources: Pick<BoardSources, "runs" | "queued" | "viewerKind">,
+  now: number,
+): number | undefined {
+  if (sources.viewerKind !== "human" || columnOf(card.task) !== "in_progress") return undefined;
+  if (card.working || card.queued !== undefined) return undefined;
+  const knowsRuns = sources.runs !== undefined || card.task.active_run !== undefined;
+  const knowsQueue = sources.queued !== undefined || card.task.queued_wake !== undefined;
+  if (!knowsRuns || !knowsQueue) return undefined;
+  const soonest = card.scheduledWakes[0];
+  if (soonest === undefined) return undefined;
+  const dueMs = Date.parse(soonest.due_at);
+  return Number.isNaN(dueMs) || dueMs <= now ? undefined : dueMs;
+}
+
+/**
  * The board's columns with their cards. Open Tasks keep the server's order, newest first,
- * except in `Waiting`, where Tasks waiting on `me` are stably pinned to the top; closed
- * Tasks are ordered by when they were last changed, the latest first.
+ * except in `Back later`, ordered by who comes back soonest, and in `Waiting`, where Tasks
+ * waiting on `me` are stably pinned to the top; closed Tasks are ordered by when they were
+ * last changed, the latest first.
  */
 export function arrangeBoard({
   open,
@@ -325,6 +356,7 @@ export function arrangeBoard({
   viewerKind,
   tasksFresh,
   me,
+  now = Date.now(),
 }: BoardSources): BoardColumn[] {
   const lastChangedFirst = closed.toSorted((one, other) => Date.parse(other.updated_at) - Date.parse(one.updated_at));
   let wakesByConversation: Map<string, WakeDto[]> | undefined;
@@ -336,26 +368,44 @@ export function arrangeBoard({
       else bucket.push(wake);
     }
   }
+  const toCard = (task: TaskDto): TaskCard =>
+    cardFor(task, inbox, runs, queued, me, {
+      wakes: wakesByConversation === undefined ? undefined : (wakesByConversation.get(task.workroom_conversation_id) ?? []),
+      agents,
+      viewerKind,
+      tasksFresh,
+    });
+
+  const byColumn = new Map<BoardColumnId, TaskCard[]>(BOARD_COLUMNS.map(({ id }) => [id, []]));
+  const backAt = new Map<TaskCard, number>();
+  for (const task of open) {
+    const column = columnOf(task);
+    if (column === "closed") continue;
+    const card = toCard(task);
+    const at = backLaterAt(card, { runs, queued, viewerKind }, now);
+    if (at !== undefined) backAt.set(card, at);
+    byColumn.get(at === undefined ? column : "back_later")?.push(card);
+  }
+  byColumn.set("closed", lastChangedFirst.map(toCard));
+
   return BOARD_COLUMNS.map(({ id, title }) => {
-    const cards = (id === "closed" ? lastChangedFirst : open.filter((task) => columnOf(task) === id)).map((task) =>
-      cardFor(task, inbox, runs, queued, me, {
-        wakes: wakesByConversation === undefined ? undefined : (wakesByConversation.get(task.workroom_conversation_id) ?? []),
-        agents,
-        viewerKind,
-        tasksFresh,
-      }),
-    );
+    const cards = byColumn.get(id) ?? [];
     return {
       id,
       title,
-      cards: id === "waiting" ? cards.toSorted((one, other) => Number(other.waitsOnMe) - Number(one.waitsOnMe)) : cards,
+      cards:
+        id === "waiting"
+          ? cards.toSorted((one, other) => Number(other.waitsOnMe) - Number(one.waitsOnMe))
+          : id === "back_later"
+            ? cards.toSorted((one, other) => (backAt.get(one) ?? 0) - (backAt.get(other) ?? 0))
+            : cards,
     };
   });
 }
 
 /**
  * Columns rendered on the board:
- * - all five normally (`focus === "all"`),
+ * - all six normally (`focus === "all"`),
  * - only non-empty columns (falling back to `Waiting`) while `Waiting on me` is on,
  * - only `Closed` while `Not listed in this build` is on (`status=done&undeployed=true`).
  */
@@ -526,11 +576,12 @@ export interface NewTaskDraft {
 
 /** Assignee picker choices for creating a new Task on the Board, starting with unassigned. */
 export function newTaskAssigneeOptions(
-  actors: readonly Pick<ActorDto, "handle" | "kind">[],
+  actors: readonly Pick<ActorDto, "handle" | "kind" | "archived_at">[],
 ): NewTaskChoice[] {
   return [
     { value: null, label: "For nobody yet" },
-    ...actors.map((actor) => ({
+    // An archived agent can be given no Task (T-239).
+    ...actors.filter((actor) => !isArchived(actor)).map((actor) => ({
       value: actor.handle,
       label: `For @${actor.handle}${actor.kind === "agent" ? " (agent)" : ""}`,
     })),

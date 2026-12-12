@@ -573,3 +573,38 @@ export function formatDateKeyFull(dateKey: string): string {
     year: "numeric",
   }).format(parseDateKeyAsUtcNoon(dateKey));
 }
+
+/** The wall clock of `date` in `timeZone`, read as if it were UTC. */
+function wallClockMs(date: Date, timeZone: string): number {
+  const parts = cachedDateTimeFormat("en-US", {
+    timeZone,
+    hourCycle: "h23",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+  }).formatToParts(date);
+  const part = (type: Intl.DateTimeFormatPartTypes): number => Number(parts.find((each) => each.type === type)?.value ?? 0);
+  return Date.UTC(part("year"), part("month") - 1, part("day"), part("hour"), part("minute"), part("second"));
+}
+
+/**
+ * The moment today began in `timeZone`: its first instant, as the page shows days there. Usually midnight; where
+ * the clocks jump over midnight, the moment they jump to the next day; where midnight comes twice, the first.
+ */
+export function startOfDay(now: Date, timeZone: string): Date {
+  const wall = wallClockMs(now, timeZone);
+  const midnight = wall - (((wall % MS_PER_DAY) + MS_PER_DAY) % MS_PER_DAY);
+  // The wall clock counts whole seconds: so does every instant the offsets are read at.
+  const near = midnight - (wall - Math.floor(now.getTime() / 1000) * 1000);
+  // The zone's offsets around midnight: each puts midnight at an instant, which stands if that instant is in the day.
+  const starts = [near - MS_PER_DAY / 2, near, near + MS_PER_DAY / 2]
+    .map((at) => midnight - (wallClockMs(new Date(at), timeZone) - at))
+    .filter((at) => {
+      const there = wallClockMs(new Date(at), timeZone);
+      return there >= midnight && there < midnight + MS_PER_DAY;
+    });
+  return new Date(Math.min(now.getTime(), ...starts));
+}

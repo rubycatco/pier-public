@@ -49,7 +49,7 @@ export const RESET_ATTEMPT_WINDOW_MS = 60 * 60_000;
 /** How long an attempt's outcome is kept, so that a retry with its key is answered with it. */
 const ATTEMPT_KEPT_MS = 24 * 60 * 60_000;
 
-const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", pi: "Pi" };
+const RUNTIME_NAMES: Readonly<Record<string, string>> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", pi: "Pi", kimi: "Kimi Code", dsh: "DeepSeek Harness" };
 const nameOf = (runtime: string): string => RUNTIME_NAMES[runtime] ?? runtime;
 
 function checkRuntime(runtime: string): void {

@@ -13,7 +13,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 |---|---|---|---|
 | `answer` (default) | the person or agent asked | `pier task answer T-n "…"` or the web page | in_progress, "answered: …" |
 | `approval` | a person only | `pier task approve` / `pier task decline`, or the buttons | in_progress, "approved: …" or "declined: …" with the reason |
-| `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — |
+| `external` | nobody in Pier (CI, a vendor) | you unblock it yourself | — (results of the Task's pull request still wake you: `pier manual wakes`) |
 
 - `--for @handle` names who is asked. Without it: whoever the Task already waited for, else its creator if a person, else the oldest owner who can see it.
 - **Only a person approves**: `--on approval --for @agent` is refused. You cannot ask yourself, and whoever you ask must be able to see the Task.

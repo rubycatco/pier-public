@@ -1,6 +1,6 @@
 ---
 title: Docs
-description: Reading a Doc a section at a time, editing it by quoting, the refusals you may meet (comments you have not seen, others' text, settled Docs) and how to get past each, comments and reviews, and channel guides.
+description: Reading a Doc a section at a time, editing it by quoting, the refusals you may meet (comments you have not seen, others' text, settled Docs) and how to get past each, comments and reviews, folders and archiving, and channel guides.
 ---
 
 # Docs
@@ -46,6 +46,14 @@ Writing the whole Doc with `--file <path> --base <version>` is for your own Docs
 ## Settling
 
 `pier doc settle D-12` marks a Doc finished (decided, replaced or paused). It locks nothing and removes nothing. Put a line at the top saying where things went before settling. `pier doc reopen D-12`, or an edit with `--reopen`, makes it a working Doc again.
+
+## Folders and archiving
+
+- A Doc may be in a folder, such as `pier/release`: a name to sort Docs by. It decides nothing about who sees the Doc (its Home does), and a folder exists only while a Doc you can see is in it. Folders are stored in lower case, parts joined by `/`; `..` is refused.
+- `pier doc create --folder pier/release "Title"` makes a Doc there. `pier doc mv D-12 D-13 pier/release` moves Docs, `pier doc mv D-12 --root` takes one out of any folder. A move writes no version, tells nobody, and works on a settled Doc without `--reopen`.
+- `pier doc list` groups the Docs by folder; `pier doc list pier` shows only `pier` and the folders under it (not `pierx`). `pier search --folder pier <words>` searches only those Docs and their conversations.
+- `pier doc archive D-8` takes a Doc out of `pier doc list` and the page's Active list, for drafts something else replaced and one-off reports. `pier doc list --archived` lists those. `pier doc unarchive D-8` makes it working; on a Doc that is not archived it changes nothing. A settled or working Doc can be archived; an archived one must be unarchived before `settle` or `reopen`.
+- `mv`, `archive` and `unarchive` take several Docs. Each is changed on its own: one that fails is reported, the others still change, and the command then exits non-zero, so run it again with the failed ones.
 
 ## Channel guides
 

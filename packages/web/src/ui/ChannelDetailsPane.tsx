@@ -46,9 +46,8 @@ import {
   useTasks,
   useTasksWaitingOnMe,
 } from "./session.ts";
+import { CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { SidePane } from "./SidePane.tsx";
-
-export const CHANNEL_DETAILS_ID = "channel-details";
 
 const DOC_STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 const INITIAL_VISIBLE_CHANNEL_THREADS = 6;

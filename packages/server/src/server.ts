@@ -4,12 +4,14 @@
  * as a process; tests and the smoke check run it in theirs.
  */
 
-import type { Server } from "node:http";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 
-import { serve } from "@hono/node-server";
+import { getRequestListener } from "@hono/node-server";
 
 import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
 
+import { setDeployedCommit, timeRequests } from "./slowOperations.ts";
 import { createDaemonHub } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
@@ -27,6 +29,7 @@ import { createRunLogs } from "./runs/runLogs.ts";
 import { createSideQuestions } from "./runs/sideQuestions.ts";
 import { createRuntimeUsage } from "./runs/runtimeUsage.ts";
 import { startReleaseAnnouncement } from "./tasks/announceRelease.ts";
+import { startPrWatch } from "./tasks/prWatch.ts";
 import { createTaskPrs } from "./tasks/taskPrs.ts";
 import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "./wakes/wakes.ts";
 import { createWebHub } from "./web/webHub.ts";
@@ -50,6 +53,8 @@ export interface ServerOptions {
   readonly attachmentStore?: FileStore | undefined;
   /** Bundled release metadata and changelog; defaults to `release/manifest.json` when present. */
   readonly release?: RuntimeRelease | undefined;
+  /** How often daemons are asked how the Tasks' pull requests stand (T-209). Default `PR_WATCH_INTERVAL_MS`. */
+  readonly prWatchIntervalMs?: number;
 }
 
 export interface PierServer {
@@ -76,7 +81,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     onFrame: (runnerId, frame) => {
       if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes);
       if (frame.type === "run:logs") return runLogs.answered(runnerId, frame);
-      if (frame.type === "task:prs") return taskPrs.answered(runnerId, frame);
+      if (frame.type === "task:prs" || frame.type === "task:pr_watch") return taskPrs.answered(runnerId, frame);
       if (frame.type === "run:side_answer") {
         sideQuestions.answered(runnerId, frame).catch((error: unknown) => {
           console.error(`Recording the side answer ${frame.request_id} of runner ${runnerId} failed:`, error);
@@ -214,11 +219,12 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     runnerPackage: options.runnerPackage,
   });
 
-  const { server, port } = await new Promise<{ server: Server; port: number }>((resolve, reject) => {
-    const listening = serve({ fetch: app.fetch, port: options.port, hostname: options.hostname }, (info) => {
-      resolve({ server: listening as Server, port: info.port });
-    });
-    listening.once("error", reject);
+  const listener = getRequestListener(app.fetch, { hostname: options.hostname });
+  setDeployedCommit(release?.build.commit);
+  const server = createServer(timeRequests(listener));
+  const port = await new Promise<number>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(options.port, options.hostname, () => resolve((server.address() as AddressInfo).port));
   });
   const stopUpgrades = routeUpgrades(server, {
     [DAEMON_CONNECT_PATH]: daemons.handleUpgrade,
@@ -233,6 +239,19 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
   });
 
+  // What became of the Tasks' pull requests, said in their workrooms as the daemons that hold them read it.
+  const prWatch = startPrWatch({
+    db: options.db,
+    taskPrs,
+    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
+    now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
+    onWritten: (workroomId, wakes) => {
+      browsers.conversationUpdated(workroomId);
+      if (wakes) orchestrator.taskChanged();
+    },
+    ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
+  });
+
   const host = options.hostname.includes(":") ? `[${options.hostname}]` : options.hostname;
   return {
     url: `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`,
@@ -244,6 +263,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
       draining = true;
       stopUpgrades();
       await announcement.stop();
+      await prWatch.stop();
       await stopPush();
       sideQuestions.close();
       await Promise.all([daemons.close(), browsers.close()]);

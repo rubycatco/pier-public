@@ -12,6 +12,10 @@ import antigravitySvg from "./brands/antigravity.svg?raw";
 import claudeSvg from "./brands/claude.svg?raw";
 import codexDarkSvg from "./brands/codex-on-dark.svg?raw";
 import codexLightSvg from "./brands/codex-on-light.svg?raw";
+import dshDarkSvg from "./brands/dsh-on-dark.svg?raw";
+import dshLightSvg from "./brands/dsh-on-light.svg?raw";
+import kimiDarkSvg from "./brands/kimi-on-dark.svg?raw";
+import kimiLightSvg from "./brands/kimi-on-light.svg?raw";
 import piSvg from "./brands/pi.svg?raw";
 
 type KnownRuntime = (typeof AGENT_RUNTIMES)[number];
@@ -33,6 +37,8 @@ const RUNTIME_BRAND_ICONS = {
   codex: { light: toSvgDataUri(codexLightSvg), dark: toSvgDataUri(codexDarkSvg) },
   antigravity: { light: antigravityUri, dark: antigravityUri },
   pi: { light: piUri, dark: piUri },
+  kimi: { light: toSvgDataUri(kimiLightSvg), dark: toSvgDataUri(kimiDarkSvg) },
+  dsh: { light: toSvgDataUri(dshLightSvg), dark: toSvgDataUri(dshDarkSvg) },
 } as const satisfies Readonly<Record<KnownRuntime, RuntimeBrandIcons>>;
 
 /** Returns light and dark standalone SVG data URLs for a known runtime, or `null` for an unknown one. */

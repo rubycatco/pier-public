@@ -34,6 +34,7 @@ import { dependenciesOf, getTask, namedBy, visibleTaskIds } from "./taskView.ts"
 import { checkWaitingOptions, currentWaitingOptions, sameWaitingOptions, WAITING_OPTIONS_KEY } from "./waitingOptions.ts";
 import { heldActionOfEvent, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
+import { refuseArchivedAgents } from "../actors/agentArchive.ts";
 
 const isHeld = (status: TaskStatus): boolean => (HELD_TASK_STATUSES as readonly TaskStatus[]).includes(status);
 const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
@@ -353,6 +354,14 @@ export async function updateTask(
   if (JSON.stringify(labels) !== JSON.stringify(task.labels)) changes.push(LABELS_CHANGED);
 
   if (changes.length === 0) return { task: await getTask(tx, actor.id, task.id), unblockedWorkroomIds: [] };
+
+  // An archived agent has no open Task and answers for none (actors/agentArchive.ts): whether the request names it,
+  // claims the Task for it, or reopens one it had. Its row is locked after the Task's and the Runs' rows.
+  await refuseArchivedAgents(
+    tx,
+    isClosed(status) ? [assigneeId === task.assigneeId ? null : assigneeId] : [assigneeId, waitingForId],
+    () => `it cannot have ${ref} or be asked to answer for it`,
+  );
 
   await tx
     .update(tasks)

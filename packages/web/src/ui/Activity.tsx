@@ -50,10 +50,10 @@ import {
   UnreadBadge,
   Working,
 } from "./bits.tsx";
-import { MessageTracePane, type MessageTraceTarget } from "./MessageTracePane.tsx";
+import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
+import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { messageOf, useActors, useActivity, useDisplayTimeZone, useNow, useRuns, useSession } from "./session.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
-import { TaskPane } from "./TaskPane.tsx";
 
 export interface ActivityProps {
   readonly taskRef?: string | undefined;
@@ -806,7 +806,7 @@ export function Activity({ taskRef }: ActivityProps) {
         </div>
       </div>
       {openTaskRef !== undefined && (
-        <TaskPane
+        <LazyTaskPaneSlot
           key={openTaskRef}
           taskRef={openTaskRef}
           backHref={baseHash}
@@ -821,7 +821,7 @@ export function Activity({ taskRef }: ActivityProps) {
         />
       )}
       {debugTarget !== undefined && (
-        <MessageTracePane
+        <LazyMessageTracePaneSlot
           key={debugTarget.messageId}
           target={debugTarget}
           maximized={maximized}

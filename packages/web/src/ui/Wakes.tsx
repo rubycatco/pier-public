@@ -5,7 +5,7 @@ import type { WakeDto } from "@pier/shared/protocol";
 
 import { summarizeWakes, thenEvery } from "../runs/wakesSummary.ts";
 import { formatTime } from "./bits.tsx";
-import { StopButton } from "./Runs.tsx";
+import { StopButton } from "./StopButton.tsx";
 import { useDisplayTimeZone, useSession, useWakes } from "./session.ts";
 
 /**

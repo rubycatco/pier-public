@@ -4,10 +4,15 @@
  * `#/c/general`, `#/c/general:12` for #general with the thread under message 12 open beside it,
  * `#/c/general?task=T-42` for #general with Task T-42 open beside it,
  * `#/c/general?details=1` for #general with its channel details open beside it,
+ * `?m=<seq>` on a conversation (`#/t/T-42?m=5`, `#/c/general:12?m=3`) for it with that message brought into view,
  * `#/dm/keel` (or `#/dm/keel?details=1` with `@keel`'s agent details open beside it),
  * `#/t/<conversation id>`, `#/t/T-42` for a Task's standalone
- * conversation, `#/board` (or `#/board?task=T-42`) for the board of Tasks,
- * `#/docs` for the list of Docs, `#/d/D-12` for a Doc, `#/runs` for the agents
+ * conversation (`#/t/T-42?v=flow` for its Flow), `#/board` (or `#/board?task=T-42`) for the board of Tasks,
+ * `#/agent-dms` for the owner's list of the direct conversations of two others, read-only,
+ * `#/collab` (or `#/collab?period=today`, `?period=30d`) for who reached whom,
+ * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
+ * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
+ * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active), `#/d/D-12` for a Doc, `#/runs` for the agents
  * at work, `#/debug` for an owner's wake traces, `#/manage` for an owner's
  * computers, agents and channels (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
@@ -16,6 +21,7 @@
  */
 
 import {
+  normalizeDocFolder,
   TASK_REF_PATTERN,
   UUID_PATTERN,
   WORKSPACE_USAGE_DIMENSIONS,
@@ -25,7 +31,8 @@ import {
   type WorkspaceUsagePeriod,
 } from "@pier/shared/protocol";
 
-import { hashForDoc, hashForTarget, splitHashQuery, targetFromHash } from "./routeHash.ts";
+import { COLLAB_PERIODS, DEFAULT_COLLAB_PERIOD, type CollabPeriod } from "./collab/graph.ts";
+import { hashForDoc, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
 
 export { hashForDoc, hashForTarget, targetFromHash };
 
@@ -36,11 +43,75 @@ export const BOARD_HASH = "#/board";
 export const DOCS_HASH = "#/docs";
 export const RUNS_HASH = "#/runs";
 export const DEBUG_HASH = "#/debug";
+export const AGENT_DMS_HASH = "#/agent-dms";
+export const SEARCH_HASH = "#/search";
+export const COLLAB_HASH = "#/collab";
 export const MANAGE_HASH = "#/manage";
 export const MANAGE_USAGE_HASH = "#/manage/usage";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
 export const isImplicitRootHash = (hash: string): boolean => hash === "" || hash === "#";
+
+/** The status tabs of `#/docs` a fragment can name; `active` is the default and goes unnamed. */
+export const DOCS_STATUS_TABS = ["active", "working", "settled", "archived"] as const;
+export type DocsStatusTab = (typeof DOCS_STATUS_TABS)[number];
+
+/** `#/docs`, for a folder (`null`: Docs with no folder) and a status tab when they are given. */
+export function hashForDocs({
+  folder,
+  status,
+}: { readonly folder?: string | null | undefined; readonly status?: DocsStatusTab | undefined } = {}): string {
+  const params = new URLSearchParams();
+  if (folder === null) params.set("unfiled", "1");
+  else if (folder !== undefined && folder !== "") params.set("folder", folder);
+  if (status !== undefined && status !== "active") params.set("status", status);
+  const query = params.toString();
+  // Keep `/` readable in the fragment: `#/docs?folder=pier/release`.
+  return query === "" ? DOCS_HASH : `${DOCS_HASH}?${query.replaceAll("%2F", "/")}`;
+}
+
+function docsPlaceFromSearch(query: string): Place {
+  if (query === "") return { kind: "docs" };
+  const params = new URLSearchParams(query);
+  const rawStatus = params.get("status");
+  const status = DOCS_STATUS_TABS.find((tab) => tab === rawStatus && tab !== "active");
+  const rawFolder = params.get("folder");
+  const normalized = rawFolder === null ? undefined : normalizeDocFolder(rawFolder);
+  const folder =
+    params.get("unfiled") === "1"
+      ? null
+      : normalized !== undefined && "folder" in normalized && normalized.folder !== null
+        ? normalized.folder
+        : undefined;
+  return {
+    kind: "docs",
+    ...(folder === undefined ? {} : { folder }),
+    ...(status === undefined ? {} : { status }),
+  };
+}
+
+/** How `#/search` orders what it finds: the best match first, or the newest first. */
+export type SearchSort = "relevance" | "newest";
+
+/** `#/search`, with the words to search for and the order when they are given; `relevance` goes unnamed. */
+export function hashForSearch({ q = "", sort = "relevance" }: { readonly q?: string; readonly sort?: SearchSort } = {}): string {
+  const params = new URLSearchParams();
+  const words = q.trim();
+  if (words !== "") params.set("q", words);
+  if (sort === "newest") params.set("sort", sort);
+  // `%20` rather than `+` between words, so the fragment reads as typed.
+  const query = params.toString().replaceAll("+", "%20");
+  return query === "" ? SEARCH_HASH : `${SEARCH_HASH}?${query}`;
+}
+
+function searchPlaceFromSearch(query: string): Place {
+  const params = new URLSearchParams(query);
+  return {
+    kind: "search",
+    q: params.get("q")?.trim() ?? "",
+    sort: params.get("sort") === "newest" ? "newest" : "relevance",
+  };
+}
 
 /** Optional view parameters carried in `#/manage/usage?...`. */
 export interface ManageUsageFilters {
@@ -63,12 +134,31 @@ export type Place =
   | { readonly kind: "board"; readonly taskRef?: string }
   | { readonly kind: "runs" }
   | { readonly kind: "debug"; readonly filters: DebugFilters }
+  /** The direct conversations of two others, which the owner reads without writing (T-235). */
+  | { readonly kind: "agent_dms" }
+  /** Who reached whom over `period` (T-251). */
+  | { readonly kind: "collab"; readonly period: CollabPeriod }
+  /** Messages and Docs that hold every word of `q` (empty: nothing asked yet), in `sort` order. */
+  | { readonly kind: "search"; readonly q: string; readonly sort: SearchSort }
   /** `pairCode`: a computer's code, to approve it. */
   | { readonly kind: "manage"; readonly pairCode?: string }
   | { readonly kind: "manage_usage"; readonly filters: ManageUsageFilters }
-  | { readonly kind: "docs" }
+  /**
+   * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
+   * other than Active, which is the default.
+   */
+  | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab }
   | { readonly kind: "doc"; readonly ref: string; readonly section?: string | undefined }
-  | { readonly kind: "conversation"; readonly target: string; readonly taskRef?: string; readonly details?: true };
+  /** `message`: the `conv_seq` brought into view (`?m=<seq>`, T-212), in the thread when `target` names one. */
+  | {
+      readonly kind: "conversation";
+      readonly target: string;
+      readonly taskRef?: string;
+      readonly details?: true;
+      readonly message?: number;
+      /** A Task's page showing its Flow (`#/t/T-42?v=flow`, T-250) rather than its conversation. */
+      readonly flow?: true;
+    };
 
 function taskFromSearch(query: string): string | undefined {
   if (query === "") return undefined;
@@ -240,9 +330,15 @@ export function placeFromHash(hash: string): Place | undefined {
     const taskRef = taskFromSearch(query);
     return taskRef === undefined ? { kind: "board" } : { kind: "board", taskRef };
   }
-  if (path === DOCS_HASH && query === "") return { kind: "docs" };
+  if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };
   if (path === DEBUG_HASH) return { kind: "debug", filters: debugFiltersFromSearch(query) };
+  if (path === AGENT_DMS_HASH && query === "") return { kind: "agent_dms" };
+  if (path === SEARCH_HASH) return searchPlaceFromSearch(query);
+  if (path === COLLAB_HASH) {
+    const period = new URLSearchParams(query).get("period");
+    return { kind: "collab", period: COLLAB_PERIODS.find((each) => each === period) ?? DEFAULT_COLLAB_PERIOD };
+  }
   if (path === MANAGE_HASH && query === "") return { kind: "manage" };
   if (path === MANAGE_USAGE_HASH) return { kind: "manage_usage", filters: manageUsageFiltersFromSearch(query) };
   if (query === "") {
@@ -264,7 +360,20 @@ export function placeFromHash(hash: string): Place | undefined {
   if (target.startsWith("@") && detailsFromSearch(query)) {
     return { kind: "conversation", target: streamOf(target), details: true };
   }
-  return { kind: "conversation", target };
+  if (TASK_REF_PATTERN.test(target) && new URLSearchParams(query).get("v") === "flow") return { kind: "conversation", target, flow: true };
+  const message = messageFromHash(hash);
+  return message === undefined ? { kind: "conversation", target } : { kind: "conversation", target, message };
+}
+
+/** `#/collab`, for a period other than the default. */
+export function hashForCollab(period: CollabPeriod = DEFAULT_COLLAB_PERIOD): string {
+  return period === DEFAULT_COLLAB_PERIOD ? COLLAB_HASH : `${COLLAB_HASH}?period=${period}`;
+}
+
+/** A Task's page showing its Flow (T-250), or its conversation. */
+export function hashForTaskView(taskRef: string, view: "conversation" | "flow"): string {
+  const base = hashForTarget(taskRef.toUpperCase());
+  return view === "flow" ? `${base}?v=flow` : base;
 }
 
 /**

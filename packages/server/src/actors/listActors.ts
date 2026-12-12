@@ -24,6 +24,9 @@ const columns = {
   role: actors.role,
 };
 
+/** Archived agents are left out of every list unless asked for with `archived: "include"` (actors/agentArchive.ts). */
+const notArchived = isNull(actors.archivedAt);
+
 /**
  * Every person and agent, by handle: whom one can mention or write to, and for
  * an agent what runs it and what it is for. Without `targetText`, each actor also
@@ -35,10 +38,19 @@ const columns = {
  * under one, those in it and owners are also told, for each, whether it is in the
  * channel and whether their mention puts it there.
  */
-export async function listActors(db: DbPool, caller: Pick<Actor, "id" | "kind" | "role">, targetText?: string): Promise<ActorsResponse> {
+export async function listActors(
+  db: DbPool,
+  caller: Pick<Actor, "id" | "kind" | "role">,
+  targetText?: string,
+  options: { readonly archived?: "include" | undefined } = {},
+): Promise<ActorsResponse> {
   if (targetText === undefined) {
     const [listed, pinnedDms] = await Promise.all([
-      db.select(columns).from(actors).orderBy(asc(actors.handle)),
+      db
+        .select({ ...columns, archivedAt: actors.archivedAt })
+        .from(actors)
+        .where(options.archived === "include" ? undefined : notArchived)
+        .orderBy(asc(actors.handle)),
       db
         .select({
           actorId: otherMember.actorId,
@@ -71,24 +83,31 @@ export async function listActors(db: DbPool, caller: Pick<Actor, "id" | "kind" |
       }
     }
     return {
-      actors: listed.map((actor) => ({
+      actors: listed.map(({ archivedAt, ...actor }) => ({
         ...actor,
         pinned_at: pinnedAtByActorId.get(actor.id) ?? null,
+        archived_at: archivedAt?.toISOString() ?? null,
       })),
     };
   }
 
+  // Asked for with archived agents: each actor says whether it is archived, and an archived one joins no channel.
+  const include = options.archived === "include";
+  const scoped = include ? undefined : notArchived;
+  const targetColumns = { ...columns, archivedAt: actors.archivedAt };
+  const withArchived = <T extends { readonly archivedAt: Date | null }>({ archivedAt, ...actor }: T): Omit<T, "archivedAt"> & { archived_at?: string | null } =>
+    include ? { ...actor, archived_at: archivedAt?.toISOString() ?? null } : actor;
   const target = parseTarget(targetText);
   const conversation = await findConversation(db, caller.id, target);
   if (conversation === undefined) {
     // A direct conversation is made by its first message; until then, it would hold the two of them.
     if (target.type === "dm") {
       const found = await db
-        .select(columns)
+        .select(targetColumns)
         .from(actors)
-        .where(or(eq(actors.id, caller.id), eq(actors.handle, target.handle)))
+        .where(and(or(eq(actors.id, caller.id), eq(actors.handle, target.handle)), scoped))
         .orderBy(asc(actors.handle));
-      if (found.some((actor) => actor.handle === target.handle)) return { actors: found };
+      if (found.some((actor) => actor.handle === target.handle)) return { actors: found.map(withArchived) };
     }
     throw new ConversationNotFoundError(targetText);
   }
@@ -103,14 +122,13 @@ export async function listActors(db: DbPool, caller: Pick<Actor, "id" | "kind" |
   // Membership hints in mention suggestions are for members and the owner. To anyone else the list says
   // nothing that depends on it.
   if (channel === undefined || (channel.kind !== "channel" && channel.kind !== "private") || !isOwnerOrChannelMember(caller, channel.callerIn)) {
-    return {
-      actors: await db
-        .select(columns)
-        .from(actors)
-        .innerJoin(root, eq(root.id, conversation.rootId))
-        .where(visibleTo(actors.id))
-        .orderBy(asc(actors.handle)),
-    };
+    const visible = await db
+      .select(targetColumns)
+      .from(actors)
+      .innerJoin(root, eq(root.id, conversation.rootId))
+      .where(and(visibleTo(actors.id), scoped))
+      .orderBy(asc(actors.handle));
+    return { actors: visible.map(withArchived) };
   }
 
   const joins = mentionsJoin(caller);
@@ -118,13 +136,16 @@ export async function listActors(db: DbPool, caller: Pick<Actor, "id" | "kind" |
   const inChannel = sql<boolean>`EXISTS (SELECT 1 FROM "conversation_members"
     WHERE "conversation_members"."conversation_id" = ${conversation.rootId} AND "conversation_members"."actor_id" = "actors"."id")`;
   const listed = await db
-    .select({ ...columns, in_channel: inChannel })
+    .select({ ...targetColumns, in_channel: inChannel })
     .from(actors)
     .innerJoin(root, eq(root.id, conversation.rootId))
     // Whom the caller's mention puts in the channel can be mentioned there too.
-    .where(joins ? undefined : visibleTo(actors.id))
+    .where(joins ? scoped : and(visibleTo(actors.id), scoped))
     .orderBy(asc(actors.handle));
   return {
-    actors: listed.map((actor) => ({ ...actor, joins_on_mention: joins && !actor.in_channel && actor.id !== caller.id })),
+    actors: listed.map((actor) => ({
+      ...withArchived(actor),
+      joins_on_mention: joins && !actor.in_channel && actor.id !== caller.id && actor.archivedAt === null,
+    })),
   };
 }

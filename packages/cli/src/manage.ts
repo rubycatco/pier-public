@@ -7,6 +7,7 @@
 import { parseArgs } from "node:util";
 
 import {
+  type ArchiveAgentResponse,
   unhandledVerb,
   verbOf,
   type RunnerDto,
@@ -44,6 +45,10 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
       --effort <effort|default>    its effort, or default
       --runner <name>              move it to this machine
       --reason <text>              why
+  agents archive @handle         Owners: archive an agent. Nothing wakes it any more, nobody can give it a Task, and
+                                 lists leave it out; its Runs end and its pier wake returns are called off. Refused
+                                 while it has a Task that is not closed, or a Task waits for its answer
+  agents unarchive @handle       Owners: unarchive it, with all it had. What was left for it meanwhile may wake it
   runners                        Owners and admin agents: the machines, whether each is online or paused, and its agents
   runners pause <name> --task <T-n>
                                  Admin agents: ask an owner to approve pausing a machine: no Run starts a turn there
@@ -60,7 +65,17 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
   const [word, ...rest] = args;
   const verb = verbOf("agents", word);
   if (verb === undefined) {
-    throw new UsageError("pier agents create and pier agents set ask an owner to approve a change (pier --help). pier actors lists the agents.");
+    throw new UsageError(
+      "pier agents create and pier agents set ask an owner to approve a change; an owner archives and unarchives one with pier agents archive and unarchive (pier --help). pier actors lists the agents.",
+    );
+  }
+  if (verb === "archive" || verb === "unarchive") {
+    const { positionals } = parseArgs({ args: rest, allowPositionals: true, options: {} });
+    const [handle, ...more] = positionals;
+    if (handle === undefined || more.length > 0) throw new UsageError(`Name the agent: pier agents ${verb} @handle.`);
+    const bare = handle.replace(/^@/, "");
+    context.show(await context.client.post<ArchiveAgentResponse>(`/api/agents/${encodeURIComponent(bare)}/${verb}`, {}), formatArchiveAgent);
+    return EXIT.done;
   }
   if (verb === "create") {
     const { values, positionals } = parseArgs({
@@ -108,6 +123,18 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
     });
   }
   return unhandledVerb(verb);
+}
+
+/** What `pier agents archive` and `unarchive` say they did. */
+export function formatArchiveAgent({ agent, ended_runs, canceled_wakes }: ArchiveAgentResponse): string {
+  if (agent.archived_at === null) {
+    return `@${agent.handle} is not archived: it is woken, listed and given Tasks as before. What was left for it while archived may wake it now.`;
+  }
+  const ended = [
+    ...(ended_runs === 0 ? [] : [`${ended_runs} Run${ended_runs === 1 ? "" : "s"} ended`]),
+    ...(canceled_wakes === 0 ? [] : [`${canceled_wakes} return${canceled_wakes === 1 ? "" : "s"} it set called off`]),
+  ];
+  return `@${agent.handle} is archived since ${agent.archived_at}: nothing wakes it, and nobody can give it a Task.${ended.length === 0 ? "" : ` ${ended.join("; ")}.`} Unarchive it with pier agents unarchive @${agent.handle}.`;
 }
 
 /** `default` leaves it to the runtime. */

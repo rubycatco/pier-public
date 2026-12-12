@@ -3,12 +3,12 @@
  * for the `Docs` index (`#/docs`).
  */
 
-import { docNumberOf, type ConversationDto, type DocDto, type DocStatus, type InboxEntry } from "@pier/shared/protocol";
+import { docNumberOf, normalizeDocFolder, type ConversationDto, type DocDto, type DocStatus, type InboxEntry } from "@pier/shared/protocol";
 
+import type { DocsStatusTab } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 
-export const DOC_INDEX_STATUS_FILTERS = ["active", "working", "settled", "archived"] as const;
-export type DocIndexStatusFilter = (typeof DOC_INDEX_STATUS_FILTERS)[number];
+export type DocIndexStatusFilter = DocsStatusTab;
 
 export const DOC_INDEX_SORTS = ["updated", "newest"] as const;
 export type DocIndexSort = (typeof DOC_INDEX_SORTS)[number];
@@ -18,8 +18,15 @@ export type DocIndexHomeFilter = "all" | "everyone" | `home:${string}`;
 
 export const docHomeFilterKey = (home: Pick<ConversationDto, "id">): DocIndexHomeFilter => `home:${home.id}`;
 
+/**
+ * Which folder `#/docs` shows: `undefined` for every Doc, `null` for Docs with no folder ("Unfiled"),
+ * or a stored folder such as `pier`, which also takes in `pier/release` but not `pierx`.
+ */
+export type DocFolderSelection = string | null | undefined;
+
 export interface DocIndexFilter {
   readonly status: DocIndexStatusFilter;
+  readonly folder?: DocFolderSelection;
   readonly sort: DocIndexSort;
   readonly home: DocIndexHomeFilter;
   readonly unreadOnly: boolean;
@@ -40,6 +47,7 @@ export function hasNarrowingDocIndexFilter(filter: DocIndexFilter): boolean {
     filter.status !== DEFAULT_DOC_INDEX_FILTER.status ||
     filter.home !== DEFAULT_DOC_INDEX_FILTER.home ||
     filter.unreadOnly !== DEFAULT_DOC_INDEX_FILTER.unreadOnly ||
+    filter.folder !== undefined ||
     filter.query.trim() !== ""
   );
 }
@@ -86,6 +94,11 @@ export interface ArrangeDocsIndexInput {
   /** Uppercase `D-n` refs with an unsaved local body edit draft. */
   readonly draftRefs?: ReadonlySet<string> | undefined;
   readonly filter: DocIndexFilter;
+  /**
+   * The Home the filter names, as seen in an earlier list: it stays a choice when this list has none of its
+   * Docs (they came from a folder query that no longer applies), rather than the filter falling back to all.
+   */
+  readonly keptHome?: ConversationDto | undefined;
 }
 
 export interface ArrangedDocsIndex {
@@ -110,6 +123,189 @@ export function matchesDocHomeFilter(home: ConversationDto | null, filter: DocIn
   if (filter === "all") return true;
   if (filter === "everyone") return home === null;
   return home !== null && docHomeFilterKey(home) === filter;
+}
+
+/** True when a Doc's folder is the selected one or under it; `null` selects Docs with no folder. */
+export function matchesDocFolder(folder: string | null | undefined, selection: DocFolderSelection): boolean {
+  if (selection === undefined) return true;
+  const own = folder ?? null;
+  if (selection === null) return own === null;
+  return own !== null && (own === selection || own.startsWith(`${selection}/`));
+}
+
+export interface DocFolderNode {
+  /** The whole folder, such as `pier/release`. */
+  readonly path: string;
+  /** Its last part, such as `release`. */
+  readonly name: string;
+  /** Docs in it and in the folders under it. */
+  readonly count: number;
+  readonly children: readonly DocFolderNode[];
+}
+
+export interface DocFolderTree {
+  /** Docs the tree counts: those of the chosen Home and status. */
+  readonly total: number;
+  /** Of those, the Docs with no folder. */
+  readonly unfiled: number;
+  readonly nodes: readonly DocFolderNode[];
+}
+
+interface MutableFolderNode {
+  readonly path: string;
+  readonly name: string;
+  count: number;
+  readonly children: Map<string, MutableFolderNode>;
+}
+
+function freezeFolderNodes(nodes: Map<string, MutableFolderNode>): readonly DocFolderNode[] {
+  return [...nodes.values()]
+    .toSorted((left, right) => left.name.localeCompare(right.name))
+    .map((node) => ({ path: node.path, name: node.name, count: node.count, children: freezeFolderNodes(node.children) }));
+}
+
+/**
+ * The folders of the Docs a Home and a status show, each counting the Docs in it and under it. A folder
+ * exists only while a Doc is in it, so one that holds only archived Docs, or only Docs of another Home,
+ * is not there. Search and Unread narrow the list, not the tree.
+ */
+export function buildDocFolderTree(
+  docs: readonly DocDto[],
+  { home, status }: { readonly home: DocIndexHomeFilter; readonly status: DocIndexStatusFilter },
+): DocFolderTree {
+  const roots = new Map<string, MutableFolderNode>();
+  let total = 0;
+  let unfiled = 0;
+  for (const doc of docs) {
+    if (!matchesDocHomeFilter(doc.home, home) || !matchesDocStatusFilter(doc.status, status)) continue;
+    total += 1;
+    const folder = doc.folder ?? null;
+    if (folder === null) {
+      unfiled += 1;
+      continue;
+    }
+    let level = roots;
+    let path = "";
+    for (const name of folder.split("/")) {
+      path = path === "" ? name : `${path}/${name}`;
+      let node = level.get(name);
+      if (node === undefined) {
+        node = { path, name, count: 0, children: new Map() };
+        level.set(name, node);
+      }
+      node.count += 1;
+      level = node.children;
+    }
+  }
+  return { total, unfiled, nodes: freezeFolderNodes(roots) };
+}
+
+/** True when the tree has the folder (so it holds a Doc in this view). */
+export function docFolderTreeHas(tree: DocFolderTree, folder: string): boolean {
+  let level = tree.nodes;
+  let path = "";
+  for (const name of folder.split("/")) {
+    path = path === "" ? name : `${path}/${name}`;
+    const node = level.find((candidate) => candidate.path === path);
+    if (node === undefined) return false;
+    level = node.children;
+  }
+  return true;
+}
+
+/**
+ * The folders of the tree that show open: those the reader opened, and the selected folder and those above it
+ * unless the reader closed them. `turned` holds the reader's own choices, open (true) or closed (false), so
+ * selecting a folder never closes one the reader opened.
+ */
+export function openDocFolders(turned: ReadonlyMap<string, boolean>, selection: DocFolderSelection): ReadonlySet<string> {
+  const open = new Set<string>();
+  for (const [path, isOpen] of turned) if (isOpen) open.add(path);
+  if (typeof selection === "string") {
+    for (const crumb of docFolderCrumbs(selection)) if (turned.get(crumb.path) !== false) open.add(crumb.path);
+  }
+  return open;
+}
+
+export interface DocFolderOption {
+  readonly path: string;
+  readonly name: string;
+  readonly depth: number;
+  readonly count: number;
+}
+
+/** The tree as one list in path order, for a picker that cannot nest. */
+export function flattenDocFolderTree(tree: DocFolderTree): readonly DocFolderOption[] {
+  const out: DocFolderOption[] = [];
+  const walk = (nodes: readonly DocFolderNode[], depth: number): void => {
+    for (const node of nodes) {
+      out.push({ path: node.path, name: node.name, depth, count: node.count });
+      walk(node.children, depth + 1);
+    }
+  };
+  walk(tree.nodes, 0);
+  return out;
+}
+
+/** Each folder a Doc is in, and each folder above one, sorted: what a folder field suggests. */
+export function knownDocFolders(docs: readonly Pick<DocDto, "folder">[]): readonly string[] {
+  const folders = new Set<string>();
+  for (const doc of docs) {
+    const folder = doc.folder ?? null;
+    if (folder === null) continue;
+    let path = "";
+    for (const name of folder.split("/")) {
+      path = path === "" ? name : `${path}/${name}`;
+      folders.add(path);
+    }
+  }
+  return [...folders].toSorted((left, right) => left.localeCompare(right));
+}
+
+export interface DocFolderCrumb {
+  readonly name: string;
+  readonly path: string;
+}
+
+/** `pier/release` as `pier` (→ `pier`) and `release` (→ `pier/release`). */
+export function docFolderCrumbs(folder: string): readonly DocFolderCrumb[] {
+  const crumbs: DocFolderCrumb[] = [];
+  let path = "";
+  for (const name of folder.split("/")) {
+    path = path === "" ? name : `${path}/${name}`;
+    crumbs.push({ name, path });
+  }
+  return crumbs;
+}
+
+export type DocFolderInputCheck =
+  | {
+      readonly ok: true;
+      /** What is stored: null for no folder. */
+      readonly folder: string | null;
+      /** Said when it is stored otherwise than typed, such as `Pier/ Release/` as `pier/release`. */
+      readonly savedAs: string | undefined;
+    }
+  | { readonly ok: false; readonly reason: string };
+
+/** What a typed folder is stored as, or why it is refused, before it is sent. */
+export function checkDocFolderInput(text: string): DocFolderInputCheck {
+  const normalized = normalizeDocFolder(text);
+  if ("refused" in normalized) return { ok: false, reason: normalized.refused };
+  const folder = normalized.folder;
+  return { ok: true, folder, savedAs: folder !== null && folder !== text.trim() ? folder : undefined };
+}
+
+/**
+ * The Docs `#/docs` arranges: the workspace's list, with the Docs a folder query found put in by id (it
+ * reaches Docs older than the newest 200, so a Doc's folder breadcrumb finds it there). The folder
+ * query's copy wins, being the one asked for last.
+ */
+export function mergeDocLists(base: readonly DocDto[], extra: readonly DocDto[] | undefined): readonly DocDto[] {
+  if (extra === undefined || extra.length === 0) return base;
+  const byId = new Map(base.map((doc) => [doc.id, doc]));
+  for (const doc of extra) byId.set(doc.id, doc);
+  return [...byId.values()];
 }
 
 export function matchesDocQuery(doc: DocDto, rawQuery: string): boolean {
@@ -176,11 +372,17 @@ function toRowView(
   };
 }
 
-function collectHomeOptions(docs: readonly DocDto[], selectedHome: DocIndexHomeFilter): readonly DocHomeOption[] {
+function collectHomeOptions(
+  docs: readonly DocDto[],
+  selectedHome: DocIndexHomeFilter,
+  keptHome: ConversationDto | undefined,
+): readonly DocHomeOption[] {
   let hasEveryone = selectedHome === "everyone";
   const byId = new Map<string, { readonly id: string; readonly label: string; readonly sortName: string }>();
 
-  for (const doc of docs) {
+  const homes: { readonly home: ConversationDto | null }[] =
+    keptHome !== undefined && selectedHome === docHomeFilterKey(keptHome) ? [...docs, { home: keptHome }] : [...docs];
+  for (const doc of homes) {
     if (doc.home === null) {
       hasEveryone = true;
       continue;
@@ -225,8 +427,9 @@ export function arrangeDocsIndex({
   inboxByRef,
   draftRefs,
   filter,
+  keptHome,
 }: ArrangeDocsIndexInput): ArrangedDocsIndex {
-  const homeOptions = collectHomeOptions(docs, filter.home);
+  const homeOptions = collectHomeOptions(docs, filter.home, keptHome);
   const validHome =
     filter.home === "all" || homeOptions.some((option) => option.value === filter.home)
       ? filter.home
@@ -244,6 +447,7 @@ export function arrangeDocsIndex({
   for (const doc of docs) {
     if (doc.status === "archived") totalArchived += 1;
     if (!matchesDocHomeFilter(doc.home, validHome)) continue;
+    if (!matchesDocFolder(doc.folder, filter.folder)) continue;
     if (!matchesDocQuery(doc, filter.query)) continue;
 
     const row = toRowView(doc, inboxByRef.get(doc.ref) ?? inboxByRef.get(doc.ref.toUpperCase()), draftRefs);
@@ -318,7 +522,8 @@ export function describeDocsIndexSummary({
 
 export interface EmptyDocsFilterNotice {
   readonly message: string;
-  readonly action: "show_archived" | "reset";
+  /** `all_folders` leaves the folder and keeps the other filters, such as the Home. */
+  readonly action: "show_archived" | "reset" | "all_folders";
   readonly actionLabel: string;
 }
 
@@ -333,6 +538,16 @@ export function describeEmptyDocsFilter({
   readonly serverHasUnreadDocs?: boolean | undefined;
 }): EmptyDocsFilterNotice {
   const query = filter.query.trim();
+  if (filter.folder !== undefined) {
+    // The folder may have gone from the tree (its last Doc moved, another Home or status chosen): the way out is here.
+    const where = filter.folder === null ? "with no folder" : `in ${filter.folder}`;
+    const what = filter.unreadOnly ? `unread ${filter.status}` : filter.status;
+    return {
+      message: query === "" ? `No ${what} Docs ${where}.` : `No ${what} Docs ${where} match “${query}”.`,
+      action: "all_folders",
+      actionLabel: "All Docs",
+    };
+  }
   if (query !== "") {
     if (filter.status === "active" && counts.archived > 0) {
       return {

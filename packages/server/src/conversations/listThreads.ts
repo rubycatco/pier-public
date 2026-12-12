@@ -2,6 +2,7 @@ import { and, desc, eq, sql } from "drizzle-orm";
 
 import type { ThreadsResponse } from "@pier/shared/protocol";
 
+import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { conversations, messages } from "../db/schema.ts";
@@ -13,7 +14,7 @@ const MAX_THREADS_LISTED = 500;
 
 /** The threads under the messages of a channel or a direct conversation, with total entries and real `chat` reply counts for each. */
 export async function listThreads(db: DbPool, actor: Actor, targetText: string): Promise<ThreadsResponse> {
-  const conversation = await findConversation(db, actor.id, parseTarget(targetText));
+  const conversation = await findConversation(db, actor.id, parseTarget(targetText), { observe: isOwnerWebSession(actor) });
   if (conversation === undefined) throw new ConversationNotFoundError(targetText);
   if (!isThreadParent(conversation.kind)) return { threads: [] };
 
@@ -41,7 +42,8 @@ export async function listThreads(db: DbPool, actor: Actor, targetText: string):
   return {
     threads: rows.map(({ id, seq, replies, chatReplies }) => ({
       seq,
-      // Archived channels release their `#name`: address their historical threads by immutable thread id.
+      // Archived channels release their `#name`: address their historical threads by immutable thread id. The target
+      // of a direct conversation the owner looks on at is its id already, so its threads are `<id>:<seq>`.
       target: conversation.archivedAt === null ? `${conversation.target}:${seq}` : id,
       replies,
       chat_replies: chatReplies,

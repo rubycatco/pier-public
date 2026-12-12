@@ -21,6 +21,9 @@
  *     this upgrade's pause still holds, lift the pause. When none comes in time, point `current` back, start the
  *     old version, and lift the pause once it is back (or leave it, as above).
  *
+ * A request to the server that fails or times out while a step waits is no news: the wait goes on until its own
+ * deadline, so one lost answer does not throw it away (T-211).
+ *
  * Every step talks to the server and launchd through `UpgradePorts`, so that tests run it on a clock of their own.
  */
 
@@ -205,9 +208,14 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     };
   }
 
-  /** Reads the server, and stops the upgrade when its pause is no longer there: someone lifted it. */
-  const look = async (): Promise<RunnerSelfResponse> => {
-    const seen = await ports.describe();
+  /**
+   * Reads the server, and stops the upgrade when its pause is no longer there: someone lifted it. A request that fails
+   * or times out is no news (undefined): the waits below go on until their own deadline, so that one lost answer does
+   * not throw a whole wait away.
+   */
+  const look = async (): Promise<RunnerSelfResponse | undefined> => {
+    const seen = await ports.describe().catch(() => undefined);
+    if (seen === undefined) return undefined;
     if (seen.runner.pause?.id !== pauseId) throw new Stop({ kind: "pause_lifted", by: seen.runner.pause === null ? "someone" : `pause ${seen.runner.pause.id}` });
     return seen;
   };
@@ -250,37 +258,43 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     let quietFromServerSince: number | undefined;
     let lastBusy: string[] = [];
     let released = false;
+    /** The server's last answer: what step 4 starts from. */
+    let gone: RunnerSelfResponse | undefined;
     for (;;) {
       const seen = await look();
-      // It went on its own: what it left open is looked at below, before anything changes.
-      if (await wentAway(seen)) break;
-      const status = await ports.readDrainStatus();
-      const ours =
-        status !== undefined &&
-        status.pause_id === pauseId &&
-        clock.now() - status.written_at < DRAIN_STATUS_FRESH_MS &&
-        (await ports.isAlive(status.pid, status.start_mark));
-      if (ours) {
-        recordedProcess = { pid: status.pid, startMark: status.start_mark };
-        lastBusy = describeBusy(status);
-        // A daemon that writes no `released` stops no Runs before it goes: the server is asked after it went.
-        if (seen.runner.online && status.quiet && status.released !== false) {
-          released = status.released === true;
-          break;
+      if (seen !== undefined) {
+        gone = seen;
+        // It went on its own: what it left open is looked at below, before anything changes.
+        if (await wentAway(seen)) break;
+        const status = await ports.readDrainStatus();
+        const ours =
+          status !== undefined &&
+          status.pause_id === pauseId &&
+          clock.now() - status.written_at < DRAIN_STATUS_FRESH_MS &&
+          (await ports.isAlive(status.pid, status.start_mark));
+        if (ours) {
+          recordedProcess = { pid: status.pid, startMark: status.start_mark };
+          lastBusy = describeBusy(status);
+          // A daemon that writes no `released` stops no Runs before it goes: the server is asked after it went.
+          if (seen.runner.online && status.quiet && status.released !== false) {
+            released = status.released === true;
+            break;
+          }
+        } else if (seen.runner.online) {
+          // A daemon from before drains writes nothing, and stops no Runs before it goes: it is quiet once the server
+          // holds nothing of it open, every session closed as it came to rest on its own, held for a while.
+          lastBusy = leftOpen(seen);
+          if (lastBusy.length > 0) quietFromServerSince = undefined;
+          else quietFromServerSince ??= clock.now();
+          if (quietFromServerSince !== undefined && clock.now() - quietFromServerSince >= limits.quietFromServerMs) break;
+        } else {
+          quietFromServerSince = undefined;
         }
-      } else if (seen.runner.online) {
-        // A daemon from before drains writes nothing, and stops no Runs before it goes: it is quiet once the server
-        // holds nothing of it open, every session closed as it came to rest on its own, held for a while.
-        lastBusy = leftOpen(seen);
-        if (lastBusy.length > 0) quietFromServerSince = undefined;
-        else quietFromServerSince ??= clock.now();
-        if (quietFromServerSince !== undefined && clock.now() - quietFromServerSince >= limits.quietFromServerMs) break;
-      } else {
-        quietFromServerSince = undefined;
       }
       if (clock.now() >= waitUntil) {
-        const away = seen.runner.online ? [] : [`the daemon has not been connected since ${new Date(offlineSince ?? clock.now()).toISOString()}`];
-        throw new Stop({ kind: "timed_out", busy: [...away, ...(lastBusy.length > 0 ? lastBusy : away.length > 0 ? [] : ["the daemon said nothing of how it stands"])] });
+        const away = gone === undefined || gone.runner.online ? [] : [`the daemon has not been connected since ${new Date(offlineSince ?? clock.now()).toISOString()}`];
+        const unanswered = gone === undefined ? ["the server did not answer"] : ["the daemon said nothing of how it stands"];
+        throw new Stop({ kind: "timed_out", busy: [...away, ...(lastBusy.length > 0 ? lastBusy : away.length > 0 ? [] : unanswered)] });
       }
       await clock.sleep(limits.pollMs);
     }
@@ -290,17 +304,19 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
       const endedBy = clock.now() + limits.stopMs;
       for (;;) {
         const seen = await look();
-        if (await wentAway(seen)) break;
-        const open = leftOpen(seen);
-        if (seen.runner.online && open.length === 0) break;
+        if (seen !== undefined) {
+          gone = seen;
+          if (await wentAway(seen)) break;
+          if (seen.runner.online && leftOpen(seen).length === 0) break;
+        }
         // The old daemon runs on, never stopped: lifting the pause gives it work again.
-        if (clock.now() >= endedBy) throw new Stop({ kind: "not_ended", open });
+        if (clock.now() >= endedBy) throw new Stop({ kind: "not_ended", open: leftOpen(gone) });
         await clock.sleep(limits.pollMs);
       }
     }
 
     // --- 4. The old version goes; nothing it began may be left open on the server. ---
-    let gone = await look();
+    // Each wait above ends on an answer from the server, which this starts from.
     baseline = gone.runner.connected_at;
     ports.beyondCallingOff();
     if (service !== "none") {
@@ -314,15 +330,22 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     const goneBy = clock.now() + (service === "none" ? limits.stopByHandMs : limits.stopMs);
     // Gone from the server and, when its drain record named its process, ended: a connection lost meanwhile is
     // not the daemon stopped, and its replacement would find the home still held.
+    // Whether the server answered the last time it was asked since the service was stopped: an answer from before
+    // the stop, or one followed by requests that failed, is no evidence that the old daemon is still there.
+    let answered = service === "none";
     while (gone.runner.online || (await processEnded()) === false) {
       if (clock.now() >= goneBy) {
         // Nobody stopped it by hand: nothing changed. Launchd's that would not go: a person looks at it, paused.
         if (service === "none") throw new Stop({ kind: "timed_out", busy: ["the old daemon was not stopped"] });
+        // Nothing now says it is still there: it was stopped, so it is started again before the pause is lifted.
+        if (!answered) throw new Error("The server did not answer after the old daemon's service was stopped");
         print(`The old daemon is still connected after launchd stopped its service. ${stillPaused}`);
         return { kind: "held_back", open: ["the old daemon did not stop"], reconnected: false, restored: false };
       }
       await clock.sleep(limits.pollMs);
-      gone = await look();
+      const seen = await look();
+      answered = seen !== undefined;
+      if (seen !== undefined) gone = seen;
     }
     stopped = true;
     // A daemon that closes says its Runs stopped as it goes; one that was killed says nothing, and what it left
@@ -330,7 +353,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     const endedBy = clock.now() + limits.stopMs;
     while (leftOpen(gone).length > 0 && clock.now() < endedBy) {
       await clock.sleep(limits.pollMs);
-      gone = await look();
+      gone = (await look()) ?? gone;
     }
     baseline = gone.runner.connected_at;
     const open = leftOpen(gone);
@@ -513,7 +536,13 @@ async function bringBack(
   const backBy = clock.now() + (service === "none" ? limits.stopByHandMs : limits.connectMs);
   for (;;) {
     // Whoever holds the pause now, the old version is back once the server has a newer `runner:ready` from it.
-    const seen = await ports.describe();
+    // A request that fails is no news: the old version is waited for until the time is up.
+    const seen = await ports.describe().catch(() => undefined);
+    if (seen === undefined) {
+      if (clock.now() >= backBy) return false;
+      await clock.sleep(limits.pollMs);
+      continue;
+    }
     const isOld = seen.runner.version === (old.version ?? seen.runner.version) && (old.sha === null || seen.runner.build_sha === old.sha);
     if (seen.runner.online && isNewer(seen.runner.connected_at, since) && isOld) return true;
     if (clock.now() >= backBy) return false;

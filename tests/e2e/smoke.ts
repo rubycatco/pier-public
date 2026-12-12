@@ -5,7 +5,7 @@
  * expected to answer, in the thread under the mention or in the channel. By
  * default a script plays the agent, so the check needs no model, login or
  * tokens and proves the plumbing only. With
- * `--runtime claude`, `codex`, `antigravity` or `pi` the agent is this machine's real
+ * `--runtime claude`, `codex`, `antigravity`, `pi`, `kimi` or `dsh` the agent is this machine's real
  * runtime: that also proves the runtime starts, reads Pier's prompt and uses
  * the `pier` command, and shows what the second turn read from the prompt cache.
  *
@@ -20,14 +20,16 @@ import { messagesOf, readStatesOf, runsOf, threadMessagesOf } from "../../packag
 import buildCli from "./buildCli.ts";
 import { eventually, startStack, type AgentScript, type Stack } from "./stack.ts";
 
-const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravity|pi] [--model <name>]
+const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravity|pi|kimi|dsh] [--model <name>]
 
   scripted (default)  A script plays the agent. No model is called.
   claude, codex,      The agent is this machine's Claude Code, Codex, Antigravity
-  antigravity (agy),  (agy) or pi, with your login. It runs as you, without asking
-  pi                  before it acts, and spends tokens.
+  antigravity (agy),  (agy), pi, Kimi Code (kimi) or DeepSeek Harness (dsh), with
+  pi, kimi, dsh       your login. It runs as you, without asking before it acts,
+                      and spends tokens.
   --model <name>      With a real runtime: the runtime's own name of the model to use,
-                      such as gpt-6.2-sol or google-ai-ultra/gemini-4-neon. Without it
+                      such as gpt-6.2-sol, google-ai-ultra/gemini-4-neon or
+                      deepseek-official/deepseek-v4-pro. Without it
                       the runtime uses its configured default.`;
 
 const { values } = parseArgs({

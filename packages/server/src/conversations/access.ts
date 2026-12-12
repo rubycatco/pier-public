@@ -3,7 +3,8 @@
  * (`#general`, `@keel`, `T-42`, a conversation id) resolve to one.
  *
  * Every path that shows conversation content goes through `visibleTo`: reading,
- * sending, the inbox, and deciding whose mentions count. A Task is seen by
+ * sending, the inbox, and deciding whose mentions count. The one exception is the owner reading, in the web page,
+ * a direct conversation of two others (`observable`, T-235), and only where a path asks for it. A Task is seen by
  * whoever sees its workroom, which is whoever sees its Home, and a Doc likewise
  * by its own conversation.
  */
@@ -39,11 +40,32 @@ export const isRootOfConversation: SQL = sql`${root.id} = CASE WHEN ${conversati
  * - Anything else is hidden: a thread whose parent is itself a thread, or one
  *   whose parent is the workroom of a Task, or the conversation of a Doc, that has a Home.
  */
-export function visibleTo(actorId: string | AnyPgColumn | SQL): SQL {
-  return sql`(${root.kind} = 'channel' OR (${root.kind} IN ('task', 'doc') AND ${root.parentConversationId} IS NULL) OR (${root.kind} IN ('private', 'dm') AND EXISTS (
+export function visibleTo(
+  actorId: string | AnyPgColumn | SQL,
+  of: { readonly id: AnyPgColumn; readonly kind: AnyPgColumn; readonly parentConversationId: AnyPgColumn } = root,
+): SQL {
+  return sql`(${of.kind} = 'channel' OR (${of.kind} IN ('task', 'doc') AND ${of.parentConversationId} IS NULL) OR (${of.kind} IN ('private', 'dm') AND EXISTS (
     SELECT 1 FROM ${conversationMembers}
-     WHERE ${conversationMembers.conversationId} = ${root.id} AND ${conversationMembers.actorId} = ${actorId}
+     WHERE ${conversationMembers.conversationId} = ${of.id} AND ${conversationMembers.actorId} = ${actorId}
   )))`;
+}
+
+const MESSAGE_CONVERSATION = "message_conversation";
+const MESSAGE_ROOT = "message_root";
+const messagesConversation = alias(conversations, MESSAGE_CONVERSATION);
+const messagesRoot = alias(conversations, MESSAGE_ROOT);
+
+/**
+ * True when the actor may see the conversation of the message `messageId` names: `visibleTo` for a message, usable
+ * inside a query that has joined `root` for something else, such as a Task's origin next to the Task.
+ */
+export function messageVisibleTo(actorId: string | AnyPgColumn | SQL, messageId: AnyPgColumn | SQL): SQL {
+  return sql`EXISTS (
+    SELECT 1 FROM ${messages}
+      JOIN ${conversations} AS ${sql.identifier(MESSAGE_CONVERSATION)} ON ${messagesConversation.id} = ${messages.conversationId}
+      JOIN ${conversations} AS ${sql.identifier(MESSAGE_ROOT)} ON ${messagesRoot.id} = CASE WHEN ${messagesConversation.kind} IN ('thread', 'task', 'doc') THEN coalesce(${messagesConversation.parentConversationId}, ${messagesConversation.id}) ELSE ${messagesConversation.id} END
+     WHERE ${messages.id} = ${messageId} AND ${visibleTo(actorId, messagesRoot)}
+  )`;
 }
 
 /**
@@ -215,13 +237,42 @@ export function targetFor(actorId: string): SQL<string> {
 export type VisibleConversation = Pick<
   typeof conversations.$inferSelect,
   "id" | "kind" | "name" | "archivedAt" | "lastSeq"
-> & { readonly rootId: string; readonly target: string };
+> & {
+  readonly rootId: string;
+  readonly target: string;
+  /**
+   * Set only when the actor is not one of the two of a direct conversation, or of the one a thread is under, and
+   * reads it as the owner looking on (`observable`): the handles of the two, sorted. Such a conversation is read-only to the actor.
+   */
+  readonly between?: readonly [string, string];
+};
 
-/** The conversation the target names, if it exists and the actor may see it. */
+/**
+ * True for a direct conversation, or a thread under one, in scope as `conversations` with `root` joined: what the
+ * owner may read in the web page without being one of the two (T-235). Only the paths that read pass `observe`
+ * to `findConversation`; whatever writes, marks read, wakes, notifies or lists still goes by `visibleTo` alone, so
+ * these never reach the owner's inbox, unread counts or notifications, and nobody else sees more than before. A Task's
+ * or a Doc's conversation whose Home is such a direct conversation is not one.
+ */
+export const observable: SQL = sql`(${conversations.kind} IN ('dm', 'thread') AND ${root.kind} = 'dm')`;
+
+/** The handles of the two of the direct conversation joined as `root`, sorted. */
+const rootDmPair = sql<string[]>`(SELECT array_agg("pair_actor"."handle" ORDER BY "pair_actor"."handle")
+  FROM "conversation_members" "pair_member"
+  JOIN "actors" "pair_actor" ON "pair_actor"."id" = "pair_member"."actor_id"
+  WHERE "pair_member"."conversation_id" = "root"."id")`;
+
+/**
+ * The conversation the target names, if it exists and the actor may see it. With `observe` (the owner signed in to
+ * the web page, `isOwnerWebSession`), also a direct conversation, or a thread under one, the actor is not one of
+ * the two of: it comes back with `between`, and with a target that names it the same for anyone (its id, or
+ * `<direct conversation id>:<seq>` for a thread), for a caller to read only.
+ */
 export async function findConversation(
   db: DbPool,
   actorId: string,
   target: Target,
+  options: { readonly observe?: boolean } = {},
 ): Promise<VisibleConversation | undefined> {
   let named: SQL | undefined;
   if (target.type === "id") {
@@ -274,16 +325,36 @@ export async function findConversation(
       lastSeq: conversations.lastSeq,
       rootId: root.id,
       target: targetFor(actorId),
+      // Literal SQL, as in `targetFor`: rows the `where` lets through are seen unless only `observable` let them.
+      seen: options.observe === true
+        ? sql<boolean>`(NOT ("conversations"."kind" IN ('dm', 'thread') AND "root"."kind" = 'dm') OR EXISTS (
+            SELECT 1 FROM "conversation_members" "seen_member"
+             WHERE "seen_member"."conversation_id" = "root"."id" AND "seen_member"."actor_id" = ${actorId}))`
+        : sql<boolean>`true`,
+      pair: options.observe === true ? rootDmPair : sql<string[] | null>`NULL`,
+      threadSeq: options.observe === true
+        ? sql<number | null>`(SELECT "thread_root"."conv_seq" FROM "messages" "thread_root"
+            WHERE "thread_root"."id" = "conversations"."parent_message_id")`.mapWith(Number)
+        : sql<number | null>`NULL`,
     })
     .from(conversations)
     .innerJoin(root, isRootOfConversation)
-    .where(and(named, visibleTo(actorId)))
+    .where(and(named, options.observe === true ? or(visibleTo(actorId), observable) : visibleTo(actorId)))
     .limit(1);
   if (conversation === undefined) return undefined;
-  const { rootArchivedAt, ...rest } = conversation;
-  return {
+  const { rootArchivedAt, seen, pair, threadSeq, ...rest } = conversation;
+  const found = {
     ...rest,
     archivedAt: rest.kind === "thread" ? (rest.archivedAt ?? rootArchivedAt) : rest.archivedAt,
+  };
+  if (seen) return found;
+  const [first, second] = pair ?? [];
+  if (first === undefined || second === undefined) return undefined;
+  return {
+    ...found,
+    // `targetFor` names a direct conversation by the one of the two who is not the caller: here, either of them.
+    target: rest.kind === "thread" && threadSeq !== null ? `${rest.rootId}:${threadSeq}` : rest.id,
+    between: [first, second],
   };
 }
 
@@ -355,6 +426,20 @@ export async function ensureThread(
   actorId: string,
   target: Extract<Target, { type: "thread" }>,
 ): Promise<void> {
+  const { parent, message } = await threadRootMessage(tx, actorId, target);
+  await ensureThreadForMessage(tx, parent.id, message);
+}
+
+/**
+ * The conversation a thread target's thread is under, and the message it is under, whether or not the thread exists
+ * yet: refused as `ensureThread` refuses, when the actor does not see that conversation, it has no threads, it is
+ * archived, or it has no message of that number.
+ */
+export async function threadRootMessage(
+  tx: DbTx,
+  actorId: string,
+  target: Extract<Target, { type: "thread" }>,
+): Promise<{ readonly parent: VisibleConversation; readonly message: { readonly id: string; readonly senderId: string } }> {
   const { target: parentTarget, text: parentText } = threadParentOf(target);
   const parent = await findConversation(tx, actorId, parentTarget);
   if (parent === undefined || !isThreadParent(parent.kind)) throw new ConversationNotFoundError(parentText);
@@ -365,8 +450,7 @@ export async function ensureThread(
     .from(messages)
     .where(and(eq(messages.conversationId, parent.id), eq(messages.convSeq, target.seq)));
   if (message === undefined) throw new InvalidRequestError(`${parentText} has no message ${target.seq}.`);
-
-  await ensureThreadForMessage(tx, parent.id, message);
+  return { parent, message };
 }
 
 /** True for a kind of conversation whose messages have threads: a channel, private or not, or a direct conversation. */

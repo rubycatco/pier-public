@@ -12,14 +12,15 @@
  * one brief can wake whoever has the Task and not the third agent it names.
  */
 
-import { and, asc, eq, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
 
 import { hopLimitReason, type NotWoken } from "@pier/shared/protocol";
 
 import { isNotArchived, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, conversations, messages, readStates } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, readStates } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
+import { mentionedHandles } from "../messages/mentions.ts";
 import { isTaskChangeFor, readStateOf, taskWakeDepthLimit, wouldWake } from "./wake.ts";
 import { writeTraces } from "./wakeTraces.ts";
 
@@ -38,7 +39,7 @@ export function agentsWokenBy(
     .innerJoin(root, isRootOfConversation)
     .innerJoin(actors, eq(actors.kind, "agent"))
     .leftJoin(readStates, readStateOf(actors.id))
-    .where(and(eq(messages.id, messageId), isNotArchived, visibleTo(actors.id), wouldWake(actors.id)))
+    .where(and(eq(messages.id, messageId), isNotArchived, visibleTo(actors.id), isNull(actors.archivedAt), wouldWake(actors.id)))
     .orderBy(asc(actors.handle));
 }
 
@@ -102,4 +103,57 @@ export async function sayWhoWasNotWoken(
     });
   }
   return handles.size === 0 ? undefined : { handles: [...handles].toSorted(), hop, limit: hop >= taskLimit ? taskLimit : wakeDepthLimit, task_limit: taskLimit };
+}
+
+/**
+ * For the messages just stored in this transaction: the archived agents they would have woken (actors/agentArchive.ts),
+ * by handle. That is an agent the message mentions, or the other member of a direct conversation it is in, or in a
+ * thread under one. A mention is read from the text as well: an archived agent outside a private channel is not
+ * among the message's mentions, since an owner's mention no longer puts it there (mentionJoins.ts). Each such message gets a line after it, as for the limit above, so the people there see it too.
+ * Undefined when there are none.
+ */
+export async function sayWhoIsArchived(tx: DbTx, messageIds: readonly string[]): Promise<string[] | undefined> {
+  const handles = new Set<string>();
+  for (const id of messageIds) {
+    const [stored] = await tx.select({ content: messages.content }).from(messages).where(and(eq(messages.id, id), eq(messages.kind, "chat")));
+    if (stored === undefined) continue;
+    const named = mentionedHandles(stored.content);
+    const archived = await tx
+      .select({ handle: actors.handle, conversationId: messages.conversationId, convSeq: messages.convSeq, senderId: messages.senderId, wakeDepth: messages.wakeDepth })
+      .from(messages)
+      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+      .innerJoin(root, isRootOfConversation)
+      .innerJoin(actors, and(eq(actors.kind, "agent"), isNotNull(actors.archivedAt), ne(actors.id, messages.senderId)))
+      .where(
+        and(
+          eq(messages.id, id),
+          eq(messages.kind, "chat"),
+          or(
+            sql`${actors.id} = ANY(${messages.mentions})`,
+            named.length === 0 ? undefined : inArray(actors.handle, named),
+            and(
+              inArray(conversations.kind, ["dm", "thread"]),
+              eq(root.kind, "dm"),
+              sql`EXISTS (SELECT 1 FROM ${conversationMembers} WHERE ${conversationMembers.conversationId} = ${root.id} AND ${conversationMembers.actorId} = ${actors.id})`,
+            ),
+          ),
+        ),
+      )
+      .orderBy(asc(actors.handle));
+    const [message] = archived;
+    if (message === undefined) continue;
+    for (const agent of archived) handles.add(agent.handle);
+    await appendMessage(tx, {
+      conversationId: message.conversationId,
+      senderId: message.senderId,
+      kind: "event",
+      content: `did not wake ${archived.map((agent) => `@${agent.handle}`).join(", ")} with [${message.convSeq}]: ${archived.length === 1 ? "it is" : "they are"} archived.`,
+      metadata: { not_woken: true },
+      wakeDepth: message.wakeDepth,
+      // As the line for the limit: for the people here to see, no news to count.
+      countsUnread: false,
+      breaksFreshness: false,
+    });
+  }
+  return handles.size === 0 ? undefined : [...handles].toSorted();
 }

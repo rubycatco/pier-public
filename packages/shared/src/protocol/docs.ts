@@ -11,7 +11,8 @@ import type { NotWoken } from "./wakes.ts";
  * - `working`: being written.
  * - `settled`: agreed on. Not locked: the first change after settling is
  *   refused once, and a change made again puts the Doc back to `working`.
- * - `archived`: kept for the record.
+ * - `archived`: kept for the record, out of the default list (`pier doc archive`); unarchiving
+ *   makes it `working`.
  */
 export const DOC_STATUSES = ["working", "settled", "archived"] as const;
 export type DocStatus = (typeof DOC_STATUSES)[number];
@@ -28,6 +29,38 @@ export function docNumberOf(text: string): number | undefined {
 }
 
 export const MAX_DOC_TITLE_LENGTH = 300;
+
+/**
+ * A Doc's folder, such as `pier/release`: a name to sort Docs by, not a thing of its own. No folder
+ * exists without a Doc in it, and it decides nothing about who sees the Doc (docs/DESIGN.md §4.3).
+ */
+export const MAX_DOC_FOLDER_LENGTH = 200;
+
+export type DocFolderOrRefusal = { readonly folder: string | null } | { readonly refused: string };
+
+/**
+ * A folder as it is stored: its parts trimmed, empty ones dropped (so `/a//b/` is `a/b`), in lower
+ * case and NFC. Nothing left is no folder. `.` and `..` are refused, as is anything longer than
+ * `MAX_DOC_FOLDER_LENGTH`. Listing and searching by a folder go through this too.
+ */
+export function normalizeDocFolder(text: string): DocFolderOrRefusal {
+  const parts = text
+    .toLowerCase()
+    .normalize("NFC")
+    .split("/")
+    .map((part) => part.trim())
+    .filter((part) => part !== "");
+  if (parts.some((part) => part === "." || part === "..")) return { refused: "A folder has no . or .. in it." };
+  // eslint-disable-next-line no-control-regex
+  if (parts.some((part) => /[\u0000-\u001f\u007f]/.test(part))) return { refused: "A folder has no control characters in it." };
+  const folder = parts.join("/");
+  if (folder.length > MAX_DOC_FOLDER_LENGTH) return { refused: `A folder is at most ${MAX_DOC_FOLDER_LENGTH} characters long.` };
+  return { folder: folder === "" ? null : folder };
+}
+
+/** Which Docs `GET /api/docs?status=` lists: `active` is `working` and `settled`. Without it, all. */
+export const DOC_LIST_STATUSES = ["active", "archived"] as const;
+export type DocListStatus = (typeof DOC_LIST_STATUSES)[number];
 /**
  * Characters and lines of Markdown in one version. Splitting into blocks and
  * merging hold the server for their whole run, and take longer the more
@@ -47,6 +80,8 @@ export interface DocDto {
   readonly ref: string;
   readonly title: string;
   readonly status: DocStatus;
+  /** Its folder, such as `pier/release`; null when it has none. Absent from an older server. */
+  readonly folder?: string | null | undefined;
   /** The latest version's number. The first version is 1. */
   readonly version: number;
   /** The version that was settled; null when the Doc was never settled. */
@@ -102,6 +137,8 @@ export interface CreateDocBody {
    * that of the conversation the Run that makes the Doc is in; outside a Run, none.
    */
   readonly home?: string | null | undefined;
+  /** Its folder, such as `pier/release`; left out or empty, none. */
+  readonly folder?: string | null | undefined;
 }
 
 /** One Quote-Replace: `old_text` must occur exactly once in the Doc as it is. */
@@ -213,6 +250,8 @@ export interface SubmitDocResponse {
   readonly published: readonly DocCommentDto[];
   /** Agents the published comments would have woken, had the limit on agents waking agents not been reached. */
   readonly not_woken?: NotWoken | undefined;
+  /** Archived agents it would have woken, by handle (`SendMessageResponse.not_woken_archived`). */
+  readonly not_woken_archived?: readonly string[] | undefined;
 }
 
 /** One place where the submission and a change made since its base disagree. */
@@ -249,9 +288,20 @@ export interface DocSettledDetails {
   readonly settled_version: number;
 }
 
-/** `PATCH /api/docs/:ref`: settle the Doc at its current version, or put it back to `working`. */
+/**
+ * `PATCH /api/docs/:ref`, at least one of these:
+ * - `status`: settle the Doc at its current version, or put a settled Doc back to `working`. Not for an archived Doc.
+ * - `archived`: `true` archives a working or settled Doc; `false` makes an archived Doc `working` and leaves any
+ *   other as it is. Not with `status`.
+ * - `folder`: moves the Doc to this folder, or out of any with null or "". Tidying only: no version, no event,
+ *   no change to `updated_at`, and a settled Doc need not be reopened for it.
+ *
+ * A change of status records an event in the Doc's conversation; asking for the status the Doc has records none.
+ */
 export interface UpdateDocBody {
-  readonly status: "settled" | "working";
+  readonly status?: "settled" | "working" | undefined;
+  readonly archived?: boolean | undefined;
+  readonly folder?: string | null | undefined;
 }
 
 export const MAX_DOC_COMMENT_LENGTH = 10_000;
@@ -360,6 +410,8 @@ export interface DocCommentResponse {
   readonly comment: DocCommentDto;
   /** Agents the comment would have woken, had the limit on agents waking agents not been reached. */
   readonly not_woken?: NotWoken | undefined;
+  /** Archived agents it would have woken, by handle (`SendMessageResponse.not_woken_archived`). */
+  readonly not_woken_archived?: readonly string[] | undefined;
 }
 
 /** `POST /api/docs/:ref/review`: publishes all the caller's drafts on the Doc at once. */
@@ -367,6 +419,8 @@ export interface PublishDocReviewResponse {
   readonly comments: readonly DocCommentDto[];
   /** Agents the review would have woken, had the limit on agents waking agents not been reached. */
   readonly not_woken?: NotWoken | undefined;
+  /** Archived agents it would have woken, by handle (`SendMessageResponse.not_woken_archived`). */
+  readonly not_woken_archived?: readonly string[] | undefined;
 }
 
 /** `PATCH /api/docs/:ref/comments/:number`: resolve a thread, or open it again. */

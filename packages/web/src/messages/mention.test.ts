@@ -5,6 +5,7 @@ import type { ActorDto, MentionableActorDto } from "@pier/shared/protocol";
 import {
   buildMentionSections,
   channelCompletionName,
+  archivedMentionNotice,
   channelMentionNotice,
   completionAt,
   formatHandleList,
@@ -364,6 +365,26 @@ function makeActor(
     ...flags,
   };
 }
+
+describe("archivedMentionNotice (T-239)", () => {
+  const everyone = [
+    { handle: "magpie", kind: "agent", archived_at: "2026-12-11T10:00:00.000Z" },
+    { handle: "dario", kind: "agent", archived_at: "2026-12-11T10:00:00.000Z" },
+    { handle: "scout", kind: "agent", archived_at: null },
+    { handle: "alice", kind: "human" },
+  ];
+
+  it("names the archived agents a mention or a direct message would call", () => {
+    expect(archivedMentionNotice(["magpie", "scout"], everyone)).toEqual({ tone: "amber", text: "@magpie is archived: sending this wakes nobody." });
+    expect(archivedMentionNotice(["Dario"], everyone, "magpie")?.text).toBe("@magpie and @dario are archived: sending this wakes nobody.");
+    expect(archivedMentionNotice([], everyone, "magpie")?.text).toBe("@magpie is archived: sending this wakes nobody.");
+  });
+
+  it("says nothing when no one it calls is archived, or before the list is known", () => {
+    expect(archivedMentionNotice(["scout", "alice"], everyone, "scout")).toBeUndefined();
+    expect(archivedMentionNotice(["magpie"], undefined)).toBeUndefined();
+  });
+});
 
 describe("channelMentionNotice", () => {
   const allActors: ActorDto[] = [

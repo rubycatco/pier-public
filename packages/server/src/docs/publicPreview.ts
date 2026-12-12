@@ -62,6 +62,7 @@ import {
   runPublicationPreflight,
   type PreflightBudget,
 } from "./publicPreflight.ts";
+import { noteFailure } from "../slowOperations.ts";
 
 /** Strictly validates a public link token before hashing or querying the database. */
 const PUBLIC_TOKEN_PATTERN = /^[A-Za-z0-9_-]{32,128}$/;
@@ -143,56 +144,8 @@ export function canonicalPublicationSha256(artifact: {
   return createHash("sha256").update(payload).digest("hex");
 }
 
-/** Redacts the secret token segment from `/p/<token>` before writing any server log line. */
-export function redactPathForLog(path: string): string {
-  return path.replace(/^(\/p\/)[^/]+/i, "$1[redacted]");
-}
-
 /** True when `path` belongs to the isolated public preview namespace (`/p` or `/p/...`). */
 export const isPublicPreviewPath = (path: string): boolean => path === "/p" || path.startsWith("/p/");
-
-const PUBLICATION_API_PATH = /^\/api\/docs\/[^/]+\/publication(?:\/|$)/i;
-
-/**
- * True for paths that may handle unsanitized draft content or live public tokens.
- * Failures on these paths must never dump raw Error / Drizzle query messages or parameters into logs.
- */
-export const isPublicationSensitivePath = (path: string): boolean =>
-  isPublicPreviewPath(path) || PUBLICATION_API_PATH.test(path);
-
-const SAFE_ERROR_NAME = /^[A-Za-z0-9_]{1,64}$/;
-const SAFE_ERROR_CODE = /^(?:[0-9A-Z]{5}|[A-Z][A-Z0-9_]{1,31})$/;
-const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
-
-/**
- * Formats an operational error log line for publication and `/p/*` routes containing ONLY
- * the HTTP method, redacted path, request identifier, and allowlisted error class / code.
- * Never logs `error.message`, SQL query text, or bound parameters (which may contain unsanitized drafts).
- */
-export function formatSafePublicationErrorLog(
-  method: string,
-  path: string,
-  error: unknown,
-  headerRequestId?: string,
-): string {
-  const requestId =
-    headerRequestId !== undefined && SAFE_REQUEST_ID.test(headerRequestId) ? headerRequestId : randomUUID();
-  let errorName = "Error";
-  let errorCode: string | undefined;
-  let current: unknown = error;
-  for (let depth = 0; depth < 6 && current !== null && typeof current === "object"; depth += 1) {
-    const record = current as { readonly name?: unknown; readonly code?: unknown; readonly cause?: unknown };
-    if (depth === 0 && typeof record.name === "string" && SAFE_ERROR_NAME.test(record.name)) {
-      errorName = record.name;
-    }
-    if (errorCode === undefined && typeof record.code === "string" && SAFE_ERROR_CODE.test(record.code)) {
-      errorCode = record.code;
-    }
-    current = record.cause;
-  }
-  const codePart = errorCode === undefined ? "" : ` code=${errorCode}`;
-  return `${method} ${redactPathForLog(path)} failed [request_id=${requestId} error=${errorName}${codePart}]`;
-}
 
 /**
  * Preserves a save-time private-conversation excerpt block recorded under the draft author's
@@ -843,14 +796,8 @@ export function servePublicPreviews<E extends object>(app: Hono<E>, { db }: { re
         ? respondPublicText(c.req.method, 200, renderPublicPreviewText(artifact))
         : respondPublicHtml(c.req.method, 200, renderPublicPreviewDocument(artifact));
     } catch (error) {
-      console.error(
-        formatSafePublicationErrorLog(
-          c.req.method,
-          c.req.path,
-          error,
-          c.req.header("x-request-id") ?? c.req.header("fly-request-id"),
-        ),
-      );
+      // The request's one log line keeps only allowlisted fields of the error (slowOperations.ts).
+      noteFailure(error);
       return publicPreviewErrorResponse(c.req.method, wantsText);
     }
   });

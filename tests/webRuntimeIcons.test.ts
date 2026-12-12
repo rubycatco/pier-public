@@ -332,7 +332,11 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
 
         // 1. Manage: limit badge, Account limits (RuntimeUsage), slot cards, agent rows, and both runtime pickers
         await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
-        await page.waitForSelector('h1:has-text("Manage")');
+        // This wait timed out once in CI and the cause is not known (T-224): say where the page was, should it again.
+        await page.waitForSelector('h1:has-text("Manage")').catch((error: unknown) => {
+          if (error instanceof Error) error.message = `${error.message}\nThe page was at ${page.url()}.`;
+          throw error;
+        });
 
         const computersSection = page.locator("section#manage-computers");
         await assertCodexThemeVariant(computersSection, scheme, `Manage limit badge (${scheme})`);

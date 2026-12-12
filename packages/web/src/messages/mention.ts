@@ -13,6 +13,8 @@ import { unified } from "unified";
 
 import type { ActorDto, ChannelsResponse, MentionableActorDto } from "@pier/shared/protocol";
 
+import { endBareAddresses } from "./autolinkEnd.ts";
+
 /** Characters that continue a word, an address or a handle: none may stand right before the `@`. */
 const BEFORE_AT = /[A-Za-z0-9_.@-]/;
 /** `#` triggers channel completion only at line start, after whitespace, or after prose punctuation. */
@@ -338,6 +340,13 @@ export function insertCompletion(
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
+/** `content` parsed as the page renders it: remark-parse + remark-gfm, bare addresses ended at Chinese punctuation. */
+function parse(content: string): MdastNode {
+  const tree = parser.parse(content);
+  endBareAddresses(tree);
+  return tree as MdastNode;
+}
+
 /** Markdown that shows a handle without calling its owner: inline code, a code block, a quote. */
 const NOT_PROSE = new Set(["inlineCode", "code", "blockquote"]);
 
@@ -354,9 +363,9 @@ interface MdastNode {
   readonly position?: { readonly start: { readonly offset?: number }; readonly end: { readonly offset?: number } };
 }
 
-/** Parses `content` with the shared `remark-parse` + `remark-gfm` stack. */
+/** Parses `content` with the shared `remark-parse` + `remark-gfm` stack, bare addresses ended as the page ends them (`autolinkEnd`). */
 export function parseMarkdown(content: string): MdastNode {
-  return parser.parse(content) as MdastNode;
+  return parse(content);
 }
 
 /** The text with everything inside code or a quote replaced by spaces, so that offsets stay where they were. */
@@ -373,7 +382,7 @@ function proseOnly(content: string): string {
     for (const child of node.children ?? []) visit(child);
   };
   try {
-    visit(parser.parse(content) as MdastNode);
+    visit(parse(content));
   } catch {
     // Text the parser cannot take is matched as written: a mention is never lost to it.
     return content;
@@ -429,6 +438,23 @@ export interface ChannelMentionContext {
  * - who will be added to the channel (with a full-history warning when private);
  * - in a private channel where the writer cannot invite, who is outside it and will not see the message.
  */
+/**
+ * Before sending: the archived agents the message would call (T-239), a mention or the other side of a direct
+ * message (`dmWith`), which nothing wakes. Undefined when there are none.
+ */
+export function archivedMentionNotice(
+  draftHandles: readonly string[],
+  allActors: readonly { readonly handle: string; readonly kind: string; readonly archived_at?: string | null | undefined }[] | undefined,
+  dmWith?: string,
+): MentionNotice | undefined {
+  if (allActors === undefined) return undefined;
+  const wanted = new Set([...draftHandles, ...(dmWith === undefined ? [] : [dmWith])].map((handle) => handle.toLowerCase()));
+  const archived = allActors.filter((actor) => actor.kind === "agent" && actor.archived_at != null && wanted.has(actor.handle.toLowerCase()));
+  if (archived.length === 0) return undefined;
+  const who = formatHandleList(archived.map((actor) => actor.handle));
+  return { tone: "amber", text: `${who} ${archived.length === 1 ? "is" : "are"} archived: sending this wakes nobody.` };
+}
+
 export function channelMentionNotice(draftHandles: readonly string[], context: ChannelMentionContext): MentionNotice | undefined {
   const me = context.myHandle.toLowerCase();
   const handles = draftHandles.filter((handle) => handle !== me);

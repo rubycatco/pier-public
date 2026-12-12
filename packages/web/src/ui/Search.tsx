@@ -1,0 +1,285 @@
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+
+import { UUID_PATTERN, type SearchDocResult, type SearchResult } from "@pier/shared/protocol";
+
+import { withMessage } from "../routeHash.ts";
+import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
+import { searchExcerpt, searchHighlights, searchWords } from "../search.ts";
+import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE } from "./bits.tsx";
+import { LIST, NOTE } from "./ManageShared.tsx";
+import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
+
+/** How long typing rests before the search runs. */
+const TYPING_PAUSE_MS = 300;
+
+const SORTS: readonly { readonly value: SearchSort; readonly label: string }[] = [
+  { value: "relevance", label: "Relevance" },
+  { value: "newest", label: "Newest" },
+];
+
+const ROW_LINK =
+  "block min-w-0 px-3 py-2.5 hover:bg-ink-50 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
+const SECTION_TITLE = "flex items-baseline gap-2 text-sm font-semibold text-ink-800 dark:text-ink-100";
+
+/** `text` with the words searched for marked. */
+function Highlighted({ text, words }: { readonly text: string; readonly words: readonly string[] }) {
+  return (
+    <>
+      {searchHighlights(text, words).map((piece, at) =>
+        piece.hit ? (
+          <mark key={at} className="rounded-xs bg-amber-200/70 px-px text-inherit dark:bg-amber-500/30">
+            {piece.text}
+          </mark>
+        ) : (
+          <span key={at}>{piece.text}</span>
+        ),
+      )}
+    </>
+  );
+}
+
+/** How a found message's conversation is named: its target, or for an archived one (named by its id) its name. */
+function placeOf(conversation: SearchResult["conversation"]): string {
+  const [head] = conversation.target.split(":");
+  if (head === undefined || !UUID_PATTERN.test(head)) return conversation.target;
+  return conversation.name === null ? "Archived conversation" : `#${conversation.name}`;
+}
+
+function DocRow({ found, words }: { readonly found: SearchDocResult; readonly words: readonly string[] }) {
+  const { doc, lines } = found;
+  return (
+    <li>
+      <a href={hashForDoc(doc.ref)} data-search-doc={doc.ref} className={ROW_LINK}>
+        <span className="flex min-w-0 items-center gap-2">
+          <span className={REF}>{doc.ref}</span>
+          <span className={`min-w-0 truncate text-sm ${LINK}`}>
+            <Highlighted text={doc.title} words={words} />
+          </span>
+          {doc.folder !== undefined && doc.folder !== null && (
+            <span className="ml-auto shrink-0 truncate font-mono text-[11px] text-ink-400 dark:text-ink-500">{doc.folder}</span>
+          )}
+        </span>
+        {lines.length > 0 && (
+          <span className="mt-1 block space-y-0.5">
+            {lines.map((line, at) => (
+              <span key={at} className="block truncate text-xs text-ink-600 dark:text-ink-300">
+                <Highlighted text={line} words={words} />
+              </span>
+            ))}
+          </span>
+        )}
+      </a>
+    </li>
+  );
+}
+
+function MessageRow({ found, words }: { readonly found: SearchResult; readonly words: readonly string[] }) {
+  const { conversation, message } = found;
+  const { effective: displayTimeZone } = useDisplayTimeZone();
+  return (
+    <li>
+      <a
+        href={withMessage(hashForTarget(conversation.target), message.conv_seq)}
+        data-search-message={`${conversation.target}:${message.conv_seq}`}
+        className={ROW_LINK}
+      >
+        <span className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 text-sm">
+          <span className="min-w-0 truncate font-mono text-xs text-ink-700 dark:text-ink-200">{placeOf(conversation)}</span>
+          {conversation.archived_at !== undefined && conversation.archived_at !== null && (
+            <span className={`${CHIP} ${TONE.neutral}`}>archived</span>
+          )}
+          <span className="font-medium text-ink-900 dark:text-ink-50">
+            {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
+          </span>
+          <time dateTime={message.created_at} className="text-xs text-ink-500 dark:text-ink-400">
+            {formatTime(message.created_at, undefined, displayTimeZone)}
+          </time>
+        </span>
+        <span className="mt-0.5 block text-sm break-words text-ink-600 dark:text-ink-300">
+          <Highlighted text={searchExcerpt(message.content, words)} words={words} />
+        </span>
+      </a>
+    </li>
+  );
+}
+
+const MORE_MATCH = <p className={`mt-1.5 ${NOTE}`}>More match — add words to narrow the search.</p>;
+
+/**
+ * `#/search?q=<words>[&sort=newest]`: the messages and Docs the viewer may see that hold every word, through
+ * `GET /api/search`. The words live in the fragment, so a search can be shared and Back returns to it; searching
+ * marks nothing read.
+ */
+export function Search({ q, sort }: { readonly q: string; readonly sort: SearchSort }) {
+  const { api } = useSession();
+  const inputRef = useRef<HTMLInputElement>(null);
+  const [draft, setDraft] = useState(q);
+  const [composing, setComposing] = useState(false);
+  // When the fragment changes by itself (Back, a link), the field follows it, unless it already says the same.
+  const [shownQ, setShownQ] = useState(q);
+  if (shownQ !== q) {
+    setShownQ(q);
+    if (draft.trim() !== q) setDraft(q);
+  }
+
+  useEffect(() => inputRef.current?.focus(), []);
+
+  // Typing that rests runs the search, in place of the entry it refines.
+  useEffect(() => {
+    if (composing || draft.trim() === q) return undefined;
+    const timer = setTimeout(() => navigateHash(hashForSearch({ q: draft, sort }), "replace"), TYPING_PAUSE_MS);
+    return () => clearTimeout(timer);
+  }, [composing, draft, q, sort]);
+
+  const found = useQuery({
+    queryKey: ["search", q, sort],
+    queryFn: () => api.search(q, sort),
+    enabled: q !== "",
+    placeholderData: (previous) => previous,
+  });
+  const words = searchWords(q);
+  const data = q === "" ? undefined : found.data;
+
+  return (
+    <>
+      <header className={HEADER}>
+        <BackLink />
+        <h1 className="text-[15px] font-semibold">Search</h1>
+        {found.isFetching && q !== "" && <span className="text-xs text-ink-400">Searching…</span>}
+      </header>
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <div className="mx-auto w-full max-w-4xl px-3 py-3.5 sm:px-5 sm:py-4">
+          <form
+            role="search"
+            className="flex flex-wrap items-center gap-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              navigateHash(hashForSearch({ q: draft, sort }), "push");
+            }}
+          >
+            <div className="relative flex min-w-0 flex-1 basis-56 items-center">
+              <Icon name="search" className="pointer-events-none absolute left-2.5 size-3.5 text-ink-400 dark:text-ink-500" />
+              <input
+                ref={inputRef}
+                type="search"
+                data-search-input=""
+                aria-label="Search messages and Docs"
+                placeholder="Search messages and Docs…"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+                onCompositionStart={() => setComposing(true)}
+                onCompositionEnd={() => setComposing(false)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && draft !== "" && !composing) {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    setDraft("");
+                  }
+                }}
+                className={`${FIELD} w-full pl-8 ${draft !== "" ? "pr-8" : ""} [&::-webkit-search-cancel-button]:hidden`}
+              />
+              {draft !== "" && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => {
+                    setDraft("");
+                    inputRef.current?.focus();
+                  }}
+                  className={`${ICON_BUTTON_SM} absolute right-1`}
+                >
+                  <Icon name="close" className="size-3.5" />
+                </button>
+              )}
+            </div>
+            <div
+              role="group"
+              aria-label="Order results"
+              className="inline-flex items-center gap-0.5 rounded-md bg-ink-200/65 p-0.5 ring-1 ring-ink-300/50 ring-inset dark:bg-ink-800/80 dark:ring-ink-700/60"
+            >
+              {SORTS.map((option) => {
+                const active = sort === option.value;
+                return (
+                  <button
+                    key={option.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => navigateHash(hashForSearch({ q: draft, sort: option.value }), "push")}
+                    className={`inline-flex h-6 items-center justify-center rounded-sm px-2.5 text-xs font-medium transition-colors ${
+                      active
+                        ? "bg-white text-ink-900 shadow-xs ring-1 ring-ink-200/80 dark:bg-ink-700 dark:text-white dark:ring-ink-600/80"
+                        : "text-ink-600 hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
+                    }`}
+                  >
+                    {option.label}
+                  </button>
+                );
+              })}
+            </div>
+          </form>
+
+          {q === "" ? (
+            <p className={`mt-3 ${NOTE}`}>
+              Type words to find the messages and Docs that hold every one of them. Searching marks nothing read.
+            </p>
+          ) : data === undefined ? (
+            found.error === null ? (
+              <p className="mt-3 text-sm text-ink-500">Searching…</p>
+            ) : (
+              <p role="alert" className={`mt-3 ${ALERT}`}>
+                {messageOf(found.error)}
+              </p>
+            )
+          ) : data.docs.length === 0 && data.results.length === 0 ? (
+            <p className="mt-3 text-sm text-ink-500 dark:text-ink-400" data-search-empty="">
+              Nothing matches.
+            </p>
+          ) : (
+            <>
+              {found.error !== null && (
+                <p role="alert" className={`mt-3 ${ALERT}`}>
+                  {messageOf(found.error)}
+                </p>
+              )}
+              {data.docs.length > 0 && (
+                <section aria-label="Docs found" className="mt-4">
+                  <h2 className={SECTION_TITLE}>
+                    Docs
+                    <span className="text-xs font-normal text-ink-400 tabular-nums">
+                      {data.docs.length}
+                      {data.docs_truncated ? "+" : ""}
+                    </span>
+                  </h2>
+                  <ul className={LIST}>
+                    {data.docs.map((doc) => (
+                      <DocRow key={doc.doc.id} found={doc} words={words} />
+                    ))}
+                  </ul>
+                  {data.docs_truncated && MORE_MATCH}
+                </section>
+              )}
+              {data.results.length > 0 && (
+                <section aria-label="Messages found" className="mt-4">
+                  <h2 className={SECTION_TITLE}>
+                    Messages
+                    <span className="text-xs font-normal text-ink-400 tabular-nums">
+                      {data.results.length}
+                      {data.truncated ? "+" : ""}
+                    </span>
+                  </h2>
+                  <ul className={LIST}>
+                    {data.results.map((result) => (
+                      <MessageRow key={result.message.id} found={result} words={words} />
+                    ))}
+                  </ul>
+                  {data.truncated && MORE_MATCH}
+                </section>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+    </>
+  );
+}

@@ -1335,6 +1335,36 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
   });
 });
 
+describe("a limit or a used-up balance on Kimi Code and DeepSeek Harness (T-217)", () => {
+  beforeEach(() => ready());
+
+  it.each([
+    ["kimi", "rate_limited"],
+    ["dsh", "quota"],
+    ["dsh", "rate_limited"],
+  ])("%s: a %s turn holds the account's agents back as a usage limit, not as the agent's failure", async (runtime, errorClass) => {
+    await setAgentRuntime(database.db, workspace.agentId, runtime);
+    await say(channel, `${mention} first`);
+    await limitReached(await runIdOf(workspace.agentId), { errorClass, reason: "Limit reached." });
+    await say(channel, `${mention} again`);
+
+    expect(await limits()).toMatchObject([{ credentialKey: `${workspace.runnerId}/${runtime}`, runtime, failure: errorClass }]);
+    expect(await queued()).toMatchObject([{ reason: "usage_limit", runtime }]);
+    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(0);
+  });
+
+  it.each(["kimi", "dsh"])("%s: a balance used up is a failure of the agent's, which backs off", async (runtime) => {
+    await setAgentRuntime(database.db, workspace.agentId, runtime);
+    await say(channel, `${mention} first`);
+    await limitReached(await runIdOf(workspace.agentId), { errorClass: "billing", reason: "Insufficient Balance" });
+    await say(channel, `${mention} again`);
+
+    expect(await limits()).toEqual([]);
+    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(1);
+    expect(await queued()).toMatchObject([{ reason: "backoff" }]);
+  });
+});
+
 describe("a Run that its daemon reports on", () => {
   beforeEach(() => ready());
 
@@ -1592,11 +1622,13 @@ describe("the session a Run continues", () => {
   });
 
   it("is the latest of several there on this machine, passing over a Run that never opened one", async () => {
-    const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId };
+    const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, runtime: "claude" };
     const elsewhere = await database.db.transaction(seedWorkspace);
     await database.db.insert(runs).values([
       // Another machine's runtime keeps its own sessions.
       { ...ended, runnerId: elsewhere.runnerId, status: "stopped", runtimeSessionId: "on-another-machine", startedAt: ago(1), endedAt: ago(1) },
+      // Another runtime's, from before the agent was switched back to the one it runs now.
+      { ...ended, runtime: "codex", status: "stopped", runtimeSessionId: "of-another-runtime", startedAt: ago(7), endedAt: ago(5) },
       { ...ended, status: "stopped", runtimeSessionId: "the-latest", startedAt: ago(4), endedAt: ago(2) },
       { ...ended, status: "stopped", runtimeSessionId: "an-older-one", startedAt: ago(9), endedAt: ago(8) },
       // Failed before its runtime opened a session.
@@ -1621,6 +1653,44 @@ describe("the session a Run continues", () => {
 
     expect((await allRuns()).map((each) => each.status)).toEqual(["stopped", "starting"]);
     expect(starts()).toMatchObject([{ runtime, resume: `${runtime}-session` }]);
+  });
+
+  it.each(["kimi", "dsh"] as const)("is the one a %s Run had, and none of the runtime the agent ran before it was switched", async (runtime) => {
+    await say(channel, `${mention} first`);
+    const [old] = await allRuns();
+    await turnEnds(old?.id ?? "", "ok", { session: "claude-session" });
+    await orchestrator.handleFrame(workspace.runnerId, { type: "run:stopped", run_id: old?.id ?? "", reason: "idle" });
+    await database.db.update(actors).set({ runtime }).where(eq(actors.id, workspace.agentId));
+    sent = [];
+    advance(MINUTE);
+
+    await say(channel, `${mention} on the new runtime`);
+    expect(starts()).toMatchObject([{ runtime }]);
+    expect(starts()[0]).not.toHaveProperty("resume");
+
+    const [, next] = await allRuns();
+    await turnEnds(next?.id ?? "", "ok", { session: `${runtime}-session` });
+    await orchestrator.handleFrame(workspace.runnerId, { type: "run:stopped", run_id: next?.id ?? "", reason: "idle" });
+    sent = [];
+    advance(MINUTE);
+
+    await say(channel, `${mention} once more`);
+    expect(starts()).toMatchObject([{ runtime, resume: `${runtime}-session` }]);
+    expect((await allRuns()).map((each) => each.runtime)).toEqual(["claude", runtime, runtime]);
+  });
+
+  it("is new back on a runtime that another runtime followed there, so nothing it handled is missed", async () => {
+    const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId };
+    const elsewhere = await database.db.transaction(seedWorkspace);
+    await database.db.insert(runs).values([
+      { ...ended, runtime: "claude", status: "stopped", runtimeSessionId: "before-the-switch", startedAt: ago(9), endedAt: ago(8) },
+      // On another machine, and with no session of its own: it handled the conversation all the same.
+      { ...ended, runnerId: elsewhere.runnerId, runtime: "kimi", status: "stopped", startedAt: ago(4), endedAt: ago(2) },
+    ]);
+
+    await say(channel, `${mention} back on Claude Code`);
+    expect(starts()).toMatchObject([{ runtime: "claude" }]);
+    expect(starts()[0]).not.toHaveProperty("resume");
   });
 
   it("is new for a conversation the agent has no session in", async () => {
@@ -2455,7 +2525,7 @@ describe("a session gone cold with a large context (T-26)", () => {
   });
 
   it("is weighed alone: one judged cold is not passed over for an older session, nor for another machine's", async () => {
-    const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId };
+    const ended = { agentId: workspace.agentId, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, runtime: "claude" };
     const elsewhere = await database.db.transaction(seedWorkspace);
     await database.db.insert(runs).values([
       // Another machine's session, the latest and warm: not this machine's to resume.

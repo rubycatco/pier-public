@@ -46,6 +46,8 @@ const CASES: readonly { readonly name: string; readonly text: string; readonly m
     text: "dm:carol+pick:110 [2] @sam",
     mentions: ["sam"],
   },
+  { name: "a mention right after a bare address and Chinese punctuation counts", text: "见https://x.com/a，@tibo 看下", mentions: ["tibo"] },
+  { name: "so does one after a closing full-width parenthesis", text: "（https://x.com/a）@pick", mentions: ["pick"] },
   // Too deep to parse quickly (the parser is quadratic in nesting, and overflows its stack): matched as written.
   { name: "a pathologically deep nesting is matched as written", text: `${"- ".repeat(50_000)}\`@x\``, mentions: ["x"] },
   { name: "ordinary nesting is still parsed", text: `${"- ".repeat(50)}\`@x\``, mentions: [] },
@@ -82,6 +84,7 @@ describe("pierRefs mention linkification matches server mentionedHandles on auto
   const allHandles = new Set(["marlow", "v50", "tibo", "pick", "max", "sam", "carol", "a", "b", "c", "x", "bad"]);
 
   it.each(RENDERABLE_CASES)("$name", ({ text, mentions }) => {
+    // As the page renders it: remark-gfm and `autolinkEnd` (both in `parseMarkdown`), then `pierRefs`.
     const tree = parseMarkdown(text) as MdastNode;
     pierRefs({ mentionedHandles: allHandles, myHandle: "carol" })(tree);
     const linked = [

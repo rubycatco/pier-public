@@ -985,7 +985,20 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
 
     try {
       const page = await context.newPage();
+      let precompressedRootSeen = false;
+      let precompressedAssetSeen = false;
+      page.on("response", (response) => {
+        const encoding = response.headers()["content-encoding"];
+        const vary = response.headers()["vary"] ?? "";
+        if ((encoding === "br" || encoding === "gzip") && /accept-encoding/i.test(vary)) {
+          const url = new URL(response.url());
+          if (url.pathname === "/" || url.pathname === "/index.html") precompressedRootSeen = true;
+          if (url.pathname.startsWith("/assets/") && url.pathname.endsWith(".js")) precompressedAssetSeen = true;
+        }
+      });
       await page.goto(server.url, { waitUntil: "networkidle" });
+      expect(precompressedRootSeen).toBe(true);
+      expect(precompressedAssetSeen).toBe(true);
       const initialCaches = await waitForServiceWorkerShellCaches(page);
       expect(initialCaches).toHaveLength(1);
       const [cacheOne] = initialCaches;
@@ -1099,19 +1112,17 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await apiCall("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: missedText }, secondHuman.token);
 
       // Returning to the foreground triggers a single ping probe, times out after 3s, reconnects, verifies /api/me, and catches up.
-      const startedAt = Date.now();
       await page.evaluate(`(() => {
         document.dispatchEvent(new Event("visibilitychange"));
         window.dispatchEvent(new Event("pageshow"));
         window.dispatchEvent(new Event("online"));
       })()`);
 
-      await page.getByText(missedText).waitFor({ timeout: 10_000 });
-      const elapsedMs = Date.now() - startedAt;
+      // Exactly: the conversation list's preview ("@bob: Message sent while…") may hold the same words.
+      // The 10 s this waits is the bound on recovery: the 3 s probe and a reconnect, far from the 45 s of silence.
+      await page.getByText(missedText, { exact: true }).waitFor({ timeout: 10_000 });
       expect(clientPingsSeen).toBe(1);
       expect(wsConnections).toBe(2);
-      // Recovered via the 3s probe budget + reconnect, nowhere near the 45s silence threshold.
-      expect(elapsedMs).toBeLessThan(10_000);
       expect(await page.getByRole("button", { name: "Send" }).isVisible()).toBe(true);
 
       // Healthy live connection: returning to foreground after the coalesce window sends 1 ping/pong and stays on socket #2.
@@ -1126,4 +1137,124 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await context.close();
     }
   }, 30_000);
+
+  it("recovers from failed lazy route and secondary panel chunk loads with Retry without white-screening or blocking the channel", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      serviceWorkers: "block",
+    });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
+      const composer = page.locator(`textarea[aria-label="Message ${channel}"]`);
+      await composer.waitFor();
+
+      // Track document reloads via both a JS window sentinel and Playwright's `load` event so any
+      // accidental `window.location.reload()` from `vite:preloadError` fails the test immediately.
+      let pageReloads = 0;
+      page.on("load", () => {
+        pageReloads += 1;
+      });
+      await page.evaluate("window.__pierNoReloadSentinel = 'alive'");
+
+      // 1. Secondary panel chunk failure while ONLINE (weak network): must NOT trigger an automatic
+      //    page reload; the error renders inside the Details side panel while the channel stream and
+      //    composer keep unsent text and stay editable. Clicking Try again recovers with 0 reloads.
+      await composer.fill("Unsent draft before panel failure");
+      let blockChannelDetails = true;
+      await page.route("**/assets/ChannelDetailsPane-*.js", async (route) => {
+        if (blockChannelDetails) {
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.getByRole("button", { name: "Details", exact: true }).click();
+
+      const detailsPane = page.locator(`section[aria-label="Details of ${channel}"]`);
+      await detailsPane
+        .getByRole("alert")
+        .filter({ hasText: /Could not load channel details\./i })
+        .waitFor({ timeout: 10_000 });
+      expect(pageReloads).toBe(0);
+      expect(await page.evaluate("window.__pierNoReloadSentinel")).toBe("alive");
+      // Channel composer keeps the draft and stays editable beside the failed side panel.
+      expect(await composer.inputValue()).toBe("Unsent draft before panel failure");
+      await composer.fill("Still editable while panel chunk failed");
+      expect(await composer.inputValue()).toBe("Still editable while panel chunk failed");
+
+      // Restore the chunk and retry inside the panel without reloading the document.
+      blockChannelDetails = false;
+      await detailsPane.getByRole("button", { name: "Try again" }).click();
+      await page.locator("#channel-details").waitFor({ timeout: 10_000 });
+      expect(pageReloads).toBe(0);
+      expect(await page.evaluate("window.__pierNoReloadSentinel")).toBe("alive");
+
+      // Close Details and clear the draft before testing a lazy top-level route failure.
+      await detailsPane.getByRole("button", { name: "Close channel details" }).click();
+      await composer.fill("");
+
+      // 2. Top-level lazy route chunk failure while OFFLINE (Board): shows offline recovery prompt
+      //    (no white screen), keeps the sidebar interactive, and recovers via Try again on reconnect.
+      let blockBoard = true;
+      await page.route("**/assets/Board-*.js", async (route) => {
+        if (blockBoard) {
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      await context.setOffline(true);
+      await page.evaluate('window.dispatchEvent(new Event("offline"))');
+      await page.locator('nav[aria-label="Conversations"]').getByRole("link", { name: /^Board\b/ }).click();
+
+      const routeAlert = page.locator("main").getByRole("alert").filter({ hasText: /Could not load this page/i });
+      await routeAlert.waitFor({ timeout: 10_000 });
+      expect(await routeAlert.textContent()).toMatch(/while offline/i);
+      expect(await page.locator("main").getByRole("button", { name: "Reload page" }).isVisible()).toBe(true);
+
+      // Sidebar remains interactive: user can navigate back to the channel while offline (clearing the route error).
+      await page.locator('nav[aria-label="Conversations"]').getByRole("link", { name: new RegExp(`^${channel.slice(1)}\\b`) }).click();
+      await page.locator("main header").getByRole("heading", { name: channel.slice(1) }).waitFor({ timeout: 10_000 });
+      expect(await routeAlert.count()).toBe(0);
+
+      // Return to Board while still blocked, then restore network and click Try again.
+      await page.locator('nav[aria-label="Conversations"]').getByRole("link", { name: /^Board\b/ }).click();
+      await routeAlert.waitFor({ timeout: 10_000 });
+
+      blockBoard = false;
+      await context.setOffline(false);
+      await page.evaluate('window.dispatchEvent(new Event("online"))');
+      await page.locator("main").getByRole("button", { name: "Try again" }).click();
+      await page.getByRole("heading", { name: "Board", exact: true }).waitFor({ timeout: 10_000 });
+      expect(pageReloads).toBe(0);
+
+      // 3. Navigating from a failed DocPage directly to another Doc while ONLINE (resetKey change
+      //    without clicking Try again) must neither auto-reload nor reuse the cached rejection.
+      let blockDocPage = true;
+      await page.route("**/assets/DocPage-*.js", async (route) => {
+        if (blockDocPage) {
+          await route.abort("failed");
+          return;
+        }
+        await route.continue();
+      });
+
+      await page.evaluate(`location.hash = "#/d/D-999999"`);
+      await routeAlert.waitFor({ timeout: 10_000 });
+      expect(pageReloads).toBe(0);
+      expect(await page.evaluate("window.__pierNoReloadSentinel")).toBe("alive");
+
+      blockDocPage = false;
+      await page.evaluate(`location.hash = ${JSON.stringify(`#/d/${docRef}`)}`);
+      await page.getByText("PWA Shell Upgrade Doc", { exact: true }).first().waitFor({ timeout: 10_000 });
+      expect(pageReloads).toBe(0);
+      expect(await page.evaluate("window.__pierNoReloadSentinel")).toBe("alive");
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
 });

@@ -79,6 +79,10 @@ export function sidebarActivityIndicator(inbox: InboxResponse | undefined): Side
 /**
  * True when `Activity` has any item waiting on the signed-in person or any unread update
  * across followed threads, Tasks, or Docs.
+ *
+ * A response with `board` or `docs` but without `threads` comes from a server that predates the
+ * `threads` summary: thread unread is then read from this page's entries, as
+ * `sidebarActivityIndicator` does. A `threads` summary, when present, is the only source.
  */
 export function hasActivityAttention(
   inbox: Pick<InboxResponse, "board" | "docs" | "threads"> & { readonly entries?: readonly InboxResponse["entries"][number][] | undefined } | undefined,
@@ -92,8 +96,11 @@ export function hasActivityAttention(
       (inbox.docs?.needs_me ?? 0) > 0 ||
       inbox.docs?.needs_me_capped === true ||
       inbox.docs?.has_unread === true ||
-      (inbox.threads?.unread ?? 0) > 0 ||
-      inbox.threads?.unread_capped === true
+      (inbox.threads === undefined
+        ? inbox.entries?.some(
+            (entry) => entry.conversation.kind === "thread" && (entry.unread > 0 || entry.unread_capped === true),
+          ) === true
+        : inbox.threads.unread > 0 || inbox.threads.unread_capped)
     );
   }
   return (

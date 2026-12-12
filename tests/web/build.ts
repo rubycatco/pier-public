@@ -26,8 +26,12 @@ export default async function setup(project: TestProject) {
 
   async function prepare(files: readonly string[]) {
     const paths = files.map((file) => relative(root, file).split(sep).join("/"));
-    if (!paths.some((path) => /^tests\/web(?:[^/]*|\/.*)\.test\.ts$/.test(path))) return;
-    if (!(await import("./available.ts")).hasWebKit) return;
+    const needsBundleOnly = paths.includes("tests/webBundleBudget.test.ts");
+    const needsBrowser = paths.some(
+      (path) => path !== "tests/webBundleBudget.test.ts" && /^tests\/web(?:[^/]*|\/.*)\.test\.ts$/.test(path),
+    );
+    if (!needsBundleOnly && !needsBrowser) return;
+    if (!needsBundleOnly && !(await import("./available.ts")).hasWebKit) return;
     const buildRoot = directory ??= await mkdtemp(join(tmpdir(), "pier-web-build-"));
     const build = async (key: "webBuild" | "webUpgradeBuild", stamp: string) => {
       const outDir = join(buildRoot, stamp);

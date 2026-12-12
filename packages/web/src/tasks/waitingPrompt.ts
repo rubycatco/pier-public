@@ -451,3 +451,31 @@ export function splitWaitingPrompt(note: string | null | undefined, options: { r
     hasMore: true,
   };
 }
+
+/**
+ * A bare GitHub pull request or issue address: not already the target of a Markdown link or inside `<…>`, nor the
+ * destination of a reference definition (`[pr]: https://…`).
+ */
+const BARE_GITHUB_ITEM = /(?<![(<[\w/])(?<!^[ \t]*\[[^\]\n]+\]:[ \t]*)https:\/\/github\.com\/[\w.-]+\/([\w.-]+)\/(?:pull|issues)\/(\d+)(?![\w/#?.-]*[\w/#?-])/gm;
+
+/** Fenced code blocks (to their closing fence, or the end) and inline code spans, which are shown as written. */
+const MARKDOWN_CODE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))|(`+)[\s\S]*?[^`]\2(?!`)/gm;
+
+/**
+ * Writes bare GitHub pull request and issue addresses in a request as short links named `repo#n`, so a card's two
+ * lines go to the words rather than to `https://github.com/owner/repo/pull/n`. Code spans and blocks, and everything
+ * else, are left as they are.
+ */
+export function shortenPullRequestLinks(markdown: string): string {
+  let out = "";
+  let from = 0;
+  for (const code of markdown.matchAll(MARKDOWN_CODE)) {
+    out += shortenProse(markdown.slice(from, code.index)) + code[0];
+    from = code.index + code[0].length;
+  }
+  return out + shortenProse(markdown.slice(from));
+}
+
+function shortenProse(text: string): string {
+  return text.replace(BARE_GITHUB_ITEM, (url: string, repo: string, number: string) => `[${repo}#${number}](${url})`);
+}

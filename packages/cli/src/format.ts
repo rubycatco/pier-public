@@ -17,8 +17,10 @@ import {
   formatMessage,
   formatMinute as minute,
   formatNotWoken,
+  formatNotWokenArchived,
   formatWakeWait,
   QUOTE_GUTTER,
+  threadOf,
   type NotWoken,
   type SendMessageResponse,
   type WakeDto,
@@ -34,11 +36,14 @@ import {
   type ChannelsResponse,
   type RenameChannelResponse,
   type ConversationDto,
+  type RefSourceDto,
+  type RefsResponse,
   type DocCommentDto,
   type DocConflictDetails,
   type DocContentResponse,
   type OverwritesOthersDetails,
   type SubmitDocResponse,
+  type DocDto,
   type DocsResponse,
   type EditDocResponse,
   type RefusedDocEdit,
@@ -63,8 +68,8 @@ export const withJoined = (receipt: string, response: Pick<SendMessageResponse, 
     : `${receipt}\nAdded ${response.joined.handles.map((handle) => `@${handle}`).join(", ")} to #${response.joined.channel}: mentioned there, and not in it until now.`;
 
 /** A receipt, and after it a line when what was sent or done did not wake the agents it would have. */
-export const withNotWoken = (receipt: string, response: { readonly not_woken?: NotWoken | undefined }): string =>
-  response.not_woken === undefined ? receipt : `${receipt}\n${formatNotWoken(response.not_woken)}`;
+export const withNotWoken = (receipt: string, response: { readonly not_woken?: NotWoken | undefined; readonly not_woken_archived?: readonly string[] | undefined }): string =>
+  [receipt, ...(response.not_woken === undefined ? [] : [formatNotWoken(response.not_woken)]), ...(response.not_woken_archived?.length ? [formatNotWokenArchived(response.not_woken_archived)] : [])].join("\n");
 
 const fromNow = (wake: WakeDto, now: Date): string => {
   const seconds = (Date.parse(wake.due_at) - now.getTime()) / 1_000;
@@ -116,17 +121,63 @@ export function formatMessages(response: ReadMessagesResponse): string {
   const { conversation, messages, last_seq: lastSeq, last_read_seq: lastReadSeq } = response;
   const first = messages.at(0);
   const last = messages.at(-1);
+  // A thread's replies are counted within it: called replies, so that no number reads as a message of the conversation above.
+  const thread = threadOf(conversation);
+  const noun = thread === undefined ? "message" : "reply";
   if (first === undefined || last === undefined) {
-    return `${conversation.target}: nothing to show (${lastSeq} messages, read up to ${lastReadSeq}).`;
+    return `${conversation.target}: nothing to show (${lastSeq} ${thread === undefined ? "messages" : "replies"}, read up to ${lastReadSeq}).`;
   }
 
-  const range = first === last ? `message ${first.conv_seq}` : `messages ${first.conv_seq} to ${last.conv_seq}`;
+  const range = first === last ? `${noun} ${first.conv_seq}` : `${thread === undefined ? "messages" : "replies"} ${first.conv_seq} to ${last.conv_seq}`;
   const unreadLeft =
     lastReadSeq < lastSeq
       ? `\n\nRead up to ${lastReadSeq} of ${lastSeq}. \`pier read '${conversation.target}' --unread\` continues from there.`
       : "";
-  const shown = messages.map((message) => formatMessage(message) + threadLine(conversation, message));
+  const shown = messages.map((message) => formatMessage(message, thread) + threadLine(conversation, message));
   return `${conversation.target}: ${range} of ${lastSeq}\n\n${shown.join("\n\n")}${unreadLeft}`;
+}
+
+/**
+ * One reference, or with `group=place` one place, that refers to something: how to read it, who wrote it, the Doc's
+ * title or that a Task was made from it, when, how many references the place holds, and its line.
+ */
+function formatRefSource(source: RefSourceDto): string {
+  const who =
+    source.kind === "task"
+      ? "made from this message"
+      : source.kind === "doc"
+        ? `"${source.title ?? ""}"${source.line === undefined || source.count !== undefined ? "" : `  line ${source.line}`}`
+        : `@${source.sender_handle ?? "?"}`;
+  const notes = [
+    ...(source.count !== undefined && source.count > 1 ? [`${source.count} times in ${source.conversation_target}`] : []),
+    ...(source.made_from === true && source.kind !== "task" ? [`${source.conversation_target} was made from this message`] : []),
+  ];
+  const noted = notes.length === 0 ? "" : `  · ${notes.join(", ")}`;
+  return `  ${source.ref}  ${who}  ${minute(source.at)}${noted}\n  ${QUOTE_GUTTER}${source.excerpt}`;
+}
+
+const placesWord = (count: number): string => (count === 1 ? "1 place" : `${count} places`);
+
+/** After `pier read` of a Task, a Doc or a message: the places that refer to it (`group=place`), and how to list each reference. */
+export function formatRefsFooter({ ref, sources, total }: RefsResponse): string {
+  if (total === 0) return `\n\nNothing refers to ${ref} yet.`;
+  const left = total - sources.length;
+  const more = left > 0 ? `\nAnd ${left} more ${left === 1 ? "place" : "places"}: pier read '${ref}' --refs lists each reference, the oldest last.` : "";
+  return `\n\nReferenced in ${placesWord(total)}, latest first:\n${sources.map(formatRefSource).join("\n")}${more}`;
+}
+
+/** After `pier read <ref> --unread`: the places new since it last listed them (`group=place`); nothing when there are none. */
+export function formatNewRefsFooter({ ref, sources, total }: RefsResponse): string {
+  if (total === 0) return "";
+  const left = total - sources.length;
+  const more = left > 0 ? `\nAnd ${left} more ${left === 1 ? "place" : "places"}: pier read '${ref}' --refs lists each reference, the oldest last.` : "";
+  return `\n\nNew references to ${ref} since you last read it, in ${placesWord(total)}, latest first:\n${sources.map(formatRefSource).join("\n")}${more}`;
+}
+
+/** `pier read <ref> --refs`: each reference to it. */
+export function formatAllRefs({ ref, sources, total }: RefsResponse): string {
+  if (total === 0) return `Nothing refers to ${ref} yet.`;
+  return `${ref} is referred to ${total === 1 ? "once" : `${total} times`}, newest first:\n${sources.map(formatRefSource).join("\n")}`;
 }
 
 /** Under the message of a channel or a direct conversation that has a thread: how many replies, and how to read them. */
@@ -161,10 +212,10 @@ export function formatSearch({ results, truncated, docs, docs_truncated: docsTru
     sections.push(`${found.join("\n\n")}${more}\n\n\`pier doc show D-<n>\` shows a Doc.`);
   }
   if (results.length > 0) {
-    const found = results.map(({ conversation, message }) => `${conversation.target}\n${formatMessage(message)}`).join("\n\n");
-    const first = results.at(-1);
+    const found = results.map(({ conversation, message }) => `${conversation.target}\n${formatMessage(message, threadOf(conversation))}`).join("\n\n");
+    const best = results[0];
     const more = truncated ? "\n\nMore messages match." : "";
-    const around = first === undefined ? "" : `\n\n\`pier read '${first.conversation.target}' --after ${first.message.conv_seq - 1}\` reads on from a message.`;
+    const around = best === undefined ? "" : `\n\n\`pier read '${best.conversation.target}' --after ${best.message.conv_seq - 1}\` reads on from a message.`;
     sections.push(`${found}${more}${around}`);
   }
   const narrow = truncated || docsTruncated ? "\n\nTo see fewer, add words or narrow it with --in; to see more, raise --limit." : "";
@@ -503,8 +554,11 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
   return lines.join("\n");
 }
 
-/** What `pier task workspace` answers: where to work, and what state the place is in. */
-export function formatTaskWorkspace({ task_ref: ref, workspace, created, setup, started_from: start, setup_skipped: skipped }: TaskWorkspaceResponse): string {
+/** What `pier task workspace` answers: where to work, its state, and its AGENTS.md, which no runtime loads by itself. */
+export const formatTaskWorkspace = (response: TaskWorkspaceResponse, guide?: string): string =>
+  guide === undefined ? workspaceState(response) : `${workspaceState(response)}\nRead ${guide} before editing this worktree.`;
+
+function workspaceState({ task_ref: ref, workspace, created, setup, started_from: start, setup_skipped: skipped }: TaskWorkspaceResponse): string {
   const at = start === undefined || start === null ? "" : `${start.commit.slice(0, 10)} ${start.subject}`;
   const where = [
     `${ref} works in ${workspace.path}`,
@@ -546,16 +600,38 @@ export function formatTaskWorkspace({ task_ref: ref, workspace, created, setup, 
   ].join("\n");
 }
 
-export function formatDocs(response: DocsResponse): string {
-  if (response.docs.length === 0) return "No Docs.";
-  return table(
-    response.docs.map((doc) => [doc.ref, `v${doc.version}`, doc.status, doc.home === null ? "" : doc.home.target, doc.title]),
+const docRow = (doc: DocDto): string[] => [doc.ref, `v${doc.version}`, doc.status, doc.home === null ? "" : doc.home.target, doc.title];
+
+/**
+ * `pier doc list`: a table of the Docs, newest first. Once any of them is in a folder, they are grouped under
+ * their folders, in the folders' order, and those in none come last under "(no folder)".
+ */
+export function formatDocs(response: DocsResponse, listed: { readonly archived?: boolean; readonly folder?: string | undefined } = {}): string {
+  if (response.docs.length === 0) {
+    const what = listed.archived === true ? "No archived Docs" : "No Docs";
+    return listed.folder === undefined ? `${what}.` : `${what} in ${listed.folder}.`;
+  }
+  if (response.docs.every((doc) => doc.folder == null)) return table(response.docs.map(docRow));
+
+  const folders = [...new Set(response.docs.map((doc) => doc.folder ?? null))].toSorted((a, b) =>
+    a === null ? 1 : b === null ? -1 : a < b ? -1 : a > b ? 1 : 0,
   );
+  // One table, so that the columns line up across the groups; each group's heading is put in before its rows.
+  const rows = folders.flatMap((folder) => response.docs.filter((doc) => (doc.folder ?? null) === folder).map((doc) => ({ folder, cells: ["", ...docRow(doc)] })));
+  const lines = table(rows.map((entry) => entry.cells)).split("\n");
+  return rows
+    .flatMap((entry, index) => [
+      ...(index === 0 || rows[index - 1]?.folder !== entry.folder ? [entry.folder === null ? "(no folder)" : `${entry.folder}/`] : []),
+      lines[index] ?? "",
+    ])
+    .join("\n");
 }
 
 /** A Doc's text, each line in a gutter; with `blame`, each block's gutter names who last changed it. */
 const docHeader = ({ doc }: DocContentResponse): string =>
-  `${doc.ref}  ${doc.title}  (version ${doc.version}, ${doc.status}${doc.home === null ? "" : `, home ${doc.home.target}`})`;
+  `${doc.ref}  ${doc.title}  (version ${doc.version}, ${doc.status}${doc.home === null ? "" : `, home ${doc.home.target}`}${
+    doc.folder == null ? "" : `, in ${doc.folder}/`
+  })`;
 
 const docGutter = (text: string): string => text.split("\n").map((line) => `│ ${line}`).join("\n");
 

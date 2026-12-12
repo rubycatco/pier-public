@@ -205,7 +205,7 @@ async function markSeen(tx: DbTx, actorId: string, docId: string, seq: number): 
     .values({ actorId, targetKind: "doc", targetId: docId, lastReadSeq: seq })
     .onConflictDoUpdate({
       target: [readStates.actorId, readStates.targetKind, readStates.targetId],
-      set: { lastReadSeq: sql`GREATEST(${readStates.lastReadSeq}, excluded.last_read_seq)`, updatedAt: sql`now()` },
+      set: { lastReadSeq: sql`GREATEST(${readStates.lastReadSeq}, excluded.last_read_seq)` },
     });
 }
 

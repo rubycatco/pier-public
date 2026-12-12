@@ -396,6 +396,23 @@ async function catchUpOpenTimelines(
   );
 }
 
+/**
+ * Fetches what is new in the open direct conversations of two others the owner looks on at, and in their threads
+ * (T-235). The server tells the owner's page nothing of them as it happens, so the page asks while one is open:
+ * what was loaded, scrolled back to included, stays, and the new messages are added after it. A thread with no
+ * reply yet is asked again too, as its first reply may have come.
+ */
+export async function catchUpLookedOn(api: Api, queries: QueryClient): Promise<void> {
+  await Promise.all([
+    queries.invalidateQueries({ queryKey: ["threads"] }),
+    catchUpOpenTimelines(
+      api,
+      queries,
+      (timeline) => timeline.conversation === undefined || timeline.conversation.between !== undefined,
+    ),
+  ]);
+}
+
 /** The event socket (re)connected: anything may have changed while nobody was listening. */
 export async function refreshEverything(api: Api, queries: QueryClient): Promise<void> {
   await Promise.all([
@@ -434,6 +451,8 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
     return Promise.all([
       queries.invalidateQueries({ queryKey: ["docs"] }),
       queries.invalidateQueries({ queryKey: ["inbox", "activity"] }),
+      // A Doc's text now may refer to more, or fewer, things than before (T-212).
+      queries.invalidateQueries({ queryKey: ["refs"] }),
     ]).then(() => undefined);
   }
   // Actor profile updates (such as a person's chosen avatar seed) refresh actor lists, /api/me, and channel rosters.
@@ -442,6 +461,8 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
       queries.invalidateQueries({ queryKey: ["actors"] }),
       queries.invalidateQueries({ queryKey: ["me"] }),
       queries.invalidateQueries({ queryKey: ["manage", "members"] }),
+      // An agent archived or unarchived elsewhere (T-239) moves between Manage → Agents' lists.
+      queries.invalidateQueries({ queryKey: ["manage", "agents"] }),
     ]).then(() => undefined);
   }
   if (event.type === "channels:updated") {
@@ -496,6 +517,8 @@ export async function applyChange(api: Api, queries: QueryClient, event: ChangeE
   if (event.type === "conv:updated") {
     await Promise.all([
       queries.invalidateQueries({ queryKey: ["inbox"] }),
+      // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).
+      queries.invalidateQueries({ queryKey: ["refs"] }),
       // The conversation may be a thread under a message of an open channel: its count of replies changed.
       queries.invalidateQueries({ queryKey: ["threads"] }),
       // An agent's wake is set, called off and comes due with a line in its conversation.

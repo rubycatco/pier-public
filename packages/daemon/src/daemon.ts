@@ -13,7 +13,6 @@ import { setTimeout as sleep } from "node:timers/promises";
 import {
   CACHE_COUNTS,
   MODEL_USAGE_LIMIT,
-  RUNTIME_CATALOG_LIMITS,
   RUNTIME_USAGE_TIMING,
   type ModelUsageDto,
   type RuntimeLimitResetFrame,
@@ -24,15 +23,15 @@ import {
   type RunEventFrame,
   type RunLogsRequestFrame,
   type RunSideQuestionFrame,
-  type RunnerModelsFrame,
   type RunnerPauseDto,
   MACHINE_REPORT_INTERVAL_MS,
   RUNNER_PROTOCOLS,
   type RunStartFrame,
-  type RuntimeCatalogDto,
   type ServerFrame,
+  TASK_PR_WATCH_FEATURE,
   TASK_PRS_FEATURE,
   type TaskPrsRequestFrame,
+  type TaskPrWatchRequestFrame,
   type TokenUsage,
   type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
@@ -40,6 +39,7 @@ import {
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
+import { listRuntimeModels, reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS } from "./runtimeModels.ts";
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
@@ -47,6 +47,7 @@ import { startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./
 import { readTranscript } from "./runs/transcripts.ts";
 import { readMachine, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, removeDrainStatus, writeDrainStatus } from "./service/drainStatus.ts";
+import { watchPullRequests } from "./workspaces/prWatch.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
 
 export interface DaemonOptions {
@@ -78,10 +79,14 @@ export interface DaemonOptions {
   readonly link?: Pick<ServerLinkOptions, "heartbeatMs" | "reconnectBaseMs" | "reconnectMaxMs">;
   /** Reads a Task's open and merged pull requests; tests give one that does not ask GitHub. */
   readonly readPrs?: typeof readPullRequests;
+  /** Reads how the watched Tasks' pull requests stand; tests give one that does not ask GitHub. */
+  readonly watchPrs?: typeof watchPullRequests;
   /** Reads the machine's memory and disk for `runner:machine`; tests give a scripted one. */
   readonly readMachine?: (pierHome: string) => Promise<MachineReading>;
   /** How often the machine's memory and disk are reported while connected. Default `MACHINE_REPORT_INTERVAL_MS`. */
   readonly machineReportMs?: number;
+  /** How often the runtimes are asked again what they offer while connected. Default `RUNTIME_MODELS_INTERVAL_MS`. */
+  readonly runtimeModelsMs?: number;
 }
 
 export interface Daemon {
@@ -249,7 +254,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
         background: background.list(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -320,15 +325,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     state.throttleTimer.unref();
   }
 
-  /**
-   * What each runtime here offers, asked once: listing starts the runtimes, and a login or a new version changes
-   * it only now and then. A later connection is sent the same list; restarting the daemon asks again.
-   */
-  let runtimeModels: Promise<RunnerModelsFrame> | undefined;
-  function sendRuntimeModels(): void {
-    runtimeModels ??= listRuntimeModels(options.loadDriver ?? loadRuntimeDriver, options.pierHome);
-    runtimeModels.then((frame) => link.send(frame)).catch((error: unknown) => console.error("Listing the runtimes' models failed:", error));
-  }
+  /** What each runtime here offers: asked on each connection and every `runtimeModelsMs` (`runtimeModels.ts`). */
+  const runtimeModels = reportRuntimeModels({
+    list: () => listRuntimeModels(options.loadDriver ?? loadRuntimeDriver, options.pierHome),
+    connected: () => linked && link.connected,
+    send: (frame) => link.send(frame),
+    everyMs: options.runtimeModelsMs ?? RUNTIME_MODELS_INTERVAL_MS,
+  });
 
   /** Reads the machine and tells the server; one reading at a time, and none while disconnected. */
   let readingMachine = false;
@@ -526,6 +529,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     link.send({ type: "task:prs", request_id: frame.request_id, ...found });
   }
 
+  /** How the pull requests of the Tasks asked about stand now (T-209); a fault answers every Task with it, so no one waits. */
+  async function sendPrWatch(frame: TaskPrWatchRequestFrame): Promise<void> {
+    const tasks = await (options.watchPrs ?? watchPullRequests)(frame).catch((error: unknown) => {
+      const said = error instanceof Error ? error.message.slice(0, 2_000) : String(error).slice(0, 2_000);
+      return frame.tasks.map((task) => ({ task_ref: task.task_ref, prs: [], error: said }));
+    });
+    link.send({ type: "task:pr_watch", request_id: frame.request_id, tasks });
+  }
+
   /**
    * Answers a side question. Sent again on each later connection until the server has it, as a turn's end is:
    * what the question spent counts even when the connection dropped as it was sent, and nobody waits any more.
@@ -701,7 +713,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // Says on each connection whether the runner is paused: a pause lifted while the daemon was away is over.
         if (frame.pause === undefined) resumed();
         else paused(frame.pause);
-        sendRuntimeModels();
+        runtimeModels.welcomed();
         sendMachine();
         const live = new Set(frame.live_run_ids);
         // Also a Run with a frame still being handled: one that is being started is not yet among the running ones.
@@ -740,6 +752,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "task:prs_request":
         void sendOpenPrs(frame);
+        break;
+      case "task:pr_watch_request":
+        void sendPrWatch(frame);
         break;
       case "run:side_question":
         void counted("sideQuestions", () => answerSideQuestion(frame));
@@ -797,6 +812,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       closing ??= (async () => {
         clearInterval(heartbeat);
         clearInterval(machineReport);
+        runtimeModels.close();
         if (drain !== undefined) clearInterval(drain.timer);
         drain = undefined;
         for (const state of reportedRuns.values()) clearThrottle(state);
@@ -814,48 +830,3 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   };
 }
 
-/** How long one runtime may take to list its models before it is reported as unable to. */
-const LIST_MODELS_TIMEOUT_MS = 60_000;
-
-async function listRuntimeModels(loadDriver: (kind: RuntimeKind) => Promise<RuntimeDriver>, cwd: string): Promise<RunnerModelsFrame> {
-  const listed = await Promise.all(
-    RUNTIME_KINDS.map(async (kind): Promise<[RuntimeKind, RuntimeCatalogDto]> => {
-      try {
-        const driver = await loadDriver(kind);
-        if (driver.listModels === undefined) return [kind, { status: "unavailable", reason: "It cannot list its models." }];
-        const timeout = sleep(LIST_MODELS_TIMEOUT_MS, { status: "unavailable", reason: "It took too long to list its models." } as const, { ref: false });
-        return [kind, fitted(await Promise.race([driver.listModels(cwd), timeout]))];
-      } catch (error) {
-        return [kind, fitted({ status: "unavailable", reason: error instanceof Error ? error.message : String(error) })];
-      }
-    }),
-  );
-  return { type: "runner:models", runtimes: Object.fromEntries(listed) };
-}
-
-/**
- * The runtime's list as the server takes it: all runtimes share one frame, so one runtime's long error or odd
- * entry must not get the others' refused. What cannot be shortened, such as an over-long model id, is left out.
- */
-export function fitted(catalog: RuntimeCatalogDto): RuntimeCatalogDto {
-  const limits = RUNTIME_CATALOG_LIMITS;
-  if (catalog.status === "unavailable") return { status: "unavailable", reason: catalog.reason.slice(0, limits.reason) };
-  const fits = (text: string): boolean => text.length > 0 && text.length <= limits.effort;
-  return {
-    status: "ok",
-    models: catalog.models
-      .filter((model) => model.id.length > 0 && model.id.length <= limits.id)
-      .slice(0, limits.models)
-      .map((model) => {
-        const levels = model.effort_levels?.filter(fits).slice(0, limits.effortLevels);
-        return {
-          id: model.id,
-          ...(model.display_name === undefined ? {} : { display_name: model.display_name.slice(0, limits.id) }),
-          ...(levels === undefined ? {} : { effort_levels: levels }),
-          ...(model.default_effort !== undefined && fits(model.default_effort) ? { default_effort: model.default_effort } : {}),
-          ...(model.default === true ? { default: true } : {}),
-        };
-      }),
-    ...(catalog.side_question === true ? { side_question: true } : {}),
-  };
-}

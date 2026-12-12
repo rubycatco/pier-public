@@ -50,9 +50,52 @@ export interface RealPgDatabase {
   drop(): Promise<void>;
 }
 
-/** Creates and migrates a uniquely named database on the server at `DATABASE_URL`. */
+/**
+ * Returns the URL when its Postgres server is on this machine, and throws otherwise.
+ *
+ * Tests create and drop databases on the server, so a `DATABASE_URL` left over from
+ * working with a deployment must never reach one. The message leaves the URL out:
+ * it may hold a password, also in its query.
+ */
+export function localTestServerUrl(serverUrl: string): string {
+  let url: URL;
+  try {
+    url = new URL(serverUrl);
+  } catch {
+    return refuse("it is not a URL");
+  }
+  if (url.protocol !== "postgres:" && url.protocol !== "postgresql:") return refuse("it is not a postgres:// URL");
+
+  // pg takes the host from the `host` parameter when there is one, and from PGHOST when it finds none.
+  const hostParameters = url.searchParams.getAll("host");
+  if (hostParameters.length > 1) return refuse("it names more than one host");
+  const host = (hostParameters[0] ?? url.hostname).toLowerCase();
+  if (host === "") return refuse("it names no host");
+
+  const isSocketDirectory = hostParameters.length === 1 && host.startsWith("/");
+  const isLoopback = host === "localhost" || host === "[::1]" || host === "::1" || isLoopbackIpv4(host);
+  if (!isSocketDirectory && !isLoopback) return refuse("its host is not this machine");
+  return serverUrl;
+}
+
+function refuse(why: string): never {
+  throw new Error(
+    `Refusing to run tests against DATABASE_URL: ${why}. Tests create and drop databases on that server, ` +
+      "so it must be on this machine (localhost, 127.0.0.0/8, ::1 or a Unix socket directory in `?host=`). " +
+      "Unset DATABASE_URL to use the server from `docker compose -f deploy/docker-compose.yml up -d --wait`, or, " +
+      "without the compose plugin, from `docker run -d --rm -e POSTGRES_USER=pier -e POSTGRES_PASSWORD=pier " +
+      "-e POSTGRES_DB=pier -p 127.0.0.1:54329:5432 postgres:17-alpine`.",
+  );
+}
+
+function isLoopbackIpv4(host: string): boolean {
+  const parts = host.split(".");
+  return parts.length === 4 && parts[0] === "127" && parts.every((part) => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+}
+
+/** Creates and migrates a uniquely named database on the local server at `DATABASE_URL`. */
 export async function createRealPgDatabase(): Promise<RealPgDatabase> {
-  const serverUrl = process.env.DATABASE_URL ?? DEV_DATABASE_URL;
+  const serverUrl = localTestServerUrl(process.env.DATABASE_URL ?? DEV_DATABASE_URL);
   const name = `pier_test_${randomUUID().replaceAll("-", "")}`;
 
   const runOnServer = async (statement: string, values: unknown[] = []): Promise<unknown[]> => {
@@ -62,7 +105,7 @@ export async function createRealPgDatabase(): Promise<RealPgDatabase> {
     } catch (cause) {
       throw new Error(
         `Cannot reach Postgres at ${redactPassword(serverUrl)}. Start it with ` +
-          "`docker compose -f deploy/docker-compose.yml up -d --wait`, or point DATABASE_URL at a server.",
+          "`docker compose -f deploy/docker-compose.yml up -d --wait`, or point DATABASE_URL at a server on this machine.",
         { cause },
       );
     }
@@ -136,17 +179,17 @@ export interface TestActor {
   readonly token: string;
 }
 
-/** An actor with a random handle and a working API token. */
+/** An actor with a working API token and a random handle unless `values` names one. */
 export async function createActor(
   tx: DbTx,
   kind: ActorKind,
   values: Partial<typeof schema.actors.$inferInsert> = {},
 ): Promise<TestActor> {
-  const handle = `${kind}-${randomUUID().slice(0, 8)}`;
+  const handle = values.handle ?? `${kind}-${randomUUID().slice(0, 8)}`;
   const actor = firstRow(
     await tx
       .insert(schema.actors)
-      .values({ kind, handle, displayName: handle, ...values })
+      .values({ kind, displayName: handle, ...values, handle })
       .returning({ id: schema.actors.id }),
   );
   return { id: actor.id, handle, token: await issueActorToken(tx, actor.id) };
@@ -185,13 +228,20 @@ export interface Workspace {
   readonly runnerToken: string;
 }
 
+/** Fixed names for `seedWorkspace`, for a world a person looks at (the screenshot script). */
+export interface WorkspaceNames {
+  readonly owner?: string;
+  readonly agent?: string;
+  readonly channel?: string;
+}
+
 /**
  * The smallest useful world: a human owner, their local runner, an agent that
  * runs on it, and a public channel both are members of. Handles and names are
- * random, so a test can seed several workspaces in one database.
+ * random unless `names` gives them, so a test can seed several workspaces in one database.
  */
-export async function seedWorkspace(tx: DbTx): Promise<Workspace> {
-  const owner = await createActor(tx, "human", { role: "owner" });
+export async function seedWorkspace(tx: DbTx, names: WorkspaceNames = {}): Promise<Workspace> {
+  const owner = await createActor(tx, "human", { role: "owner", ...(names.owner === undefined ? {} : { handle: names.owner }) });
   const runnerToken = generateToken("pier_rnr");
   const runner = firstRow(
     await tx
@@ -204,8 +254,16 @@ export async function seedWorkspace(tx: DbTx): Promise<Workspace> {
       })
       .returning({ id: schema.runners.id }),
   );
-  const agent = await createActor(tx, "agent", { defaultRunnerId: runner.id, runtime: "claude" });
-  const channel = await createConversation(tx, { kind: "channel" }, [owner.id, agent.id]);
+  const agent = await createActor(tx, "agent", {
+    defaultRunnerId: runner.id,
+    runtime: "claude",
+    ...(names.agent === undefined ? {} : { handle: names.agent }),
+  });
+  const channel = await createConversation(
+    tx,
+    { kind: "channel", ...(names.channel === undefined ? {} : { name: names.channel }) },
+    [owner.id, agent.id],
+  );
 
   return {
     ownerId: owner.id,

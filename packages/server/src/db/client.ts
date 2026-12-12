@@ -1,7 +1,7 @@
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
-import pg from "pg";
+import { TimedPool, timeClientQueries } from "./timedPool.ts";
 
 import * as schema from "./schema.ts";
 
@@ -27,7 +27,8 @@ export interface Database {
 }
 
 export function connectDatabase(databaseUrl: string, options: { maxConnections?: number } = {}): Database {
-  const pool = new pg.Pool({ connectionString: databaseUrl, max: options.maxConnections });
+  const pool = new TimedPool({ connectionString: databaseUrl, max: options.maxConnections });
+  pool.on("connect", timeClientQueries);
   return {
     db: drizzle({ client: pool, schema }),
     close: () => pool.end(),

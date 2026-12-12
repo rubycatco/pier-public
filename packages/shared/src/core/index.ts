@@ -35,16 +35,7 @@ import {
   type UpdateRunnerBody,
   BACKGROUND_LIMITS,
   BACKGROUND_NAME_PATTERN,
-  type CreateDocBody,
-  type CreateDocCommentBody,
-  type MarkDocReadBody,
-  type UpdateDocCommentBody,
   type CreateTaskBody,
-  type EditDocBody,
-  type PublishDocBody,
-  type SaveDocPublicationDraftBody,
-  type SubmitDocBody,
-  type UpdateDocBody,
   MAX_RUN_ACTIVITY_LENGTH,
   RUN_LOG_LIMITS,
   SIDE_QUESTION_FAILURES,
@@ -71,19 +62,12 @@ import {
   ACTOR_KINDS,
   ACTOR_ROLES,
   CONVERSATION_KINDS,
+  DOC_LIST_STATUSES,
   DOC_STATUSES,
   INBOX_READ_KINDS,
   MAX_AVATAR_SEED_LENGTH,
-  MAX_DOC_COMMENT_LENGTH,
   isValidAvatarSeed,
   type UpdateMeBody,
-  MAX_DOC_CONTENT_LENGTH,
-  MAX_DOC_EDITS,
-  MAX_DOC_LINES,
-  MAX_DOC_SUMMARY_LENGTH,
-  MAX_DOC_TITLE_LENGTH,
-  MAX_PUBLICATION_BYLINE_LENGTH,
-  PUBLICATION_SHA256_PATTERN,
   MAX_MESSAGE_CONTENT_LENGTH,
   MAX_PATH_LENGTH,
   MAX_TASK_DEPENDENCIES,
@@ -102,8 +86,11 @@ import {
   TASK_DECISIONS,
   TASK_WAITING_ON,
   UUID_PATTERN,
-  withinDocLines,
 } from "../protocol/index.ts";
+
+import { docFolder } from "./docs.ts";
+
+export * from "./docs.ts";
 
 export const actorKindSchema = z.enum(ACTOR_KINDS);
 export const actorRoleSchema = z.enum(ACTOR_ROLES);
@@ -137,11 +124,10 @@ export const updateMeBodySchema: z.ZodType<UpdateMeBody> = z.strictObject({
 });
 
 /**
- * Query of `GET /api/conversations/:target/messages`. One of three pages:
- * `after=n` reads forward from n, `before=n` reads the page that ends below n,
- * `unread=true` reads forward from the caller's read cursor. With none, the page
- * is the newest messages. `peek=true` leaves the caller's read cursor where it is:
- * for a page on a screen, which fetches more than its user has looked at.
+ * Query of `GET /api/conversations/:target/messages`. One of three pages: `after=n` reads forward from n, `before=n`
+ * the page that ends below n, `unread=true` forward from the caller's read cursor; with none, the newest. `peek=true`
+ * leaves the read cursor where it is, for a page on a screen. `refs=all|new` (a Task, a Doc, a thread; not with peek)
+ * adds what refers to it: the newest, or only what is new since the caller last asked (T-218).
  */
 export const readMessagesQuerySchema = z
   .strictObject({
@@ -149,6 +135,7 @@ export const readMessagesQuerySchema = z
     before: z.coerce.number().int().min(1).optional(),
     unread: z.enum(["true", "false"]).optional(),
     peek: z.enum(["true", "false"]).optional(),
+    refs: z.enum(["all", "new"]).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(50),
   })
   .refine(
@@ -170,12 +157,36 @@ export type ReceiptsQuery = z.infer<typeof receiptsQuerySchema>;
 export const searchQuerySchema = z.strictObject({
   q: z.string().trim().min(1, "Say what to search for with ?q=").max(200),
   in: z.string().trim().min(1).optional(),
+  /** Only Docs in this folder or under it, and the messages in their conversations. */
+  folder: docFolder.optional(),
   limit: z.coerce.number().int().min(1).max(100).default(20),
+  /** `relevance`: the best match first (BM25 over the words as substrings); `newest`: messages newest first, Docs highest number first. */
+  sort: z.enum(["relevance", "newest"]).default("relevance"),
 });
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
 
+/** `GET /api/collab` (T-251): from `since` up to `until`, now when it is not given. */
+export const collabQuerySchema = z.strictObject({
+  since: z.iso.datetime({ offset: true }),
+  until: z.iso.datetime({ offset: true }).optional(),
+});
+export type CollabQuery = z.infer<typeof collabQuerySchema>;
+
+/** `GET /api/collab/items`: the times `from` reached `to`, over the span `GET /api/collab` answered for. */
+export const collabItemsQuerySchema = z.strictObject({
+  since: z.iso.datetime({ offset: true }),
+  until: z.iso.datetime({ offset: true }),
+  from: z.string().trim().regex(HANDLE_PATTERN, "Name whom it is from with ?from=<handle>."),
+  to: z.string().trim().regex(HANDLE_PATTERN, "Name whom it reached with ?to=<handle>."),
+});
+export type CollabItemsQuery = z.infer<typeof collabItemsQuerySchema>;
+
 /** `GET /api/actors`: with `target`, only those whom a mention there reaches. */
-export const actorsQuerySchema = z.strictObject({ target: z.string().trim().min(1).optional() });
+export const actorsQuerySchema = z.strictObject({
+  target: z.string().trim().min(1).optional(),
+  /** `include`: archived agents too, each with its `archived_at` (the web page names them in old messages). */
+  archived: z.enum(["include"]).optional(),
+});
 
 export const runLogsQuerySchema = z.strictObject({ after: z.coerce.number().int().min(0).optional() });
 
@@ -246,6 +257,7 @@ export const createAgentBodySchema: z.ZodType<CreateAgentBody, unknown> = z.stri
   channels: z.array(nameSchema).max(50).optional(),
 });
 export const updateAgentBodySchema: z.ZodType<UpdateAgentBody> = z.strictObject({
+  runtime: z.enum(AGENT_RUNTIMES).optional(),
   model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
   effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
   runner: z.string().min(1).max(100).optional(),
@@ -410,93 +422,6 @@ export const taskAnswerBodySchema: z.ZodType<TaskAnswerBody> = z.strictObject({
   waiting_event_id: z.string().regex(UUID_PATTERN, "waiting_event_id is a message id").optional(),
 });
 
-// --- Docs ---
-
-const docContent = z
-  .string()
-  .max(MAX_DOC_CONTENT_LENGTH)
-  .refine(withinDocLines, { message: `A Doc has at most ${MAX_DOC_LINES} lines` });
-
-export const createDocBodySchema: z.ZodType<CreateDocBody> = z.strictObject({
-  title: z.string().trim().min(1).max(MAX_DOC_TITLE_LENGTH),
-  content: docContent,
-  home: z.string().min(1).max(200).nullable().optional(),
-});
-
-export const editDocBodySchema: z.ZodType<EditDocBody> = z.strictObject({
-  edits: z
-    .array(z.strictObject({ old_text: z.string().min(1).max(MAX_DOC_CONTENT_LENGTH), new_text: z.string().max(MAX_DOC_CONTENT_LENGTH) }))
-    .min(1)
-    .max(MAX_DOC_EDITS),
-  summary: z.string().trim().min(1).max(MAX_DOC_SUMMARY_LENGTH).optional(),
-  reopen: z.boolean().optional(),
-});
-
-export const submitDocBodySchema: z.ZodType<SubmitDocBody> = z.strictObject({
-  base_version: z.number().int().min(1),
-  content: docContent,
-  summary: z.string().trim().min(1).max(MAX_DOC_SUMMARY_LENGTH).optional(),
-  keep_others: z.boolean().optional(),
-  reopen: z.boolean().optional(),
-  publish_drafts: z.boolean().optional(),
-  resolutions: z
-    .array(
-      z.strictObject({
-        theirs: z.string().max(MAX_DOC_CONTENT_LENGTH),
-        yours: z.string().max(MAX_DOC_CONTENT_LENGTH),
-        base_block: z.number().int().min(0).max(MAX_DOC_CONTENT_LENGTH),
-        take: z.enum(["theirs", "yours"]),
-      }),
-    )
-    .max(1_000)
-    .optional(),
-});
-
-/** `GET /api/docs/:ref/comments`: `peek=true` leaves the caller's seen-comments cursor where it is. */
-export const listDocCommentsQuerySchema = z.strictObject({
-  peek: z.enum(["true", "false"]).optional(),
-});
-
-export const createDocCommentBodySchema: z.ZodType<CreateDocCommentBody> = z
-  .strictObject({
-    body: z.string().trim().min(1).max(MAX_DOC_COMMENT_LENGTH),
-    quote: z.string().min(1).max(MAX_DOC_COMMENT_LENGTH).optional(),
-    reply_to: z.number().int().min(1).optional(),
-    draft: z.boolean().optional(),
-  })
-  .refine((body) => body.quote === undefined || body.reply_to === undefined, "A reply belongs to its thread's quote: give quote or reply_to, not both.");
-
-export const updateDocCommentBodySchema: z.ZodType<UpdateDocCommentBody> = z.strictObject({ resolved: z.boolean() });
-
-export const updateDocBodySchema: z.ZodType<UpdateDocBody> = z.strictObject({
-  status: z.enum(["settled", "working"]),
-});
-
-export const markDocReadBodySchema: z.ZodType<MarkDocReadBody> = z.strictObject({
-  version: z.number().int().min(1).optional(),
-  status: z.enum(DOC_STATUSES).optional(),
-  comment_seq: z.number().int().min(0).nullable().optional(),
-});
-
-export const saveDocPublicationDraftBodySchema: z.ZodType<SaveDocPublicationDraftBody> = z.strictObject({
-  title: z.string().trim().min(1, "Give the public preview a title.").max(MAX_DOC_TITLE_LENGTH),
-  content: docContent,
-  byline: z.string().trim().max(MAX_PUBLICATION_BYLINE_LENGTH).nullable().optional(),
-  source_version: z.number().int().min(1).optional(),
-  expected_revision: z.number().int().min(0),
-});
-
-export const publishDocBodySchema: z.ZodType<PublishDocBody> = z.strictObject({
-  draft_revision: z.number().int().min(1),
-  content_sha256: z.string().regex(PUBLICATION_SHA256_PATTERN, "content_sha256 must be a 64-character hex digest."),
-  approval_nonce: z.uuid("approval_nonce must be the UUID from the reviewed draft."),
-  acknowledged_warnings_sha256: z
-    .string()
-    .regex(PUBLICATION_SHA256_PATTERN, "acknowledged_warnings_sha256 must be a 64-character hex digest.")
-    .nullable()
-    .optional(),
-});
-
 /** A path on the daemon's machine, as the daemon resolved it. */
 const absolutePath = z.string().min(1).max(MAX_PATH_LENGTH).startsWith("/", "Give an absolute path");
 
@@ -560,6 +485,10 @@ export type ListTasksQuery = z.infer<typeof listTasksQuerySchema>;
 export const listDocsQuerySchema = z.strictObject({
   /** A channel or direct conversation, as `#name`, `@handle` or its id: only Docs whose Home it is. */
   home: listedHome,
+  /** Only Docs in this folder or in folders under it; `pier` is not a prefix of `pierx`. Empty means all. */
+  folder: docFolder.optional(),
+  /** `active` (working and settled) or `archived`; without it, all. */
+  status: z.enum(DOC_LIST_STATUSES).optional(),
 });
 
 export type Parsed<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly message: string };
@@ -788,6 +717,41 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     merged_error: z.string().max(2_000).optional(),
   }),
   z.object({
+    type: z.literal("task:pr_watch"),
+    request_id: requestId,
+    tasks: z
+      .array(
+        z.object({
+          task_ref: taskRefText,
+          prs: z
+            .array(
+              z.object({
+                repo: z.string().min(1).max(200),
+                number: z.number().int().min(1),
+                url: z.string().min(1).max(500),
+                state: z.enum(["open", "merged", "closed"]),
+                head: z.string().regex(/^[0-9a-f]{40,64}$/),
+                merge_commit: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
+                checks: z
+                  .object({
+                    signature: z.string().min(1).max(100),
+                    total: z.number().int().min(1),
+                    failed: z.array(z.string().min(1).max(300)).max(100),
+                  })
+                  .optional(),
+                reviews: z
+                  .array(z.object({ kind: z.enum(["code", "security"]), status: z.string().min(1).max(50), findings: z.boolean().nullable() }))
+                  .max(2)
+                  .optional(),
+              }),
+            )
+            .max(100),
+          error: z.string().max(2_000).optional(),
+        }),
+      )
+      .max(500),
+  }),
+  z.object({
     type: z.literal("run:side_answer"),
     request_id: z.string().min(1).max(100),
     outcome: z.enum(["answered", ...SIDE_QUESTION_FAILURES]),
@@ -922,6 +886,19 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     workspaces: z.array(z.object({ repo_path: absolutePath, branch: z.string().min(1).max(500) })).max(100),
     links: z.array(z.string().min(1).max(500)).max(100),
     since: z.iso.datetime({ offset: true }).optional(),
+  }),
+  z.object({
+    type: z.literal("task:pr_watch_request"),
+    request_id: requestId,
+    tasks: z
+      .array(
+        z.object({
+          task_ref: taskRefText,
+          workspaces: z.array(z.object({ repo_path: absolutePath, branch: z.string().min(1).max(500) })).max(100),
+          since: z.iso.datetime({ offset: true }),
+        }),
+      )
+      .max(500),
   }),
   z.object({ type: z.literal("bg:stop"), id: z.string().min(1).max(100) }),
   pingSchema,

@@ -23,6 +23,13 @@ export interface ResolvedChannelView {
   readonly isDm: boolean;
   readonly isArchived: boolean;
   readonly archivedAt: string | null;
+  /**
+   * The two of a direct conversation of others the owner looks on at (T-235), from `ConversationDto.between`;
+   * undefined for any other.
+   */
+  readonly between: readonly [string, string] | undefined;
+  /** Archived, or looked on at: nothing is written, marked read or woken from here, and it is addressed by id. */
+  readonly readOnly: boolean;
   /** Immutable target (`conversation.id` once known, else the route target) for sends, reads, wakes, and thread list fetches. */
   readonly addressTarget: string;
   /** Draft storage key: immutable `conversation.id` for channels so archived/recreated channels never share drafts. */
@@ -57,6 +64,8 @@ export function resolveChannelView({
   const isDm = kind === "dm";
   const archivedAt = conversation?.archived_at ?? null;
   const isArchived = archivedAt !== null;
+  const between = conversation?.between;
+  const readOnly = isArchived || between !== undefined;
 
   // Match strictly by immutable id once loaded so a recreated channel with the same name never shadows an old tab.
   const channelInfo = isArchived
@@ -100,7 +109,9 @@ export function resolveChannelView({
   const channelKind: "channel" | "private" =
     kind === "private" || channelInfo?.kind === "private" ? "private" : "channel";
   const displayName =
-    isChannel || routeTarget.startsWith("#")
+    between !== undefined
+      ? `@${between[0]} ↔ @${between[1]}`
+      : isChannel || routeTarget.startsWith("#")
       ? (conversation?.name ?? channelBareName(openChannel ?? routeTarget))
       : isDm && dmTarget !== undefined
         ? dmTarget
@@ -108,6 +119,7 @@ export function resolveChannelView({
           ? "Thread"
           : routeTarget;
   const channelLabel =
+    (between === undefined ? undefined : displayName) ??
     openChannel ??
     dmTarget ??
     (isChannel && conversation?.name !== null && conversation?.name !== undefined ? `#${conversation.name}` : routeTarget);
@@ -119,6 +131,8 @@ export function resolveChannelView({
     isDm,
     isArchived,
     archivedAt,
+    between,
+    readOnly,
     addressTarget,
     draftKey,
     openChannel,

@@ -257,7 +257,7 @@ describe("channelBareName", () => {
 });
 
 describe("sidebarFooterPlaces", () => {
-  it("shows Runs, Debug, and Manage with live work counts and active state", () => {
+  it("shows Runs, Debug, Agent DMs, and Manage with live work counts and active state", () => {
     const items = sidebarFooterPlaces({
       place: { kind: "debug", filters: { agent: "max" } },
       atWorkCount: 3,
@@ -278,6 +278,13 @@ describe("sidebarFooterPlaces", () => {
         sigil: "debug",
         label: "Debug",
         open: true,
+      },
+      {
+        kind: "agent_dms",
+        href: "#/agent-dms",
+        sigil: "agent_dms",
+        label: "Agent DMs",
+        open: false,
       },
       {
         kind: "manage",
@@ -621,6 +628,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab(undefined)).toBe("channels");
     expect(mobileNavActiveTab({ kind: "conversation", target: "#general" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "conversation", target: "@pick" })).toBe("channels");
+    expect(mobileNavActiveTab({ kind: "search", q: "fly", sort: "relevance" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "activity" })).toBe("activity");
     expect(mobileNavActiveTab({ kind: "push", actorId: "a", ref: "T-1" })).toBe("activity");
     expect(mobileNavActiveTab({ kind: "board" })).toBe("board");

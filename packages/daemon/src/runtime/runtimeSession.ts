@@ -8,7 +8,7 @@
 
 import type { LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
 
-export const RUNTIME_KINDS = ["claude", "codex", "antigravity", "pi"] as const;
+export const RUNTIME_KINDS = ["claude", "codex", "antigravity", "pi", "kimi", "dsh"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 export const isRuntimeKind = (runtime: string): runtime is RuntimeKind => (RUNTIME_KINDS as readonly string[]).includes(runtime);
 

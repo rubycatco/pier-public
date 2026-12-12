@@ -94,6 +94,8 @@ export interface ShellCacheStorage {
  * Precaches every asset of one build into `pier-shell-<version>` atomically during `install`.
  * Unhashed resources (`/index.html`, `/manifest.webmanifest`, icons) bypass the browser's HTTP
  * cache via `cache: "reload"` so an older cached file cannot poison a new shell version.
+ * Content-hashed `/assets/*` files are copied directly from an existing `pier-shell-*` cache
+ * when already present, avoiding redundant downloads for unchanged vendor, font, and page chunks.
  */
 export async function installShellCache(
   caches: ShellCacheStorage,
@@ -101,12 +103,26 @@ export async function installShellCache(
   version: string,
   manifestPaths: readonly string[],
 ): Promise<void> {
-  const cache = await caches.open(shellCacheName(version));
+  const currentName = shellCacheName(version);
+  const priorKeys = (await caches.keys())
+    .filter((key) => key.startsWith(SHELL_CACHE_PREFIX) && key !== currentName)
+    .toReversed();
+  const priorCaches = await Promise.all(priorKeys.map((key) => caches.open(key)));
+  const cache = await caches.open(currentName);
   const uniquePaths = [...new Set([CANONICAL_SHELL_HTML, ...manifestPaths.filter((path) => path !== "/")])];
 
   await Promise.all(
     uniquePaths.map(async (path) => {
       const hashed = path.startsWith("/assets/");
+      if (hashed) {
+        for (const prior of priorCaches) {
+          const reused = await prior.match(path);
+          if (reused !== undefined && reused.ok) {
+            await cache.put(path, reused.clone());
+            return;
+          }
+        }
+      }
       const response = await fetchFn(path, {
         credentials: "same-origin",
         ...(hashed ? {} : { cache: "reload" }),

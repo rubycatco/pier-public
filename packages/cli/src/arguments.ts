@@ -1,17 +1,22 @@
 /** What several commands take alike: conversations named in their arguments, and no more arguments than they use. */
 
-import { DOC_REF_PATTERN, TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
+import { DOC_REF_PATTERN, parseRef, TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
 
 import { UsageError } from "./api.ts";
 
 /**
  * A conversation as the server names it: `#general`, `#general:12`, `@handle`, `@handle:12`,
  * `T-4`, `D-12`, a conversation id and `<conversation id>:12` as they are, and a bare name as the
- * channel it names, so `general` is `#general`.
+ * channel it names, so `general` is `#general`. A message's reference (`T-4:5`, `#general:12:3`,
+ * `dm:alice+bob:7`, `<conversation id>:12:3`) stays as it is too.
  */
 export function conversationTarget(text: string): string {
   const explicit =
-    /^[#@]/.test(text) || TASK_REF_PATTERN.test(text) || DOC_REF_PATTERN.test(text) || UUID_PATTERN.test(text.replace(/:\d+$/, ""));
+    /^[#@]/.test(text) ||
+    TASK_REF_PATTERN.test(text) ||
+    DOC_REF_PATTERN.test(text) ||
+    parseRef(text) !== undefined ||
+    UUID_PATTERN.test(text.replace(/(?::\d+){1,2}$/, ""));
   return explicit ? text : `#${text}`;
 }
 

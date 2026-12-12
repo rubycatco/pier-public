@@ -15,11 +15,14 @@ import {
   estimateTokens,
   formatMessage,
   formatMinute,
+  messageLabel,
   QUOTE_GUTTER,
+  threadOf,
   type ActorKind,
   type ChannelGuideSnapshot,
   type ConversationKind,
   type DeliveredMessages,
+  type ThreadOf,
 } from "@pier/shared/protocol";
 
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
@@ -119,16 +122,20 @@ interface Row {
 
 const counted = (count: number, noun: string): string => `${count} ${count === 1 ? noun : `${noun}s`}`;
 
-const shown = (row: Row, label?: string): string => {
-  const text = formatMessage({
+/** A message as the agent is shown it: a thread's replies numbered by `thread` (text.ts), or with `label` in place of its number. */
+const shown = (row: Row, thread: ThreadOf, label?: string): string => {
+  const text = formatMessage(
+    {
     conv_seq: row.convSeq,
     sender_handle: row.senderHandle,
     ...(row.byServer ? { by_server: true as const } : {}),
     kind: row.kind,
     content: row.content,
-    created_at: row.createdAt.toISOString(),
-  });
-  return escapePierTags(label === undefined ? text : text.replace(`[${row.convSeq}]`, label));
+      created_at: row.createdAt.toISOString(),
+    },
+    thread,
+  );
+  return escapePierTags(label === undefined ? text : text.replace(`[${messageLabel(row.convSeq, thread)}]`, label));
 };
 
 /**
@@ -272,7 +279,7 @@ export async function composeDelivery(
   const retried =
     retry === undefined
       ? ""
-      : `The last turn you were given ${conversation.target} in ended before it finished (${escapePierTags(retry.reason)}). Pier is giving it to you again: what that turn was given, up to [${retry.through}], is shown again below.`;
+      : `The last turn you were given ${conversation.target} in ended before it finished (${escapePierTags(retry.reason)}). Pier is giving it to you again: what that turn was given, up to [${messageLabel(retry.through, threadOf(conversation))}], is shown again below.`;
   const seenHere = (shownRows: readonly Row[]): DeliveredMessages => ({
     conversation_id: conversation.id,
     target: conversation.target,
@@ -322,7 +329,7 @@ export async function composeDelivery(
       : `${rows.length === MAX_MESSAGES_SCANNED ? `At least ${left.length} more messages` : `${counted(left.length, "more message")}`}${
           // Among them may be what a Task of the agent's reported, which names nobody.
           everything || left.some((row) => !row.mentioned) ? "" : " mentioning you"
-        } in ${conversation.target}, from [${left[0].convSeq}] on, did not fit here: pier read '${conversation.target}' --after ${left[0].convSeq - 1}`;
+        } in ${conversation.target}, from [${messageLabel(left[0].convSeq, threadOf(conversation))}] on, did not fit here: pier read '${conversation.target}' --after ${left[0].convSeq - 1}`;
 
   // A new session woken in a thread the agent has read before: what woke it, as any delivery shows it, and the
   // thread's latest replies around that, its own among them, as far as what woke it leaves room for. Those are
@@ -358,11 +365,11 @@ export async function composeDelivery(
 
   const attributes = conversationAttributes(conversation, (await parentOf(db, agent.id, conversation))?.target);
   const block =
-    fitting.length === 0 ? "" : `<pier-messages ${attributes}>\n${fitting.map((row) => shown(row)).join("\n\n")}\n</pier-messages>`;
+    fitting.length === 0 ? "" : `<pier-messages ${attributes}>\n${fitting.map((row) => shown(row, threadOf(conversation))).join("\n\n")}\n</pier-messages>`;
   const earlier =
     leftOutBefore === undefined
       ? ""
-      : `At least ${MAX_MESSAGES_SCANNED} earlier messages in ${conversation.target}, from [${leftOutBefore.convSeq}] on, are not shown here: pier read '${conversation.target}' --after ${after}`;
+      : `At least ${MAX_MESSAGES_SCANNED} earlier messages in ${conversation.target}, from [${messageLabel(leftOutBefore.convSeq, threadOf(conversation))}] on, are not shown here: pier read '${conversation.target}' --after ${after}`;
 
   return {
     ...result,
@@ -399,7 +406,10 @@ function wokenBy(
 ): string {
   const rule = (row: Row): string =>
     row.ownWake
-      ? "your own pier wake"
+      ? // What became of the Task's pull request comes back as the agent's own wake does (tasks/prWatch.ts).
+        row.byServer
+        ? "your Task's pull request"
+        : "your own pier wake"
       : conversation.ownTask
         ? "your Task"
         : conversation.asked
@@ -507,7 +517,7 @@ async function hangsFrom(
   return {
     parent,
     rootMessage,
-    label: rootMessage === undefined ? "" : shown(rootMessage, `[thread starts at ${rootMessage.convSeq} in ${parentTarget}]`),
+    label: rootMessage === undefined ? "" : shown(rootMessage, undefined, `[thread starts at ${rootMessage.convSeq} in ${parentTarget}]`),
     tooLong:
       found === undefined || rootMessage !== undefined
         ? ""
@@ -554,9 +564,9 @@ async function threadJoin(
   const more =
     left[0] === undefined
       ? ""
-      : `${counted(left.length, "more message")} in ${thread.target}, from [${left[0].convSeq}] on, did not fit here: pier read '${thread.target}' --after ${left[0].convSeq - 1}`;
+      : `${counted(left.length, "more message")} in ${thread.target}, from [${messageLabel(left[0].convSeq, threadOf(thread))}] on, did not fit here: pier read '${thread.target}' --after ${left[0].convSeq - 1}`;
 
-  const parts = [...(top.label === "" ? [] : [top.label]), ...replies.map((row) => shown(row))];
+  const parts = [...(top.label === "" ? [] : [top.label]), ...replies.map((row) => shown(row, threadOf(thread)))];
   return {
     text: [top.tooLong, threadBlock(thread, top.parent?.target, parts, whole), more].filter((part) => part !== "").join("\n\n"),
     seen: [
@@ -607,7 +617,7 @@ async function threadContext(
   const whole = earlier.length === newestFirst.length;
   const replies = [...earlier, ...fitting].toSorted((a, b) => a.convSeq - b.convSeq);
 
-  const parts = [...(top.label === "" ? [] : [top.label]), ...replies.map((row) => shown(row))];
+  const parts = [...(top.label === "" ? [] : [top.label]), ...replies.map((row) => shown(row, threadOf(thread)))];
   return {
     text: [top.tooLong, parts.length === 0 ? "" : threadBlock(thread, top.parent?.target, parts, whole)].filter((part) => part !== "").join("\n\n"),
     shown: replies,

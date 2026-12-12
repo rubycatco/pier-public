@@ -10,7 +10,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { changes } from "../testing.ts";
 import { deniedTools } from "./deniedTools.ts";
-import { antigravityNotice, loadRuntimeDriver, oarDriver, piFailedTurn, runtimeEvent, usageByModelOf, usageDto, usageFromTotals, wholeTokens } from "./oarAdapter.ts";
+import { PI_PACKAGES_MISSING } from "./piPackages.ts";
+import { antigravityNotice, loadRuntimeDriver, oarDriver, PI_SIGNED_OUT, piFailedTurn, runtimeEvent, saysWhyPiIsMissing, usageByModelOf, usageDto, usageFromTotals, wholeTokens } from "./oarAdapter.ts";
 import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
@@ -160,6 +161,37 @@ process.exit(1);
     for (const options of seen.codex ?? []) expect(options.disallowedTools).toBeUndefined();
   });
 
+  it("has DeepSeek Harness, new or resumed, send no session log to its vendor and turn off its timers, and asks neither of another runtime", async () => {
+    const seen: Record<string, ScriptedTurn["options"][]> = { dsh: [], kimi: [], claude: [] };
+    for (const id of ["dsh", "kimi", "claude"]) {
+      const runtime = scriptedRuntime({ id, turn: (turn) => void seen[id]?.push(turn.options) });
+      const first = await open(runtime);
+      await first.session.prompt("hello");
+      await first.until("turn_ended");
+      await first.session.dispose();
+
+      const second = await open(runtime, { ...OPTIONS, resume: first.session.id });
+      await second.session.prompt("again");
+      await second.until("turn_ended");
+    }
+
+    expect(seen.dsh).toHaveLength(2);
+    expect(seen.dsh?.[1]?.resume).toBeDefined();
+    for (const options of seen.dsh ?? []) {
+      expect(options.sessionLogUpload).toBe("off");
+      expect(options.disallowedTools).toEqual(deniedTools("dsh"));
+    }
+    expect(deniedTools("dsh")).toEqual(expect.arrayContaining(["schedule_create", "ask_user_question", "create_worktree"]));
+    for (const options of [...(seen.kimi ?? []), ...(seen.claude ?? [])]) expect(options.sessionLogUpload).toBeUndefined();
+    for (const options of seen.kimi ?? []) expect(options.disallowedTools).toBeUndefined();
+  });
+
+  it.each(["kimi", "dsh"] as const)("loads the %s adapter, which the runner package bundles", async (kind) => {
+    const driver = await loadRuntimeDriver(kind);
+    expect(typeof driver.open).toBe("function");
+    expect(typeof driver.listModels).toBe("function");
+  });
+
   it("names no tools to a runtime that cannot turn tools off", async () => {
     const seen: ScriptedTurn["options"][] = [];
     const scripted = scriptedRuntime({ id: "claude", turn: (turn) => void seen.push(turn.options) });
@@ -222,6 +254,22 @@ process.exit(1);
     expect(await oarDriver(loggedOut).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not logged in on this machine." });
     const missing: Runtime = { ...runtime, installation: async () => ({ kind: "not_found" }) };
     expect(await oarDriver(missing).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "It is not installed on this machine." });
+  });
+
+  it("says how to get Pi's packages, and that pi is signed in nowhere when it lists no model", async () => {
+    const scripted = scriptedRuntime({ turn: () => {} });
+    const ok: Runtime = { ...scripted, id: "pi", listModels: async () => ({ kind: "ok", models: [] }) };
+    const missing: Runtime = {
+      ...ok,
+      installation: async () => ({ kind: "unsupported", code: "dependency_missing", reason: "Install @earendil-works/pi-coding-agent in your project." }),
+    };
+    const tooOld: Runtime = { ...ok, installation: async () => ({ kind: "unsupported", code: "version_unsupported", via: "executable", command: "pi", reason: "Pi RPC requires at least 1.4.0" }) };
+
+    expect(await oarDriver(saysWhyPiIsMissing(missing)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: PI_PACKAGES_MISSING });
+    expect(await oarDriver(saysWhyPiIsMissing(tooOld)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: "Pi RPC requires at least 1.4.0" });
+    expect(await oarDriver(saysWhyPiIsMissing(ok)).listModels?.(process.cwd())).toEqual({ status: "unavailable", reason: PI_SIGNED_OUT });
+    // Only pi lists nothing for want of a sign-in.
+    expect(await oarDriver({ ...ok, id: "codex" }).listModels?.(process.cwd())).toEqual({ status: "ok", models: [] });
   });
 
   it("says whether the runtime here can answer side questions", async () => {

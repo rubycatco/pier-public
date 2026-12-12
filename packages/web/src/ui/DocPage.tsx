@@ -1,7 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
-  lazy,
-  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -24,6 +22,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
+import { knownDocFolders } from "../docs/docsIndex.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import {
   checkQuote,
@@ -51,7 +50,6 @@ import {
   resolveCommentAnchor,
   type DocHeading,
   type DocOutline,
-  type DocTocItem,
   type OpenAnchoredComment,
 } from "../docs/toc.ts";
 import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
@@ -80,9 +78,13 @@ import {
   REF,
   TONE,
 } from "./bits.tsx";
+import { DocFolderRow } from "./DocFolder.tsx";
 import { DocPublicPreview } from "./DocPublicPreview.tsx";
+import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, type MenuAction } from "./kit.tsx";
+import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { ReferencedIn, ReferencesChip } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
 import {
   messageOf,
@@ -96,7 +98,7 @@ import {
 } from "./session.ts";
 
 // CodeMirror is most of the page's code: fetched the first time someone edits.
-const DocEditor = lazy(async () => ({ default: (await import("./DocEditor.tsx")).DocEditor }));
+const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
 
 const STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 
@@ -129,7 +131,8 @@ interface ActiveEditingSession {
 /** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with the reference as its key. */
 export function DocPage({ docRef, section }: { readonly docRef: string; readonly section?: string | undefined }) {
   const { api, docDrafts } = useSession();
-  const { isDocPinned, togglePin } = useDocPins();
+  const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
+  const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
   const actors = useActors().data?.actors;
   const actorsByHandle = useMemo(
     () => new Map((actors ?? []).map((actor) => [actor.handle, actor])),
@@ -630,6 +633,13 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
     api.setDocStatus(info.ref, status).then(refresh, (failure: unknown) => reportFailure(`${info.ref} was not ${status === "settled" ? "settled" : "reopened"}`, messageOf(failure)));
   };
 
+  // Archiving keeps the Doc for the record and out of the default list; unarchiving makes it working, whatever it was.
+  const setArchived = (archived: boolean): void => {
+    api
+      .updateDoc(info.ref, { archived })
+      .then(refresh, (failure: unknown) => reportFailure(`${info.ref} was not ${archived ? "archived" : "unarchived"}`, messageOf(failure)));
+  };
+
   const canPin = info.status !== "archived";
   const pinned = canPin && isDocPinned(info);
   const handleTogglePin = (): void => {
@@ -650,6 +660,9 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
             : info.status === "working"
               ? [{ label: "Settle", onSelect: () => setStatus("settled") }]
               : []),
+          info.status === "archived"
+            ? { label: "Unarchive", onSelect: () => setArchived(false) }
+            : { label: "Archive", onSelect: () => setArchived(true) },
         ]
       : []),
   ];
@@ -782,6 +795,9 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
                       }}
                       onOpenPreview={() => setPreviewOpen(true)}
                       onSetStatus={setStatus}
+                      onSetArchived={setArchived}
+                      folders={folders}
+                      onMove={(folder) => api.updateDoc(info.ref, { folder }).then(refresh)}
                     />
                     {content === "" ? (
                       <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
@@ -793,6 +809,7 @@ export function DocPage({ docRef, section }: { readonly docRef: string; readonly
                     <footer data-doc-colophon className="doc-print-colophon">
                       {formatDocPrintColophon(info)}
                     </footer>
+                    <ReferencedIn refText={info.ref} className="mt-8 border-t border-ink-200/80 px-4 pt-3 print:hidden dark:border-ink-800" />
                   </article>
                 </div>
                 {showSelectionBar && liveQuoteCheck !== undefined && (
@@ -890,6 +907,9 @@ function DocMasthead({
   onDiscardDraft,
   onOpenPreview,
   onSetStatus,
+  onSetArchived,
+  folders,
+  onMove,
 }: {
   readonly info: DocDto;
   readonly blocks: readonly DocBlockDto[];
@@ -902,6 +922,11 @@ function DocMasthead({
   onDiscardDraft(): void;
   onOpenPreview(): void;
   onSetStatus(status: "settled" | "working"): void;
+  onSetArchived(archived: boolean): void;
+  /** Folders to suggest when moving the Doc. */
+  readonly folders: readonly string[];
+  /** Moves the Doc to a folder (null: none); refusals reject. */
+  onMove(folder: string | null): Promise<void>;
 }) {
   const contributors = useMemo(() => docContributors(info.created_by, blocks), [blocks, info.created_by]);
   const contributorsLabel = useMemo(() => formatDocContributorsLabel(contributors), [contributors]);
@@ -910,7 +935,7 @@ function DocMasthead({
   return (
     <div
       data-doc-masthead
-      className="mb-6 max-w-[48rem] border-b border-ink-200/80 pb-4 font-sans dark:border-ink-800/90"
+      className="mb-6 max-w-[42.5rem] border-b border-ink-200/80 pb-4 font-sans dark:border-ink-800/90"
     >
       {unsavedDraft !== undefined && (
         <div
@@ -933,10 +958,12 @@ function DocMasthead({
         </div>
       )}
 
+      <DocFolderRow info={info} folders={folders} onMove={onMove} />
+
       {showTitle && (
         <p
           data-doc-masthead-title
-          className="mb-3 font-serif text-[1.625rem] leading-tight font-semibold tracking-[-0.01em] break-words text-ink-950 sm:text-[1.75rem] dark:text-ink-50"
+          className="mb-3 font-reading text-[1.625rem] leading-[1.3] font-semibold break-words text-ink-950 sm:text-[1.75rem] dark:text-ink-50"
         >
           {info.title}
         </p>
@@ -981,6 +1008,7 @@ function DocMasthead({
             </span>
             <span>Updated {formatTime(info.updated_at)}</span>
           </span>
+          <ReferencesChip refText={info.ref} />
         </div>
 
         <div data-doc-masthead-actions className="hidden shrink-0 items-center gap-1 sm:flex">
@@ -1010,6 +1038,13 @@ function DocMasthead({
               </button>
             )
           )}
+          <button
+            type="button"
+            className={`${QUIET_BUTTON} px-2 py-1 text-xs`}
+            onClick={() => onSetArchived(info.status !== "archived")}
+          >
+            {info.status === "archived" ? "Unarchive" : "Archive"}
+          </button>
         </div>
       </div>
 
@@ -1036,118 +1071,6 @@ function DocMasthead({
         </div>
       )}
     </div>
-  );
-}
-
-const TOC_INDENT_CLASS: Readonly<Record<0 | 1 | 2, string>> = {
-  0: "pl-2.5",
-  1: "pl-5 text-[12.5px]",
-  2: "pl-8 text-xs",
-};
-
-function DocTopToc({
-  toc,
-  activeItem,
-  open,
-  onToggle,
-  onSelect,
-}: {
-  readonly toc: readonly DocTocItem[];
-  readonly activeItem: DocTocItem | undefined;
-  readonly open: boolean;
-  onToggle(): void;
-  onSelect(slug: string): void;
-}) {
-  return (
-    <nav
-      aria-label="Table of contents"
-      className="doc-toc-top sticky top-0 z-20 shrink-0 border-b border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-900"
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={onToggle}
-        className="flex h-8 w-full items-center gap-2 px-4 text-left text-xs font-medium text-ink-700 transition-colors hover:bg-ink-100/80 dark:text-ink-200 dark:hover:bg-ink-800/70"
-      >
-        <Icon name="toc" className="size-3.5 text-ink-400 dark:text-ink-500" />
-        <span className="shrink-0 font-semibold text-ink-900 dark:text-ink-100">Contents</span>
-        <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
-          ·
-        </span>
-        <span className="min-w-0 flex-1 truncate text-ink-600 dark:text-ink-300">
-          {activeItem !== undefined ? activeItem.text : `${toc.length} sections`}
-        </span>
-        <Icon
-          name="chevronDown"
-          className={`size-4 shrink-0 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`}
-        />
-      </button>
-      {open && (
-        <ol className="max-h-[min(55vh,20rem)] space-y-0.5 overflow-y-auto border-t border-ink-200/80 bg-white px-2 py-2 shadow-sm dark:border-ink-800 dark:bg-ink-950">
-          {toc.map((item) => {
-            const active = activeItem?.slug === item.slug;
-            return (
-              <li key={item.slug}>
-                <button
-                  type="button"
-                  aria-current={active ? "location" : undefined}
-                  onClick={() => onSelect(item.slug)}
-                  className={`flex w-full items-center rounded-r-md border-l-2 py-1 pr-2.5 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
-                    active
-                      ? "border-signal-500 bg-signal-50/70 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
-                      : "border-transparent text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white"
-                  }`}
-                >
-                  <span className="min-w-0 flex-1 break-words">{item.text}</span>
-                </button>
-              </li>
-            );
-          })}
-        </ol>
-      )}
-    </nav>
-  );
-}
-
-function DocSideToc({
-  toc,
-  activeSlug,
-  onSelect,
-}: {
-  readonly toc: readonly DocTocItem[];
-  readonly activeSlug: string | undefined;
-  onSelect(slug: string): void;
-}) {
-  return (
-    <nav
-      aria-label="Table of contents"
-      className="doc-toc-side w-54 shrink-0 flex-col overflow-y-auto border-r border-ink-200/80 bg-ink-50/40 px-2.5 py-6 dark:border-ink-800 dark:bg-ink-950/30"
-    >
-      <p className="px-2.5 pb-2 font-mono text-[10.5px] font-medium tracking-[0.08em] text-ink-400 uppercase dark:text-ink-500">
-        Contents
-      </p>
-      <ol className="space-y-0.5">
-        {toc.map((item) => {
-          const active = activeSlug === item.slug;
-          return (
-            <li key={item.slug}>
-              <button
-                type="button"
-                aria-current={active ? "location" : undefined}
-                onClick={() => onSelect(item.slug)}
-                className={`flex w-full items-start rounded-r-md border-l-2 py-1 pr-2 text-left text-[13px] leading-snug transition-colors ${TOC_INDENT_CLASS[item.indent]} ${
-                  active
-                    ? "border-signal-500 bg-signal-50/70 font-semibold text-ink-950 dark:bg-ink-800/80 dark:text-white"
-                    : "border-transparent text-ink-600 hover:bg-ink-100/70 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800/50 dark:hover:text-ink-100"
-                }`}
-              >
-                <span className="min-w-0 flex-1 break-words">{item.text}</span>
-              </button>
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
   );
 }
 
@@ -1279,7 +1202,7 @@ function Editing({ doc, base, initial, baseline, restoredDraft, drafts, onClose,
           {doc.doc.ref} changed while you were editing (it is at version {doc.doc.version}). Saving merges your changes with those.
         </p>
       )}
-      <Suspense fallback={<p className="flex-1 px-4 py-3 text-sm text-ink-500">Loading the editor…</p>}>
+      <LazySlot resetKey={`doc-editor:${doc.doc.ref}`} label="the editor" loadingLabel="Loading the editor…">
         <DocEditor
           initial={initial}
           label={`Text of ${doc.doc.ref}`}
@@ -1288,7 +1211,7 @@ function Editing({ doc, base, initial, baseline, restoredDraft, drafts, onClose,
           inserter={inserter}
           readOnly={saving}
         />
-      </Suspense>
+      </LazySlot>
       {refusal?.kind === "conflict" && (
         <Conflicts
           details={refusal.details}

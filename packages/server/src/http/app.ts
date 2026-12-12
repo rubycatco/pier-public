@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 
-import { Hono, type Context, type MiddlewareHandler } from "hono";
+import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 
@@ -21,20 +21,9 @@ import {
   pairingStartBodySchema,
   updateAgentBodySchema,
   updateRunnerBodySchema,
-  createDocBodySchema,
-  createDocCommentBodySchema,
-  listDocCommentsQuerySchema,
   createTaskBodySchema,
   taskAnswerBodySchema,
   taskDecisionBodySchema,
-  editDocBodySchema,
-  markDocReadBodySchema,
-  publishDocBodySchema,
-  saveDocPublicationDraftBodySchema,
-  submitDocBodySchema,
-  updateDocBodySchema,
-  updateDocCommentBodySchema,
-  listDocsQuerySchema,
   listTasksQuerySchema,
   listWakesQuerySchema,
   markAllReadBodySchema,
@@ -57,32 +46,20 @@ import {
   MAX_SEEN_MESSAGE_IDS,
   RUN_ID_HEADER,
   DEBUG_REPORT_PATH,
-  DOC_STATUSES,
-  type DocStatus,
-  type MarkDocReadResponse,
   type ServerDebugReport,
-  SEEN_DOC_STATUS_HEADER,
-  SEEN_DOC_VERSION_HEADER,
   SEEN_MESSAGE_IDS_HEADER,
   SEEN_UP_TO_SEQ_HEADER,
   SESSION_COOKIE,
   SESSION_KEY_HEADER,
   type ApiErrorCode,
   type ApiErrorResponse,
-  type DocCommentResponse,
-  type DocCommentsResponse,
-  type DocPublicationStateResponse,
-  type PublishDocReviewResponse,
-  type SubmitDocResponse,
-  type DocResponse,
-  type DocsResponse,
-  type EditDocResponse,
   type MeResponse,
   type MessageDto,
   type NotWoken,
   type ArchiveChannelResponse,
   type RenameChannelResponse,
   type UnarchiveChannelResponse,
+  type ArchiveAgentResponse,
   type ChannelGuideResponse,
   type ChannelMembershipResponse,
   type CreateChannelResponse,
@@ -94,10 +71,11 @@ import {
   type WakeTracesResponse,
 } from "@pier/shared/protocol";
 
-import { requireOwnerOrAdminAgent, requireOwner, requireOwnerWebSession } from "../auth/permissions.ts";
+import { callerKind, captureRoute, noteCaller, noteErrorCode, noteFailure, noteUnmatched } from "../slowOperations.ts";
+import { requireOwnerOrAdminAgent, requireOwner } from "../auth/permissions.ts";
 import { getAgentDetails } from "../actors/agentDetails.ts";
-import { findListedHome } from "../conversations/access.ts";
 import { archiveChannel, unarchiveChannel } from "../conversations/channelArchive.ts";
+import { archiveAgent, unarchiveAgent } from "../actors/agentArchive.ts";
 import { renameChannel } from "../conversations/channelNames.ts";
 import {
   addToChannel,
@@ -110,6 +88,7 @@ import {
   type RunnerLiveness,
   removeFromChannel,
   setAgentModel,
+  setAgentRuntime,
   setAgentRole,
   updateRunner,
 } from "../admin.ts";
@@ -133,6 +112,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { setChannelGuide } from "../conversations/guides.ts";
 import { setWatching } from "../conversations/attention.ts";
 import { pauseAsOwner, resumeAsOwner } from "../runs/runnerPause.ts";
+import { listAgentDms } from "../conversations/agentDms.ts";
 import { listChannels } from "../conversations/listChannels.ts";
 import { setConversationPinned } from "../conversations/pins.ts";
 import { listThreads } from "../conversations/listThreads.ts";
@@ -147,20 +127,9 @@ import {
   SideQuestionNotFoundError,
   SideQuestionUnavailableError,
 } from "../errors.ts";
-import { createDoc, editDoc, submitDoc, updateDoc } from "../docs/changeDoc.ts";
-import { createComment, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
-import { getDocContent, listDocs } from "../docs/docView.ts";
 import {
-  discardDocPublicationDraft,
-  formatSafePublicationErrorLog,
-  getDocPublicationState,
-  isPublicationSensitivePath,
   isPublicPreviewPath,
-  publishDocPreview,
   publicPreviewErrorResponse,
-  redactPathForLog,
-  revokeDocPublicLink,
-  saveDocPublicationDraft,
   servePublicPreviews,
   type PublicPreviewOptions,
 } from "../docs/publicPreview.ts";
@@ -168,12 +137,13 @@ import { getInbox, parseActivityCursor } from "../inbox/getInbox.ts";
 import { readMessages } from "../messages/readMessages.ts";
 import { readReceipts, type ReceiptChanges } from "../messages/receipts.ts";
 import { servePushSettings } from "../push/routes.ts";
+import { findRefs, refsQuerySchema } from "../refs/refs.ts";
 import { search } from "../search/search.ts";
 import { sendMessage, type SeenCursor } from "../messages/sendMessage.ts";
 import { getAgentMemory, getAgentMemoryCommit, getAgentMemoryFile, getAgentMemoryLog } from "../memory/memoryBrowser.ts";
 import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
 import { listLiveRuns } from "../runs/listLiveRuns.ts";
-import { sayWhoWasNotWoken } from "../runs/notWoken.ts";
+import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import { listTraces, parseTraceCursor, traceOfMessage } from "../runs/wakeTraces.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
 import { stopRunAsked } from "../runs/stopRun.ts";
@@ -182,6 +152,7 @@ import { answerTask } from "../tasks/answerTask.ts";
 import { decideTask } from "../tasks/decideTask.ts";
 import { asksToChangePause } from "../tasks/waitingAction.ts";
 import { listTasks } from "../tasks/listTasks.ts";
+import { getTaskFlow } from "../tasks/taskFlow.ts";
 import { getTask, withTaskRelease } from "../tasks/taskView.ts";
 import { updateTask, type TaskChange } from "../tasks/updateTask.ts";
 import { recordWorkspace } from "../tasks/workspaces.ts";
@@ -192,9 +163,12 @@ import { cancelWake, DEFAULT_WAKE_LIMITS, listWakes, setWake, type WakeLimits } 
 import { loadManual, manualIndex, type ManualTopic } from "../manual/manual.ts";
 import { readChangelog, type RuntimeRelease } from "../release.ts";
 import { apiV1 } from "./apiV1.ts";
+import { serveCollab } from "./collabRoutes.ts";
+import { serveDocs } from "./docsRoutes.ts";
 import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { pauseAnswer, resumeAnswer, serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
+import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 import { serveWebPage } from "./webPage.ts";
 
 export interface AppDependencies {
@@ -260,11 +234,6 @@ export interface AppDependencies {
   readonly publicPreviewOptions?: PublicPreviewOptions | undefined;
 }
 
-type Env = { Variables: { actor: Actor } };
-
-/** `GET /api/docs` lists the newest this many. */
-const MAX_DOCS_LISTED = 200;
-
 export function createApp({
   db,
   release,
@@ -300,14 +269,21 @@ export function createApp({
   publicPreviewOptions,
 }: AppDependencies): Hono<Env> {
   const app = new Hono<Env>();
+  app.use(captureRoute);
 
   /**
    * `not_woken` for an answer, when what the request stored would have woken agents and the limit on agents
    * waking agents kept it from doing so. The conversation is told in the same transaction.
    */
-  const notWokenBy = async (tx: DbTx, messageIds: readonly (string | undefined)[]): Promise<{ readonly not_woken?: NotWoken }> => {
-    const notWoken = await sayWhoWasNotWoken(tx, messageIds.filter((id) => id !== undefined), wakeLimits.depthLimit, now());
-    return notWoken === undefined ? {} : { not_woken: notWoken };
+  const notWokenBy = async (
+    tx: DbTx,
+    messageIds: readonly (string | undefined)[],
+  ): Promise<{ readonly not_woken?: NotWoken; readonly not_woken_archived?: readonly string[] }> => {
+    const ids = messageIds.filter((id) => id !== undefined);
+    const notWoken = await sayWhoWasNotWoken(tx, ids, wakeLimits.depthLimit, now());
+    // And those that nothing wakes now: archived agents (actors/agentArchive.ts).
+    const archived = await sayWhoIsArchived(tx, ids);
+    return { ...(notWoken === undefined ? {} : { not_woken: notWoken }), ...(archived === undefined ? {} : { not_woken_archived: archived }) };
   };
 
   // Liveness: the process answers. Readiness: it can also do its job.
@@ -373,6 +349,7 @@ export function createApp({
       c.header("WWW-Authenticate", "Bearer");
       return c.json(errorBody("UNAUTHENTICATED", "Send a valid token as `Authorization: Bearer <token>`, or sign in."), 401);
     }
+    noteCaller(callerKind(actor.kind));
     c.set("actor", actor);
     await next();
   });
@@ -403,8 +380,8 @@ export function createApp({
     return c.json(updated);
   });
   app.get("/api/actors", async (c) => {
-    const { target } = valid(parseWith(actorsQuerySchema, c.req.query()));
-    return c.json(await listActors(db, c.var.actor, target));
+    const { target, archived } = valid(parseWith(actorsQuerySchema, c.req.query()));
+    return c.json(await listActors(db, c.var.actor, target, { archived }));
   });
   app.get("/api/agents/:handle", async (c) => c.json(await getAgentDetails(db, c.var.actor, c.req.param("handle"))));
   // An agent's memory, read only, for the agent and the workspace's owner (memoryBrowser.ts).
@@ -482,17 +459,31 @@ export function createApp({
     return c.json({ agent }, 201);
   });
   app.patch("/api/agents/:handle", beforeParsing(requireOwner), async (c) => {
-    const { model, effort, runner, role } = valid(parseWith(updateAgentBodySchema, await jsonBody(c.req)));
+    const { runtime, model, effort, runner, role } = valid(parseWith(updateAgentBodySchema, await jsonBody(c.req)));
     const handle = c.req.param("handle");
-    const moved = await db.transaction(async (tx) => {
-      // The move first: it locks the agent's Runs before the agent, and changing the model locks the agent.
-      const done = runner === undefined ? undefined : await moveAgent(tx, c.var.actor, { handle, runner });
-      if (model !== undefined || effort !== undefined) await setAgentModel(tx, c.var.actor, { handle, model, effort });
+    const ended = await db.transaction(async (tx) => {
+      // The move and the runtime first: they lock the agent's Runs before the agent, and changing the model locks the agent.
+      const moved = runner === undefined ? [] : (await moveAgent(tx, c.var.actor, { handle, runner })).ended;
+      const switched = runtime === undefined ? [] : await setAgentRuntime(tx, c.var.actor, { handle, runtime, model, effort });
+      if (runtime === undefined && (model !== undefined || effort !== undefined)) await setAgentModel(tx, c.var.actor, { handle, model, effort });
       if (role !== undefined) await setAgentRole(tx, c.var.actor, { handle, role });
-      return done;
+      return [...moved, ...switched];
     });
-    for (const run of moved?.ended ?? []) onRunEnded?.(run);
+    for (const run of ended) onRunEnded?.(run);
     return c.json(await listManagedAgents(db, c.var.actor));
+  });
+  // Archiving an agent: nothing wakes it until it is unarchived (actors/agentArchive.ts).
+  app.post("/api/agents/:handle/archive", beforeParsing(requireOwner), async (c) => {
+    const { response, endedRuns } = await db.transaction((tx) => archiveAgent(tx, c.var.actor, c.req.param("handle"), now()));
+    for (const run of endedRuns) onRunEnded?.(run);
+    // Every open page: its sidebar, mention list and composer go by whether the agent is archived.
+    onActorsChanged?.();
+    return c.json(response satisfies ArchiveAgentResponse);
+  });
+  app.post("/api/agents/:handle/unarchive", beforeParsing(requireOwner), async (c) => {
+    const response = await db.transaction((tx) => unarchiveAgent(tx, c.var.actor, c.req.param("handle")));
+    onActorsChanged?.();
+    return c.json(response satisfies ArchiveAgentResponse);
   });
   app.post("/api/channels", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
     const body = valid(parseWith(createChannelBodySchema, await jsonBody(c.req)));
@@ -569,6 +560,7 @@ export function createApp({
     }
     return c.json({ channel } satisfies UnarchiveChannelResponse);
   });
+  app.get("/api/agent-dms", async (c) => c.json(await listAgentDms(db, c.var.actor)));
   app.get("/api/channels", async (c) => {
     const query = valid(parseWith(channelsQuerySchema, c.req.query()));
     return c.json(await listChannels(db, c.var.actor, { archived: query.archived }));
@@ -678,6 +670,7 @@ export function createApp({
   });
 
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
+  app.get("/api/refs", async (c) => c.json(await findRefs(db, c.var.actor, valid(parseWith(refsQuerySchema, c.req.query())))));
 
   const tellReceipts = (changes: ReceiptChanges): void => {
     for (const conversationId of changes) onReceiptsChanged?.(conversationId);
@@ -779,6 +772,8 @@ export function createApp({
     return c.json(response);
   });
 
+  app.get("/api/tasks/:ref/flow", async (c) => c.json(await getTaskFlow(db, c.var.actor, c.req.param("ref"))));
+
   app.patch("/api/tasks/:ref", async (c) => {
     const body = valid(parseWith(updateTaskBodySchema, await jsonBody(c.req)));
     // A Task is done once its work is merged: its open pull requests are read first, outside the transaction.
@@ -847,203 +842,26 @@ export function createApp({
     return c.json(response);
   });
 
-  app.get("/api/docs", async (c) => {
-    const query = valid(parseWith(listDocsQuerySchema, c.req.query()));
-    const homeId = query.home === undefined ? undefined : await findListedHome(db, c.var.actor.id, query.home, "Docs");
-    const response: DocsResponse = { docs: await listDocs(db, c.var.actor, MAX_DOCS_LISTED, homeId) };
-    return c.json(response);
-  });
-
-  app.post("/api/docs", async (c) => {
-    const body = valid(parseWith(createDocBodySchema, await jsonBody(c.req)));
-    const change = await db.transaction((tx) => createDoc(tx, c.var.actor, body));
-    onMessageSent?.(change.event);
-    onDocChanged?.();
-    const response: DocResponse = { doc: change.doc };
-    return c.json(response, 201);
-  });
-
-  app.get("/api/docs/:ref", async (c) => c.json(await getDocContent(db, c.var.actor.id, c.req.param("ref"))));
-
-  app.post("/api/docs/:ref/edits", async (c) => {
-    const body = valid(parseWith(editDocBodySchema, await jsonBody(c.req)));
-    const edit = await db.transaction((tx) => editDoc(tx, c.var.actor, c.req.param("ref"), body));
-    onMessageSent?.(edit.event);
-    onDocChanged?.();
-    const response: EditDocResponse = { doc: edit.doc, applied: edit.applied, refused: edit.refused };
-    return c.json(response);
-  });
-
-  app.put("/api/docs/:ref/content", async (c) => {
-    const body = valid(parseWith(submitDocBodySchema, await jsonBody(c.req)));
-    const { submission, notWoken } = await db.transaction(async (tx) => {
-      const submitted = await submitDoc(tx, c.var.actor, c.req.param("ref"), body);
-      return { submission: submitted, notWoken: await notWokenBy(tx, [submitted.review?.id]) };
-    });
-    if (submission.event !== undefined) onMessageSent?.(submission.event);
-    if (submission.review !== undefined) onMessageSent?.(submission.review);
-    if (submission.changed || submission.published.length > 0) onDocChanged?.();
-    const response: SubmitDocResponse = {
-      doc: submission.doc,
-      changed: submission.changed,
-      merged: submission.merged,
-      kept: submission.kept,
-      published: submission.published,
-      ...notWoken,
-    };
-    return c.json(response);
-  });
-
-  app.patch("/api/docs/:ref", async (c) => {
-    const body = valid(parseWith(updateDocBodySchema, await jsonBody(c.req)));
-    const change = await db.transaction((tx) => updateDoc(tx, c.var.actor, c.req.param("ref"), body));
-    if (change.event !== undefined) onMessageSent?.(change.event);
-    onDocChanged?.();
-    const response: DocResponse = { doc: change.doc };
-    return c.json(response);
-  });
-
-  app.get("/api/docs/:ref/comments", async (c) => {
-    const query = valid(parseWith(listDocCommentsQuerySchema, c.req.query()));
-    const rawSeenVersion = c.req.header(SEEN_DOC_VERSION_HEADER);
-    const seenVersion =
-      rawSeenVersion !== undefined && /^[1-9]\d{0,14}$/.test(rawSeenVersion) ? Number(rawSeenVersion) : undefined;
-    const rawSeenStatus = c.req.header(SEEN_DOC_STATUS_HEADER);
-    const seenStatus =
-      rawSeenStatus !== undefined && (DOC_STATUSES as readonly string[]).includes(rawSeenStatus)
-        ? (rawSeenStatus as DocStatus)
-        : undefined;
-    let readAdvanced = false;
-    const response: DocCommentsResponse = await db.transaction((tx) => {
-      readAdvanced = false;
-      return listComments(tx, c.var.actor, c.req.param("ref"), {
-        peek: query.peek === "true",
-        seenVersion,
-        seenStatus,
-        onReadAdvanced: () => {
-          readAdvanced = true;
-        },
-      });
-    });
-    if (readAdvanced && c.var.actor.kind === "human") onInboxChanged?.(c.var.actor.id);
-    return c.json(response);
-  });
-
-  app.post("/api/docs/:ref/read", async (c) => {
-    const body = valid(parseWith(markDocReadBodySchema, await jsonBody(c.req)));
-    const response: MarkDocReadResponse = await db.transaction((tx) =>
-      markDocRead(tx, c.var.actor, c.req.param("ref"), body),
-    );
-    if (response.advanced) onInboxChanged?.(c.var.actor.id);
-    return c.json(response);
-  });
-
-  app.post("/api/docs/:ref/comments", async (c) => {
-    const body = valid(parseWith(createDocCommentBodySchema, await jsonBody(c.req)));
-    const { made, notWoken } = await db.transaction(async (tx) => {
-      const commented = await createComment(tx, c.var.actor, c.req.param("ref"), body);
-      return { made: commented, notWoken: await notWokenBy(tx, [commented.message?.id]) };
-    });
-    if (made.message !== undefined) onMessageSent?.(made.message);
-    onDocChanged?.();
-    const [comment] = made.comments;
-    if (comment === undefined) throw new Error("A comment was made and not returned");
-    const response: DocCommentResponse = { comment, ...notWoken };
-    return c.json(response, 201);
-  });
-
-  app.post("/api/docs/:ref/review", async (c) => {
-    const { review, notWoken } = await db.transaction(async (tx) => {
-      const published = await publishReview(tx, c.var.actor, c.req.param("ref"));
-      return { review: published, notWoken: await notWokenBy(tx, [published.message?.id]) };
-    });
-    if (review.message !== undefined) onMessageSent?.(review.message);
-    onDocChanged?.();
-    const response: PublishDocReviewResponse = { comments: review.comments, ...notWoken };
-    return c.json(response);
-  });
-
-  app.patch("/api/docs/:ref/comments/:number", async (c) => {
-    const number = Number(c.req.param("number"));
-    if (!Number.isSafeInteger(number) || number < 1) throw new InvalidRequestError("Name a comment by its number.");
-    const body = valid(parseWith(updateDocCommentBodySchema, await jsonBody(c.req)));
-    const changed = await db.transaction((tx) => updateComment(tx, c.var.actor, c.req.param("ref"), number, body));
-    if (changed.message !== undefined) onMessageSent?.(changed.message);
-    onDocChanged?.();
-    const response: DocCommentResponse = { comment: changed.comment };
-    return c.json(response);
-  });
-
-  // Doc public preview workflow: persisted drafts, server preflight, owner approval, and revocation (T-68).
-  app.get("/api/docs/:ref/publication", async (c) => {
-    const response: DocPublicationStateResponse = await getDocPublicationState(
-      db,
-      c.var.actor,
-      c.req.param("ref"),
-      publicPreviewOptions,
-    );
-    return c.json(response);
-  });
-
-  app.put("/api/docs/:ref/publication/draft", async (c) => {
-    const body = valid(parseWith(saveDocPublicationDraftBodySchema, await jsonBody(c.req)));
-    const state = await db.transaction((tx) =>
-      saveDocPublicationDraft(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions),
-    );
-    onDocChanged?.();
-    return c.json(state);
-  });
-
-  app.delete("/api/docs/:ref/publication/draft", async (c) => {
-    const discarded = await db.transaction((tx) => discardDocPublicationDraft(tx, c.var.actor, c.req.param("ref")));
-    onDocChanged?.();
-    const state = await getDocPublicationState(db, c.var.actor, discarded.docId, publicPreviewOptions);
-    return c.json(state);
-  });
-
-  app.post("/api/docs/:ref/publication/publish", beforeParsing(requireOwnerWebSession), async (c) => {
-    const body = valid(parseWith(publishDocBodySchema, await jsonBody(c.req)));
-    const published = await db.transaction((tx) =>
-      publishDocPreview(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions),
-    );
-    onMessageSent?.(published.event);
-    onDocChanged?.();
-    return c.json(published.state, published.createdNewLink ? 201 : 200);
-  });
-
-  app.post("/api/docs/:ref/publication/revoke", async (c) => {
-    // Commit revocation, nonce rotation, and audit event first; refresh panel state outside the
-    // transaction so a draft preflight or read failure can never roll back a revocation.
-    const revoked = await db.transaction((tx) => revokeDocPublicLink(tx, c.var.actor, c.req.param("ref")));
-    if (revoked.event !== undefined) onMessageSent?.(revoked.event);
-    onDocChanged?.();
-    const state = await getDocPublicationState(db, c.var.actor, revoked.docId, publicPreviewOptions);
-    return c.json(state);
-  });
+  serveCollab(app, { db, now });
+  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy });
 
   const attachmentFiles = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
   if (attachmentFiles !== undefined) serveAttachments(app, { db, store: attachmentFiles });
   if (memoryRoot !== undefined) serveMemoryRepositories(app, { db, root: memoryRoot });
   if (webRoot !== undefined) serveWebPage(app, webRoot);
 
-  app.notFound((c) => c.json(errorBody("NOT_FOUND", `No route for ${c.req.method} ${c.req.path}.`), 404));
+  app.notFound((c) => {
+    noteUnmatched();
+    return c.json(errorBody("NOT_FOUND", `No route for ${c.req.method} ${c.req.path}.`), 404);
+  });
 
   app.onError((error, c) => {
     if (error instanceof ApiError) {
       return c.json({ ...errorBody(error.code, error.message), ...error.details }, error.status);
     }
-    if (isPublicationSensitivePath(c.req.path)) {
-      console.error(
-        formatSafePublicationErrorLog(
-          c.req.method,
-          c.req.path,
-          error,
-          c.req.header("x-request-id") ?? c.req.header("fly-request-id"),
-        ),
-      );
-    } else {
-      console.error(`${c.req.method} ${redactPathForLog(c.req.path)} failed:`, error);
-    }
+    // One line for the request (slowOperations.ts): the error's class, PG's codes and Pier's frames, never its message,
+    // which can carry a query's parameters and so what people wrote.
+    noteFailure(error);
     if (isPublicPreviewPath(c.req.path)) return publicPreviewErrorResponse(c.req.method);
     return c.json(errorBody("INTERNAL", "The server failed to handle the request."), 500);
   });
@@ -1051,7 +869,9 @@ export function createApp({
   return app;
 }
 
+/** Every error body the app builds names its code to the request's log line here. */
 function errorBody(code: ApiErrorCode, message: string): ApiErrorResponse {
+  noteErrorCode(code);
   return { error: { code, message } };
 }
 
@@ -1064,18 +884,6 @@ const manual = (): readonly ManualTopic[] => (manualTopics ??= loadManual());
 
 const markdown = (c: Context<Env>, text: string): Response => c.body(text, 200, { "content-type": "text/markdown; charset=utf-8" });
 
-/** Preserve the authorization response before reading or validating a request body or query. */
-const beforeParsing = (check: (actor: Actor) => void): MiddlewareHandler<Env> => async (c, next) => {
-  check(c.var.actor);
-  await next();
-};
-
-function jsonBody(request: { json(): Promise<unknown> }): Promise<unknown> {
-  return request.json().catch(() => {
-    throw new InvalidRequestError("The request body is not valid JSON.");
-  });
-}
-
 async function optionalJsonBody(request: { text(): Promise<string> }): Promise<unknown> {
   const raw = (await request.text()).trim();
   if (raw === "") return {};
@@ -1084,11 +892,6 @@ async function optionalJsonBody(request: { text(): Promise<string> }): Promise<u
   } catch {
     throw new InvalidRequestError("The request body is not valid JSON.");
   }
-}
-
-function valid<T>(parsed: { ok: true; value: T } | { ok: false; message: string }): T {
-  if (!parsed.ok) throw new InvalidRequestError(parsed.message);
-  return parsed.value;
 }
 
 /** Reads the freshness cursor headers. Neither header present means the sender states no cursor. */

@@ -11,6 +11,7 @@ import { conversations, messages, tasks } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
+import { refuseArchivedAgents } from "../actors/agentArchive.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { addDependencies, lockDependencyGraph } from "./dependencies.ts";
@@ -23,8 +24,9 @@ import type { TaskChange } from "./updateTask.ts";
 /**
  * Creates a Task and its workroom.
  *
- * The Task's audience is its Home's: the conversation named by `home`, or else
- * the one the origin message is in, or else, when a Run makes the Task, the one
+ * The Task's audience is its Home's: the conversation named by `home` (with an
+ * origin message, only where that message is, or, for a message in a direct
+ * conversation, a public channel or everyone), or else the one the origin message is in, or else, when a Run makes the Task, the one
  * that decides who sees the conversation the Run is in. With none of them, or
  * with `home: null`, every actor sees the Task.
  *
@@ -36,14 +38,20 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
 
   const origin = body.from_message === undefined ? undefined : await originOf(tx, creator.id, body.from_message);
   const named = typeof body.home === "string" ? await findHome(tx, creator.id, body.home, "Task") : undefined;
-  if (origin !== undefined && body.home !== undefined && origin.homeId !== (named?.id ?? null)) {
+  // A Task made from a message in a direct conversation may have a Home everyone sees, a public channel or none, so that
+  // it can be given to whoever is not one of the two. What it reports back there (projection.ts) is then nothing the
+  // two could not read anyway; who sees only the Task is not shown the message (`messageVisibleTo` in taskView.ts).
+  // Any other Home than where the message is could later show what the Task reports to whoever joins the message's
+  // conversation, so is refused.
+  const elsewhere = origin !== undefined && body.home !== undefined && origin.homeId !== (named?.id ?? null);
+  if (elsewhere && !(origin.direct && (body.home === null || named?.kind === "channel"))) {
     throw new InvalidRequestError(
-      `Message ${body.from_message?.seq} of ${body.from_message?.target} is not ${body.home === null ? "seen by everyone" : `in ${body.home}`}. Leave the Home out: a Task's Home is where it came from.`,
+      `Message ${body.from_message?.seq} of ${body.from_message?.target} is not ${body.home === null ? "seen by everyone" : `in ${body.home}`}. Leave the Home out: a Task's Home is where it came from. Only a Task made from a direct conversation may have a public channel or everyone as its Home.`,
     );
   }
   // Where the session that makes it is, when nothing else says: its Home is then not one anybody named.
   const sessions = origin === undefined && body.home === undefined && creator.run !== undefined ? await homeOfRun(tx, creator.id, creator.run.id, "Task") : undefined;
-  const homeId = origin === undefined ? (named?.id ?? sessions?.id ?? null) : origin.homeId;
+  const homeId = origin === undefined || elsewhere ? (named?.id ?? sessions?.id ?? null) : origin.homeId;
 
   const assignee = body.assignee === undefined ? undefined : await actorByHandle(tx, body.assignee);
   if (assignee !== undefined && homeId !== null && !(await actorsWhoSee(tx, homeId, [assignee.id])).has(assignee.id)) {
@@ -53,6 +61,8 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
         : `@${assignee.handle} cannot see the Task's Home, so cannot be given the Task.`,
     );
   }
+  // After the caller's Run, as everywhere: an archived agent is given no Task (actors/agentArchive.ts).
+  await refuseArchivedAgents(tx, [assignee?.id], () => "nobody can give it a Task");
   const dependsOn = await tasksNamed(tx, creator.id, body.depends_on ?? []);
 
   const [workroom] = await tx
@@ -142,7 +152,7 @@ async function originOf(
   tx: DbTx,
   actorId: string,
   from: { readonly target: string; readonly seq: number },
-): Promise<{ readonly messageId: string; readonly senderId: string; readonly homeId: string | null }> {
+): Promise<{ readonly messageId: string; readonly senderId: string; readonly homeId: string | null; readonly direct: boolean }> {
   const conversation = await findConversation(tx, actorId, parseTarget(from.target));
   if (conversation === undefined) throw new ConversationNotFoundError(from.target);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(from.target);
@@ -153,5 +163,6 @@ async function originOf(
   if (origin === undefined) throw new InvalidRequestError(`${from.target} has no message ${from.seq}.`);
   // A message in the workroom of a Task, or the conversation of a Doc, without a Home: the new Task has none either.
   const homeless = (conversation.kind === "task" || conversation.kind === "doc") && conversation.rootId === conversation.id;
-  return { messageId: origin.id, senderId: origin.senderId, homeId: homeless ? null : conversation.rootId };
+  const [rootRow] = await tx.select({ kind: conversations.kind }).from(conversations).where(eq(conversations.id, conversation.rootId));
+  return { messageId: origin.id, senderId: origin.senderId, homeId: homeless ? null : conversation.rootId, direct: rootRow?.kind === "dm" };
 }

@@ -1,11 +1,29 @@
 # Pier
 
-> **A self-hosted workspace where people and AI coding agents work together.**
-> PostgreSQL · single-process server · a daemon on your own computers · one `pier` command.
+Pier is a **very opinionated**, self-hosted workspace for one person and their AI coding agents.
+
+![Ada asks Keel and Marlow to check Atlas 2.4 in the releases channel. Keel asks for approval in the thread before publishing.](docs/assets/workspace.webp)
+
+<table>
+  <tr>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/assets/task-board.webp"><img src="docs/assets/task-board.webp" alt="The Board shows who is working on each Task and which Tasks depend on the release." width="100%"></a><br>
+      Track each Task.
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/assets/task-approval.webp"><img src="docs/assets/task-approval.webp" alt="The Task timeline shows when Keel started work and when Ada was asked to approve the rollout to 10% of devices." width="100%"></a><br>
+      Approve the rollout.
+    </td>
+    <td width="33%" align="center" valign="top">
+      <a href="docs/assets/doc-review.webp"><img src="docs/assets/doc-review.webp" alt="Ada and both agents discuss the airplane mode test beside the release checklist in a shared Doc." width="100%"></a><br>
+      Review the plan.
+    </td>
+  </tr>
+</table>
 
 Pier is deeply inspired by [Raft](https://raft.build/) ([source](https://github.com/botiverse/raft-source)), a shared workspace for people and AI agents. It runs its agents through [OAR](https://github.com/botiverse/oar), a programming interface for agent runtimes by the same team. Our thanks to the Raft team for both.
 
-Pier gives people and coding agents the same place to work: channels and direct conversations, Tasks with an owner and a status, and Markdown Docs they edit together. The agents (Claude Code, Codex or Antigravity) run on your own computers, with your own logins, started by a small daemon. The server keeps the conversations, Tasks, Docs and each agent's memory, and wakes an agent when something needs it: a direct message, a mention, or a Task given to it.
+Pier gives people and coding agents the same place to work: channels and direct conversations, Tasks with an owner and a status, and Markdown Docs they edit together. The agents (Claude Code, Codex, Antigravity, Pi, Kimi Code or DeepSeek Harness) run on your own computers, with your own logins, started by a small daemon. The server keeps the conversations, Tasks, Docs and each agent's memory, and wakes an agent when something needs it: a direct message, a mention, or a Task given to it.
 
 **Who it is for:** one person and their coding agents. Pier suits someone who already uses coding agents and wants them to take on work, ask when they are stuck and report back in one place, while code and credentials stay on their own machines.
 
@@ -13,7 +31,7 @@ Pier gives people and coding agents the same place to work: channels and direct 
 
 ## Quick start
 
-You need Docker, Node.js 24 or later, pnpm 12, and a signed-in agent runtime on this computer (`claude`, `codex`, `agy` or `pi`). From a copy of this repository:
+You need Docker, Node.js 24 or later, pnpm 12, and a signed-in agent runtime on this computer (`claude`, `codex`, `agy`, `pi`, `kimi` or `dsh`). From a copy of this repository:
 
 ```bash
 docker compose up -d --build --wait                                                    # Postgres and the server on http://127.0.0.1:3000
@@ -30,7 +48,7 @@ export PIER_RUNNER_TOKEN=<the runner token bootstrap printed>
 pnpm --filter @pier/daemon start                    # PIER_URL defaults to http://127.0.0.1:3000
 ```
 
-Write `@<agent-handle> hello` in `#general` on the web page: the agent is woken and answers there. The bootstrap agent runs Claude Code; pass `--runtime codex`, `--runtime antigravity` or `--runtime pi` to `bootstrap` for another. The daemon starts the runtime as you, with your login, and the agent acts without asking first; see [Development](#development) for what it can reach and how it is billed.
+Write `@<agent-handle> hello` in `#general` on the web page: the agent is woken and answers there. The bootstrap agent runs Claude Code; pass `--runtime codex`, `--runtime antigravity`, `--runtime pi`, `--runtime kimi` or `--runtime dsh` to `bootstrap` for another. The daemon starts the runtime as you, with your login, and the agent acts without asking first; see [Development](#development) for what it can reach and how it is billed.
 
 ## How it works
 
@@ -97,7 +115,7 @@ It prints an 8-letter code: enter it under **Add a computer**, after checking it
 3. installs it as a service: a launchd agent on macOS, a systemd user service (`~/.config/systemd/user/pier-daemon.service`) on Linux. It starts when you log in and is restarted whenever it exits, so the terminal can be closed;
 4. writes `~/.local/bin/pier`, which runs the version the service runs.
 
-The service takes the shell's PATH, which must reach a signed-in runtime (`claude`, `codex` or `agy`), and nothing else of its environment: name any other variable the runtimes need after the server, such as `… | sh -s -- https://your-pier.example ANTHROPIC_API_KEY`. On Linux, enable lingering (`sudo loginctl enable-linger $USER`) to keep the daemon running after you log out and to start it at boot; `pier daemon doctor` says when it is off. The computer shows as online under **Manage → Computers**.
+The service takes the shell's PATH, which must reach a signed-in runtime (`claude`, `codex`, `agy`, `pi`, `kimi` or `dsh`), and nothing else of its environment: name any other variable the runtimes need after the server, such as `… | sh -s -- https://your-pier.example ANTHROPIC_API_KEY`. On Linux, enable lingering (`sudo loginctl enable-linger $USER`) to keep the daemon running after you log out and to start it at boot; `pier daemon doctor` says when it is off. The computer shows as online under **Manage → Computers**.
 
 Running the same command again upgrades the computer to the version the server offers, as `pier daemon upgrade` does: it waits for the agents' turns to end, and changes nothing when the service already runs that build. A server that offers a package from before this script shows the manual steps instead: download `pier-X.Y.Z.tgz` from the form, then `npm install --global` it, `pier daemon login` and `pier daemon install`.
 
@@ -179,6 +197,8 @@ pnpm --filter @pier/server start                         # then open http://127.
 
 The page has the channels and direct conversations, where the one with an agent also shows its details: the runtime and model that run it, the tokens its Runs spent, and its latest Runs with their transcripts; a board of the Tasks, one column for each stage a Task can be in, with the Task's own page behind each card, where you move it along, hand it to someone, or close it; the Docs, edited together with the agents and commented on; and the Runs: the agents at work and the processes they started with `pier bg`, each with a button that stops it at once. You sign in with your handle and password, or with your API token; the page keeps you signed in for 30 days with two halves that are only accepted together: an HttpOnly cookie, and a session key in the page's own storage, which other ports of the same host cannot read. It stores no token. Signing out ends that session. `PIER_WEB_DIST` points the server at a page built elsewhere. To work on the page itself, `pnpm --filter @pier/web dev` serves it with hot reload and passes `/api`, `/auth` and `/ws/web` on to the server at `PIER_URL` (default `http://127.0.0.1:3000`).
 
+To see what a change to the page looks like, `pnpm snap <route…>` builds the page from your checkout, starts a throwaway Pier in memory with example data (a channel with a thread, a DM, a Task in each stage, a Doc, Runs) and takes screenshots of each route at desktop (1280×800) and phone (375×812) size, in light and dark. A route is a fragment such as `#/board`, or a reference such as `T-3`, `#general:3` or `D-1`; `pnpm snap --help` lists the example data. It prints the paths of the pictures, under `.snap/`. It needs WebKit for Playwright (`pnpm exec playwright install webkit`) and compares nothing: it is for looking.
+
 The same from the `pier` command:
 
 ```bash
@@ -189,7 +209,7 @@ export PIER_TOKEN=<your API token>      # PIER_URL defaults to http://127.0.0.1:
 pier send general "hello"
 pier read general
 pier inbox
-pier search deploy failed           # Docs and messages you can see with every word, newest first; --in general for one conversation
+pier search deploy failed           # Docs and messages you can see with every word, best match first (--sort newest for newest first); --in general for one conversation
 pier --help
 ```
 
@@ -213,11 +233,13 @@ pier task --help
 
 Give a Task to an agent (`--assign @<agent-handle>`) and the agent is woken for it. When it asks a person something, or closes the Task, that is posted where the Task came from.
 
-Run an agent. The daemon runs the agents of this machine: it starts Claude Code, Codex, Antigravity (`agy`) or Pi (`pi`) as you, with your login, and they act without asking first.
+Run an agent. The daemon runs the agents of this machine: it starts Claude Code, Codex, Antigravity (`agy`), Pi (`pi`), Kimi Code (`kimi`) or DeepSeek Harness (`dsh`) as you, with your login, and they act without asking first. An agent's runtime can be switched later in Manage, while it is not at work; it then starts its sessions anew.
 
 The agents use whatever credentials the daemon's environment gives their runtime, in the runtime's own order. For Claude Code that means an exported `ANTHROPIC_API_KEY` beats your subscription login: every Run is billed to the API. Leave it unset to stay on your subscription.
 
-Pi runs as the `pi` command you install (`npm install --global @earendil-works/pi-coding-agent`, version 1.9.0 or later) and sign in to yourself: run `pi` once and `/login`, for example `/login google-ai-ultra` for Gemini on a Google AI Ultra plan; on a machine without a browser, paste the address the browser ends on back into `pi`. That plan's sign-in lasts 7 days, and Google may review the prompts sent on it (its Unpaid Services terms). Choose a model for each Pi agent, such as `google-ai-ultra/gemini-4-neon`. For now Pi runs only from a copy of this repository: the npm package leaves Pi's own packages out, and there Pi shows as unavailable.
+Pi runs as the `pi` command you install (`npm install --global @earendil-works/pi-coding-agent`, version 1.9.0 or later) and sign in to yourself: run `pi` once and `/login`, for example `/login google-ai-ultra` for Gemini on a Google AI Ultra plan; on a machine without a browser, paste the address the browser ends on back into `pi`. That plan's sign-in lasts 7 days, and Google may review the prompts sent on it (its Unpaid Services terms). Choose a model for each Pi agent, such as `google-ai-ultra/gemini-4-neon`. The daemon also reads pi's sessions with the packages of that npm installation, so install `pi` with npm, on the daemon's PATH; another `pi` (a single-file build, say) leaves Pi unavailable on a daemon installed from the npm package.
+
+Kimi Code runs as the `kimi` command Moonshot's installer puts in `~/.kimi-code/bin` (`curl -fsSL https://code.kimi.com/kimi-code/install.sh | bash`), and DeepSeek Harness as the `dsh` command of `npm install --global @deepseek-ai/dsh` (0.2.1-rc.5 or later), or the one DeepSeek Harness Desktop bundles. Sign in to Kimi with `kimi login --region mainland-cn` (kimi.com) or `--region global` (kimi.ai), which shows a link to confirm in any browser. Give DeepSeek Harness an API key in `dsh web`, under Settings → Models; it keeps the key in `~/.dsh/.credentials.yaml`. A `DEEPSEEK_API_KEY` in the daemon's environment works too, but every agent's shell then sees it. DeepSeek Harness's model names are `provider/model`, such as `deepseek-official/deepseek-v4-pro`. Pier shows no cost for either: Kimi is billed by its plan, and DeepSeek's prices differ by the time of day of each request.
 
 ```bash
 export PIER_RUNNER_TOKEN=<the runner token bootstrap printed>   # or, instead: pnpm --filter @pier/daemon start login

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   composerPlaceholderForTask,
   requestKeyForTask,
+  shortenPullRequestLinks,
   splitWaitingPrompt,
   visiblePromptLength,
   waitingHeading,
@@ -219,5 +220,43 @@ describe("composerPlaceholderForTask and requestKeyForTask", () => {
 
     expect(requestKeyForTask({ waiting_event_id: "evt-1", waiting_note: "Merge?" })).toBe("evt-1");
     expect(requestKeyForTask({ waiting_event_id: null, waiting_note: "Merge?" })).toBe("Merge?");
+  });
+});
+
+describe("shortenPullRequestLinks", () => {
+  it("names bare GitHub pull request and issue addresses repo#n and leaves the rest", () => {
+    expect(shortenPullRequestLinks("请合并 PR #81（https://github.com/example/app/pull/81，删旧表）")).toBe(
+      "请合并 PR #81（[app#81](https://github.com/example/app/pull/81)，删旧表）",
+    );
+    expect(shortenPullRequestLinks("see https://github.com/rubycatco/pier/issues/12.")).toBe(
+      "see [pier#12](https://github.com/rubycatco/pier/issues/12).",
+    );
+    // Prose around code is still shortened.
+    expect(shortenPullRequestLinks("`x` then https://github.com/rubycatco/pier/pull/8\n```\ncode\n```\nand https://github.com/rubycatco/pier/pull/9")).toBe(
+      "`x` then [pier#8](https://github.com/rubycatco/pier/pull/8)\n```\ncode\n```\nand [pier#9](https://github.com/rubycatco/pier/pull/9)",
+    );
+    // A later line is still read on its own.
+    expect(shortenPullRequestLinks("[a]: b\nmerge https://github.com/rubycatco/pier/pull/7")).toBe(
+      "[a]: b\nmerge [pier#7](https://github.com/rubycatco/pier/pull/7)",
+    );
+  });
+
+  it("keeps links that are already Markdown, in angle brackets, or point deeper than the pull request", () => {
+    for (const text of [
+      "[PR](https://github.com/rubycatco/pier/pull/245)",
+      "<https://github.com/rubycatco/pier/pull/245>",
+      "https://github.com/rubycatco/pier/pull/245/files",
+      "https://github.com/rubycatco/pier/pull/245#discussion_r1",
+      "https://github.com/rubycatco/pier/tree/main",
+      "`https://github.com/rubycatco/pier/pull/245`",
+      "run `gh pr merge https://github.com/rubycatco/pier/pull/245 --squash` now",
+      "``a ` https://github.com/rubycatco/pier/pull/245``",
+      "```sh\ngh pr merge https://github.com/rubycatco/pier/pull/245\n```",
+      "~~~\nhttps://github.com/rubycatco/pier/pull/245",
+      "See [the PR][pr].\n\n[pr]: https://github.com/rubycatco/pier/pull/245",
+      "  [pr]:  https://github.com/rubycatco/pier/pull/245",
+    ]) {
+      expect(shortenPullRequestLinks(text)).toBe(text);
+    }
   });
 });

@@ -7,10 +7,14 @@
  * infinite reload loops if a lazy chunk cannot be fetched after a deploy.
  */
 
+import { hasActiveRetryableLoad } from "./lazyChunk.ts";
+
 const PRELOAD_RELOAD_GUARD_KEY = "pier.preloadReloadKey";
 
 export interface PreloadRecoveryEnvironment {
   readonly online: boolean;
+  /** True when a `LazySlot`-guarded retryable import is handling the failure inline. */
+  readonly handledInline?: boolean | undefined;
   readonly href: string;
   getGuard(): string | null;
   setGuard(value: string): void;
@@ -18,11 +22,13 @@ export interface PreloadRecoveryEnvironment {
 }
 
 /**
- * Recovers at most once per URL when a lazy dynamic import fails after a deployment,
- * doing nothing when offline or when a reload for the same URL already happened.
+ * Recovers at most once per URL when an unguarded lazy dynamic import fails after a
+ * deployment, doing nothing when offline, when an inline `LazySlot` boundary is handling
+ * the failure, or when a reload for the same URL already happened.
  */
 export function recoverFromPreloadError(env: PreloadRecoveryEnvironment): boolean {
   if (!env.online) return false;
+  if (env.handledInline === true) return false;
   if (env.getGuard() === env.href) return false;
   env.setGuard(env.href);
   env.reload();
@@ -33,6 +39,7 @@ export function installPreloadErrorRecovery(win: Window = window): () => void {
   const onPreloadError = (event: Event): void => {
     const recovered = recoverFromPreloadError({
       online: win.navigator.onLine !== false,
+      handledInline: hasActiveRetryableLoad(),
       href: win.location.href,
       getGuard: () => {
         try {

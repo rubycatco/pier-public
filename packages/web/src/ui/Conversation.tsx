@@ -29,6 +29,7 @@ import {
   hashForChannelTask,
   hashForDoc,
   hashForTarget,
+  hashForTaskView,
   isPlainLeftClick,
   navigateHash,
   threadOf,
@@ -36,7 +37,6 @@ import {
 } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { composerPlaceholderForTask } from "../tasks/waitingPrompt.ts";
-import { AGENT_DETAILS_ID, AgentDetails } from "./AgentDetails.tsx";
 import {
   AgentTag,
   BackLink,
@@ -52,16 +52,17 @@ import {
   TONE,
   Working,
 } from "./bits.tsx";
-import { CHANNEL_DETAILS_ID, ChannelDetailsPane } from "./ChannelDetailsPane.tsx";
-import { ArchivedComposerNotice, Composer } from "./Composer.tsx";
+import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { toasts } from "./kit.tsx";
+import { useFocusMessage } from "./focusMessage.ts";
+import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyMessageTracePaneSlot, LazyTaskFlowSlot, LazyTaskOverviewSlot, LazyTaskPaneSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
+import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
-import { MessageTracePane, type MessageTraceTarget } from "./MessageTracePane.tsx";
-import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useInbox, useRuns, useSession, useTask } from "./session.ts";
+import type { MessageTraceTarget } from "./MessageTracePane.tsx";
+import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useInbox, useLookOnRefresh, useRuns, useSession, useTask } from "./session.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
-import { TaskPane } from "./TaskPane.tsx";
-import { TaskPanel } from "./TaskPanel.tsx";
+import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { Thread, threadsKey } from "./Thread.tsx";
 import { Wakes } from "./Wakes.tsx";
 
@@ -78,19 +79,29 @@ export function Conversation({
   target,
   openTask,
   openDetails = false,
+  focusMessage,
+  taskView = "conversation",
 }: {
   readonly target: string;
   readonly openTask?: string | undefined;
   readonly openDetails?: boolean | undefined;
+  /** What a Task's page shows under its overview (T-250). */
+  readonly taskView?: TaskView | undefined;
+  /** The message to bring into view (`?m=<seq>`): of the thread when `target` names one, else of the conversation. */
+  readonly focusMessage?: number | undefined;
 }) {
   const thread = threadOf(target);
   const showsDetails = openTask === undefined && openDetails;
+  const openThread = openTask === undefined && !showsDetails ? thread?.seq : undefined;
   return (
     <Stream
       target={thread?.channel ?? target}
-      openThread={openTask === undefined && !showsDetails ? thread?.seq : undefined}
+      openThread={openThread}
       openTask={openTask}
       openDetails={showsDetails}
+      focusMessage={openThread === undefined && thread === undefined ? focusMessage : undefined}
+      focusReply={openThread === undefined ? undefined : focusMessage}
+      taskView={taskView}
     />
   );
 }
@@ -101,11 +112,19 @@ function Stream({
   openThread,
   openTask,
   openDetails,
+  focusMessage,
+  focusReply,
+  taskView,
 }: {
   readonly target: string;
   readonly openThread: number | undefined;
   readonly openTask: string | undefined;
   readonly openDetails: boolean;
+  /** A message of this conversation to bring into view. */
+  readonly focusMessage: number | undefined;
+  /** A reply in the open thread to bring into view. */
+  readonly focusReply: number | undefined;
+  readonly taskView: TaskView;
 }) {
   const { api, me } = useSession();
   const compactViewport = useCompactViewport();
@@ -151,6 +170,8 @@ function Stream({
     isDm,
     isArchived,
     archivedAt,
+    between,
+    readOnly,
     addressTarget,
     draftKey,
     openChannel,
@@ -161,6 +182,9 @@ function Stream({
     channelLabel,
     channelKind,
   } = resolved;
+
+  // Nothing of another two's direct conversation is pushed to the owner's page: it asks while one is open (T-235).
+  useLookOnRefresh(between !== undefined);
 
   // If someone opened an active (non-archived) thread directly by its standalone UUID (`#/t/<thread-uuid>`),
   // move to its parent-plus-thread view (`#/c/...:<seq>` or `#/dm/...:<seq>`) so the root message and parent stream are visible.
@@ -204,7 +228,7 @@ function Stream({
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
   const channelAttention = canOpenChannelDetails ? formatChannelAttentionCounts(channelInfo) : null;
-  const channelBackHref = isArchived && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
+  const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
 
   const streamBoxRef = useRef<HTMLDivElement>(null);
@@ -275,7 +299,7 @@ function Stream({
     async (seq: number): Promise<void> => {
       if (maximized) setMaximized(false);
       const isNarrow = typeof window !== "undefined" && !window.matchMedia("(min-width: 1024px)").matches;
-      if (isNarrow && (threadParent !== undefined || (isArchived && conversationId !== undefined))) {
+      if (isNarrow && (threadParent !== undefined || (readOnly && conversationId !== undefined))) {
         navigateHash(channelBackHref, "push");
       }
       try {
@@ -298,27 +322,31 @@ function Stream({
         report(error);
       }
     },
-    [api, queries, target, threadParent, isArchived, conversationId, channelBackHref, maximized],
+    [api, queries, target, threadParent, readOnly, conversationId, channelBackHref, maximized],
   );
+  useFocusMessage(target, focusMessage, timeline.data !== undefined, (seq) => {
+    locateNonceRef.current += 1;
+    setLocateRequest({ seq, nonce: locateNonceRef.current });
+  });
   const threads = useMemo<ThreadControls | undefined>(
     () =>
       supportsThreads
         ? {
             // The list of threads is fetched again whenever anything changes; until it is, the message says.
             counts: (message) => resolveThreadCounts(listedThreads.get(message.conv_seq), message),
-            ...(isArchived
+            ...(readOnly
               ? {}
               : {
                   inbox: (seq: number) => threadInboxBySeq.get(seq),
                   working: (seq: number) => threadRunsBySeq.get(seq),
                 }),
             open: debugTarget === undefined ? openThread : undefined,
-            readOnly: isArchived,
+            readOnly,
             href: (seq) => {
               const listed = listedThreads.get(seq);
               const parentMessage = timeline.data?.messages.find((each) => each.conv_seq === seq);
               return resolveChannelThreadHref(seq, listed, {
-                isArchived,
+                isArchived: readOnly,
                 openChannel: threadParent,
                 conversationId,
                 hasReplies: (parentMessage?.thread_replies ?? 0) > 0,
@@ -328,7 +356,7 @@ function Stream({
               const listed = listedThreads.get(seq);
               const parentMessage = timeline.data?.messages.find((each) => each.conv_seq === seq);
               return resolveChannelThreadCopyHref(seq, listed, {
-                isArchived,
+                isArchived: readOnly,
                 isDm,
                 openChannel: threadParent,
                 conversationId,
@@ -345,7 +373,7 @@ function Stream({
       supportsThreads,
       isDm,
       threadParent,
-      isArchived,
+      readOnly,
       conversationId,
       listedThreads,
       timeline.data?.messages,
@@ -371,7 +399,8 @@ function Stream({
   const markedSeq = useRef(0);
   const onSeen = useCallback(
     (seq: number): Promise<void> => {
-      if (isArchived) return Promise.resolve();
+      // Archived, or another two's direct conversation the owner looks on at: nothing is marked read there.
+      if (readOnly) return Promise.resolve();
       const before = Math.max(markedSeq.current, readAtOpen);
       if (seq <= before) return Promise.resolve();
       markedSeq.current = seq;
@@ -387,7 +416,7 @@ function Stream({
         },
       );
     },
-    [api, queries, addressTarget, isArchived, readAtOpen],
+    [api, queries, addressTarget, readOnly, readAtOpen],
   );
 
   const onLoadEarlier = useCallback(() => loadEarlier(api, queries, target), [api, queries, target]);
@@ -597,7 +626,7 @@ function Stream({
             )}
             <h1 className="min-w-0 truncate text-[15px] font-semibold">
               {direct !== undefined ? (
-                direct.display_name
+                <><span className="max-sm:hidden">{direct.display_name}</span><span className="sm:hidden">{direct.handle}</span></>
               ) : isTask ? (
                 target.toUpperCase()
               ) : isChannel || target.startsWith("#") ? (
@@ -610,7 +639,8 @@ function Stream({
               )}
             </h1>
             {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
-            {direct !== undefined && <span className="min-w-0 truncate text-sm text-ink-500">@{direct.handle}</span>}
+            {between !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
+            {direct !== undefined && <span className="min-w-0 truncate text-sm text-ink-500 max-sm:hidden">@{direct.handle}</span>}
             {agent !== undefined && <AgentTag />}
             {canOpenChannelDetails && channelInfo?.guide != null && (
               <a
@@ -767,8 +797,11 @@ function Stream({
               )}
             </div>
           </header>
-          {isTask && <TaskPanel taskRef={target} />}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
+          {isTask && <TaskViewSwitch taskRef={target} view={taskView} onChange={(view) => navigateHash(hashForTaskView(target, view), "push")} />}
+          {isTask && taskView === "flow" && <LazyTaskFlowSlot taskRef={target} />}
+          {/* Kept while the Flow is shown, hidden: back on the conversation, it is where it was. */}
+          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${isTask && taskView === "flow" ? "hidden" : ""}`}>
             {nobody ? (
               <p className="m-auto px-4 text-center text-sm break-words text-ink-500">Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
@@ -784,13 +817,17 @@ function Stream({
                     onSeen={onSeen}
                     threads={threads}
                     welcome={channelWelcome}
+                    top={isTask && compactViewport ? <LazyTaskOverviewSlot taskRef={target} /> : undefined}
                     locateRequest={locateRequest}
-                    onDebug={onDebugStream}
+                    // What a message led to is traced only where the owner is one of those who see it.
+                    onDebug={between === undefined ? onDebugStream : undefined}
                     debugMessageId={debugTarget?.messageId}
                   />
                   {/* A direct conversation exists from its first message: before that, nobody comes back to it. */}
-                  {timeline.data.conversation !== undefined && !isArchived && <Wakes target={addressTarget} />}
-                  {isArchived ? (
+                  {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addressTarget} />}
+                  {between !== undefined ? (
+                    <LookOnNotice between={between} />
+                  ) : isArchived ? (
                     <ArchivedComposerNotice
                       draftKey={draftKey}
                       legacyDraftKey={
@@ -811,6 +848,7 @@ function Stream({
                       }
                       ariaLabel={isChannel ? `Message ${channelLabel}` : undefined}
                       target={addressTarget}
+                      dmWith={target.startsWith("@") ? target.slice(1) : undefined}
                       draftKey={draftKey}
                       draftLabel={isChannel ? channelLabel : undefined}
                       legacyDraftKey={isChannel && openChannel !== undefined ? openChannel : undefined}
@@ -850,14 +888,16 @@ function Stream({
               channelNotStarted={timeline.data !== undefined && conversationId === undefined}
               channelArchived={isArchived}
               channelArchivedAt={archivedAt}
+              lookOn={between}
               channelError={timeline.error}
               listedThreadTarget={listedThreads.get(openThread)?.target}
               seq={openThread}
+              focusReply={focusReply}
               counts={openThreadCounts}
               maximized={maximized}
               hidden={debugTarget !== undefined}
               onLocateRoot={() => void locateMessageInChannel(openThread)}
-              onDebug={onDebugThread}
+              onDebug={between === undefined ? onDebugThread : undefined}
               debugMessageId={debugTarget?.messageId}
               onToggleMaximize={() => setMaximized((now) => !now)}
               onClose={closeThread}
@@ -866,7 +906,7 @@ function Stream({
         </ThreadSidebarContext>
       )}
       {openTask !== undefined && (
-        <TaskPane
+        <LazyTaskPaneSlot
           key={openTask}
           taskRef={openTask}
           backHref={channelBackHref}
@@ -881,7 +921,7 @@ function Stream({
         />
       )}
       {activeChannelDetails && openChannel !== undefined && onOpenChannelTask !== undefined && (
-        <ChannelDetailsPane
+        <LazyChannelDetailsPaneSlot
           key={openChannel}
           channel={openChannel}
           conversationId={conversationId}
@@ -902,7 +942,7 @@ function Stream({
         />
       )}
       {activeAgentDetails && (
-        <AgentDetails
+        <LazyAgentDetailsPane
           key={agent?.handle ?? target.slice(1)}
           handle={agent?.handle ?? target.slice(1)}
           actor={agent}
@@ -913,7 +953,7 @@ function Stream({
         />
       )}
       {debugTarget !== undefined && (
-        <MessageTracePane
+        <LazyMessageTracePaneSlot
           key={debugTarget.messageId}
           target={debugTarget}
           maximized={maximized}

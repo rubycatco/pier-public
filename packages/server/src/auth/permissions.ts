@@ -31,10 +31,11 @@ export function requireOwnerOrAdminAgent(actor: RoleHolder): void {
   if (!isOwnerOrAdminAgent(actor)) throw new ForbiddenError("Only an owner, or an agent an owner made an admin, may do that.");
 }
 
-export function requireOwnerWebSession(actor: Actor): void {
-  if (!isOwnerWebSession(actor)) {
-    throw new ForbiddenError("Only a signed-in human workspace owner in the web page may publish or update a public preview.");
-  }
+export function requireOwnerWebSession(
+  actor: Actor,
+  message = "Only a signed-in human workspace owner in the web page may publish or update a public preview.",
+): void {
+  if (!isOwnerWebSession(actor)) throw new ForbiddenError(message);
 }
 
 export function requireAdminAgent(actor: RoleHolder): void {

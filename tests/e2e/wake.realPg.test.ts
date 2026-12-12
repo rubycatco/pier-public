@@ -148,7 +148,7 @@ describe("an agent whose message in a channel gets a reply in its thread", () =>
 
     expect(inputs[0]).toContain(`<pier-messages conversation="${thread}" thread_in="${channel}">`);
     expect(inputs[0]).toContain("  │ sounds good, one question");
-    expect(reads[0]).toContain(`${thread}: messages 1 to 2 of 2`);
+    expect(reads[0]).toContain(`${thread}: replies 1 to 2 of 2`);
     expect(reads[0]).toContain("  │ answered in the thread");
     const inChannel = await stack.asOwner("read", channel);
     expect(inChannel.stdout).toContain(`  └ 2 replies in thread: pier read '${thread}'`);

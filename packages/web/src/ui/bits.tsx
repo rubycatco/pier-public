@@ -400,6 +400,8 @@ const ICONS = {
   manage: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4",
   /** A pulse trace across a line. */
   debug: "M3 12h4l2.5-7 5 14 2.5-7H21",
+  /** Two speech bubbles: others talking. */
+  agent_dms: "M4 4h10a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2H8l-3 2.5V13H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM19 9h1a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-1v2.5L16 18h-4a2 2 0 0 1-2-2v-1",
   hash: "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16",
   lock: "M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4",
   at: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1",
@@ -408,10 +410,13 @@ const ICONS = {
   send: "M12 19V5M5 12l7-7 7 7",
   updown: "M8 9l4-4 4 4M8 15l4 4 4-4",
   check: "M5 12.5l4.5 4.5L19 7.5",
+  /** Two sheets, one over the other: copy. */
+  copy: "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3",
   more: "M5 12h.01M12 12h.01M19 12h.01",
   expand: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7",
   collapse: "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7",
   chevronDown: "M6 9l6 6 6-6",
+  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
   toc: "M4 7h16M4 12h10M4 17h13",
   search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.35-4.35",
   plus: "M12 5v14M5 12h14",
@@ -419,6 +424,8 @@ const ICONS = {
   shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5",
   clock: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
   alert: "M12 7.5v5M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
+  /** An arrow turning back: what refers here. */
+  backlink: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
 } as const;
 
 /** A line icon, as tall as the text around it unless sized. */

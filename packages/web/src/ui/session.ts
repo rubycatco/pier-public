@@ -1,5 +1,5 @@
 import { useInfiniteQuery, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type {
   ChannelsResponse,
@@ -15,10 +15,11 @@ import type {
 } from "@pier/shared/protocol";
 
 import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
-import type { Api } from "../api/client.ts";
+import type { Api, DocsQuery } from "../api/client.ts";
 import type { DocEditDraftStore } from "../docs/docEditDrafts.ts";
 import { originMessageBatches, projectedTaskRefBatches } from "../messages/activity.ts";
 import type { DraftStore } from "../messages/drafts.ts";
+import { catchUpLookedOn } from "../messages/timelineStore.ts";
 import {
   getKeyboardViewportSnapshot,
   isCoarsePointer,
@@ -237,6 +238,43 @@ export function useTask(ref: string, enabled = true) {
     enabled: enabled && ref !== "",
   });
 }
+/** How the Task went (T-250). Under `["tasks", ...]`, so a change to any Task reads it again. */
+/**
+ * Who reached whom since `since` (T-251): read when the page asks, kept as it was until it asks again. `asOf` is
+ * when it asked: Today's `since` stays midnight all day, so a refresh is a new `asOf`.
+ */
+export function useCollab(since: string, asOf: number) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["collab", since, asOf],
+    queryFn: () => api.collab(since),
+    staleTime: Infinity,
+    // Keep showing the map read last while the next one comes.
+    placeholderData: (previous) => previous,
+  });
+}
+
+/** The times `from` reached `to`, over the very span the map was read for. */
+export function useCollabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string } | undefined) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["collab", "items", span?.since, span?.until, span?.from, span?.to],
+    queryFn: () => (span === undefined ? Promise.reject(new Error("No line chosen.")) : api.collabItems(span)),
+    enabled: span !== undefined,
+    staleTime: Infinity,
+  });
+}
+
+export function useTaskFlow(ref: string, enabled = true) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["tasks", "flow", ref.toUpperCase()],
+    queryFn: () => api.taskFlow(ref),
+    enabled: enabled && ref !== "",
+    // What the server saw of its pull requests changes no Task: look again now and then while it is open.
+    refetchInterval: 60_000,
+  });
+}
 /**
  * Visible Tasks tied to `messages` — both those created from a message in the
  * list (`tasksByOrigin`) and those named by projections in it (`tasksByRef`).
@@ -315,6 +353,30 @@ export function useDocs() {
   const { api } = useSession();
   return useQuery({ queryKey: ["docs", "list"], queryFn: () => api.docs() });
 }
+/**
+ * The Docs of one folder (and those under it), asked of the server so that Docs older than the newest 200
+ * are there too; nothing while `query` is undefined. Pins as `useDocPins` shows them.
+ */
+export function useFolderDocs(query: DocsQuery | undefined): {
+  readonly docs: readonly DocDto[] | undefined;
+  /** Asked and not answered yet. */
+  readonly pending: boolean;
+  readonly error: unknown;
+} {
+  const { api, channelPins } = useSession();
+  const result = useQuery({
+    queryKey: ["docs", "list", "folder", query?.folder, query?.home, query?.status],
+    queryFn: () => api.docs(query),
+    enabled: query !== undefined,
+  });
+  const docs = result.data?.docs;
+  const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
+  const shown = useMemo(
+    () => (query === undefined || docs === undefined ? undefined : withDocPinOverrides(docs, overrides)),
+    [docs, overrides, query],
+  );
+  return { docs: shown, pending: query !== undefined && result.isPending, error: query === undefined ? null : result.error };
+}
 export function useDoc(ref: string) {
   const { api } = useSession();
   return useQuery({ queryKey: ["docs", "one", ref], queryFn: () => api.doc(ref) });
@@ -380,6 +442,42 @@ const isPageVisible = (): boolean => document.visibilityState === "visible";
 
 /** False while the page is in a background tab or a minimized window. */
 export const usePageVisible = (): boolean => useSyncExternalStore(onVisibilityChange, isPageVisible);
+
+/** How often a page the owner looks on at asks for what is new (T-235): the server pushes nothing of it. */
+export const LOOK_ON_REFRESH_MS = 15_000;
+
+/**
+ * While `active` and the page is in view, fetches every `LOOK_ON_REFRESH_MS` what is new in the open direct
+ * conversations of two others, and once more whenever the page comes back into view.
+ */
+export function useLookOnRefresh(active: boolean): void {
+  const { api } = useSession();
+  const queries = useQueryClient();
+  const visible = usePageVisible();
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    const cameBack = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    if (!active || !visible) return;
+    const refresh = (): void =>
+      void catchUpLookedOn(api, queries).catch((error: unknown) => console.error("Fetching what is new failed:", error));
+    if (cameBack) refresh();
+    const timer = setInterval(refresh, LOOK_ON_REFRESH_MS);
+    return () => clearInterval(timer);
+  }, [active, visible, api, queries]);
+}
+
+/** The direct conversations of two others the owner may read (T-235), asked again while the list is in view. */
+export function useAgentDms() {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: ["agent-dms"],
+    queryFn: () => api.agentDms(),
+    refetchInterval: LOOK_ON_REFRESH_MS,
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
+  });
+}
 
 /** Current epoch milliseconds, refreshed periodically only while `active` and the page is in view. */
 export function useNow(active: boolean, intervalMs = 15_000): number {
@@ -501,6 +599,16 @@ export function useChannelPins(): {
   );
 }
 
+/** Docs as pinned or unpinned here before the server has said so. */
+function withDocPinOverrides(docs: readonly DocDto[], overrides: ReadonlyMap<string, string | null>): readonly DocDto[] {
+  if (overrides.size === 0) return docs;
+  return docs.map((doc) =>
+    overrides.has(doc.conversation_id)
+      ? { ...doc, pinned_at: doc.status === "archived" ? null : (overrides.get(doc.conversation_id) ?? null) }
+      : doc,
+  );
+}
+
 /** Personal pinned Docs synchronized via `read_states.pinned_at` (`GET /api/docs` + `POST /api/conversations/:id/pin`). */
 export function useDocPins(): {
   readonly effectiveDocs: readonly DocDto[];
@@ -511,15 +619,7 @@ export function useDocPins(): {
   const { channelPins } = useSession();
   const docs = useDocs().data?.docs;
   const overrides = useSyncExternalStore(channelPins.subscribe, channelPins.getSnapshot);
-  const effectiveDocs = useMemo(() => {
-    if (docs === undefined) return [];
-    if (overrides.size === 0) return docs;
-    return docs.map((doc) =>
-      overrides.has(doc.conversation_id)
-        ? { ...doc, pinned_at: doc.status === "archived" ? null : (overrides.get(doc.conversation_id) ?? null) }
-        : doc,
-    );
-  }, [docs, overrides]);
+  const effectiveDocs = useMemo(() => (docs === undefined ? [] : withDocPinOverrides(docs, overrides)), [docs, overrides]);
   const pinnedDocRefSet = useMemo(
     () =>
       new Set(

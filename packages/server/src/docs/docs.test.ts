@@ -10,6 +10,7 @@ import { apiClient, type ApiClient } from "../http/testing.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { blameBlocks, splitBlocks } from "./blocks.ts";
 import { listDocs } from "./docView.ts";
+import { relativeCost } from "./relativeCost.ts";
 
 let database: Database;
 let api: ApiClient;
@@ -82,17 +83,23 @@ describe("a Doc's blocks", () => {
 });
 
 describe("who last changed each block", () => {
-  it("pairs identical blocks in order, and takes no longer for a Doc that is one item repeated", () => {
-    const repeated = "- x\n".repeat(50_000);
-    const blocks = splitBlocks(repeated);
+  it("pairs identical blocks in order, and takes no longer for a Doc that is one item repeated", async () => {
+    const blocks = splitBlocks("- x\n".repeat(50_000));
     const previous = blameBlocks(blocks.slice(1), [], { authorId: "a", version: 1 });
 
-    const started = performance.now();
     const blamed = blameBlocks(blocks, previous, { authorId: "b", version: 2 });
-
-    expect(performance.now() - started).toBeLessThan(1_000);
     expect([blamed[0]?.author_id, blamed.at(-2)?.author_id, blamed.at(-1)?.author_id]).toEqual(["a", "a", "b"]);
-  }, 30_000);
+
+    // Against a Doc of as many blocks that all differ: about 0.3 times as long when linear, and several hundred
+    // times as long when every repeated block copies or shifts the queue of the ones before it.
+    const distinct = splitBlocks(Array.from({ length: 50_000 }, (_, index) => `- x${index}\n`).join(""));
+    const previousDistinct = blameBlocks(distinct.slice(1), [], { authorId: "a", version: 1 });
+    const cost = await relativeCost(
+      () => blameBlocks(blocks, previous, { authorId: "b", version: 2 }),
+      () => blameBlocks(distinct, previousDistinct, { authorId: "b", version: 2 }),
+    );
+    expect(cost).toBeLessThan(20);
+  }, 120_000);
 
   it("puts a change to a table's delimiter row on whoever made it", () => {
     const before = splitBlocks("| a | b |\n|---|---|\n| 1 | 2 |\n");
@@ -538,6 +545,6 @@ describe("listing Docs of one Home", () => {
     for (const doc of [oldest, otherPinned]) expect((await api.pin(owner, doc.ref, true)).status).toBe(200);
 
     // A page of two: the room's two newest, then its older pinned one; the other Home's pinned Doc is not added.
-    expect((await listDocs(database.db, owner.id, 2, room.id)).map((doc) => doc.ref)).toEqual([newest.ref, middle.ref, oldest.ref]);
+    expect((await listDocs(database.db, owner.id, 2, { homeId: room.id })).map((doc) => doc.ref)).toEqual([newest.ref, middle.ref, oldest.ref]);
   });
 });

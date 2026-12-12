@@ -21,6 +21,7 @@ import { canAccessMemory } from "../auth/permissions.ts";
 import { hashToken } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, runners } from "../db/schema.ts";
+import { callerKind, noteCaller } from "../slowOperations.ts";
 
 export interface MemoryRepositoriesOptions {
   readonly db: DbPool;
@@ -68,6 +69,8 @@ async function accessTo(db: DbPool, authorization: string | undefined, handle: s
     hash === undefined || runner !== undefined
       ? []
       : await db.select({ id: actors.id, kind: actors.kind, role: actors.role, handle: actors.handle }).from(actors).where(eq(actors.authHash, hash));
+  if (runner !== undefined) noteCaller("runner");
+  else if (caller !== undefined) noteCaller(callerKind(caller.kind));
   if (runner === undefined && caller === undefined) {
     return { allowed: false, status: 401, reason: "Give a Pier API token as the password. The user name can be anything." };
   }

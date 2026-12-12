@@ -450,6 +450,18 @@
             }
           },
           {
+            "name": "refs",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "new"
+              ]
+            }
+          },
+          {
             "name": "limit",
             "in": "query",
             "required": false,
@@ -822,6 +834,20 @@
                 "type": "null"
               }
             ]
+          },
+          "between": {
+            "type": "array",
+            "prefixItems": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "items": false,
+            "minItems": 2,
+            "maxItems": 2
           }
         },
         "required": [
@@ -1435,6 +1461,12 @@
               "hop",
               "limit"
             ]
+          },
+          "not_woken_archived": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

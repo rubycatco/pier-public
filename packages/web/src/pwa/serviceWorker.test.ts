@@ -25,6 +25,23 @@ describe("Vite lazy-chunk preload recovery", () => {
     expect(
       recoverFromPreloadError({
         online: true,
+        handledInline: true,
+        href: "https://pier.example/#/d/D-10",
+        getGuard: () => guard,
+        setGuard: (value) => {
+          guard = value;
+        },
+        reload: () => {
+          reloads += 1;
+        },
+      }),
+    ).toBe(false);
+    expect(reloads).toBe(0);
+    expect(guard).toBeNull();
+
+    expect(
+      recoverFromPreloadError({
+        online: true,
         href: "https://pier.example/#/d/D-10",
         getGuard: () => guard,
         setGuard: (value) => {

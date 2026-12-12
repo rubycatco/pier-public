@@ -33,11 +33,10 @@ describe("pierRefs remark plugin", () => {
       { href: "#/t/T-33", ref: "T-33", text: "T-33" },
       { href: "#/t/T-40", ref: "T-40", text: "T-40" },
       { href: "#/d/D-2", ref: "D-2", text: "D-2" },
-      { href: "#/t/T-23", ref: "T-23", text: "T-23" },
+      { href: "#/t/T-23?m=11", ref: "T-23:11", text: "T-23:11" },
       { href: "#/t/T-9", ref: "T-9", text: "T-9" },
       { href: "#/d/D-12", ref: "D-12", text: "D-12" },
     ]);
-    expect(html).toContain(":11]");
   });
 
   it("autolinks #channel:seq everywhere and standalone #channel only for known channels", () => {
@@ -105,7 +104,7 @@ describe("pierRefs remark plugin", () => {
     const value = [
       "GPT-4 UTF-8 ID-5 3D-6 pier/T-40 T-40/pier ~/.pier/worktrees/T-40/pier pier/D-2 D-2/pier foo-T-12 T-12-fix foo-D-8 T-12_1 T-12.5 T-12.md D-4.md t-12 d-10 T-0 D-0 T-01 D-01 #T-9 @T-9 #D-2 @D-2",
       "#123 #72 #0 #123:45 #0:1 #fff #000 #fff0 #1a2b3c #e5ecf0 #1a2b3c80 #deadbeef",
-      "#dev-ops #dev_extra #dev2 #dev:0 #dev:01 #dev:foo #dev:12:3 #dev:12a #dev:12.5 #dev.md #dev/sub",
+      "#dev-ops #dev_extra #dev2 #dev:0 #dev:01 #dev:foo #dev:12:3:4 #dev:12:03 #dev:12a #dev:12.5 #dev.md #dev/sub",
       "#Dev #DEV:12 #dEv:12 ##dev @#dev foo#dev foo/#dev ?ch=#dev ch=#dev :#dev:1",
     ].join(" ");
     const tree: MdastNode = {
@@ -356,7 +355,7 @@ describe("pierRefs remark plugin", () => {
       "dm:carol+bighead:42 dm:pick+carol:110 dm:carol+carol:1 dm:pick+sam:12 @carol:110 @pick:110",
       "DM:carol+pick:110 dm:Carol+pick:110 dm:carol+Pick:110 dm:carol+pick:0 dm:carol+pick:01 dm:carol+pick:foo dm:carol+pick:1234567890123456",
       "adm:carol+pick:110 x-dm:carol+pick:110 foo/dm:carol+pick:110 @dm:carol+pick:110 :dm:carol+pick:110 ?x=dm:carol+pick:110 +dm:carol+pick:110",
-      "dm:carol+pick:110a dm:carol+pick:110_1 dm:carol+pick:110-fix dm:carol+pick:110/sub dm:carol+pick:110.5 dm:carol+pick:110:2 dm:carol+pick:110+x dm:carol+pick+sam:110",
+      "dm:carol+pick:110a dm:carol+pick:110_1 dm:carol+pick:110-fix dm:carol+pick:110/sub dm:carol+pick:110.5 dm:carol+pick:110:2:1 dm:carol+pick:110:02 dm:carol+pick:110+x dm:carol+pick+sam:110",
     ].join(" ");
     const tree: MdastNode = {
       type: "root",

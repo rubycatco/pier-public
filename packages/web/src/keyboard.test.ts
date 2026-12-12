@@ -9,6 +9,7 @@ import {
   parentListHashForHash,
   SHORTCUT_SECTIONS,
   shouldNavigateUpOnKey,
+  shouldOpenSearchOnKey,
   shouldToggleShortcutsOnKey,
 } from "./keyboard.ts";
 
@@ -249,6 +250,19 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     expect(shouldNavigateUpOnKey({ key: "j" }, { editableTarget: false })).toBe(false);
   });
 
+  it("opens search on / outside text fields, popups and composition, without modifiers", () => {
+    expect(shouldOpenSearchOnKey({ key: "/" }, { editableTarget: false })).toBe(true);
+    expect(shouldOpenSearchOnKey({ key: "/" }, { editableTarget: true })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/" }, { editableTarget: false, hasOpenPopup: true })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/" }, { editableTarget: false, composing: true })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/", keyCode: 229 }, { editableTarget: false })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/", metaKey: true }, { editableTarget: false })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/", ctrlKey: true }, { editableTarget: false })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/", repeat: true }, { editableTarget: false })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "/", defaultPrevented: true }, { editableTarget: false })).toBe(false);
+    expect(shouldOpenSearchOnKey({ key: "?" }, { editableTarget: false })).toBe(false);
+  });
+
   it("maps Docs, threads, and full-page Tasks to their parent list or channel for global u navigation", () => {
     expect(parentListHashForHash("#/d/D-12")).toBe("#/docs");
     expect(parentListHashForHash("#/d/d-12?section=overview")).toBe("#/docs");
@@ -289,7 +303,7 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     ]);
     const everywhereSection = SHORTCUT_SECTIONS.find((section) => section.title === "Everywhere");
     const everywhereKeys = everywhereSection?.items.flatMap((item) => item.keys.flat()) ?? [];
-    expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "?"]));
+    expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "/", "?"]));
     const activitySection = SHORTCUT_SECTIONS.find((section) => section.title === "Activity");
     const activityKeys = activitySection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(activityKeys).toEqual(expect.arrayContaining(["↑", "↓", "J", "K", "Enter"]));

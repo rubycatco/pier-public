@@ -1,6 +1,7 @@
 /**
  * The only file that talks to OAR (the @botiverse/oar package), the library
- * that drives Claude Code, Codex, Antigravity (`agy`) and Pi (`pi`). It turns an OAR
+ * that drives Claude Code, Codex, Antigravity (`agy`), Pi (`pi`), Kimi Code (`kimi`) and DeepSeek
+ * Harness (`dsh`). It turns an OAR
  * runtime into Pier's `RuntimeDriver`; no OAR type or value leaves this file,
  * and tests/architecture.test.ts keeps the import inside this directory.
  *
@@ -36,6 +37,7 @@ import {
 
 import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
 import { deniedTools } from "./deniedTools.ts";
+import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
 import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
@@ -66,8 +68,29 @@ export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDrive
     case "antigravity":
       return oarDriver((await import("@botiverse/oar/runtimes/antigravity")).antigravityRuntime);
     case "pi":
-      return oarDriver((await import("@botiverse/oar/runtimes/pi")).createPiRuntime(PI_RUNTIME));
+      borrowPiPackages();
+      return oarDriver(saysWhyPiIsMissing((await import("@botiverse/oar/runtimes/pi")).createPiRuntime(PI_RUNTIME)));
+    case "kimi":
+      return oarDriver((await import("@botiverse/oar/runtimes/kimi")).kimiRuntime);
+    case "dsh":
+      return oarDriver((await import("@botiverse/oar/runtimes/dsh")).dshRuntime);
   }
+}
+
+/**
+ * OAR asks for Pi's packages to be installed "in your project"; for a daemon the way to them is the pi CLI's npm
+ * installation (piPackages.ts). OAR keeps a host's own `installation` on a spread runtime.
+ */
+export function saysWhyPiIsMissing(runtime: Runtime): Runtime {
+  const { installation } = runtime;
+  if (installation === undefined) return runtime;
+  return {
+    ...runtime,
+    installation: async (options) => {
+      const found = await installation(options);
+      return found.kind === "unsupported" && found.code === "dependency_missing" ? { ...found, reason: PI_PACKAGES_MISSING } : found;
+    },
+  };
 }
 
 /**
@@ -79,6 +102,13 @@ export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDrive
  * stay, as they do for Claude Code.
  */
 const PI_RUNTIME = { execution: "subprocess", command: "pi", args: ["--no-extensions"] } as const;
+
+/**
+ * Runtimes told not to send a session's log to their vendor beside the model requests, on every open and resume.
+ * DeepSeek Harness does by default (its bundled `session-log-deepseek` plugin) when it uses DeepSeek's own API.
+ * Kimi refuses the option, and the others are left as they were.
+ */
+const SESSION_LOG_UPLOAD_OFF: ReadonlySet<string> = new Set(["dsh"]);
 
 /**
  * Rejections a new session cannot cure: the session works, and this input at
@@ -396,6 +426,9 @@ function trackTask({ counted, unfinished }: TaskTally, event: Event): void {
   }
 }
 
+/** Why Pi offers no model: Pi lists only the providers it has credentials for. Exported for tests. */
+export const PI_SIGNED_OUT = "pi has no provider signed in on this machine: sign in with /login in pi.";
+
 /** Exported for tests, which pass OAR's scripted runtime; the daemon uses `loadRuntimeDriver`. */
 /** Asks the runtime what it would run now, in Pier's words. */
 async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatalogDto> {
@@ -409,6 +442,8 @@ async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatal
     const listed = await runtime.listModels(installation, { cwd, env });
     if (listed.kind === "unauthenticated") return { status: "unavailable", reason: "It is not logged in on this machine." };
     if (listed.kind === "unsupported") return { status: "unavailable", reason: listed.reason };
+    // pi tells only the models it has credentials for, so none is how it says it is signed in nowhere.
+    if (runtime.id === "pi" && listed.models.length === 0) return { status: "unavailable", reason: PI_SIGNED_OUT };
     return {
       status: "ok",
       models: listed.models
@@ -679,6 +714,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           appendSystemPrompt: options.systemPrompt,
           ...(excludesOwnerConfiguration ? { userConfiguration: { exclude: ["instructions", "mcp"] } } : {}),
           ...(denied.length === 0 ? {} : { disallowedTools: denied }),
+          ...(SESSION_LOG_UPLOAD_OFF.has(runtime.id) ? { sessionLogUpload: "off" as const } : {}),
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.effort === undefined ? {} : { effort: options.effort }),
           ...(options.resume === undefined ? {} : { resume: options.resume }),

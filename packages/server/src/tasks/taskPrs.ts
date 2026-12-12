@@ -13,12 +13,15 @@ import { eq, inArray } from "drizzle-orm";
 
 import {
   pullRequestLinks,
+  TASK_PR_WATCH_FEATURE,
   TASK_PRS_FEATURE,
   TASK_TRANSITIONS,
   taskRef,
   type ServerFrame,
   type TaskMergedPrDto,
   type TaskPrsFrame,
+  type TaskPrWatchFrame,
+  type TaskPrWatchRequestFrame,
   type TaskPullRequestDto,
 } from "@pier/shared/protocol";
 
@@ -55,61 +58,85 @@ export interface TaskPrs {
   ask(runnerId: string, request: Omit<Extract<ServerFrame, { type: "task:prs_request" }>, "type" | "request_id">): Promise<TaskPrsFrame>;
   /** Whether the runner's daemon is connected and can be asked. Undefined when it is not connected. */
   canAsk(runnerId: string): boolean | undefined;
+  /** Asks the runner's daemon how the pull requests of these Tasks stand (T-209). Rejects as `ask` does. */
+  watch(runnerId: string, request: Omit<TaskPrWatchRequestFrame, "type" | "request_id">): Promise<TaskPrWatchFrame>;
+  /** Whether the runner's daemon is connected and answers `watch`. */
+  canWatch(runnerId: string): boolean;
   /** A daemon's `runner:ready`: what it can be asked. */
   ready(runnerId: string, features: readonly string[] | undefined): void;
-  /** A daemon's `task:prs`. */
-  answered(runnerId: string, frame: TaskPrsFrame): void;
+  /** A daemon's `task:prs` or `task:pr_watch`. */
+  answered(runnerId: string, frame: TaskPrsFrame | TaskPrWatchFrame): void;
   disconnected(runnerId: string): void;
 }
 
 interface Waiting {
   readonly runnerId: string;
-  readonly resolve: (frame: TaskPrsFrame) => void;
+  readonly type: (TaskPrsFrame | TaskPrWatchFrame)["type"];
+  readonly resolve: (frame: TaskPrsFrame | TaskPrWatchFrame) => void;
   readonly reject: (error: Error) => void;
 }
 
 /** A little longer than a daemon gives `gh` for each of its readings. */
 export const PR_ANSWER_TIMEOUT_MS = 45_000;
+/** How long a daemon may take to read the watched Tasks' pull requests: several readings, and less than the time between two. */
+export const PR_WATCH_ANSWER_TIMEOUT_MS = 100_000;
 
 export function createTaskPrs({
   send,
   isRunnerOnline,
   timeoutMs = PR_ANSWER_TIMEOUT_MS,
+  watchTimeoutMs = PR_WATCH_ANSWER_TIMEOUT_MS,
 }: {
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly isRunnerOnline: (runnerId: string) => boolean;
   readonly timeoutMs?: number;
+  readonly watchTimeoutMs?: number;
 }): TaskPrs {
   const waiting = new Map<string, Waiting>();
   const able = new Set<string>();
+  const watching = new Set<string>();
+
+  async function request<F extends TaskPrsFrame | TaskPrWatchFrame>(
+    runnerId: string,
+    type: F["type"],
+    frame: (requestId: string) => ServerFrame,
+    wait: number,
+  ): Promise<F> {
+    const requestId = randomUUID();
+    const answer = new Promise<F>((resolve, reject) => {
+      waiting.set(requestId, { runnerId, type, resolve: resolve as (frame: TaskPrsFrame | TaskPrWatchFrame) => void, reject });
+    });
+    const timer = setTimeout(() => waiting.get(requestId)?.reject(new Error("its daemon did not answer in time")), wait);
+    try {
+      if (!send(runnerId, frame(requestId))) throw new Error("its daemon is not connected");
+      return await answer;
+    } finally {
+      clearTimeout(timer);
+      waiting.delete(requestId);
+    }
+  }
 
   return {
-    async ask(runnerId, request) {
-      const requestId = randomUUID();
-      const answer = new Promise<TaskPrsFrame>((resolve, reject) => {
-        waiting.set(requestId, { runnerId, resolve, reject });
-      });
-      const timer = setTimeout(() => waiting.get(requestId)?.reject(new Error("its daemon did not answer in time")), timeoutMs);
-      try {
-        if (!send(runnerId, { type: "task:prs_request", request_id: requestId, ...request })) throw new Error("its daemon is not connected");
-        return await answer;
-      } finally {
-        clearTimeout(timer);
-        waiting.delete(requestId);
-      }
-    },
+    ask: (runnerId, asked) =>
+      request<TaskPrsFrame>(runnerId, "task:prs", (requestId) => ({ type: "task:prs_request", request_id: requestId, ...asked }), timeoutMs),
     canAsk: (runnerId) => (isRunnerOnline(runnerId) ? able.has(runnerId) : undefined),
+    watch: (runnerId, asked) =>
+      request<TaskPrWatchFrame>(runnerId, "task:pr_watch", (requestId) => ({ type: "task:pr_watch_request", request_id: requestId, ...asked }), watchTimeoutMs),
+    canWatch: (runnerId) => isRunnerOnline(runnerId) && watching.has(runnerId),
     ready(runnerId, features) {
       if (features?.includes(TASK_PRS_FEATURE) === true) able.add(runnerId);
       else able.delete(runnerId);
+      if (features?.includes(TASK_PR_WATCH_FEATURE) === true) watching.add(runnerId);
+      else watching.delete(runnerId);
     },
     answered(runnerId, frame) {
       const asked = waiting.get(frame.request_id);
-      // Only the machine that was asked answers for it.
-      if (asked?.runnerId === runnerId) asked.resolve(frame);
+      // Only the machine that was asked answers for it, and only with what it was asked.
+      if (asked?.runnerId === runnerId && asked.type === frame.type) asked.resolve(frame);
     },
     disconnected(runnerId) {
       able.delete(runnerId);
+      watching.delete(runnerId);
       for (const asked of waiting.values()) {
         if (asked.runnerId === runnerId) asked.reject(new Error("its daemon disconnected before it answered"));
       }

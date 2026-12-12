@@ -122,6 +122,12 @@ export function formatNotWoken({ handles, hop, limit, task_limit }: NotWoken): s
   return `${names} ${handles.length === 1 ? "is" : "are"} not woken by it: this is hop ${hop} since a person's message, and ${hopLimitReason(limit, task_limit)}. A person's message starts the count over.`;
 }
 
+/** What a receipt says of archived agents that what was sent or done would have woken. */
+export function formatNotWokenArchived(handles: readonly string[]): string {
+  const names = handles.map((handle) => `@${handle}`).join(", ");
+  return `${names} ${handles.length === 1 ? "is" : "are"} archived, so not woken by it: an owner archived ${handles.length === 1 ? "it" : "them"}. Ask someone else.`;
+}
+
 // --- Wakes that come back again and again ---
 
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;

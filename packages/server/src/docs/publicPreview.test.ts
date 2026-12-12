@@ -34,8 +34,10 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { hashToken } from "../auth/tokens.ts";
+import { operations } from "../slowOperations.ts";
 import { clearPublicationPreflightCache, runPublicationPreflight } from "./publicPreflight.ts";
-import { canonicalPublicationSha256, prefersPlainTextAccept, redactPathForLog } from "./publicPreview.ts";
+import { canonicalPublicationSha256, prefersPlainTextAccept } from "./publicPreview.ts";
+import { relativeCost } from "./relativeCost.ts";
 
 let database: Database;
 let app: ReturnType<typeof createApp>;
@@ -1223,12 +1225,7 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
     }
   });
 
-  it("redacts public link tokens in log paths and enforces unique active link DB constraints", async () => {
-    expect(redactPathForLog("/p/abcDEF1234567890_secret")).toBe("/p/[redacted]");
-    expect(redactPathForLog("/p/abcDEF1234567890_secret.txt")).toBe("/p/[redacted]");
-    expect(redactPathForLog("/p/abcDEF1234567890_secret/extra")).toBe("/p/[redacted]/extra");
-    expect(redactPathForLog("/api/docs/D-12")).toBe("/api/docs/D-12");
-
+  it("enforces unique active link DB constraints", async () => {
     const workspace = await seed();
     const ownerWeb = await api.webLogin(workspace.owner);
     const doc = (await api.createDoc(workspace.owner, { title: "Constraint check", content: "Hi" })).body.doc;
@@ -1351,7 +1348,7 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
     const makeDrizzleError = (): Error => {
       const pgCause = Object.assign(
         new Error(`duplicate key value violates unique constraint: ${secretMarker}`),
-        { code: "23505" },
+        { severity: "ERROR", code: "23505", constraint: "doc_publication_drafts_pkey" },
       );
       return Object.assign(
         new Error(`Failed query: insert into doc_publication_drafts (content) values ($1)\nparams: ${secretMarker},${secretToken}`),
@@ -1373,8 +1370,19 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
         return Reflect.get(target, prop, receiver);
       },
     });
-    const failingApp = createApp({ db: failingDb, isDraining: () => false });
+    const failing = createApp({ db: failingDb, isDraining: () => false });
+    // Each request inside its own operation, as the server runs it: what the request's one log line would carry.
+    const notes: object[] = [];
+    const failingApp = {
+      request: async (path: string, init?: RequestInit): Promise<Response> => {
+        const op = { start: performance.now(), queries: 0, queryMs: 0, pending: 0, active: true };
+        const response = await operations.run(op, () => failing.request(path, init));
+        notes.push(op);
+        return response;
+      },
+    };
     const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logSpy = vi.spyOn(console, "log").mockImplementation(() => {});
 
     try {
       // 1. Draft save failure on PUT /api/docs/:ref/publication/draft
@@ -1425,36 +1433,21 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
       assertPublicPreviewHeaders(headTxtFail);
       expect(await headTxtFail.text()).toBe("");
 
-      expect(spy).toHaveBeenCalledTimes(5);
-      const saveLog = spy.mock.calls[0]?.map((arg) => String(arg)).join(" ") ?? "";
-      const publicLog = spy.mock.calls[1]?.map((arg) => String(arg)).join(" ") ?? "";
-      const txtLog = spy.mock.calls[2]?.map((arg) => String(arg)).join(" ") ?? "";
-
-      expect(saveLog).toContain(`PUT /api/docs/${doc.ref}/publication/draft failed`);
-      expect(saveLog).toContain("request_id=req-save-500");
-      expect(saveLog).toContain("error=DrizzleQueryError");
-      expect(saveLog).toContain("code=23505");
-
-      expect(publicLog).toContain("GET /p/[redacted] failed");
-      expect(publicLog).toContain("request_id=req-public-500");
-      expect(publicLog).toContain("error=DrizzleQueryError");
-      expect(publicLog).toContain("code=23505");
-
-      expect(txtLog).toContain("GET /p/[redacted] failed");
-      expect(txtLog).toContain("request_id=req-txt-500");
-      expect(txtLog).toContain("error=DrizzleQueryError");
-      expect(txtLog).toContain("code=23505");
-
-      for (const call of spy.mock.calls) {
-        expect(call).toHaveLength(1);
-        const logged = String(call[0]);
-        expect(logged).not.toContain(secretMarker);
-        expect(logged).not.toContain(secretToken);
-        expect(logged).not.toContain("Failed query");
-        expect(logged).not.toContain("params:");
-      }
+      // Nothing is printed on the spot; each request hands its safe fields to its own log line.
+      expect(spy).not.toHaveBeenCalled();
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(notes).toHaveLength(5);
+      const failure = { error: "DrizzleQueryError", sqlstate: "23505", constraint: "doc_publication_drafts_pkey" };
+      expect(notes[0]).toMatchObject({ code: "INTERNAL", failure });
+      for (const note of notes.slice(1)) expect(note).toMatchObject({ failure });
+      const logged = JSON.stringify(notes);
+      expect(logged).not.toContain(secretMarker);
+      expect(logged).not.toContain(secretToken);
+      expect(logged).not.toContain("Failed query");
+      expect(logged).not.toContain("params:");
     } finally {
       spy.mockRestore();
+      logSpy.mockRestore();
     }
   });
 
@@ -1709,9 +1702,9 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
     const sharedPrefix = "a".repeat(24);
     const targetTailLine = `${sharedPrefix}_suffix_0999_real_secret`;
 
-    // Populate ~100 KB of colliding DM corpus (10 messages x ~10 KB of repeating sharedPrefix),
+    // Populate ~100 KB of colliding DM corpus (10 messages x ~10 KB in which every position starts sharedPrefix),
     // with the single true matching line placed at the very end.
-    const collidingChunk = `${sharedPrefix}x`.repeat(400); // 10,000 chars per message
+    const collidingChunk = "a".repeat(10_000); // 10,000 chars per message, the shared prefix at every position
     for (let i = 0; i < 9; i += 1) {
       expect((await api.send(workspace.owner, `@${workspace.agent.handle}`, `${collidingChunk} #${i}`)).status).toBe(201);
     }
@@ -1723,19 +1716,30 @@ describe("public routes beside the web SPA, robots.txt, log redaction, and schem
       (_, index) => `${sharedPrefix}_suffix_${String(index).padStart(4, "0")}_real_secret`,
     );
 
-    const started = performance.now();
-    const preflight = await runPublicationPreflight(database.db, {
-      actorId: workspace.ownerId,
-      title: "Collision stress check",
-      content: draftLines.join("\n"),
-      byline: null,
-      sourceHomeKind: null,
-    });
-    const elapsedMs = performance.now() - started;
+    const scan = (content: string) => {
+      // Every scan starts cold, or the second one would only read what the first one kept.
+      clearPublicationPreflightCache();
+      return runPublicationPreflight(database.db, {
+        actorId: workspace.ownerId,
+        title: "Collision stress check",
+        content,
+        byline: null,
+        sourceHomeKind: null,
+      });
+    };
+    const preflight = await scan(draftLines.join("\n"));
 
     expect(preflight.blocked).toBe(true);
     expect(preflight.findings.some((item) => item.rule === "private_excerpt" && item.line === 1_000)).toBe(true);
-    // True full-candidate Aho-Corasick completes in tens of milliseconds (not ~10s quadratic collision blowup).
-    expect(elapsedMs).toBeLessThan(1_500);
+
+    // Against a draft of as many lines of the same length whose prefix is nowhere in the messages: the full-candidate
+    // Aho-Corasick scan takes as long for both (0.8 to 1.6 times on a busy machine), where the scan it replaced,
+    // which tried every colliding line at every prefix match, took 90 to 100 times as long for the colliding draft.
+    const controlLines = draftLines.map((line) => `${"b".repeat(sharedPrefix.length)}${line.slice(sharedPrefix.length)}`);
+    const cost = await relativeCost(
+      () => scan(draftLines.join("\n")),
+      () => scan(controlLines.join("\n")),
+    );
+    expect(cost).toBeLessThan(10);
   });
 });

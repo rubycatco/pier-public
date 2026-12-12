@@ -454,15 +454,145 @@ describe("pier daemon upgrade", () => {
     expect(machine.message()).toBe(OLD);
   });
 
-  it("starts the old version again when the server cannot be reached once it was stopped, and cannot be called off from then on", async () => {
-    const machine = world({ failsOnceAfterStop: true });
+  it("waits on when the server cannot be reached once the old version was stopped, and cannot be called off from then on", async () => {
+    const machine = world({ failsOnceAfterStop: true, newConnectsAfterMs: 5_000 });
 
-    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", restored: true, reason: "fetch failed" });
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
 
-    expect(machine.events).toEqual(["pause", "stop service", `start ${OLD}`, "resume"]);
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
     expect(machine.firmAt).toBeLessThanOrEqual(machine.stoppedAt ?? Number.NaN);
+    expect(machine.message()).toBe(NEW);
+  });
+
+  it("keeps waiting when one request times out in each wait before the switch", async () => {
+    // T-211: one request to the server times out, mid-wait: in the turn (3), while the server ends the Runs the old
+    // daemon stopped (3b), once its service was stopped (4), and while the server ends what it left open (4).
+    const turnEnds = T0 + 5 * MINUTE;
+    const steps = {
+      turn: (machine: ReturnType<typeof world>, afterTurn: number) => machine.now >= T0 + 3 * MINUTE && afterTurn === 0,
+      ending: (machine: ReturnType<typeof world>, afterTurn: number) => afterTurn === 2 && !machine.events.includes("stop service"),
+      gone: (_machine: ReturnType<typeof world>, _afterTurn: number, afterStop: number) => afterStop === 1,
+      endingAfterItWent: (_machine: ReturnType<typeof world>, _afterTurn: number, afterStop: number) => afterStop === 2,
+    };
+    for (const [step, failsNow] of Object.entries(steps)) {
+      // One killed in its turn leaves its Run for the server to end after it went.
+      const machine =
+        step === "endingAfterItWent"
+          ? world({ busyUntil: T0 + 10 * MINUTE, diesAt: T0 + 2 * MINUTE, runsEndAfterMs: 10_000, newConnectsAfterMs: 10_000 })
+          : world({ busyUntil: turnEnds, stopsReachServerAfterMs: 5_000, newConnectsAfterMs: 10_000 });
+      const asked = machine.ports.describe;
+      let afterTurn = 0;
+      let afterStop = 0;
+      let failed = false;
+      machine.ports.describe = async () => {
+        if (machine.now >= turnEnds) afterTurn += 1;
+        if (machine.events.includes("stop service")) afterStop += 1;
+        if (!failed && failsNow(machine, afterTurn, afterStop)) {
+          failed = true;
+          throw new Error("The operation was aborted due to timeout");
+        }
+        return asked();
+      };
+
+      expect(await upgrade(machine.ports), step).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+      expect(failed, step).toBe(true);
+      expect(machine.events, step).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+      expect(machine.runsAtSwitch, step).toEqual([0]);
+    }
+  });
+
+  it("leaves the computer paused for a person when the server still sees the old daemon after launchd stopped it", async () => {
+    const machine = world();
+    const asked = machine.ports.describe;
+    machine.ports.describe = async () => {
+      const seen = await asked();
+      return machine.stoppedAt === undefined ? seen : { ...seen, runner: { ...seen.runner, online: true } };
+    };
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "held_back", open: ["the old daemon did not stop"], reconnected: false, restored: false });
+
+    expect(machine.events).toEqual(["pause", "stop service"]);
+    expect(machine.pause).toMatchObject({ by: "upgrade" });
+  });
+
+  it("starts the old version again when the server stops answering while its service is stopped", async () => {
+    // Not at all after the stop; or once, still seeing the old daemon connected as the server may for a while, then not.
+    for (const answersFirst of [false, true]) {
+      const machine = world();
+      const asked = machine.ports.describe;
+      let afterStop = 0;
+      machine.ports.describe = async () => {
+        const stoppedAt = machine.stoppedAt;
+        if (stoppedAt === undefined || machine.now >= stoppedAt + UPGRADE_LIMITS.stopMs + 10_000) return asked();
+        afterStop += 1;
+        if (answersFirst && afterStop === 1) {
+          const seen = await asked();
+          return { ...seen, runner: { ...seen.runner, online: true } };
+        }
+        throw new Error("fetch failed");
+      };
+
+      expect(await upgrade(machine.ports), `answers first: ${answersFirst}`).toMatchObject({ kind: "rolled_back", reconnected: true, restored: true });
+
+      expect(machine.events).toEqual(["pause", "stop service", `start ${OLD}`, "resume"]);
+      expect(machine.current).toBe(OLD);
+      expect(machine.message()).toBe(OLD);
+    }
+  });
+
+  it("keeps waiting for the old version to come back when one request fails meanwhile, and lifts the pause", async () => {
+    const machine = world({ newConnectsAfterMs: undefined });
+    const asked = machine.ports.describe;
+    let failed = false;
+    machine.ports.describe = async () => {
+      if (!failed && machine.events.includes(`start ${OLD}`)) {
+        failed = true;
+        throw new Error("The operation was aborted due to timeout");
+      }
+      return asked();
+    };
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", reconnected: true, restored: true });
+
+    expect(failed).toBe(true);
     expect(machine.current).toBe(OLD);
     expect(machine.message()).toBe(OLD);
+  });
+
+  it("still stops when a request fails and the next answer says someone lifted its pause", async () => {
+    const machine = world({ busyUntil: T0 + 10 * MINUTE, ownerResumesAt: T0 + 2 * MINUTE });
+    const asked = machine.ports.describe;
+    let failed = false;
+    machine.ports.describe = async () => {
+      if (!failed && machine.now >= T0 + MINUTE) {
+        failed = true;
+        throw new Error("fetch failed");
+      }
+      return asked();
+    };
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "pause_lifted" });
+
+    expect(failed).toBe(true);
+    expect(machine.events).toEqual(["pause", "owner resumed"]);
+    expect(machine.current).toBe(OLD);
+  });
+
+  it("gives up at its own deadline when the server stops answering in the wait, and changes nothing", async () => {
+    const machine = world({ busyUntil: T0 + 60 * MINUTE });
+    const asked = machine.ports.describe;
+    machine.ports.describe = async () => {
+      if (machine.now >= T0 + MINUTE && machine.now < T0 + UPGRADE_LIMITS.waitMs + MINUTE) throw new Error("fetch failed");
+      return asked();
+    };
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "timed_out", busy: ["@scout (Run run-1): a turn is running"] });
+
+    expect(machine.now - T0).toBeGreaterThanOrEqual(UPGRADE_LIMITS.waitMs);
+    expect(machine.now - T0).toBeLessThan(UPGRADE_LIMITS.waitMs + 10_000);
+    expect(machine.current).toBe(OLD);
+    expect(machine.firmAt).toBeUndefined();
   });
 
   it("switches when the server ends the old daemon's Runs within the minute", async () => {

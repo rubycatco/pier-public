@@ -6,7 +6,7 @@
 import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
-import { docNumberOf, docRef, type DocContentResponse, type DocDto } from "@pier/shared/protocol";
+import { docNumberOf, docRef, type DocContentResponse, type DocDto, type DocListStatus } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
@@ -29,6 +29,14 @@ export function docNamedBy(reference: string): SQL | undefined {
   return isUuid(reference) ? eq(docs.id, reference.toLowerCase()) : undefined;
 }
 
+/**
+ * Docs in the folder or in a folder under it, by whole parts: `pier` holds `pier/release` and not `pierx`.
+ * The folder is as `normalizeDocFolder` makes it.
+ */
+export function inFolder(folder: string): SQL {
+  return sql`(${docs.folder} = ${folder} OR starts_with(${docs.folder}, ${`${folder}/`}))`;
+}
+
 /** The Docs the actor may see that satisfy `where`, newest first. */
 export async function findDocs(db: DbPool, actorId: string, where: SQL | undefined, limit: number): Promise<DocDto[]> {
   const rows = await db
@@ -37,6 +45,7 @@ export async function findDocs(db: DbPool, actorId: string, where: SQL | undefin
       number: docs.docNumber,
       title: docs.title,
       status: docs.status,
+      folder: docs.folder,
       version: docs.currentVersion,
       settledVersion: docs.settledVersion,
       openComments: sql<number>`(SELECT count(*)::int FROM ${docComments}
@@ -102,6 +111,7 @@ export async function findDocs(db: DbPool, actorId: string, where: SQL | undefin
     ref: docRef(row.number),
     title: row.title,
     status: row.status,
+    folder: row.folder,
     version: row.version,
     settled_version: row.settledVersion,
     open_comments: row.openComments,
@@ -115,6 +125,16 @@ export async function findDocs(db: DbPool, actorId: string, where: SQL | undefin
   }));
 }
 
+/** Which Docs `listDocs` lists; each left out, any. */
+export interface DocsFilter {
+  /** Only those whose Home is this conversation. */
+  readonly homeId?: string | undefined;
+  /** Only those in this folder or under it (`inFolder`). */
+  readonly folder?: string | undefined;
+  /** `active`: working and settled; `archived`: archived. */
+  readonly status?: DocListStatus | undefined;
+}
+
 /**
  * Lists the newest `limit` visible Docs plus any older visible Docs the caller has pinned (while unarchived)
  * or currently has unread activity in, keeping `doc_number DESC` order so older pinned or unread Docs stay
@@ -124,20 +144,24 @@ export async function listDocs(
   db: DbPool,
   caller: Pick<Actor, "id" | "kind"> | string,
   limit: number,
-  homeId?: string,
+  filter: DocsFilter = {},
 ): Promise<DocDto[]> {
   const actor: Pick<Actor, "id" | "kind"> =
     typeof caller === "string" ? { id: caller, kind: "human" } : caller;
-  // Narrowed before either limit applies, so another Home's newer or pinned Docs neither crowd these out nor slip in.
-  const inHome = homeId === undefined ? undefined : eq(conversations.parentConversationId, homeId);
-  const newest = await findDocs(db, actor.id, inHome, limit);
+  // Narrowed before either limit applies, so Docs of another Home, folder or status neither crowd these out nor slip in.
+  const narrowed = and(
+    filter.homeId === undefined ? undefined : eq(conversations.parentConversationId, filter.homeId),
+    filter.folder === undefined ? undefined : inFolder(filter.folder),
+    filter.status === undefined ? undefined : filter.status === "archived" ? eq(docs.status, "archived") : ne(docs.status, "archived"),
+  );
+  const newest = await findDocs(db, actor.id, narrowed, limit);
   if (newest.length < limit) return newest;
   const isDocUnread = isInboxMessageUnreadSql(actor);
   const olderPinnedOrUnread = await findDocs(
     db,
     actor.id,
     and(
-      inHome,
+      narrowed,
       isNull(conversations.archivedAt),
       notInArray(
         docs.id,

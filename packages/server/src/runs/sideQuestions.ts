@@ -24,6 +24,7 @@ import {
   type SideQuestionStatus,
 } from "@pier/shared/protocol";
 
+import { timeTick } from "../slowOperations.ts";
 import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
@@ -191,7 +192,7 @@ export function createSideQuestions({
     return ended.length > 0;
   };
 
-  const timer = sweepEveryMs > 0 ? setInterval(() => void sweep(), sweepEveryMs) : undefined;
+  const timer = sweepEveryMs > 0 ? setInterval(() => void timeTick("side_question_sweep", sweep), sweepEveryMs) : undefined;
   timer?.unref();
 
   async function sweep(): Promise<void> {

@@ -19,14 +19,35 @@ export function formatMinute(iso: string): string {
 
 type ShownMessage = Pick<MessageDto, "conv_seq" | "sender_handle" | "kind" | "content" | "created_at" | "by_server">;
 
-export function formatMessage(message: ShownMessage): string {
+/**
+ * How a conversation's messages are numbered when shown: `undefined` for a conversation's own messages; for a
+ * thread's replies, the number of the message the thread hangs from, or `null` when the thread is known only by
+ * its id. A reply's own number counts within its thread, so on its own it would read as a message of the
+ * conversation above (T-234).
+ */
+export type ThreadOf = number | null | undefined;
+
+/** The thread a conversation is, as its target names it: `#general:15` and `@bob:15` are under message 15. */
+export function threadOf(conversation: { readonly kind: string; readonly target: string }): ThreadOf {
+  if (conversation.kind !== "thread") return undefined;
+  const under = /:([1-9]\d{0,14})$/.exec(conversation.target)?.[1];
+  return under === undefined ? null : Number(under);
+}
+
+/** A message's number as it is shown: `15:14` for reply 14 under message 15, `reply 14` when that is unknown, else `14`. */
+export function messageLabel(seq: number, thread: ThreadOf): string {
+  if (thread === undefined) return String(seq);
+  return thread === null ? `reply ${seq}` : `${thread}:${seq}`;
+}
+
+export function formatMessage(message: ShownMessage, thread?: ThreadOf): string {
   const kind = message.kind === "chat" ? "" : ` (${message.kind})`;
   const body = message.content
     .split("\n")
     .map((line) => QUOTE_GUTTER + line)
     .join("\n");
   const sender = message.by_server === true ? "Pier server" : `@${message.sender_handle}`;
-  return `[${message.conv_seq}] ${sender}${kind}  ${formatMinute(message.created_at)}\n${body}`;
+  return `[${messageLabel(message.conv_seq, thread)}] ${sender}${kind}  ${formatMinute(message.created_at)}\n${body}`;
 }
 
 /**

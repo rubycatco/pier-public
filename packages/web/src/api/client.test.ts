@@ -42,6 +42,22 @@ describe("a request", () => {
     });
   });
 
+  it("searches messages and Docs with GET /api/search, naming the order only when it is the newest first", async () => {
+    const fetchMock = answering(200, { results: [], truncated: false, docs: [], docs_truncated: false });
+    const api = createApi("t", { fetch: fetchMock });
+
+    await api.search("fly 部署");
+    await api.search("a+b & c", "newest");
+
+    expect(requestOf(fetchMock)).toEqual({
+      path: "/api/search?q=fly+%E9%83%A8%E7%BD%B2",
+      method: "GET",
+      headers: { authorization: "Bearer t" },
+      body: undefined,
+    });
+    expect(requestOf(fetchMock, 1).path).toBe("/api/search?q=a%2Bb+%26+c&sort=newest");
+  });
+
   it("marks a conversation read up to a message", async () => {
     const fetchMock = answering(200, { last_read_seq: 9 });
 
@@ -404,6 +420,21 @@ describe("a request about the running server's release", () => {
       method: "POST",
       body: JSON.stringify({ name: "ops-restored" }),
     });
+  });
+
+  it("lists actors with archived agents, and archives and unarchives an agent by handle (T-239)", async () => {
+    const fetchMock = answering(200, { actors: [], agent: {} });
+    const api = createApi("t", { fetch: fetchMock });
+
+    await api.actors();
+    await api.actors("#general");
+    await api.archiveAgent("magpie");
+    await api.unarchiveAgent("magpie");
+
+    expect(requestOf(fetchMock, 0)).toMatchObject({ path: "/api/actors?archived=include", method: "GET" });
+    expect(requestOf(fetchMock, 1)).toMatchObject({ path: "/api/actors?target=%23general", method: "GET" });
+    expect(requestOf(fetchMock, 2)).toMatchObject({ path: "/api/agents/magpie/archive", method: "POST", body: "{}" });
+    expect(requestOf(fetchMock, 3)).toMatchObject({ path: "/api/agents/magpie/unarchive", method: "POST", body: "{}" });
   });
 
   it("lists pending wakes across all visible conversations or for one target via /api/wakes", async () => {

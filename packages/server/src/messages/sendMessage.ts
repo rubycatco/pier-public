@@ -1,6 +1,6 @@
 import { and, asc, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
 
-import type { MessageDto, SendMessageBody, SendMessageResponse } from "@pier/shared/protocol";
+import { missingTldr, tldrRefusal, type MessageDto, type SendMessageBody, type SendMessageResponse } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { assertNotArchived, ensureDirectConversation, ensureThread, findConversation, parseTarget, root, visibleTo } from "../conversations/access.ts";
@@ -8,7 +8,7 @@ import { follow, isFollowedByChoice, lastReadSeq } from "../conversations/readSt
 import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, messages } from "../db/schema.ts";
-import { ConversationArchivedError, ConversationNotFoundError, UnseenMessagesError } from "../errors.ts";
+import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { appendMessage } from "./appendMessage.ts";
 import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoins.ts";
@@ -29,12 +29,38 @@ export interface SeenCursor {
 /** How many unseen messages a refusal carries. */
 const MAX_UNSEEN_RETURNED = 50;
 
+/** `#general:12:3`, `@bob:12:3`, `<uuid>:12:3`, `dm:alice+bob:12:3`: reply 3 in a thread, as cited. */
+const REPLY_TARGET = /^(.+):([1-9]\d{0,14}):([1-9]\d{0,14})$/;
+const DM_CITATION = /^dm:([^\s:+]+)\+([^\s:+]+)$/;
+
+/**
+ * A reply's reference given as where to send (T-234): the thread it is in, as the sender writes it, and the reply's
+ * number. Only for sending: `pier read` opens a cited reply (refs.ts). Undefined for anything else, which
+ * `parseTarget` judges as before.
+ */
+function threadOfReply(text: string, senderHandle: string): { readonly thread: string; readonly seq: number } | undefined {
+  const match = REPLY_TARGET.exec(text.trim());
+  if (match?.[1] === undefined || match[2] === undefined || match[3] === undefined) return undefined;
+  // A direct conversation's citation names both members; to its member it is `@<the other one>`.
+  const dm = DM_CITATION.exec(match[1].toLowerCase());
+  const other = dm === null ? undefined : dm[1] === senderHandle ? dm[2] : dm[2] === senderHandle ? dm[1] : undefined;
+  if (dm !== null && other === undefined) return undefined;
+  const thread = `${other === undefined ? match[1] : `@${other}`}:${match[2]}`;
+  try {
+    if (parseTarget(thread).type !== "thread") return undefined;
+  } catch {
+    return undefined;
+  }
+  return { thread, seq: Number(match[3]) };
+}
+
 /**
  * Sends a chat message to the conversation the target names.
  *
  * `seen` is the sender's own account of what it has seen; without one, its read
  * cursor stands in. Agents are held to it by the Freshness Gate. People are not:
- * they see the conversation as they type.
+ * they see the conversation as they type. An agent's long message must also start
+ * with a TL;DR line (shared `tldr.ts`); a person's need not.
  *
  * The owner's mention in a channel, or in a thread under one, may put those it names in the channel
  * (mentionJoins.ts); `joinEvent` is the event that records it there, for the caller to announce.
@@ -50,6 +76,12 @@ export async function sendMessage(
   // already ended writes nothing.
   const run = sender.run === undefined ? undefined : await holdRunLive(tx, sender.run.id);
 
+  const reply = threadOfReply(targetText, sender.handle);
+  if (reply !== undefined) {
+    throw new InvalidRequestError(
+      `${targetText} is reply ${reply.seq} in the thread ${reply.thread}, and a reply has no thread of its own: send to '${reply.thread}'.`,
+    );
+  }
   const target = parseTarget(targetText);
   if (target.type === "dm") await ensureDirectConversation(tx, sender.id, target.handle);
   // A thread exists from its first reply.
@@ -85,6 +117,12 @@ export async function sendMessage(
     }
   }
 
+  // An agent's long message opens with its conclusion (T-241). After the replay above, so that a retry of what was
+  // stored before this rule still gets its receipt; before the Freshness Gate, and whatever `force` says.
+  if (sender.kind === "agent") {
+    const size = missingTldr(body.content);
+    if (size !== undefined) throw new InvalidRequestError(tldrRefusal(size));
+  }
   if (sender.kind === "agent" && body.force !== true) {
     await refuseIfUnseen(tx, sender.id, conversation.id, seen);
   }

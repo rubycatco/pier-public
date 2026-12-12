@@ -19,6 +19,7 @@ const conversation = z.object({
   name: z.string().nullable(),
   target: z.string(),
   archived_at: z.iso.datetime().nullable().optional(),
+  between: z.tuple([z.string(), z.string()]).optional(),
 }) satisfies z.ZodType<ConversationDto>;
 
 const receipt = z.object({
@@ -130,6 +131,7 @@ const models = {
   }) satisfies z.ZodType<ReadMessagesResponse>,
   SendResult: z.object({
     message, replayed: z.boolean(), not_woken: z.object({ handles: z.array(z.string()), hop: sequence, limit: sequence }).optional(),
+    not_woken_archived: z.array(z.string()).optional(),
   }) satisfies z.ZodType<SendMessageResponse>,
   ReadCursor: z.object({ last_read_seq: sequence }) satisfies z.ZodType<MarkReadResponse>,
   Error: z.object({ error: z.object({ code: z.string(), message: z.string() }) }),

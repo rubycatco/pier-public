@@ -6,7 +6,7 @@
  * `orchestrator.ts`'s job.
  */
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, or, sql, type AnyColumn } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type AnyColumn } from "drizzle-orm";
 
 import { ACTIVE_RUN_STATUSES, type DeliveredMessages, type ModelUsageDto, type RunStatus, type TokenUsage } from "@pier/shared/protocol";
 
@@ -118,7 +118,6 @@ export async function acknowledgeDeliveries(
                 lastReadSeq: sql`CASE WHEN ${readStates.lastReadSeq} >= ${readStretch.from}
                   THEN GREATEST(${readStates.lastReadSeq}, ${readStretch.to}) ELSE ${readStates.lastReadSeq} END`,
               }),
-          updatedAt: sql`now()`,
         },
       })
       .returning({ lastReadSeq: readStates.lastReadSeq });
@@ -355,42 +354,58 @@ const formatGap = (ms: number): string => {
 
 /**
  * The runtime session to continue when the agent is woken in this conversation:
- * the one its last Run there had, on the same machine, unless it has gone cold
+ * the one its last Run there had, on the same machine and runtime, unless it has gone cold
  * with a large context (`resumeDecision`). Sessions are kept per
  * agent and conversation, and per Task, so what was said in one never leaks
  * into another: the session of a Task continues only for that Task, and never
  * for someone merely spoken to in its workroom. Only that one session is
- * weighed: one judged cold is not replaced by an older one.
+ * weighed: one judged cold is not replaced by an older one. A session of another runtime, from before the agent
+ * was switched, means nothing to this one; nor does one of a Run from before Runs kept their runtime. Nor is one
+ * resumed that a Run of another runtime followed there, on any machine: switched away and back, the agent would miss
+ * what that runtime handled, for only a new session is given the thread so far.
  */
 export async function findSessionToResume(
   db: DbPool,
   agentId: string,
   where: { readonly conversationId: string; readonly taskId: string | null },
   runnerId: string,
+  runtime: string,
   now: Date,
   policy: FreshSessionPolicy = DEFAULT_FRESH_SESSION_POLICY,
 ): Promise<ResumeDecision> {
+  const here = and(
+    eq(runs.agentId, agentId),
+    eq(runs.targetConversationId, where.conversationId),
+    where.taskId === null ? isNull(runs.taskId) : eq(runs.taskId, where.taskId),
+  );
   const [last] = await db
     .select({
       runtimeSessionId: runs.runtimeSessionId,
       lastContextTokens: runs.lastContextTokens,
       lastTurnEndedAt: runs.lastTurnEndedAt,
+      endedAt: runs.endedAt,
     })
     .from(runs)
     .where(
       and(
-        eq(runs.agentId, agentId),
-        eq(runs.targetConversationId, where.conversationId),
+        here,
         eq(runs.runnerId, runnerId),
-        where.taskId === null ? isNull(runs.taskId) : eq(runs.taskId, where.taskId),
+        eq(runs.runtime, runtime),
         isNotNull(runs.runtimeSessionId),
         isNotNull(runs.endedAt),
       ),
     )
     .orderBy(desc(runs.endedAt))
     .limit(1);
-  const facts = last?.runtimeSessionId == null ? undefined : { ...last, runtimeSessionId: last.runtimeSessionId };
-  return resumeDecision(facts, now, policy);
+  if (last?.runtimeSessionId == null || last.endedAt === null) return resumeDecision(undefined, now, policy);
+  const [followed] = await db
+    .select({ id: runs.id })
+    .from(runs)
+    .where(and(here, ne(runs.runtime, runtime), gt(runs.endedAt, last.endedAt)))
+    .limit(1);
+  if (followed !== undefined) return resumeDecision(undefined, now, policy);
+  const { runtimeSessionId, lastContextTokens, lastTurnEndedAt } = last;
+  return resumeDecision({ runtimeSessionId, lastContextTokens, lastTurnEndedAt }, now, policy);
 }
 
 const MAX_REASON_LENGTH = 200;

@@ -19,6 +19,7 @@ import {
   type DocEditRefusedDetails,
   type DocPublicationStateResponse,
   type DocSettledDetails,
+  type DocDto,
   type DocResponse,
   type DocsResponse,
   type EditDocBody,
@@ -28,6 +29,7 @@ import {
   type SaveDocPublicationDraftBody,
   type SubmitDocBody,
   type SubmitDocResponse,
+  type UpdateDocBody,
   type PierVerb,
   PIER_COMMANDS,
   verbOf,
@@ -58,9 +60,12 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
       --home <target>              whoever sees this conversation sees the Doc
       --everyone                   everyone sees the Doc
                                    (neither: in a Run, whoever sees the conversation its session is in; otherwise everyone)
+      --folder <folder>            put it in this folder, such as pier/release (default: none)
       --file <path>                its first text (default: standard input, or empty)
-  list                           Docs you can see, newest first
+  list [folder]                  Docs you can see, by folder, newest first in each; archived ones left out
+                                   (with a folder: only that folder and the folders under it)
       --home <target>              only those whose Home is this channel or direct conversation
+      --archived                   only archived ones
   show <D-n>                     A Doc's text as it is now, and its open comments
       --blame                      who last changed each block, and in which version
       --outline                    only its opening and its numbered sections
@@ -82,6 +87,10 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
   resolve <D-n> <number>         Resolve a comment's thread; --reopen opens it again
   settle <D-n>                   Mark the Doc agreed on at its current version
   reopen <D-n>                   Put a settled Doc back to working
+  mv <D-n...> <folder>           Move Docs to a folder: no new version, and nobody is told
+      --root                       out of any folder instead of into one
+  archive <D-n...>               Archive Docs: kept, out of pier doc list and the page's Active list
+  unarchive <D-n...>             Make archived Docs working again; others stay as they are
   preview <D-n>                  Inspect the Doc's public preview draft, preflight findings, and live status
       --html                       print the exact static visitor HTML of the draft (or live edition)
   preview-draft <D-n>            Save a public preview draft for review and run server preflight
@@ -94,6 +103,8 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
 Each --old must occur exactly once in the Doc. An edit that does not is refused on its
 own; the others still apply. When none applies, the Doc is printed as it is: quote from it.
 Text that starts with a dash, such as a list item, goes after an equals sign: --old='- docs'.
+A folder is only a name to sort Docs by: it decides nothing about who sees them, and none
+exists without a Doc in it. Folders are kept in lower case, their parts joined by /.
 Talk about a Doc in its conversation: pier read D-12, pier send D-12 "..."`;
 
 interface DocContext {
@@ -123,7 +134,7 @@ async function create({ client, env, show }: DocContext, args: string[]): Promis
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { home: { type: "string" }, everyone: { type: "boolean", default: false }, file: { type: "string" } },
+    options: { home: { type: "string" }, everyone: { type: "boolean", default: false }, folder: { type: "string" }, file: { type: "string" } },
   });
   const title = positionals.join(" ").trim();
   if (title === "") throw new UsageError("Give the Doc a title.");
@@ -134,17 +145,83 @@ async function create({ client, env, show }: DocContext, args: string[]): Promis
     content: values.file === undefined ? await standardInputOrEmpty() : readFileSync(values.file, "utf8"),
     ...(home === undefined ? {} : { home: conversationTarget(home) }),
     ...(values.everyone ? { home: null } : {}),
+    ...(values.folder === undefined ? {} : { folder: values.folder }),
   };
   const inherited = env.PIER_PROXY_URL !== undefined && home === undefined && !values.everyone;
-  show(await client.post<DocResponse>("/api/docs", body), ({ doc }) => `Created ${doc.ref}  ${doc.title}\n${formatAudience("Doc", doc.home, inherited)}`);
+  show(
+    await client.post<DocResponse>("/api/docs", body),
+    ({ doc }) => `Created ${doc.ref}  ${doc.title}${doc.folder == null ? "" : `  in ${doc.folder}/`}\n${formatAudience("Doc", doc.home, inherited)}`,
+  );
   return EXIT.done;
 }
 
 async function list({ client, show }: DocContext, args: string[]): Promise<number> {
-  const { values } = parseArgs({ args, options: { home: { type: "string" } } });
-  const path = values.home === undefined ? "/api/docs" : `/api/docs?${new URLSearchParams({ home: conversationTarget(values.home) })}`;
-  show(await client.get<DocsResponse>(path), formatDocs);
+  const { values, positionals } = parseArgs({
+    args,
+    allowPositionals: true,
+    options: { home: { type: "string" }, archived: { type: "boolean", default: false } },
+  });
+  atMost(1, positionals, "Name one folder: pier doc list [folder].");
+  const query = new URLSearchParams({ status: values.archived ? "archived" : "active" });
+  if (values.home !== undefined) query.set("home", conversationTarget(values.home));
+  if (positionals[0] !== undefined) query.set("folder", positionals[0]);
+  show(await client.get<DocsResponse>(`/api/docs?${query.toString()}`), (response) =>
+    formatDocs(response, { archived: values.archived, folder: positionals[0] }),
+  );
   return EXIT.done;
+}
+
+/** The Docs a command names, at least one, each as D-<n>. */
+function docsNamed(references: readonly string[], usage: string): string[] {
+  if (references.length === 0) throw new UsageError(usage);
+  for (const reference of references) docPath(reference);
+  return [...references];
+}
+
+/**
+ * Makes the same change to each Doc in turn, one request each, and says how each went. One that fails is
+ * reported and the rest are still changed; then the command fails, so that the failed ones can be run again.
+ */
+async function eachDoc(
+  { client, show }: DocContext,
+  references: readonly string[],
+  body: UpdateDocBody,
+  done: (doc: DocDto) => string,
+): Promise<number> {
+  const results: DocChangeResult[] = [];
+  for (const reference of references) {
+    try {
+      const { doc } = await client.patch<DocResponse>(docPath(reference), body);
+      results.push({ ref: doc.ref, doc });
+    } catch (error) {
+      if (!(error instanceof ApiError)) throw error;
+      results.push({ ref: reference.toUpperCase(), error: error.message });
+    }
+  }
+  show({ results }, (response) =>
+    response.results.map((result) => ("doc" in result ? done(result.doc) : `${result.ref}  not changed: ${result.error}`)).join("\n"),
+  );
+  return results.some((result) => "error" in result) ? EXIT.failed : EXIT.done;
+}
+
+type DocChangeResult = { readonly ref: string; readonly doc: DocDto } | { readonly ref: string; readonly error: string };
+
+async function move(context: DocContext, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { root: { type: "boolean", default: false } } });
+  const usage = "Say which Docs go where: pier doc mv <D-n...> <folder>, or pier doc mv <D-n...> --root.";
+  const folder = values.root ? null : positionals.at(-1);
+  if (folder === undefined) throw new UsageError(usage);
+  const references = docsNamed(values.root ? positionals : positionals.slice(0, -1), usage);
+  if (folder !== null && DOC_REF_PATTERN.test(folder)) throw new UsageError(`${usage} ${folder} is a Doc, not a folder.`);
+  return eachDoc(context, references, { folder }, (doc) => `${doc.ref}  → ${doc.folder == null ? "(no folder)" : `${doc.folder}/`}  ${doc.title}`);
+}
+
+function setArchived(archived: boolean) {
+  return async (context: DocContext, args: string[]): Promise<number> => {
+    const { positionals } = parseArgs({ args, allowPositionals: true });
+    const references = docsNamed(positionals, `Name the Docs: pier doc ${archived ? "archive" : "unarchive"} <D-n...>.`);
+    return eachDoc(context, references, { archived }, (doc) => `${doc.ref}  ${doc.status}  ${doc.title}`);
+  };
 }
 
 async function showOne({ client, show }: DocContext, args: string[]): Promise<number> {
@@ -490,6 +567,9 @@ const COMMANDS: Record<PierVerb<"doc">, (context: DocContext, args: string[]) =>
   resolve: resolveComment,
   settle: setStatus("settled"),
   reopen: setStatus("working"),
+  mv: move,
+  archive: setArchived(true),
+  unarchive: setArchived(false),
   preview,
   "preview-draft": previewDraft,
 };

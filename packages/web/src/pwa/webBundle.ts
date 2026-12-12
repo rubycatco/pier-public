@@ -1,0 +1,313 @@
+/**
+ * Pure build-time classification and budget rules for `@pier/web`:
+ * - which built files enter the Service Worker precache manifest (filtering fonts to Latin only),
+ * - how third-party dependencies split into long-lived vendor chunks,
+ * - parsing `index.html` and `sw.js` to verify bundle size and font budgets in CI.
+ */
+
+const ROOT_SHELL_FILE = /\.(?:html|webmanifest|svg|png|ico)$/i;
+const ASSET_CODE_FILE = /\.(?:js|css)$/i;
+const PRECOMPRESSIBLE_FILE = /\.(?:js|css|html|svg|webmanifest|json)$/i;
+
+/**
+ * Fontsource emits `/assets/<family>-<subset>-<weight|wght>-<style>-<hash>.woff2`.
+ * Match only the exact `latin` subset (followed by a numeric weight or `wght`), never `latin-ext`,
+ * `cyrillic`, `cyrillic-ext`, `greek`, or `vietnamese`.
+ */
+const LATIN_WOFF2_ASSET = /^\/assets\/[a-z0-9-]+-latin-(?:\d+|wght)-(?:normal|italic)-[^/]+\.woff2$/i;
+
+const REACT_PACKAGES: ReadonlySet<string> = new Set([
+  "react",
+  "react-dom",
+  "scheduler",
+  "use-sync-external-store",
+]);
+
+const UI_PACKAGES: ReadonlySet<string> = new Set([
+  "@base-ui/react",
+  "@base-ui/utils",
+  "@floating-ui/core",
+  "@floating-ui/dom",
+  "@floating-ui/react-dom",
+  "@floating-ui/utils",
+  "tabbable",
+]);
+
+const QUERY_PACKAGES: ReadonlySet<string> = new Set([
+  "@tanstack/react-query",
+  "@tanstack/query-core",
+]);
+
+const MARKDOWN_EXACT_PACKAGES: ReadonlySet<string> = new Set([
+  "@ungap/structured-clone",
+  "bail",
+  "ccount",
+  "character-entities",
+  "character-entities-html4",
+  "character-entities-legacy",
+  "character-reference-invalid",
+  "comma-separated-tokens",
+  "decode-named-character-reference",
+  "devlop",
+  "escape-string-regexp",
+  "estree-util-is-identifier-name",
+  "extend",
+  "html-url-attributes",
+  "html-void-elements",
+  "inline-style-parser",
+  "is-alphabetical",
+  "is-alphanumerical",
+  "is-decimal",
+  "is-hexadecimal",
+  "is-plain-obj",
+  "longest-streak",
+  "markdown-table",
+  "parse-entities",
+  "property-information",
+  "react-markdown",
+  "space-separated-tokens",
+  "stringify-entities",
+  "style-to-js",
+  "style-to-object",
+  "trim-lines",
+  "trough",
+  "unified",
+  "zwitch",
+]);
+
+const MARKDOWN_PREFIXES = [
+  "remark-",
+  "rehype-",
+  "micromark",
+  "mdast-",
+  "hast-",
+  "unist-",
+  "vfile",
+] as const;
+
+/**
+ * True when a web-root-relative path from `packages/web/dist` belongs in `PIER_SW_MANIFEST`.
+ * Keeps all built JS/CSS chunks and root shell icons/manifest for offline and cross-deploy
+ * resilience, while restricting precached WOFF2 fonts strictly to the `latin` subset.
+ */
+export function shouldPrecacheShellPath(webPath: string): boolean {
+  if (!webPath.startsWith("/") || webPath === "/sw.js") return false;
+  if (webPath.startsWith("/assets/")) {
+    return ASSET_CODE_FILE.test(webPath) || LATIN_WOFF2_ASSET.test(webPath);
+  }
+  return !webPath.slice(1).includes("/") && ROOT_SHELL_FILE.test(webPath);
+}
+
+/**
+ * True when a built static asset should emit precompressed `.br` and `.gz` sidecars.
+ * Already-compressed binary formats (`.woff2`, `.png`, `.ico`) and sidecars themselves are skipped.
+ */
+export function shouldPrecompressPath(webPath: string): boolean {
+  return webPath.startsWith("/") && PRECOMPRESSIBLE_FILE.test(webPath);
+}
+
+/** Extracts the npm package name (including `@scope/`) from the last `node_modules/` segment of `moduleId`. */
+export function packageNameFromModuleId(moduleId: string): string | null {
+  const normalized = moduleId.replaceAll("\\", "/");
+  const marker = "/node_modules/";
+  const index = normalized.lastIndexOf(marker);
+  if (index === -1) return null;
+  const rest = normalized.slice(index + marker.length);
+  const parts = rest.split("/");
+  const first = parts[0];
+  if (first === undefined || first === "" || first === ".pnpm") return null;
+  if (first.startsWith("@")) {
+    const second = parts[1];
+    return second !== undefined && second !== "" ? `${first}/${second}` : null;
+  }
+  return first;
+}
+
+/**
+ * Shared application modules used by both the primary entry (`Conversation` / `Activity`)
+ * and lazy-loaded routes/panels. Grouping them into a dedicated chunk with
+ * `includeDependenciesRecursively: false` ensures no lazy route imports from `index-*.js`,
+ * so editing `Conversation` or one lazy page never invalidates unrelated lazy chunks.
+ */
+const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
+  "packages/shared/src/protocol/tldr.ts",
+  "packages/web/src/channels/channelAddress.ts",
+  "packages/web/src/channels/channelDetails.ts",
+  "packages/web/src/manage/cliInstall.ts",
+  "packages/web/src/messages/drafts.ts",
+  "packages/web/src/messages/listEnd.ts",
+  "packages/web/src/messages/messageRef.ts",
+  "packages/web/src/messages/receipts.ts",
+  "packages/web/src/messages/sendAttempt.ts",
+  "packages/web/src/messages/stayAtEnd.ts",
+  "packages/web/src/messages/tldrFold.ts",
+  "packages/web/src/pwa/lazyChunk.ts",
+  "packages/web/src/sidePane.ts",
+  "packages/web/src/tasks/mergedPrs.ts",
+  "packages/web/src/tasks/taskFormDrafts.ts",
+  "packages/web/src/tasks/waitingOptions.ts",
+  "packages/web/src/ui/Composer.tsx",
+  "packages/web/src/ui/LazyPanels.tsx",
+  "packages/web/src/ui/LazySlot.tsx",
+  "packages/web/src/ui/Mentions.tsx",
+  "packages/web/src/ui/MessageBody.tsx",
+  "packages/web/src/ui/MessageList.tsx",
+  "packages/web/src/ui/References.tsx",
+  "packages/web/src/ui/SidePane.tsx",
+  "packages/web/src/ui/StopButton.tsx",
+  "packages/web/src/ui/TaskViewSwitch.tsx",
+  "packages/web/src/ui/WaitingOptions.tsx",
+  "packages/web/src/ui/Wakes.tsx",
+  "packages/web/src/ui/focusMessage.ts",
+  "packages/web/src/ui/kit.tsx",
+  "packages/web/src/ui/stayAtEnd.ts",
+]);
+
+/**
+ * Maps eager third-party dependencies to stable vendor chunk names for Vite 8 Rolldown
+ * `codeSplitting.groups`. Returns `null` for application code and lazy-only libraries
+ * (CodeMirror / Lezer and Pele) so they remain inside their own lazy chunks.
+ */
+export function vendorChunkName(moduleId: string): string | null {
+  const pkg = packageNameFromModuleId(moduleId);
+  if (pkg === null) return null;
+  if (REACT_PACKAGES.has(pkg)) return "vendor-react";
+  if (UI_PACKAGES.has(pkg)) return "vendor-ui";
+  if (QUERY_PACKAGES.has(pkg)) return "vendor-query";
+  if (MARKDOWN_EXACT_PACKAGES.has(pkg) || MARKDOWN_PREFIXES.some((prefix) => pkg.startsWith(prefix))) {
+    return "vendor-markdown";
+  }
+  return null;
+}
+
+/**
+ * True for cross-route shared UI primitives imported by both the primary entry
+ * (`Conversation`) and lazy routes/panels. Placing them in a dedicated chunk with
+ * `includeDependenciesRecursively: false` stops `index-*.js` hash changes (for
+ * example when one lazy route changes) from cascading into every other lazy route.
+ */
+export function isSharedAppUiModule(moduleId: string): boolean {
+  const normalized = moduleId.replaceAll("\\", "/");
+  const idx = normalized.lastIndexOf("packages/");
+  return idx !== -1 && SHARED_APP_UI_MODULES.has(normalized.slice(idx));
+}
+
+export interface EntryHtmlScripts {
+  readonly entryScript: string;
+  readonly preloadedScripts: readonly string[];
+}
+
+/** Extracts the module entry script and `rel="modulepreload"` JS paths from built `index.html`. */
+export function parseEntryScriptsFromHtml(html: string): EntryHtmlScripts {
+  const entryMatch = /<script\b[^>]*\btype="module"[^>]*\bsrc="(\/assets\/[^"]+\.js)"[^>]*>/i.exec(html);
+  if (entryMatch?.[1] === undefined) {
+    throw new Error("Could not locate module entry script in index.html.");
+  }
+  const preloadedScripts: string[] = [];
+  const preloadPattern = /<link\b[^>]*\brel="modulepreload"[^>]*\bhref="(\/assets\/[^"]+\.js)"[^>]*>/gi;
+  for (const match of html.matchAll(preloadPattern)) {
+    const href = match[1];
+    if (href !== undefined) preloadedScripts.push(href);
+  }
+  return {
+    entryScript: entryMatch[1],
+    preloadedScripts,
+  };
+}
+
+/** Extracts the embedded `PIER_SW_MANIFEST` path list from the built `sw.js` bundle. */
+export function parsePrecacheManifestFromSw(swCode: string): readonly string[] {
+  const splitMatch = /[`'"]([^`'"]*\/manifest\.webmanifest[^`'"]*)[`'"]\.split\(\s*[`'"],[`'"]\s*\)/.exec(swCode);
+  if (splitMatch?.[1] !== undefined) {
+    return splitMatch[1].split(",").filter((entry) => entry.length > 0);
+  }
+  const arrayMatch = /\[(?:\s*"\/[^"]+"\s*,)*\s*"\/manifest\.webmanifest"(?:\s*,\s*"\/[^"]+")*\s*\]/.exec(swCode);
+  if (arrayMatch?.[0] !== undefined) {
+    return JSON.parse(arrayMatch[0]) as string[];
+  }
+  throw new Error("Could not locate precache manifest array in sw.js.");
+}
+
+export interface BundleBudgetMeasurement {
+  readonly entryScriptPath: string;
+  readonly entryScriptBytes: number;
+  readonly entryScriptBrotliBytes?: number | undefined;
+  readonly initialJsPaths: readonly string[];
+  readonly initialJsTotalBytes: number;
+  readonly initialJsBrotliBytes?: number | undefined;
+  readonly precachedFonts: readonly { readonly path: string; readonly bytes: number }[];
+}
+
+export interface BundleBudgetLimits {
+  readonly maxEntryScriptBytes: number;
+  readonly maxEntryScriptBrotliBytes?: number | undefined;
+  readonly maxInitialJsTotalBytes: number;
+  readonly maxInitialJsBrotliBytes?: number | undefined;
+  readonly expectedPrecachedFontCount: number;
+  readonly maxPrecachedFontBytes: number;
+}
+
+/** Evaluates measured bundle outputs against configured CI ceilings and font-subset invariants. */
+export function evaluateBundleBudget(
+  measurement: BundleBudgetMeasurement,
+  limits: BundleBudgetLimits,
+): readonly string[] {
+  const violations: string[] = [];
+
+  if (measurement.entryScriptBytes > limits.maxEntryScriptBytes) {
+    violations.push(
+      `Entry script ${measurement.entryScriptPath} is ${measurement.entryScriptBytes} bytes, exceeding the ${limits.maxEntryScriptBytes}-byte budget.`,
+    );
+  }
+
+  if (
+    limits.maxEntryScriptBrotliBytes !== undefined &&
+    measurement.entryScriptBrotliBytes !== undefined &&
+    measurement.entryScriptBrotliBytes > limits.maxEntryScriptBrotliBytes
+  ) {
+    violations.push(
+      `Precompressed entry script ${measurement.entryScriptPath}.br is ${measurement.entryScriptBrotliBytes} bytes, exceeding the ${limits.maxEntryScriptBrotliBytes}-byte budget.`,
+    );
+  }
+
+  if (measurement.initialJsTotalBytes > limits.maxInitialJsTotalBytes) {
+    violations.push(
+      `Initial channel-page JS (${measurement.initialJsPaths.length} scripts: ${measurement.initialJsPaths.join(", ")}) is ${measurement.initialJsTotalBytes} bytes, exceeding the ${limits.maxInitialJsTotalBytes}-byte budget.`,
+    );
+  }
+
+  if (
+    limits.maxInitialJsBrotliBytes !== undefined &&
+    measurement.initialJsBrotliBytes !== undefined &&
+    measurement.initialJsBrotliBytes > limits.maxInitialJsBrotliBytes
+  ) {
+    violations.push(
+      `Precompressed initial channel-page JS (${measurement.initialJsPaths.length} scripts) is ${measurement.initialJsBrotliBytes} bytes, exceeding the ${limits.maxInitialJsBrotliBytes}-byte budget.`,
+    );
+  }
+
+  if (measurement.precachedFonts.length !== limits.expectedPrecachedFontCount) {
+    violations.push(
+      `SW precache manifest contains ${measurement.precachedFonts.length} font file(s) (expected ${limits.expectedPrecachedFontCount}): ${measurement.precachedFonts.map((font) => font.path).join(", ")}.`,
+    );
+  }
+
+  let fontBytes = 0;
+  for (const font of measurement.precachedFonts) {
+    fontBytes += font.bytes;
+    if (!LATIN_WOFF2_ASSET.test(font.path)) {
+      violations.push(`Non-Latin font entered SW precache manifest: ${font.path}.`);
+    }
+    if (/source-serif-4-[a-z-]+-(?:\d+|wght)-italic-/i.test(font.path)) {
+      violations.push(`Unused Source Serif 4 italic font entered SW precache manifest: ${font.path}.`);
+    }
+  }
+
+  if (fontBytes > limits.maxPrecachedFontBytes) {
+    violations.push(
+      `SW precached fonts total ${fontBytes} bytes, exceeding the ${limits.maxPrecachedFontBytes}-byte budget.`,
+    );
+  }
+
+  return violations;
+}

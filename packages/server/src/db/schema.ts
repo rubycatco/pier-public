@@ -173,10 +173,16 @@ export const actors = pgTable(
     consecutiveFailures: integer("consecutive_failures").notNull().default(0),
     wakeBackoffUntil: timestamp("wake_backoff_until", { withTimezone: true }),
     poisonMessageId: uuid("poison_message_id"),
+    /**
+     * When an owner archived the agent: nothing wakes it, nobody can give it a Task, and lists leave it out. Its
+     * handle, messages, Docs, memory and settings stay, and unarchiving gives it all back (actors/agentArchive.ts).
+     */
+    archivedAt: timestamp("archived_at", { withTimezone: true }),
     createdAt: createdAt(),
   },
   (table) => [
     check("actors_kind_check", isOneOf(table.kind, ACTOR_KINDS)),
+    check("actors_archived_agent_check", sql`${table.archivedAt} IS NULL OR ${table.kind} = 'agent'`),
     check("actors_role_check", isOneOf(table.role, ACTOR_ROLES)),
     check("actors_handle_check", sql`${table.handle} ~ ${sql.raw(`'${HANDLE_PATTERN.source}'`)}`),
     check(
@@ -301,7 +307,8 @@ export const readStates = pgTable(
      * their pins stay in the order they chose across devices.
      */
     pinnedAt: timestamp("pinned_at", { withTimezone: true }),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    /** Until when `pier read` showed what refers to a Task, Doc or thread; `-infinity` before (refs/withRead.ts only). */
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().default(sql`'-infinity'`),
   },
   (table) => [
     primaryKey({ columns: [table.actorId, table.targetKind, table.targetId] }),
@@ -310,7 +317,7 @@ export const readStates = pgTable(
   ],
 );
 
-/** Chat, status events and Task projections share a stream, ordered by `conv_seq` in commit order. */
+/** Chat, status events and Task projections share a stream ordered by `conv_seq` in commit order. Reply counts and back-references index only chat. */
 export const messages = pgTable(
   "messages",
   {
@@ -339,8 +346,8 @@ export const messages = pgTable(
   (table) => [
     check("messages_kind_check", isOneOf(table.kind, MESSAGE_KINDS)),
     unique("messages_conversation_id_conv_seq_key").on(table.conversationId, table.convSeq),
-    // Thread lists and message pages count only chat replies.
     index("idx_messages_chat_conversation").on(table.conversationId).where(sql`${table.kind} = 'chat'`),
+    index("idx_messages_chat_ref_keys").using("gin", sql`pier_ref_keys(${table.content})`).where(sql`${table.kind} = 'chat'`),
     uniqueIndex("uq_messages_idempotency")
       .on(table.senderId, table.conversationId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
@@ -879,6 +886,8 @@ export const docs = pgTable(
       .references(() => conversations.id, { onDelete: "cascade" }),
     title: text("title").notNull(),
     status: text("status", { enum: DOC_STATUSES }).notNull().default("working"),
+    /** A name to sort Docs by, such as `pier/release`, or null; decides no visibility (docs/DESIGN.md §4.3 item 4). */
+    folder: text("folder"),
     settledVersion: integer("settled_version"),
     currentVersion: integer("current_version").notNull().default(1),
     createdBy: uuid("created_by")
@@ -887,7 +896,10 @@ export const docs = pgTable(
     createdAt: createdAt(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
-  (table) => [check("docs_status_check", isOneOf(table.status, DOC_STATUSES))],
+  (table) => [
+    check("docs_status_check", isOneOf(table.status, DOC_STATUSES)),
+    check("docs_folder_check", sql`${table.folder} IS NULL OR ${table.folder} ~ '^[^/]+(/[^/]+)*$'`),
+  ],
 );
 
 /** Every version of a Doc, never changed once written. */

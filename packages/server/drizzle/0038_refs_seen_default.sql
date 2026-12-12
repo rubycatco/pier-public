@@ -1,0 +1,1 @@
+ALTER TABLE "read_states" ALTER COLUMN "updated_at" SET DEFAULT '-infinity';

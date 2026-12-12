@@ -39,6 +39,7 @@ import {
   taskRef,
 } from "@pier/shared/protocol";
 
+import { operations, timeTick } from "../slowOperations.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import { isFollowedByChoice } from "../conversations/readState.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
@@ -368,7 +369,7 @@ export function createOrchestrator({
     passWaiting = true;
     return inOrder(async () => {
       passWaiting = false;
-      await pass();
+      await timeTick("reconcile", pass);
     });
   };
   const requestPassInBackground = (): void => {
@@ -536,7 +537,7 @@ export function createOrchestrator({
     const task = need.taskId === null ? undefined : await taskAsItStands(db, need.taskId);
     if (need.taskId !== null && task === undefined) return;
     // Weighed once, before the delivery: a session that starts afresh is shown what it cannot remember.
-    const { resume, sessionStart, why } = await findSessionToResume(db, agent.id, need, runnerId, now, config.freshSession);
+    const { resume, sessionStart, why } = await findSessionToResume(db, agent.id, need, runnerId, runtime, now, config.freshSession);
     const delivery = await composeDelivery(db, agent, need.conversationId, {
       wakeDepthLimit: config.wakeDepthLimit,
       firstOfRun: true,
@@ -556,14 +557,17 @@ export function createOrchestrator({
           .where(eq(conversations.id, channelRootId));
         if (open === undefined || open.archivedAt !== null) return null;
       }
-      // Shared with any other Run starting for this agent, exclusive of `agent move` (admin.ts): a move made since the
-      // agent was read sends this Run to the next pass, on the new runner; one made later waits and finds this Run.
+      // Shared with any other Run starting for this agent, exclusive of `agent move` and a switch of runtime (admin.ts):
+      // one made since the agent was read sends this Run to the next pass, on the new runner or runtime, with the
+      // session found anew; one made later waits and finds this Run.
       const [stillHere] = await tx
-        .select({ runnerId: actors.defaultRunnerId })
+        .select({ runnerId: actors.defaultRunnerId, runtime: actors.runtime, archivedAt: actors.archivedAt })
         .from(actors)
         .where(eq(actors.id, agent.id))
         .for("share");
-      if (stillHere?.runnerId !== runnerId) return null;
+      if (stillHere?.runnerId !== runnerId || stillHere.runtime !== runtime) return null;
+      // Archived since the need was found (actors/agentArchive.ts): it starts no Run.
+      if (stillHere.archivedAt !== null) return null;
       if (task !== undefined) {
         // Locked as a change to the Task locks it: one made since it was read moves this Run to the next pass, with a
         // delivery put together anew; one made later waits for this Run, finds it, and ends it if it has to.
@@ -1490,10 +1494,10 @@ export function createOrchestrator({
 
     messageSent(message) {
       if (stopped) return;
-      inOrder(() => noticeAgentsAtWork(message)).catch((error: unknown) =>
+      inOrder(() => operations.exit(noticeAgentsAtWork, message)).catch((error: unknown) =>
         console.error("Telling agents at work about a new message failed:", error),
       );
-      inOrder(() => recordIfNobodyIsWoken(message)).catch((error: unknown) =>
+      inOrder(() => operations.exit(recordIfNobodyIsWoken, message)).catch((error: unknown) =>
         console.error("Recording a message that wakes nobody failed:", error),
       );
       requestPassInBackground();
@@ -1510,7 +1514,7 @@ export function createOrchestrator({
       send(run.runnerId, { type: "run:stop", run_id: run.id, reason: "ended" });
       onRunsChanged?.();
       inOrder(() =>
-        recordEndedElsewhere(run.id).finally(() => {
+        operations.exit(recordEndedElsewhere, run.id).finally(() => {
           recentlyEnded.delete(run.id);
         }),
       ).catch((error: unknown) => console.error("Recording a Run that was ended failed:", error));

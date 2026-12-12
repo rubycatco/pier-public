@@ -205,13 +205,7 @@ export async function moveAgent(
 
   // Runs are locked before the agent, the order in which a Run's end takes them (failRun, turnEnded in
   // orchestrator.ts). A turn starting meanwhile (turnStarted) either commits first and is seen here, or finds its Run ended.
-  const liveRuns = () =>
-    tx
-      .select({ id: runs.id, status: runs.status })
-      .from(runs)
-      .where(and(eq(runs.agentId, named.id), inArray(runs.status, ACTIVE_RUN_STATUSES)))
-      .orderBy(asc(runs.id));
-  const locked = await liveRuns().for("update");
+  const locked = await liveRunsOf(tx, named.id).for("update");
   const [agent] = await tx
     .select({ from: runners.name, fromId: actors.defaultRunnerId })
     .from(actors)
@@ -224,15 +218,7 @@ export async function moveAgent(
   if (approved !== undefined && agent.fromId !== approved.from) {
     throw new InvalidRequestError(`@${handle} is on runner ${agent.from ?? "(none)"} now, not where it was when this was asked.`);
   }
-  // One started between the two locks is not locked, and is starting: it refuses the move like any at work.
-  const lockedIds = new Set(locked.map((run) => run.id));
-  const live = await liveRuns();
-  const working = live.filter((run) => run.status !== "idle" || !lockedIds.has(run.id));
-  if (working.length > 0) {
-    throw new InvalidRequestError(
-      `@${handle} is at work (Run ${working.map((run) => run.id).join(", ")}). Wait for it to finish, or stop it with pier runs stop, then move it.`,
-    );
-  }
+  const live = await idleRunsOrRefuse(tx, named.id, handle, locked, "move it");
 
   const unlisted = approved === undefined ? [] : live.filter((run) => !approved.runs.includes(run.id));
   if (unlisted.length > 0) {
@@ -241,13 +227,86 @@ export async function moveAgent(
     );
   }
 
+  const ended = await endRuns(tx, live, now);
+  await tx.update(actors).set({ defaultRunnerId: runner.id }).where(eq(actors.id, named.id));
+  return { handle, from: agent.from ?? undefined, to: runner.name, ended };
+}
+
+/** The agent's Runs that are not over, idle ones included. */
+const liveRunsOf = (tx: DbTx, agentId: string) =>
+  tx
+    .select({ id: runs.id, status: runs.status })
+    .from(runs)
+    .where(and(eq(runs.agentId, agentId), inArray(runs.status, ACTIVE_RUN_STATUSES)))
+    .orderBy(asc(runs.id));
+
+/**
+ * The agent's live Runs, once its Runs and then the agent are locked, when every one is idle; refused when one is at
+ * work. One started between the two locks is not locked, and is starting: it refuses like any at work.
+ */
+async function idleRunsOrRefuse(
+  tx: DbTx,
+  agentId: string,
+  handle: string,
+  locked: readonly { readonly id: string }[],
+  then: string,
+): Promise<{ readonly id: string; readonly status: string }[]> {
+  const lockedIds = new Set(locked.map((run) => run.id));
+  const live = await liveRunsOf(tx, agentId);
+  const working = live.filter((run) => run.status !== "idle" || !lockedIds.has(run.id));
+  if (working.length > 0) {
+    throw new InvalidRequestError(
+      `@${handle} is at work (Run ${working.map((run) => run.id).join(", ")}). Wait for it to finish, or stop it with pier runs stop, then ${then}.`,
+    );
+  }
+  return live;
+}
+
+async function endRuns(tx: DbTx, live: readonly { readonly id: string }[], now: Date): Promise<EndedRun[]> {
   const ended: EndedRun[] = [];
   for (const run of live) {
     const end = await endRun(tx, run.id, "stopped", now);
     if (end !== undefined) ended.push(end);
   }
-  await tx.update(actors).set({ defaultRunnerId: runner.id }).where(eq(actors.id, named.id));
-  return { handle, from: agent.from ?? undefined, to: runner.name, ended };
+  return ended;
+}
+
+/**
+ * Switches an agent to another runtime, as a move switches its machine: refused while it is at work, its idle Runs
+ * end, and its next Run starts on the new runtime with a session of its own, never one the old runtime kept
+ * (`findSessionToResume` matches the runtime). Model and effort are the ones given, or the new runtime's defaults: a
+ * name of the old runtime's means nothing to the new one. Its Runs so far stay with the runtime they ran on. When it
+ * runs that runtime already, no Run ends and only a model or effort given changes.
+ */
+export async function setAgentRuntime(
+  tx: DbTx,
+  caller: Actor,
+  options: { readonly handle: string; readonly runtime: string; readonly model?: string | null | undefined; readonly effort?: string | null | undefined },
+  now = new Date(),
+): Promise<EndedRun[]> {
+  requireOwner(caller);
+  const handle = bare(options.handle);
+  if (!(AGENT_RUNTIMES as readonly string[]).includes(options.runtime)) {
+    throw new InvalidRequestError(`"${options.runtime}" is not a runtime the daemon can start: use ${AGENT_RUNTIMES.join(", ")}.`);
+  }
+  const [named] = await tx.select({ id: actors.id, kind: actors.kind }).from(actors).where(eq(actors.handle, handle));
+  if (named?.kind !== "agent") throw new InvalidRequestError(`No agent is called @${handle}.`);
+  // In the order moveAgent takes them: the Runs, then the agent.
+  const locked = await liveRunsOf(tx, named.id).for("update");
+  const [agent] = await tx.select({ runtime: actors.runtime }).from(actors).where(eq(actors.id, named.id)).for("no key update", { of: actors });
+  if (agent === undefined) throw new InvalidRequestError(`No agent is called @${handle}.`);
+  if (agent.runtime === options.runtime) {
+    // As setAgentModel: what is given changes, and no Run ends.
+    if (options.model !== undefined || options.effort !== undefined) await setAgentModel(tx, caller, options);
+    return [];
+  }
+  const live = await idleRunsOrRefuse(tx, named.id, handle, locked, "switch its runtime");
+  const ended = await endRuns(tx, live, now);
+  await tx
+    .update(actors)
+    .set({ runtime: options.runtime, model: options.model ?? null, effort: options.effort ?? null })
+    .where(eq(actors.id, named.id));
+  return ended;
 }
 
 export interface MovedAgent {
@@ -645,6 +704,7 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
       role: actors.role,
       runnerId: actors.defaultRunnerId,
       runnerName: runners.name,
+      archivedAt: actors.archivedAt,
     })
     .from(actors)
     .leftJoin(runners, eq(runners.id, actors.defaultRunnerId))
@@ -666,6 +726,7 @@ export async function listManagedAgents(db: DbPool, caller: Actor): Promise<Mana
       runner_id: row.runnerId,
       role: isAdminAgent(row) ? "admin" : "member",
       channels: memberships.filter((m) => m.actorId === row.id && m.name !== null).map((m) => m.name ?? ""),
+      archived_at: row.archivedAt?.toISOString() ?? null,
     })),
   };
 }

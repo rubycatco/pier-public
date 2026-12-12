@@ -18,7 +18,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import type { Hono } from "hono";
 
 import {
@@ -29,8 +29,9 @@ import {
   type AttachmentResponse,
 } from "@pier/shared/protocol";
 
+import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
-import { assertNotArchived, ensureDirectConversation, findConversation, isRootOfConversation, parseTarget, root, visibleTo } from "../conversations/access.ts";
+import { assertNotArchived, ensureDirectConversation, findConversation, isRootOfConversation, observable, parseTarget, root, threadRootMessage, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { attachments, conversations } from "../db/schema.ts";
@@ -113,12 +114,18 @@ function toDto(row: Row): AttachmentDto {
   };
 }
 
-/** The conversation the uploader may attach a file to, as `to` names it; refused otherwise. */
+/**
+ * The conversation the uploader may attach a file to, as `to` names it; refused otherwise. A thread that has no
+ * reply yet does not exist: the file then belongs to the conversation the thread is under, which the same people
+ * see, so that uploading makes no empty thread for anyone to follow (T-331). Its first reply makes the thread.
+ */
 async function uploadTarget(tx: DbTx, uploader: Actor, to: string) {
   if (uploader.run !== undefined) await holdRunLive(tx, uploader.run.id);
   const target = parseTarget(to);
   if (target.type === "dm") await ensureDirectConversation(tx, uploader.id, target.handle);
-  const conversation = await findConversation(tx, uploader.id, target);
+  const conversation =
+    (await findConversation(tx, uploader.id, target)) ??
+    (target.type === "thread" ? (await threadRootMessage(tx, uploader.id, target)).parent : undefined);
   if (conversation === undefined) throw new ConversationNotFoundError(to);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(to);
   return conversation;
@@ -149,15 +156,19 @@ export async function createAttachment(
   return toDto(row);
 }
 
-/** The attachment, when it exists and the actor sees the conversation it belongs to. */
-export async function findAttachment(db: DbPool, actorId: string, id: string): Promise<Row> {
+/**
+ * The attachment, when it exists and the actor sees the conversation it belongs to. The owner signed in to the web
+ * page also gets one that belongs to a direct conversation of two others, or a thread under one, which they may read
+ * (`observable`); one that belongs to a Task's or a Doc's conversation goes by `visibleTo` alone.
+ */
+export async function findAttachment(db: DbPool, actor: Actor, id: string): Promise<Row> {
   if (!isUuid(id)) throw new AttachmentNotFoundError(id);
   const [row] = await db
     .select({ attachment: attachments })
     .from(attachments)
     .innerJoin(conversations, eq(conversations.id, attachments.conversationId))
     .innerJoin(root, isRootOfConversation)
-    .where(and(eq(attachments.id, id.toLowerCase()), visibleTo(actorId)))
+    .where(and(eq(attachments.id, id.toLowerCase()), isOwnerWebSession(actor) ? or(visibleTo(actor.id), observable) : visibleTo(actor.id)))
     .limit(1);
   if (row === undefined) throw new AttachmentNotFoundError(id);
   return row.attachment;
@@ -219,7 +230,7 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
 
   const download = async (c: { var: { actor: Actor }; req: { param(name: "id"): string } }): Promise<Response> => {
     const id = c.req.param("id");
-    const row = await findAttachment(db, c.var.actor.id, id);
+    const row = await findAttachment(db, c.var.actor, id);
     const file = await store.get(row.storageKey);
     if (file === undefined) {
       console.error(`Attachment ${row.id} has no file under ${row.storageKey}.`);

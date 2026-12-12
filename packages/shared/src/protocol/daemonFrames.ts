@@ -324,9 +324,31 @@ export interface TaskPrsRequestFrame {
   readonly since?: string | undefined;
 }
 
+/**
+ * What became of the pull requests of the Tasks whose worktrees this machine holds (T-209): asked every
+ * `PR_WATCH_INTERVAL_MS` of a daemon that says `TASK_PR_WATCH_FEATURE`, for the Tasks still being worked on. The
+ * daemon reads them with its `gh` and answers `task:pr_watch` with what it sees now; the server compares that
+ * with what it has said in each Task's workroom already, so a reading that is missed is made up by the next.
+ */
+export interface TaskPrWatchRequestFrame {
+  readonly type: "task:pr_watch_request";
+  readonly request_id: string;
+  readonly tasks: readonly {
+    readonly task_ref: string;
+    /** The Task's worktrees on this machine. */
+    readonly workspaces: readonly { readonly repo_path: string; readonly branch: string }[];
+    /** When the Task was made: its pull requests are among those changed since. */
+    readonly since: string;
+  }[];
+}
+
+/** How often the server asks for `task:pr_watch_request`. */
+export const PR_WATCH_INTERVAL_MS = 2 * 60_000;
+
 export type ServerFrame =
   | RunLogsRequestFrame
   | TaskPrsRequestFrame
+  | TaskPrWatchRequestFrame
   | RuntimeUsageRequestFrame
   | RuntimeLimitResetFrame
   | RunSideQuestionFrame
@@ -369,6 +391,9 @@ export interface RunnerReadyFrame {
 
 /** A daemon that says this in `runner:ready` answers `task:prs_request`. */
 export const TASK_PRS_FEATURE = "task_prs";
+
+/** A daemon that says this in `runner:ready` answers `task:pr_watch_request` (T-209). */
+export const TASK_PR_WATCH_FEATURE = "task_pr_watch";
 
 /** The background processes running on this machine, sent whenever that changes. */
 export interface BackgroundSnapshotFrame {
@@ -490,6 +515,58 @@ export interface TaskPrsFrame {
   readonly merged_prs?: readonly Omit<TaskMergedPrDto, "deployed">[] | undefined;
   /** Set when the merged ones could not all be read; those in `merged_prs` were. Same wording as `error`. */
   readonly merged_error?: string | undefined;
+}
+
+/**
+ * One of a Task's own pull requests as it stands now (T-209), by the rules `task:prs` finds them by. Only what
+ * the server may say of it: the result of the checks on its head, and Codex's reviews of its head, while it is
+ * open; that it was merged or closed, once it is.
+ */
+export interface PrStatusDto {
+  /** `owner/name`. */
+  readonly repo: string;
+  readonly number: number;
+  readonly url: string;
+  readonly state: "open" | "merged" | "closed";
+  /** The commit its head is at, in full. */
+  readonly head: string;
+  /** For a merged one, the commit GitHub made or used for the merge, in full. */
+  readonly merge_commit?: string | undefined;
+  /**
+   * The checks on the head, once every one of them has finished; absent while any runs, when there are none, or
+   * when they could not all be read. `signature` is `pass` when all passed, and otherwise stands for the runs that
+   * failed, so a failure run again that fails again is another result.
+   */
+  readonly checks?:
+    | {
+        readonly signature: string;
+        readonly total: number;
+        /** The checks that did not pass, as `name (conclusion)`; empty when all passed. */
+        readonly failed: readonly string[];
+      }
+    | undefined;
+  /** Codex's reviews of the head that have finished, at most one of each kind. */
+  readonly reviews?:
+    | readonly {
+        readonly kind: "code" | "security";
+        /** `completed`, or another word Codex used for how the review ended. */
+        readonly status: string;
+        /** Whether it found anything; null when it did not say. */
+        readonly findings: boolean | null;
+      }[]
+    | undefined;
+}
+
+/** The answer to `task:pr_watch_request`, Task by Task. */
+export interface TaskPrWatchFrame {
+  readonly type: "task:pr_watch";
+  readonly request_id: string;
+  readonly tasks: readonly {
+    readonly task_ref: string;
+    readonly prs: readonly PrStatusDto[];
+    /** Set when the Task's pull requests could not all be read: then nothing of it is said this time. */
+    readonly error?: string | undefined;
+  }[];
 }
 
 /** What became of a closed Task's worktree. */
@@ -628,6 +705,7 @@ export type DaemonFrame =
   | RunStoppedFrame
   | WorkspaceSettledFrame
   | TaskPrsFrame
+  | TaskPrWatchFrame
   | BackgroundSnapshotFrame
   | PingFrame
   | PongFrame

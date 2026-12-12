@@ -1,7 +1,8 @@
 /**
  * Messages the server writes on its own, with no one's action behind them: a new build saying which Tasks' pull
- * requests went live with it (T-110). A message needs a sender, and Pier has no actor for itself, so such a message is
- * stored under the owner and marked in its metadata. It is shown as Pier server's (`MessageDto.by_server`), and
+ * requests went live with it (T-110), or what became of a Task's pull request (T-209). A message needs a sender, and
+ * Pier has no actor for itself, so such a message is stored under the owner, or, for a Task's pull request, under the
+ * agent who has the Task (it may wake it as its own wake does), and marked in its metadata. It is shown as Pier server's (`MessageDto.by_server`), and
  * is news for that owner as for everyone else: what the owner did not write is not "their own".
  */
 

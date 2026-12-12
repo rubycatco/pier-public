@@ -14,6 +14,7 @@ import { WebSocketServer, type WebSocket } from "ws";
 import { parseFrame, webClientFrameSchema } from "@pier/shared/core";
 import { HEARTBEAT_INTERVAL_MS, WEB_CLOSE_UNAUTHENTICATED, type WebServerFrame } from "@pier/shared/protocol";
 
+import { operations, timeTick } from "../slowOperations.ts";
 import { isOwner } from "../auth/permissions.ts";
 import { authenticate, type Actor } from "../auth/tokens.ts";
 import { actorOfSession, isOwnOrigin, sessionCookieOf } from "../auth/webSessions.ts";
@@ -130,13 +131,14 @@ export function createWebHub(options: WebHubOptions): WebHub {
     });
   };
 
-  const heartbeat = setInterval(() => {
+  const ping = () => {
     const silentSince = Date.now() - 3 * heartbeatMs;
     for (const { socket, lastHeardAt } of connections) {
       if (lastHeardAt < silentSince) socket.terminate();
       else transmit(socket, { type: "ping" });
     }
-  }, heartbeatMs);
+  };
+  const heartbeat = setInterval(() => timeTick("web_heartbeat", ping), heartbeatMs);
   heartbeat.unref();
 
   const signedIn = (): (Connection & { actorId: string })[] =>
@@ -145,7 +147,7 @@ export function createWebHub(options: WebHubOptions): WebHub {
   function tellWhoSees(conversationId: string, type: "conv:updated" | "conv:receipts" | "channel:renamed"): void {
     const actorIds = [...new Set(signedIn().map((connection) => connection.actorId))];
     if (actorIds.length === 0) return;
-    actorsWhoSee(options.db, conversationId, actorIds).then(
+    operations.exit(actorsWhoSee, options.db, conversationId, actorIds).then(
       (allowed) => {
         // Whoever signed in while the question was out fetches everything anyway.
         for (const connection of signedIn()) {
@@ -208,7 +210,7 @@ export function createWebHub(options: WebHubOptions): WebHub {
     channelsChangedFor(conversationId) {
       const actorIds = [...new Set(signedIn().map((connection) => connection.actorId))];
       if (actorIds.length === 0) return;
-      actorsWhoSee(options.db, conversationId, actorIds).then(
+      operations.exit(actorsWhoSee, options.db, conversationId, actorIds).then(
         (allowed) => {
           for (const connection of signedIn()) {
             if (allowed.has(connection.actorId)) transmit(connection.socket, { type: "channels:updated" });

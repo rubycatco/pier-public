@@ -526,6 +526,27 @@ describe("Inbox-Zero harbour watch log and isActivityCaughtUp (T-176)", () => {
         },
       }),
     ).toBe(false);
+
+    // A server without the `threads` summary (T-327): the view passes its whole latest page, so an
+    // unread thread on that page counts even if its row is not highlighted. Unread threads on pages
+    // not loaded yet stay unknown, and the reader can still be told they are caught up.
+    const quiet = { needs_me: 0, needs_me_capped: false, has_unread: false };
+    const pageWith = (unread: number) => ({
+      board: quiet,
+      docs: quiet,
+      entries: [
+        {
+          conversation: { id: "00000000-0000-4000-8000-000000000001", kind: "thread" as const, name: null, target: "#dev:8" },
+          unread,
+          unread_capped: false,
+          mentioned: false,
+          last_chat_at: null,
+        },
+      ],
+    });
+    expect(isActivityCaughtUp([readThread], { hasNextPage: true, inboxSummary: pageWith(1) })).toBe(false);
+    expect(isActivityCaughtUp([readThread], { hasNextPage: true, inboxSummary: pageWith(0) })).toBe(true);
+    expect(isActivityCaughtUp([readThread], { hasNextPage: true, inboxSummary: { board: quiet, docs: quiet } })).toBe(true);
   });
 
   it("formats understated harbour watch log lines for sleeping, on-watch, working, and agent-free workspaces", () => {

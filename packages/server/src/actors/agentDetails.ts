@@ -55,6 +55,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
       runnerName: runners.name,
       createdAt: actors.createdAt,
       wakeBackoffUntil: actors.wakeBackoffUntil,
+      archivedAt: actors.archivedAt,
     })
     .from(actors)
     .leftJoin(runners, eq(runners.id, actors.defaultRunnerId))
@@ -108,6 +109,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
       created_at: agent.createdAt.toISOString(),
       wake_paused_until: agent.wakeBackoffUntil !== null && agent.wakeBackoffUntil > now ? agent.wakeBackoffUntil.toISOString() : null,
       usage_limit: limits.find((limit) => limit.runtime === runtime) ?? null,
+      archived_at: agent.archivedAt?.toISOString() ?? null,
     },
     usage: { last_24_hours: lastDay, last_7_days: lastWeek, all_time: allTime },
     runs: latest.map((run) => ({

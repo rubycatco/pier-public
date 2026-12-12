@@ -5,7 +5,7 @@ import { configDefaults, defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     globalSetup: ["tests/web/build.ts"],
-    include: ["tests/**/*.test.ts", "packages/*/src/**/*.test.ts"],
+    include: ["tests/**/*.test.ts", "packages/*/src/**/*.test.ts", "deploy/*.test.ts"],
     exclude: [...configDefaults.exclude, "**/*.realPg.test.ts", "**/*.realS3.test.ts"],
   },
 });

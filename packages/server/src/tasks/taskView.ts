@@ -3,7 +3,7 @@
  * actor may see: those whose workroom it may see.
  */
 
-import { and, asc, desc, eq, inArray, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
@@ -18,7 +18,7 @@ import {
   type TaskWorkspaceDto,
 } from "@pier/shared/protocol";
 
-import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
+import { isRootOfConversation, messageVisibleTo, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
 import { TaskNotFoundError } from "../errors.ts";
@@ -83,7 +83,9 @@ export async function findTasks(
       createdBy: creator.handle,
       homeId: conversations.parentConversationId,
       workroomConversationId: tasks.workroomConversationId,
-      originMessageId: tasks.originMessageId,
+      // A Task may be seen by some who cannot see the message it came from (a Home everyone sees, made from a
+      // direct conversation): to them it came from nowhere.
+      originMessageId: sql<string | null>`CASE WHEN ${messageVisibleTo(actorId, tasks.originMessageId)} THEN ${tasks.originMessageId} END`,
       labels: tasks.labels,
       result: tasks.result,
       mergedPrs: tasks.mergedPrs,

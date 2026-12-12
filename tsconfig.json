@@ -2,6 +2,7 @@
   "extends": "./tsconfig.base.json",
   "include": [
     "tests",
+    "deploy/*.test.ts",
     "vitest.config.ts",
     "vitest.realpg.config.ts"
   ]

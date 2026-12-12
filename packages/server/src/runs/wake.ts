@@ -289,6 +289,8 @@ async function findRetries(db: DbPool): Promise<(Need & { readonly retry: Retry 
         gt(runs.retryThrough, sql`coalesce(${readStates.lastDeliveredSeq}, 0)`),
         isNotArchived,
         visibleTo(runs.agentId),
+        // Nor is an archived agent's failed turn done again; the archive dropped them, this is for the record.
+        sql`NOT EXISTS (SELECT 1 FROM ${actors} WHERE ${actors.id} = ${runs.agentId} AND ${actors.archivedAt} IS NOT NULL)`,
         taskStillTheirs,
         // A Task that waits for another to be done wakes nobody until then.
         sql`(${runs.taskId} IS NULL OR EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.id} = ${runs.taskId}
@@ -352,32 +354,76 @@ interface UnreadNeedRow {
 }
 
 /**
- * Finds every `(agent, conversation)` pair with an unhandled message that needs the agent.
+ * Builds the SQL query for `findUnreadNeeds`. Exported so real-PostgreSQL plan tests can run `EXPLAIN`
+ * against the exact statement executed in production.
  *
  * Instead of scanning `actors CROSS JOIN conversations` and running correlated subqueries per message,
- * this gathers narrow deduplicated `(agent_id, conversation_id)` candidates from every wake source
- * (DMs and watched channels, followed threads, Task assignees, Tasks waiting on an agent, and one
- * combined scan of `messages` for mentions and self-wakes), joins per-conversation state once in
+ * this materializes `open_conversations`, `conv_read_states`, and `message_targets` (mentions and
+ * self-wakes rolled up to `max(conv_seq)` per `(agent, conversation)`) once, gathers narrow deduplicated
+ * `(agent_id, conversation_id)` candidates from every wake source, joins per-conversation state once in
  * `scoped`, and computes `since` and `causes` in a single `LATERAL` pass over `messages` using the
  * shared `needsAgentInScope` rules.
  */
-async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
+export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
   const candidateAgentId = sql`"candidates"."agent_id"`;
   const needed = sql`${messages.conversationId} = "scoped"."conversation_id" AND ${messages.convSeq} > "scoped"."handled_seq" AND ${needsAgentInScope(scopedWakeScope, wakeDepthLimit)}`;
   const selfWakeJson = JSON.stringify(SELF_WAKE);
 
-  const result = (await db.execute(sql`
+  return sql`
     WITH "agents" AS MATERIALIZED (
       SELECT ${actors.id} AS "id"
       FROM ${actors}
-      WHERE ${actors.kind} = 'agent'
+      -- An archived agent is woken by nothing (actors/agentArchive.ts).
+      WHERE ${actors.kind} = 'agent' AND ${actors.archivedAt} IS NULL
+    ),
+    "open_conversations" AS MATERIALIZED (
+      -- Read once so candidate branches do not fall back to per-row PK probes if \`agents\` is underestimated.
+      SELECT ${conversations.id} AS "id", ${conversations.kind} AS "kind", ${conversations.lastSeq} AS "last_seq"
+      FROM ${conversations}
+      WHERE ${conversations.archivedAt} IS NULL
+    ),
+    "conv_read_states" AS MATERIALIZED (
+      -- Read once across Branches 2, 3, 5 and \`scoped\`. Any LEFT JOIN against this CTE must coalesce
+      -- \`handled_seq\` to 0 AFTER the join so agents with no \`read_states\` row still wake.
+      SELECT
+        ${readStates.actorId} AS "actor_id",
+        ${readStates.targetId} AS "target_id",
+        GREATEST(${readStates.lastReadSeq}, ${readStates.lastDeliveredSeq}) AS "handled_seq",
+        ${readStates.following} AS "following",
+        coalesce(${readStates.repliesWakeAfterSeq}, 0) AS "replies_wake_after_seq"
+      FROM ${readStates}
+      WHERE ${readStates.targetKind} = 'conv'
+    ),
+    "message_targets" AS MATERIALIZED (
+      -- Scan \`messages\` once for mentions and self-wakes before joining \`agents\`, filtering self-mentions
+      -- directly on \`target.actor_id\` so the planner cannot nest \`messages\` under \`agents\` even when
+      -- \`actors.archived_at\` has no statistics. Rolling up to \`max(conv_seq)\` only filters candidates;
+      -- \`scoped\` + \`LATERAL\` still computes \`since\` and ordered \`causes\` from every qualifying message.
+      SELECT
+        "target"."actor_id" AS "agent_id",
+        "m"."conversation_id" AS "conversation_id",
+        max("m"."conv_seq") AS "max_conv_seq"
+      FROM (
+        SELECT "msg"."conversation_id", "msg"."conv_seq", "msg"."sender_id", "msg"."kind", "msg"."mentions"
+        FROM ${messages} AS "msg"
+        WHERE ("msg"."kind" = 'chat' AND cardinality("msg"."mentions") > 0 AND "msg"."wake_depth" < ${wakeDepthLimit})
+           OR ("msg"."kind" = 'event' AND "msg"."metadata" @> ${selfWakeJson}::jsonb)
+      ) AS "m"
+      CROSS JOIN LATERAL unnest(
+        CASE
+          WHEN "m"."kind" = 'chat' THEN "m"."mentions"
+          ELSE ARRAY["m"."sender_id"]
+        END
+      ) AS "target"("actor_id")
+      WHERE "m"."kind" = 'event' OR "m"."sender_id" <> "target"."actor_id"
+      GROUP BY "target"."actor_id", "m"."conversation_id"
     ),
     "candidates" AS (
       -- 1. DM members and agents watching open channels.
       SELECT "cm"."actor_id" AS "agent_id", "cm"."conversation_id" AS "conversation_id"
       FROM ${conversationMembers} AS "cm"
       INNER JOIN "agents" AS "a" ON "a"."id" = "cm"."actor_id"
-      INNER JOIN ${conversations} AS "c" ON "c"."id" = "cm"."conversation_id" AND "c"."archived_at" IS NULL
+      INNER JOIN "open_conversations" AS "c" ON "c"."id" = "cm"."conversation_id"
       WHERE "c"."kind" = 'dm'
          OR ("c"."kind" IN ('channel', 'private') AND "cm"."watch_from_seq" IS NOT NULL AND "c"."last_seq" > "cm"."watch_from_seq")
 
@@ -385,12 +431,11 @@ async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need
 
       -- 2. Followed threads with replies after the agent's cursor and unfollow watermark.
       SELECT "rs"."actor_id" AS "agent_id", "rs"."target_id" AS "conversation_id"
-      FROM ${readStates} AS "rs"
+      FROM "conv_read_states" AS "rs"
       INNER JOIN "agents" AS "a" ON "a"."id" = "rs"."actor_id"
-      INNER JOIN ${conversations} AS "c" ON "c"."id" = "rs"."target_id" AND "c"."kind" = 'thread' AND "c"."archived_at" IS NULL
-      WHERE "rs"."target_kind" = 'conv'
-        AND "rs"."following" = true
-        AND "c"."last_seq" > GREATEST("rs"."last_read_seq", "rs"."last_delivered_seq", coalesce("rs"."replies_wake_after_seq", 0))
+      INNER JOIN "open_conversations" AS "c" ON "c"."id" = "rs"."target_id" AND "c"."kind" = 'thread'
+      WHERE "rs"."following" = true
+        AND "c"."last_seq" > GREATEST("rs"."handled_seq", "rs"."replies_wake_after_seq")
 
       UNION
 
@@ -398,16 +443,16 @@ async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need
       SELECT "t"."assignee_id" AS "agent_id", "t"."workroom_conversation_id" AS "conversation_id"
       FROM ${tasks} AS "t"
       INNER JOIN "agents" AS "a" ON "a"."id" = "t"."assignee_id"
-      INNER JOIN ${conversations} AS "c" ON "c"."id" = "t"."workroom_conversation_id" AND "c"."kind" = 'task' AND "c"."archived_at" IS NULL
-      LEFT JOIN ${readStates} AS "rs"
-        ON "rs"."actor_id" = "t"."assignee_id" AND "rs"."target_kind" = 'conv' AND "rs"."target_id" = "c"."id"
-      WHERE "c"."last_seq" > GREATEST(coalesce("rs"."last_read_seq", 0), coalesce("rs"."last_delivered_seq", 0))
+      INNER JOIN "open_conversations" AS "c" ON "c"."id" = "t"."workroom_conversation_id" AND "c"."kind" = 'task'
+      LEFT JOIN "conv_read_states" AS "rs"
+        ON "rs"."actor_id" = "t"."assignee_id" AND "rs"."target_id" = "c"."id"
+      WHERE "c"."last_seq" > coalesce("rs"."handled_seq", 0)
         AND (
           "t"."status" IN ('in_progress', 'todo')
           OR EXISTS (
             SELECT 1 FROM ${messages} AS "m"
             WHERE "m"."conversation_id" = "c"."id"
-              AND "m"."conv_seq" > GREATEST(coalesce("rs"."last_read_seq", 0), coalesce("rs"."last_delivered_seq", 0))
+              AND "m"."conv_seq" > coalesce("rs"."handled_seq", 0)
               AND "m"."kind" = 'chat'
               AND "m"."sender_id" <> "t"."assignee_id"
               AND "m"."wake_depth" < ${wakeDepthLimit}
@@ -424,37 +469,22 @@ async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need
 
       UNION
 
-      -- 5. Unread mentions and self-wakes in one scan of messages.
-      SELECT "target"."actor_id" AS "agent_id", "m"."conversation_id" AS "conversation_id"
-      FROM (
-        SELECT "msg"."conversation_id", "msg"."conv_seq", "msg"."sender_id", "msg"."kind", "msg"."mentions"
-        FROM ${messages} AS "msg"
-        WHERE ("msg"."kind" = 'chat' AND cardinality("msg"."mentions") > 0 AND "msg"."wake_depth" < ${wakeDepthLimit})
-           OR ("msg"."kind" = 'event' AND "msg"."metadata" @> ${selfWakeJson}::jsonb)
-      ) AS "m"
-      CROSS JOIN LATERAL unnest(
-        CASE
-          WHEN "m"."kind" = 'chat' THEN "m"."mentions"
-          ELSE ARRAY["m"."sender_id"]
-        END
-      ) AS "target"("actor_id")
-      INNER JOIN "agents" AS "a" ON "a"."id" = "target"."actor_id"
-      LEFT JOIN ${readStates} AS "rs"
-        ON "rs"."actor_id" = "a"."id" AND "rs"."target_kind" = 'conv' AND "rs"."target_id" = "m"."conversation_id"
-      WHERE (
-          ("m"."kind" = 'chat' AND "m"."sender_id" <> "a"."id")
-          OR ("m"."kind" = 'event' AND "m"."sender_id" = "a"."id")
-        )
-        AND "m"."conv_seq" > GREATEST(coalesce("rs"."last_read_seq", 0), coalesce("rs"."last_delivered_seq", 0))
+      -- 5. Unread mentions and self-wakes from the single materialized scan of \`messages\`.
+      SELECT "mt"."agent_id" AS "agent_id", "mt"."conversation_id" AS "conversation_id"
+      FROM "message_targets" AS "mt"
+      INNER JOIN "agents" AS "a" ON "a"."id" = "mt"."agent_id"
+      LEFT JOIN "conv_read_states" AS "rs"
+        ON "rs"."actor_id" = "mt"."agent_id" AND "rs"."target_id" = "mt"."conversation_id"
+      WHERE "mt"."max_conv_seq" > coalesce("rs"."handled_seq", 0)
     ),
     "scoped" AS (
       SELECT
         ${candidateAgentId} AS "agent_id",
         ${conversations.id} AS "conversation_id",
         ${conversations.kind} AS "conv_kind",
-        ${handledSeq} AS "handled_seq",
-        coalesce(${readStates.following}, false) AS "following",
-        coalesce(${readStates.repliesWakeAfterSeq}, 0) AS "replies_wake_after_seq",
+        coalesce("rs"."handled_seq", 0) AS "handled_seq",
+        coalesce("rs"."following", false) AS "following",
+        coalesce("rs"."replies_wake_after_seq", 0) AS "replies_wake_after_seq",
         CASE WHEN ${conversations.kind} IN ('channel', 'private') THEN (
           SELECT "watch_cm"."watch_from_seq"
           FROM ${conversationMembers} AS "watch_cm"
@@ -474,10 +504,11 @@ async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need
       FROM "candidates"
       INNER JOIN ${conversations} ON ${conversations.id} = "candidates"."conversation_id"
       INNER JOIN ${conversations} AS "root" ON ${isRootOfConversation}
-      LEFT JOIN ${readStates} ON ${readStateOf(candidateAgentId)}
+      LEFT JOIN "conv_read_states" AS "rs"
+        ON "rs"."actor_id" = ${candidateAgentId} AND "rs"."target_id" = ${conversations.id}
       LEFT JOIN ${tasks} ON ${conversations.kind} = 'task' AND ${tasks.workroomConversationId} = ${conversations.id}
       WHERE ${isNotArchived}
-        AND ${conversations.lastSeq} > ${handledSeq}
+        AND ${conversations.lastSeq} > coalesce("rs"."handled_seq", 0)
         AND ${visibleTo(candidateAgentId)}
     )
     SELECT
@@ -496,7 +527,12 @@ async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need
       HAVING count(*) > 0
     ) AS "agg" ON true
     ORDER BY "agg"."since" ASC, "scoped"."conversation_id" ASC, "scoped"."agent_id" ASC
-  `)) as { readonly rows: readonly UnreadNeedRow[] };
+  `;
+}
+
+/** Finds every `(agent, conversation)` pair with an unhandled message that needs the agent. */
+async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
+  const result = (await db.execute(unreadNeedsQuery(wakeDepthLimit))) as { readonly rows: readonly UnreadNeedRow[] };
 
   return result.rows.map((row) => ({
     agentId: row.agent_id,

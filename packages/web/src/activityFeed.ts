@@ -382,7 +382,8 @@ export function summarizeActivityRows(
 }
 
 export interface ActivityHeaderSummaryOptions {
-  readonly inboxSummary?: Pick<InboxResponse, "board" | "docs" | "threads"> | undefined;
+  /** The view passes its latest page; `entries` are read only when the server sent no `threads` summary. */
+  readonly inboxSummary?: (Pick<InboxResponse, "board" | "docs" | "threads"> & Partial<Pick<InboxResponse, "entries">>) | undefined;
   readonly hasNextPage?: boolean | undefined;
 }
 

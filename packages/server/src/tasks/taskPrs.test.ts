@@ -55,6 +55,8 @@ const fakeTaskPrs: TaskPrs = {
     return { type: "task:prs", request_id: "r", ...answer };
   },
   canAsk: (runnerId) => (daemon.online ? (typeof daemon.able === "function" ? daemon.able(runnerId) : daemon.able) : undefined),
+  watch: () => Promise.reject(new Error("not asked here")),
+  canWatch: () => false,
   ready: () => {},
   answered: () => {},
   disconnected: () => {},

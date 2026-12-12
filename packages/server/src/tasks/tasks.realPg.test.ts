@@ -197,6 +197,45 @@ describe("two requests at the same moment", () => {
     }
   });
 
+  it("an agent switched to another runtime while the server starts a Run for it: the Run starts on the new runtime, or the switch is refused (T-217)", async () => {
+    const orchestrator = createOrchestrator({ db: database.db, send: () => true });
+    await orchestrator.handleFrame(workspace.runnerId, { type: "runner:ready", runner_version: "test", active_run_ids: [] });
+    const runtimeOfAgent = async () =>
+      (await database.db.select({ runtime: actors.runtime }).from(actors).where(eq(actors.id, workspace.agentId)))[0]!.runtime!;
+    let switched = 0;
+    try {
+      for (let round = 0; round < ROUNDS; round += 1) {
+        const from = await runtimeOfAgent();
+        const to = from === "kimi" ? "claude" : "kimi";
+        const task = (await api.createTask(workspace.owner, { title: "on another runtime", assignee: workspace.agent.handle })).body.task;
+
+        const change = async () => {
+          await setTimeout(round * 0.5);
+          const answer = await api.call(workspace.owner.token, "PATCH", `/api/agents/${workspace.agent.handle}`, { body: { runtime: to } });
+          return answer.error === undefined;
+        };
+        const [, didSwitch] = await Promise.all([orchestrator.reconcile(), change()]);
+
+        const live = (await runsOf(database.db)).filter(
+          (run) => run.agentId === workspace.agentId && (ACTIVE_RUN_STATUSES as readonly RunStatus[]).includes(run.status),
+        );
+        if (didSwitch) {
+          switched += 1;
+          expect(live.filter((run) => run.runtime === from)).toEqual([]);
+        }
+        await api.updateTask(workspace.owner, task.ref, { status: "canceled" });
+        await database.db
+          .update(runs)
+          .set({ status: "stopped", endedAt: new Date() })
+          .where(inArray(runs.id, live.map((run) => run.id).concat("00000000-0000-0000-0000-000000000000")));
+      }
+      expect(switched).toBeGreaterThan(0);
+    } finally {
+      await orchestrator.stop();
+      await database.db.update(actors).set({ runtime: "claude", model: null, effort: null }).where(eq(actors.id, workspace.agentId));
+    }
+  });
+
   it("a person's first reply and a Task's first projection at the same moment make one thread, holding both", async () => {
     const channel = `#${workspace.channelName}`;
     for (let round = 0; round < ROUNDS; round += 1) {
