@@ -550,7 +550,7 @@ export function Thread({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
-      {showLinks && mayLink && <LazyTaskLinksSlot center={`${channelId}:${seq}`} name={`the thread under message ${seq} of ${channel}`} />}
+      {showLinks && mayLink && <LazyTaskLinksSlot center={`${channelId}:${seq}`} name={`the thread under message ${seq} of ${channel}`} mentionsOf={messageRefFor(rootRefTarget, seq, me.handle)} />}
       <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${showLinks && mayLink ? "hidden" : ""}`}>{content}</div>
     </SidePane>
   );

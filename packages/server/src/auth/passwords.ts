@@ -7,7 +7,7 @@
 
 import { randomBytes, scrypt, timingSafeEqual, type ScryptOptions } from "node:crypto";
 
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import type { DbTx } from "../db/client.ts";
 import { actors, webSessions } from "../db/schema.ts";
@@ -43,13 +43,16 @@ export async function verifyPassword(password: string, stored: string): Promise<
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-/** Gives the person with this handle a new password for the web page, and signs out every browser they were signed in on. */
+/**
+ * Gives the person with this handle a new password for the web page, and signs out every browser they were signed in on.
+ * Links already emailed to them stop working (auth/emailLinks.ts).
+ */
 export async function setPassword(tx: DbTx, handle: string, password: string): Promise<void> {
   if ([...password].length < MIN_PASSWORD_LENGTH) throw new InvalidRequestError(`A password has at least ${MIN_PASSWORD_LENGTH} characters.`);
   if (password.length > MAX_PASSWORD_LENGTH) throw new InvalidRequestError(`A password has at most ${MAX_PASSWORD_LENGTH} characters.`);
   const [person] = await tx
     .update(actors)
-    .set({ passwordHash: await hashPassword(password) })
+    .set({ passwordHash: await hashPassword(password), emailLinkVersion: sql`${actors.emailLinkVersion} + 1` })
     .where(and(eq(actors.handle, handle.replace(/^@/, "").toLowerCase()), eq(actors.kind, "human")))
     .returning({ id: actors.id });
   if (person === undefined) throw new InvalidRequestError(`No person has the handle @${handle.replace(/^@/, "")}. Agents sign in with tokens only.`);

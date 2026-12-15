@@ -1,18 +1,12 @@
 @import "./icons.css" (forced-colors: none);
 @import "./portraits.css";
+@import "./ark-pixel/ark-pixel.css";
 
 /* Only the device that chooses Pixel Pier needs the two fonts and the harbor. */
 @font-face {
   font-family: Inter;
   src: url("./inter-variable.woff2") format("woff2");
   font-weight: 100 900;
-  font-display: swap;
-}
-
-@font-face {
-  font-family: "Pier Titles";
-  src: url("./pier-titles.woff2?no-inline") format("woff2");
-  font-weight: 700;
   font-display: swap;
 }
 
@@ -142,16 +136,24 @@ html[data-theme="pixel-pier"] {
 .pixel-wordmark[data-beacon-phase="on"]::after { outline: 2px solid var(--color-beacon); }
 
 html[data-theme="pixel-pier"] {
+  /* Ark Pixel 12px (ark-pixel/, split by script so a page fetches only the characters it shows) draws Chinese as pixels
+     too. A pixel of the font is 1/12 em: at 18px it is 3 device pixels on a 2x screen, at 16px 4 on a 3x phone, so the
+     edges stay sharp. It has one weight and must never get a synthesized bold.
+     pier-titles.woff2, the lettering it replaced, stays in this directory until the owner settles on this one (T-802). */
   .page-title {
-    font-family: "Pier Titles", var(--font-sans);
-    font-weight: 700;
+    font-family: "Ark Pixel", var(--font-sans);
+    font-size: 16px;
+    font-weight: 400;
+    font-synthesis: none;
     letter-spacing: 0;
     color: var(--color-brand);
   }
-  /* Leave room for the channel link beside the wider pixel lettering. */
+  @media (min-width: 40rem) {
+    .page-title { font-size: 18px; }
+  }
+  /* Leave room for the channel link beside the title. */
   @media (max-width: 27rem) {
     [data-side-pane] > header { column-gap: .25rem; padding-inline: .5rem; }
-    [data-side-pane] > header .page-title { font-size: .9375rem; }
   }
   .message-prose { font-size: .9rem; }
   .chat-stream time { font-family: var(--font-mono); }

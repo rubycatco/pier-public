@@ -549,7 +549,7 @@ export async function applyChange(
         ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
         { queryKey: ["inbox"] },
-        // A new message may refer to a Task, a Doc or a message whose "Referenced in" or References is open (T-212).
+        // A new message may refer to a Task, a Doc or a message whose "Mentioned in" is open (T-212, T-627).
         { queryKey: ["refs"] },
         // The conversation may be a thread under a message of an open channel: its count of replies changed.
         { queryKey: ["threads"] },

@@ -4,6 +4,7 @@ import type { MeResponse } from "@pier/shared/protocol";
 
 import { ApiError, createApi, signIn, signOut } from "./api/client.ts";
 import { clearPersistedDocEditDrafts } from "./docs/docEditDrafts.ts";
+import { emailLinkOf } from "./emailLink.ts";
 import { clearPersistedDrafts } from "./messages/drafts.ts";
 import { markBootStage } from "./pwa/bootTiming.ts";
 import { isTransientServerError } from "./pwa/connectivity.ts";
@@ -18,9 +19,12 @@ import {
   type SessionActorHint,
 } from "./session.ts";
 import { clearPersistedTaskFormDrafts } from "./tasks/taskFormDrafts.ts";
+import { createLazyComponent, LazySlot } from "./ui/LazySlot.tsx";
 import { Login } from "./ui/Login.tsx";
 import { OfflineDraftShell } from "./ui/OfflineDraftShell.tsx";
 import { Workspace } from "./ui/Workspace.tsx";
+
+const LazyEmailLinkPage = createLazyComponent(async () => (await import("./ui/EmailLinkPage.tsx")).EmailLinkPage);
 
 /** `refused`: the server stopped accepting the sign-in. */
 export type SignOutReason = "asked" | "refused";
@@ -82,6 +86,15 @@ async function resolveInitialBoot(): Promise<BootState> {
 
 export function App() {
   const [state, setState] = useState<BootState>({ kind: "checking" });
+  // A link from an email opens its own page, whoever is signed in here.
+  const [emailLink, setEmailLink] = useState(() => emailLinkOf(window.location.hash));
+  useEffect(() => {
+    // The address the link opened, not the current one: the workspace may have rewritten an unknown route already.
+    // A newer link replaces the one shown; any other change of route leaves it.
+    const opened = (event: HashChangeEvent): void => setEmailLink((shown) => emailLinkOf(new URL(event.newURL).hash) ?? shown);
+    window.addEventListener("hashchange", opened);
+    return () => window.removeEventListener("hashchange", opened);
+  }, []);
 
   useEffect(() => {
     markBootStage("shown");
@@ -113,6 +126,14 @@ export function App() {
       notice: reason === "refused" ? "You were signed out. Sign in again to continue." : undefined,
     });
   }, []);
+
+  if (emailLink !== undefined) {
+    return (
+      <LazySlot resetKey={`email-link:${emailLink.token}`} label="this page">
+        <LazyEmailLinkPage key={emailLink.token} link={emailLink} />
+      </LazySlot>
+    );
+  }
 
   if (state.kind === "checking") {
     return (

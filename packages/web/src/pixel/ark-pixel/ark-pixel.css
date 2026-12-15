@@ -1,0 +1,344 @@
+/* Written by split.py from Ark Pixel 12px (SIL OFL 1.1, public/OFL-ArkPixel.txt). Do not edit by hand. */
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-00.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+20-FF;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-01.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+100-249, U+376-4F9, U+1E00-1EFF, U+2010-21FF, U+230C-28FF, U+2C60-2C6F;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-02.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+2E80-30A9;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-03.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+30AA-3544;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-04.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+3545-3BB6;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-05.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+3BBF-4389;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-06.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+438E-4BAF;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-07.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+4BB7-4F9A;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-08.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+4F9B-51B9;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-09.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+51BA-53E0;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-10.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+53E2-55F1;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-11.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+55F2-5824;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-12.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+5825-5A55;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-13.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+5A56-5C8B;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-14.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+5C8C-5EC3;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-15.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+5EC5-60F4;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-16.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+60F5-6335;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-17.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+6336-6578;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-18.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+6579-67A3;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-19.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+67A4-69D4;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-20.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+69D5-6C2A;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-21.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+6C2B-6E47;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-22.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+6E48-70A2;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-23.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+70A3-72E8;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-24.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+72E9-7522;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-25.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+7523-774E;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-26.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+774F-7976;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-27.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+7977-7BC7;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-28.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+7BC8-7E16;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-29.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+7E17-805E;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-30.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+805F-8291;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-31.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+8292-8504;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-32.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+8505-8779;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-33.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+877A-89E4;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-34.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+89E5-8C14;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-35.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+8C15-8E5F;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-36.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+8E60-9094;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-37.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+9095-92C3;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-38.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+92C5-94F8;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-39.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+94F9-9723;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-40.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+9724-9975;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-41.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+9976-9BBC;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-42.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+9BBD-9E26;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-43.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+9E27-9FFC, U+A726-A7FA, U+E000-E089;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-44.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+E08A-E24F, U+F8E8-FAB5;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-45.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+FAB6-FAD9, U+FE10-FFFD, U+16FF2-16FF6, U+1F100-1F1FF, U+1FA09-1FA3E, U+20046-205D9;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-46.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+205F8-22F28, U+23033-234B5;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-47.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+234FF-23879, U+239AE-26F07;
+}
+@font-face {
+  font-family: "Ark Pixel";
+  src: url("./ark-pixel-48.woff2?no-inline") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+  unicode-range: U+26F14-27785, U+278B2-2870F, U+28832-29362, U+294E5-29573, U+2967F-29B0E, U+29C73-2A7DD, U+2A8FB-2AA58, U+2ADE4-2ADFD, U+2AFA2, U+2B127-2B824, U+2BAC7-2BC3E, U+2BE29, U+2BF65, U+2C0A9, U+2C1DE-2C72F, U+2C90A-2CA02, U+2CB2D-2CE93, U+2D530-2D544, U+2D64F, U+2DA09, U+2DEB7, U+2E2A6, U+2E9F5-2EAA5, U+30021-300C1, U+302F7, U+3054E, U+30776, U+30EDD-30F91;
+}

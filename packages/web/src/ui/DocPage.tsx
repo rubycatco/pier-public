@@ -99,6 +99,7 @@ import { MoreMenu, reportFailure, type MenuAction } from "./kit.tsx";
 import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { openMentionsInLinks } from "./openMentions.ts";
 import { ReferencedIn, ReferencesChip } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
 import {
@@ -1035,6 +1036,7 @@ function DocMasthead({
   onResumeDraft(): void;
   onDiscardDraft(): void;
 }) {
+  const inside = useContext(InsidePane);
   const contributors = useMemo(() => docContributors(info.created_by, blocks), [blocks, info.created_by]);
   const contributorsLabel = useMemo(() => formatDocContributorsLabel(contributors), [contributors]);
   const shownAvatars = contributors.slice(0, 4);
@@ -1133,7 +1135,7 @@ function DocMasthead({
               <span className="min-w-0 max-w-36 truncate max-md:sr-only">{contributorsLabel.text}</span>
             </div>
           )}
-          <ReferencesChip refText={info.ref} compact />
+          <ReferencesChip refText={info.ref} compact onOpen={inside ? undefined : () => openMentionsInLinks(info.ref)} />
         </div>
       </div>
       {showTitle && (

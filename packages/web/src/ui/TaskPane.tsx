@@ -13,6 +13,7 @@ import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { ReferencesChip } from "./References.tsx";
+import { askForMentions } from "../tasks/mentionsFocus.ts";
 import { messageOf, useActors, useRuns, useSession } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
 import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
@@ -173,7 +174,14 @@ export function TaskPane({
             <span className={`${CHIP} min-w-0 truncate ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
               {statusLabel(task)}
             </span>
-            <ReferencesChip refText={task.ref} compact />
+            <ReferencesChip
+              refText={task.ref}
+              compact
+              onOpen={() => {
+                askForMentions(upperRef);
+                setView({ ref: upperRef, view: "links" });
+              }}
+            />
             <ConversationUsageBadge conversationId={conversationId} />
           </>
         ) : undefined

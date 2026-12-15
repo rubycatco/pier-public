@@ -73,6 +73,48 @@ describe("replying in a thread", () => {
     expect(listed).toMatchObject({ chat_replies: 5, last_reply_at: last.created_at, repliers: [agent.handle, ada.handle, bob.handle] });
   });
 
+  it("previews the last three replies of the threads asked for, on one line each, without reading them (T-655)", async () => {
+    const { owner, agent, channelName } = await seed();
+    const channel = `#${channelName}`;
+    const busy = await say(owner, channel, "busy topic");
+    const quiet = await say(owner, channel, "quiet topic");
+    await say(owner, channel, "no thread here");
+    const busyThread = `${channel}:${busy.conv_seq}`;
+    await say(owner, busyThread, "first");
+    expect((await api.send(agent, busyThread, { content: "second", force: true })).status).toBe(201);
+    const long = `TL;DR: 很长。\n\n## Heading\n\n${"很长的回复".repeat(200)}\n\n\`\`\`ts\nconst x = 1;\n\`\`\``;
+    expect((await api.send(agent, busyThread, { content: long, force: true })).status).toBe(201);
+    await api.send(agent, busyThread, { content: `fourth, @${owner.handle}\nwith a second line`, force: true });
+    await say(owner, `${channel}:${quiet.conv_seq}`, "only one");
+    const unreadBefore = (await api.inbox(owner, "?kind=thread")).body.entries.find((entry) => entry.conversation.target === busyThread)?.unread;
+
+    const previewed = (await api.threads(owner, channel, `${busy.conv_seq},${quiet.conv_seq},999`)).body.threads;
+    expect(previewed.map((thread) => [thread.seq, thread.chat_replies, thread.latest_replies?.map((reply) => reply.sender_handle)])).toEqual([
+      [quiet.conv_seq, 1, [owner.handle]],
+      [busy.conv_seq, 4, [agent.handle, agent.handle, agent.handle]],
+    ]);
+    const lines = previewed[1]!.latest_replies!.map((reply) => reply.text);
+    expect(lines[0]).toBe("second");
+    expect(lines[1]!.startsWith("TL;DR: 很长。 Heading 很长的回复")).toBe(true);
+    expect([...lines[1]!].length).toBeLessThanOrEqual(120);
+    expect(lines[2]).toBe(`fourth, @${owner.handle} with a second line`);
+    expect(lines.every((line) => !line.includes("\n"))).toBe(true);
+    // Asking for previews reads nothing: the replies are as unread as before.
+    expect((await api.inbox(owner, "?kind=thread")).body.entries.find((entry) => entry.conversation.target === busyThread)?.unread).toBe(unreadBefore);
+    expect(unreadBefore).toBe(3);
+    // Without `previews` the list stays as it was, with no reply text.
+    expect((await api.threads(owner, channel)).body.threads.every((thread) => thread.latest_replies === undefined)).toBe(true);
+  });
+
+  it("refuses previews for anything but 1 to 50 message numbers", async () => {
+    const { owner, channelName } = await seed();
+    const channel = `#${channelName}`;
+    for (const bad of ["", "0", "1,x", "-3", Array.from({ length: 51 }, (_, i) => i + 1).join(",")]) {
+      expect((await api.threads(owner, channel, bad)).status, bad).toBe(400);
+    }
+    expect((await api.threads(owner, channel, Array.from({ length: 50 }, (_, i) => i + 1).join(","))).status).toBe(200);
+  });
+
   it("lists the latest 500 threads in order, including threads with only events", async () => {
     const { owner, channelId, channelName } = await seed();
     const topics = Array.from({ length: 502 }, (_, i) => ({

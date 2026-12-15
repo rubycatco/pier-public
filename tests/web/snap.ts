@@ -24,6 +24,9 @@ const SIZES = {
   mobile: { viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 } as const satisfies Record<string, BrowserContextOptions>;
 const THEMES = ["light", "dark"] as const;
+/** The looks people can pick in Settings (`packages/web/src/theme.ts`). */
+const LOOKS = ["letterpress", "pixel-pier"] as const;
+type Look = (typeof LOOKS)[number];
 
 /** How long a view may take to show its content before the picture is taken anyway, with an error. */
 const READY_TIMEOUT_MS = 15_000;
@@ -102,7 +105,7 @@ interface Shot {
 }
 
 /** Shoots each route at each size and theme, one signed-in browser context per size and theme. */
-async function snapRoutes(stack: WebStack, routes: readonly string[], out: string): Promise<Shot[]> {
+async function snapRoutes(stack: WebStack, routes: readonly string[], out: string, look: Look): Promise<Shot[]> {
   const viewer = stack.workspace.owner.handle;
   const hashes = routes.map((route) => ({ route, hash: hashForRoute(route, viewer) }));
   const shots: Shot[] = [];
@@ -110,6 +113,8 @@ async function snapRoutes(stack: WebStack, routes: readonly string[], out: strin
     for (const theme of THEMES) {
       const context = await stack.browser.newContext({ ...sizeOptions, colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block" });
       try {
+        // The look is chosen per browser, as in Settings; Letterpress is the default and stores nothing.
+        if (look !== "letterpress") await context.addInitScript(`localStorage.setItem("pier.theme", ${JSON.stringify(look)})`);
         await stack.signIn(await context.newPage());
         for (const { route, hash } of hashes) {
           // A page of its own for each route: a fresh load, as when a person opens a link, and the errors are its own.
@@ -147,7 +152,7 @@ function describeWorld(world: SnapWorld): string {
   ].join("\n");
 }
 
-const USAGE = `Usage: pnpm snap <route…> [--out <dir>]
+const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--look pixel-pier]
 
 Screenshots of the first screen of each route against an in-memory Pier with example data: desktop
 (1280×800) and phone (375×812 at 2×), light and dark. It builds the page from this checkout first.
@@ -159,13 +164,19 @@ a card of questions waiting, done), a chain of Tasks T-8 to T-12 for the Links v
 pier-view blocks, a Task whose pull request was watched through three pushes, Runs.
 
   --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<theme>.png.
+  --look <look> The look chosen in Settings: letterpress (default) or pixel-pier.
 `;
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { out: { type: "string" }, help: { type: "boolean" } },
+    options: { out: { type: "string" }, look: { type: "string" }, help: { type: "boolean" } },
   });
+  const look = values.look ?? "letterpress";
+  if (!(LOOKS as readonly string[]).includes(look)) {
+    process.stderr.write(`--look must be one of ${LOOKS.join(", ")}.\n`);
+    return 2;
+  }
   if (values.help || positionals.length === 0) {
     (values.help ? process.stdout : process.stderr).write(USAGE);
     return values.help ? 0 : 2;
@@ -187,7 +198,7 @@ async function main(): Promise<number> {
   const stack = cleanup.use(await startWebStack({ webBuild: buildDir, names: SNAP_NAMES }));
   const world = await seedSnapWorld(stack);
   process.stderr.write(`${describeWorld(world)}\n`);
-  const shots = await snapRoutes(stack, positionals, out);
+  const shots = await snapRoutes(stack, positionals, out, look as Look);
   let failed = false;
   for (const shot of shots) {
     process.stdout.write(`${shot.path}\n`);

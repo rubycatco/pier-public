@@ -15,6 +15,7 @@ import {
 } from "../messages/threadSignals.ts";
 import { detailParent, streamAddress } from "../messages/keptChat.ts";
 import { threadInboxBySeq as threadInboxBySeqOf } from "../messages/threadInbox.ts";
+import { loadedThreads } from "../messages/threadPreviews.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import {
   addSent,
@@ -70,6 +71,7 @@ import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { Thread, threadsKey } from "./Thread.tsx";
+import { useThreadPreviews } from "./useThreadPreviews.ts";
 import { Wakes } from "./Wakes.tsx";
 
 const report = (error: unknown): void => console.error("Updating the conversation failed:", error);
@@ -237,6 +239,8 @@ function Stream({
     () => new Map(threadList.data?.threads.map((thread) => [thread.seq, thread])),
     [threadList.data],
   );
+  const previewedThreads = useMemo(() => loadedThreads(listedThreads, timeline.data?.messages ?? []), [listedThreads, timeline.data]);
+  const threadPreviews = useThreadPreviews(supportsThreads ? addressTarget : undefined, previewedThreads);
   const threadInboxBySeq = useMemo(
     () => threadInboxBySeqOf(threadInboxEntries, threadParent),
     [threadParent, threadInboxEntries],
@@ -311,7 +315,9 @@ function Stream({
             counts: (message) => resolveThreadCounts(listedThreads.get(message.conv_seq), message),
             summary: (seq) => {
               const listed = listedThreads.get(seq);
-              return listed === undefined ? undefined : { lastReplyAt: listed.last_reply_at, repliers: listed.repliers };
+              return listed === undefined
+                ? undefined
+                : { lastReplyAt: listed.last_reply_at, repliers: listed.repliers, chatReplies: listed.chat_replies, preview: threadPreviews.get(seq) };
             },
             ...(readOnly
               ? {}
@@ -354,6 +360,7 @@ function Stream({
       readOnly,
       conversationId,
       listedThreads,
+      threadPreviews,
       timeline.data?.messages,
       threadInboxBySeq,
       threadRunsBySeq,

@@ -1,169 +1,66 @@
 import { sql } from "drizzle-orm";
 
-import { Hono, type Context } from "hono";
+import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { getCookie } from "hono/cookie";
 
+import { pairingClaimBodySchema, pairingStartBodySchema, parseWith, searchQuerySchema } from "@pier/shared/core";
 import {
-  actorsQuerySchema,
-  addChannelMembersBodySchema,
-  pinChannelBodySchema,
-  setChannelGuideBodySchema,
-  watchBodySchema,
-  approvePairingBodySchema,
-  channelsQuerySchema,
-  runnerPauseBodySchema,
-  createAgentBodySchema,
-  createChannelBodySchema,
-  renameChannelBodySchema,
-  unarchiveChannelBodySchema,
-  pairingClaimBodySchema,
-  pairingStartBodySchema,
-  updateRunnerBodySchema,
-  createTaskBodySchema,
-  taskAnswerBodySchema,
-  taskDecisionBodySchema,
-  listTasksQuerySchema,
-  listWakesQuerySchema,
-  markAllReadBodySchema,
-  parseWith,
-  receiptsQuerySchema,
-  searchQuerySchema,
-  runLogsQuerySchema,
-  wakeTracesQuerySchema,
-  sideQuestionBodySchema,
-  sideQuestionQuerySchema,
-  limitResetBodySchema,
-  runtimeUsageQuerySchema,
-  recordTaskWorkspaceBodySchema,
-  reopenTaskBodySchema,
-  setWakeBodySchema,
-  debugReportBodySchema,
-  updateTaskBodySchema,
-} from "@pier/shared/core";
-import {
-  MAX_SEEN_MESSAGE_IDS,
   RUN_ID_HEADER,
-  DEBUG_REPORT_PATH,
-  type ServerDebugReport,
-  SEEN_MESSAGE_IDS_HEADER,
-  SEEN_UP_TO_SEQ_HEADER,
   SESSION_COOKIE,
   SESSION_KEY_HEADER,
-  type ApiErrorCode,
-  type ApiErrorResponse,
-  type MeResponse,
   type MessageDto,
   type NotWoken,
-  type ArchiveChannelResponse,
-  type RenameChannelResponse,
-  type UnarchiveChannelResponse,
-  type ArchiveAgentResponse,
-  type ChannelGuideResponse,
-  type ChannelMembershipResponse,
-  type CreateChannelResponse,
-  type WatchResponse,
-  type TaskResponse,
-  type WakeResponse,
-  type WakesResponse,
-  type MessageTraceResponse,
-  type WakeTracesResponse,
 } from "@pier/shared/protocol";
 
-import { callerKind, captureRoute, noteCaller, noteErrorCode, noteFailure, noteUnmatched } from "../slowOperations.ts";
-import { requireOwnerOrAdminAgent, requireOwner } from "../auth/permissions.ts";
-import { getAgentDetails } from "../actors/agentDetails.ts";
-import { archiveChannel, unarchiveChannel } from "../conversations/channelArchive.ts";
-import { archiveAgent, unarchiveAgent } from "../actors/agentArchive.ts";
-import { renameChannel } from "../conversations/channelNames.ts";
-import {
-  addToChannel,
-  channelMembers,
-  createAgent,
-  createChannel,
-  listManagedAgents,
-  listRunners,
-  type RunnerLiveness,
-  removeFromChannel,
-  updateRunner,
-} from "../admin.ts";
-import { listActors } from "../actors/listActors.ts";
-import { updateMyProfile } from "../actors/updateProfile.ts";
-import { serveAgentSettings } from "./agentSettingsRoutes.ts";
+import { callerKind, captureRoute, noteCaller, noteFailure, noteUnmatched } from "../slowOperations.ts";
+import type { RunnerLiveness } from "../admin.ts";
 import { serveAttachments } from "../attachments/attachments.ts";
 import { diskStore, type FileStore } from "../attachments/store.ts";
 import type { BackgroundRegistry } from "../background/backgroundRegistry.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
-import { checkPrsBeforeDone, type TaskPrs } from "../tasks/taskPrs.ts";
+import type { TaskPrs } from "../tasks/taskPrs.ts";
 import type { SideQuestions } from "../runs/sideQuestions.ts";
 import type { RuntimeAccounts } from "../runs/runtimeAccounts.ts";
 import type { RuntimeUsage } from "../runs/runtimeUsage.ts";
-import { approvePairing, claimPairing, findPairing, PAIRING_MINUTES, startPairing } from "../auth/runnerPairing.ts";
+import { claimPairing, PAIRING_MINUTES, startPairing } from "../auth/runnerPairing.ts";
 import { authenticate, type Actor } from "../auth/tokens.ts";
+import type { TwoFactorKey } from "../auth/twoFactorKey.ts";
+import { serveEmail } from "../auth/emailRoutes.ts";
+import type { EmailSender } from "../email/sender.ts";
+import { serveTwoFactor } from "../auth/twoFactorRoutes.ts";
 import { requireOwnOrigin, requireOwnPageRead, serveWebLogin } from "../auth/webLogin.ts";
 import { actorOfSession } from "../auth/webSessions.ts";
-import { isUuid } from "../ids.ts";
-import { messageTransaction } from "../db/asyncCommit.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { setChannelGuide } from "../conversations/guides.ts";
-import { setWatching } from "../conversations/attention.ts";
-import { pauseAsOwner, resumeAsOwner } from "../runs/runnerPause.ts";
-import { listChannels } from "../conversations/listChannels.ts";
-import { setConversationPinned } from "../conversations/pins.ts";
-import { listThreads } from "../conversations/listThreads.ts";
-import { markAllRead, markRead } from "../conversations/markRead.ts";
-import {
-  ApiError,
-  BackgroundNotFoundError,
-  InvalidRequestError,
-  PairingNotFoundError,
-  RunnerNotFoundError,
-  RunnerUnavailableError,
-  SideQuestionNotFoundError,
-  SideQuestionUnavailableError,
-} from "../errors.ts";
+import { ApiError, PairingNotFoundError } from "../errors.ts";
 import {
   isPublicPreviewPath,
   publicPreviewErrorResponse,
   servePublicPreviews,
   type PublicPreviewOptions,
 } from "../docs/publicPreview.ts";
-import { getInbox, parseActivityCursor } from "../inbox/getInbox.ts";
-import { readMessages } from "../messages/readMessages.ts";
-import { readReceipts, type ReceiptChanges } from "../messages/receipts.ts";
 import { servePushSettings } from "../push/routes.ts";
 import { search } from "../search/search.ts";
-import { sendMessage, type SeenCursor } from "../messages/sendMessage.ts";
-import { getAgentMemory, getAgentMemoryCommit, getAgentMemoryFile, getAgentMemoryLog } from "../memory/memoryBrowser.ts";
 import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
-import { listLiveRuns } from "../runs/listLiveRuns.ts";
 import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
-import { listTraces, parseTraceCursor, requireTraceReader, traceOfMessage } from "../runs/wakeTraces.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
-import { stopRunAsked } from "../runs/stopRun.ts";
-import { createTask } from "../tasks/createTask.ts";
-import { answerTask } from "../tasks/answerTask.ts";
-import { decideTask } from "../tasks/decideTask.ts";
-import { asksToChangePause } from "../tasks/waitingAction.ts";
-import { listTasks } from "../tasks/listTasks.ts";
-import { getTaskFlow } from "../tasks/taskFlow.ts";
-import { getTask, withTaskRelease } from "../tasks/taskView.ts";
-import { updateTask, type TaskChange } from "../tasks/updateTask.ts";
-import { recordWorkspace } from "../tasks/workspaces.ts";
-import { getAgentUsage } from "../usage/agentUsage.ts";
-import { getWorkspaceUsage } from "../usage/workspaceUsage.ts";
-import { debugReport } from "../runs/debugReport.ts";
-import { cancelWake, DEFAULT_WAKE_LIMITS, listWakes, setWake, type WakeLimits } from "../wakes/wakes.ts";
-import { loadManual, manualIndex, type ManualTopic } from "../manual/manual.ts";
-import { readChangelog, type RuntimeRelease } from "../release.ts";
+import type { TaskChange } from "../tasks/updateTask.ts";
+import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "../wakes/wakes.ts";
+import type { RuntimeRelease } from "../release.ts";
+import { serveActors } from "./actorRoutes.ts";
+import { serveAgents } from "./agentRoutes.ts";
 import { apiV1 } from "./apiV1.ts";
+import { serveChannels } from "./channelRoutes.ts";
 import { serveCollab } from "./collabRoutes.ts";
 import { serveRuntimeAccounts } from "./runtimeAccountRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
 import { serveDocs } from "./docsRoutes.ts";
+import { serveInbox } from "./inboxRoutes.ts";
+import { serveManual } from "./manualRoutes.ts";
+import { serveMessages } from "./messageRoutes.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import { serveMcp } from "./mcpRoutes.ts";
 import { httpMcpUpstream, type McpUpstream } from "../mcp/upstream.ts";
@@ -171,11 +68,14 @@ import { serveLater } from "./laterRoutes.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
 import { serveRefs } from "./refsRoutes.ts";
-import { serveTaskDay } from "./taskDayRoutes.ts";
+import { serveRunners } from "./runnerRoutes.ts";
+import { serveRuns } from "./runRoutes.ts";
+import { serveTasks } from "./taskRoutes.ts";
+import { serveWakes } from "./wakeRoutes.ts";
 import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
-import { pauseAnswer, resumeAnswer, serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
-import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
+import { serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
+import { errorBody, jsonBody, valid, type Env } from "./requestHelpers.ts";
 import { serveWebPage } from "./webPage.ts";
 import { serveGithubWebhook } from "./githubRoutes.ts";
 
@@ -237,6 +137,10 @@ export interface AppDependencies {
   readonly webRoot?: string | undefined;
   /** Directory the agents' memory repositories are kept in. Without it the server serves none. */
   readonly memoryRoot?: string | undefined;
+  /** The key two-factor sign-in's secrets are encrypted with (auth/twoFactorKey.ts). Without it two-factor sign-in cannot be turned on. */
+  readonly twoFactorKey?: TwoFactorKey | undefined;
+  /** How the server sends email (email/sender.ts). Without it, or twoFactorKey, nothing that emails is offered. */
+  readonly emailSender?: EmailSender | undefined;
   /** Directory attachments are kept in. Without it, or attachmentStore, the server takes none. */
   readonly attachmentsRoot?: string | undefined;
   /** Where attachments are kept, when not in attachmentsRoot: a bucket (attachments/store.ts). */
@@ -282,6 +186,8 @@ export function createApp({
   now = () => new Date(),
   webRoot,
   memoryRoot,
+  twoFactorKey,
+  emailSender,
   attachmentsRoot,
   attachmentStore,
   mcp = NO_MCP_CONNECTIONS,
@@ -321,7 +227,7 @@ export function createApp({
   });
 
   servePublicPreviews(app, { db });
-  serveWebLogin(app, { db });
+  const signInLimits = serveWebLogin(app, { db, twoFactorKey });
   serveRunnerPackage(app, db, runnerPackage);
   serveInstallScript(app, runnerPackage);
   if (githubWebhook !== undefined) serveGithubWebhook(app, githubWebhook);
@@ -380,479 +286,22 @@ export function createApp({
   });
 
   servePushSettings(app, db);
+  serveTwoFactor(app, { db, throttle: signInLimits, twoFactorKey });
+  serveEmail(app, { db, sender: emailSender, key: twoFactorKey, throttle: signInLimits });
 
-  app.on(...apiV1.getChangelog.route, (c) => {
-    const { since, audience } = valid(parseWith(apiV1.getChangelog.query, c.req.query()));
-    return c.json(readChangelog(release, since, audience));
-  });
-  // The manual (manual/manual.ts): Markdown, as written, so that `curl` from an older runner reads it too.
-  app.get("/api/manual", (c) => markdown(c, manualIndex(manual())));
-  app.get("/api/manual/:id", (c) => {
-    const id = c.req.param("id");
-    const topic = manual().find((entry) => entry.id === id);
-    if (topic === undefined) return c.json(errorBody("NOT_FOUND", `The manual has no topic "${id}". \`pier manual\` lists the topics.`), 404);
-    return markdown(c, topic.body);
-  });
-  app.on(...apiV1.getMe.route, (c) => {
-    const { id, handle, kind, role, avatarSeed, sessionExpiresAt: ends } = c.var.actor;
-    const body: MeResponse = { actor: { id, handle, kind, role, avatar_seed: avatarSeed ?? null }, ...(ends && { session_expires_at: ends.toISOString() }) };
-    return c.json(body);
-  });
-  app.on(...apiV1.updateMe.route, smallBody, async (c) => {
-    const body = valid(parseWith(apiV1.updateMe.body, await jsonBody(c.req)));
-    const updated = await db.transaction((tx) => updateMyProfile(tx, c.var.actor, body));
-    onActorsChanged?.();
-    return c.json(updated);
-  });
-  app.get("/api/actors", async (c) => {
-    const { target, archived } = valid(parseWith(actorsQuerySchema, c.req.query()));
-    return c.json(await listActors(db, c.var.actor, target, { archived }));
-  });
-  app.get("/api/agents/:handle", async (c) => c.json(await getAgentDetails(db, c.var.actor, c.req.param("handle"))));
-  // An agent's memory, read only, for the agent and the workspace's owner (memoryBrowser.ts).
-  app.get("/api/agents/:handle/memory", async (c) => c.json(await getAgentMemory(db, c.var.actor, c.req.param("handle"), memoryRoot)));
-  app.get("/api/agents/:handle/memory/file", async (c) =>
-    c.json(await getAgentMemoryFile(db, c.var.actor, c.req.param("handle"), memoryRoot, { path: c.req.query("path"), rev: c.req.query("rev") })),
-  );
-  app.get("/api/agents/:handle/memory/log", async (c) =>
-    c.json(await getAgentMemoryLog(db, c.var.actor, c.req.param("handle"), memoryRoot, { path: c.req.query("path"), rev: c.req.query("rev") })),
-  );
-  app.get("/api/agents/:handle/memory/commits/:sha", async (c) =>
-    c.json(await getAgentMemoryCommit(db, c.var.actor, c.req.param("handle"), memoryRoot, c.req.param("sha"))),
-  );
-  app.get("/api/agents/:handle/usage", async (c) =>
-    c.json(await getAgentUsage(db, c.var.actor, c.req.param("handle"), { period: c.req.query("period"), group: c.req.query("group") }, now())),
-  );
-  app.get("/api/usage", async (c) =>
-    c.json(await getWorkspaceUsage(db, c.var.actor, { period: c.req.query("period"), tz: c.req.query("tz"), ending: c.req.query("ending") }, now())),
-  );
-  app.on(...apiV1.getInbox.route, async (c) => {
-    const query = valid(parseWith(apiV1.getInbox.query, c.req.query()));
-    const includeRead = query.include_read === "true";
-    if (includeRead && query.kind !== undefined) {
-      throw new InvalidRequestError("Use `kind` without `include_read=true`.");
-    }
-    if (!includeRead && (query.before !== undefined || query.limit !== undefined)) {
-      throw new InvalidRequestError("Use `before` and `limit` with `include_read=true`.");
-    }
-    const before = query.before === undefined ? undefined : parseActivityCursor(query.before);
-    if (query.before !== undefined && before === undefined) {
-      throw new InvalidRequestError("`before` is not a cursor this server gave.");
-    }
-    return c.json(await getInbox(db, c.var.actor, { kind: query.kind, includeRead, before, limit: query.limit }));
-  });
-
-  // What an owner sets up: computers, agents, channels (admin.ts).
-  app.get("/api/pairings/:code", async (c) => c.json(await findPairing(db, c.var.actor, c.req.param("code"))));
-  app.post("/api/pairings/:code/approve", beforeParsing(requireOwner), async (c) => {
-    const { name } = valid(parseWith(approvePairingBodySchema, await jsonBody(c.req)));
-    return c.json(await db.transaction((tx) => approvePairing(tx, c.var.actor, { code: c.req.param("code"), name })));
-  });
-  // An admin agent reads them too, to name the runner in what it asks an owner to approve (tasks/waitingAction.ts).
-  app.get("/api/runners", async (c) => c.json(await listRunners(db, c.var.actor, liveness, c.req.query("usage") === "cached" ? runtimeUsage : undefined)));
-  app.patch("/api/runners/:id", beforeParsing(requireOwner), async (c) => {
-    const changes = valid(parseWith(updateRunnerBodySchema, await jsonBody(c.req)));
-    const runnerId = c.req.param("id").toLowerCase();
-    if (!isUuid(runnerId)) throw new RunnerNotFoundError("No such computer.");
-    const updated = await updateRunner(db, c.var.actor, runnerId, changes, liveness);
-    onRunnerChanged?.();
-    return c.json(updated);
-  });
-  // An owner pauses a computer, or lifts any pause of it, such as one an upgrade that died left behind (runs/runnerPause.ts).
-  app.post("/api/runners/:id/pause", beforeParsing(requireOwner), async (c) => {
-    const { reason } = valid(parseWith(runnerPauseBodySchema, await jsonBody(c.req)));
-    return pauseAnswer(c, await pauseAsOwner(runnerPauses, c.var.actor, c.req.param("id"), reason));
-  });
-  app.delete("/api/runners/:id/pause", async (c) => {
-    return resumeAnswer(c, await resumeAsOwner(runnerPauses, c.var.actor, c.req.param("id")));
-  });
-  // How much of its account's limits each runtime on a computer has used, and spending a Codex limit reset (runs/runtimeUsage.ts).
-  app.get("/api/runners/:id/runtime-usage/:runtime", async (c) => {
-    const { refresh } = valid(parseWith(runtimeUsageQuerySchema, c.req.query()));
-    if (runtimeUsage === undefined) throw new RunnerUnavailableError("This server reads no runtime usage.");
-    return c.json(await runtimeUsage.read(c.var.actor, c.req.param("id"), c.req.param("runtime"), { refresh: refresh === "true" }));
-  });
-  app.post("/api/runners/:id/runtime-usage/:runtime/limit-reset", async (c) => {
-    const body = valid(parseWith(limitResetBodySchema, await jsonBody(c.req)));
-    if (runtimeUsage === undefined) throw new RunnerUnavailableError("This server spends no limit resets.");
-    return c.json(await runtimeUsage.redeem(c.var.actor, c.req.param("id"), c.req.param("runtime"), body));
-  });
-  app.get("/api/agents", async (c) => c.json(await listManagedAgents(db, c.var.actor)));
-  app.post("/api/agents", beforeParsing(requireOwner), async (c) => {
-    const body = valid(parseWith(createAgentBodySchema, await jsonBody(c.req)));
-    const agent = await db.transaction((tx) => createAgent(tx, c.var.actor, body));
-    return c.json({ agent }, 201);
-  });
-  serveAgentSettings(app, { db, onActorsChanged, onRunEnded });
-  // Archiving an agent: nothing wakes it until it is unarchived (actors/agentArchive.ts).
-  app.post("/api/agents/:handle/archive", beforeParsing(requireOwner), async (c) => {
-    const { response, endedRuns } = await db.transaction((tx) => archiveAgent(tx, c.var.actor, c.req.param("handle"), now()));
-    for (const run of endedRuns) onRunEnded?.(run);
-    // Every open page: its sidebar, mention list and composer go by whether the agent is archived.
-    onActorsChanged?.();
-    return c.json(response satisfies ArchiveAgentResponse);
-  });
-  app.post("/api/agents/:handle/unarchive", beforeParsing(requireOwner), async (c) => {
-    const response = await db.transaction((tx) => unarchiveAgent(tx, c.var.actor, c.req.param("handle")));
-    onActorsChanged?.();
-    return c.json(response satisfies ArchiveAgentResponse);
-  });
-  app.post("/api/channels", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
-    const body = valid(parseWith(createChannelBodySchema, await jsonBody(c.req)));
-    const { event, ...channel } = await db.transaction((tx) => createChannel(tx, c.var.actor, { ...body, members: body.members ?? [] }));
-    if (event !== undefined) onMessageSent?.(event);
-    return c.json({ channel } satisfies CreateChannelResponse, 201);
-  });
-  app.patch("/api/channels/:name", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
-    const { name } = valid(parseWith(renameChannelBodySchema, await jsonBody(c.req)));
-    const { event, ...channel } = await db.transaction((tx) => renameChannel(tx, c.var.actor, { channel: c.req.param("name"), name }));
-    onMessageSent?.(event);
-    onChannelRenamed?.(event.conversation_id);
-    return c.json({ channel } satisfies RenameChannelResponse);
-  });
-  // Not for owners alone: whoever is in a channel may see who else is.
-  app.get("/api/channels/:name/members", async (c) => c.json(await channelMembers(db, c.var.actor, c.req.param("name"))));
-  app.post("/api/channels/:name/members", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
-    const { handles } = valid(parseWith(addChannelMembersBodySchema, await jsonBody(c.req)));
-    let addedIds: readonly string[] = [];
-    const { event, channel, added, alreadyIn } = await db.transaction((tx) => {
-      addedIds = [];
-      return addToChannel(tx, c.var.actor, {
-        channel: c.req.param("name"),
-        handles,
-        onAddedIds: (ids) => {
-          addedIds = ids;
-        },
-      });
-    });
-    if (event !== undefined) onMessageSent?.(event);
-    for (const actorId of addedIds) {
-      onChannelsChanged?.(actorId);
-      onDocChanged?.(actorId);
-    }
-    const { members } = await channelMembers(db, c.var.actor, channel);
-    return c.json({ channel: `#${channel}`, added, already_in: alreadyIn, members } satisfies ChannelMembershipResponse);
-  });
-  app.delete("/api/channels/:name/members/:handle", async (c) => {
-    let removedId: string | undefined;
-    const { event, channel, removed, callerSees } = await db.transaction((tx) => {
-      removedId = undefined;
-      return removeFromChannel(tx, c.var.actor, {
-        channel: c.req.param("name"),
-        handle: c.req.param("handle"),
-        onRemovedId: (id) => {
-          removedId = id;
-        },
-      });
-    });
-    onMessageSent?.(event);
-    if (removedId !== undefined) {
-      onChannelsChanged?.(removedId);
-      onDocChanged?.(removedId);
-    }
-    // Who took itself out of a private channel no longer sees who is in it: the removal stands all the same.
-    const members = callerSees ? (await channelMembers(db, c.var.actor, channel)).members : null;
-    return c.json({ channel: `#${channel}`, removed, members } satisfies ChannelMembershipResponse);
-  });
-  app.post("/api/channels/:id/archive", beforeParsing(requireOwner), async (c) => {
-    const { channel, endedRuns, event } = await db.transaction((tx) => archiveChannel(tx, c.var.actor, c.req.param("id"), now()));
-    for (const run of endedRuns) onRunEnded?.(run);
-    if (event !== undefined) {
-      onMessageSent?.(event);
-      onChannelArchivedChanged?.(channel.id);
-    }
-    return c.json({ channel } satisfies ArchiveChannelResponse);
-  });
-  app.post("/api/channels/:id/unarchive", beforeParsing(requireOwner), async (c) => {
-    const body = valid(parseWith(unarchiveChannelBodySchema, await optionalJsonBody(c.req)));
-    const { channel, event } = await db.transaction((tx) => unarchiveChannel(tx, c.var.actor, c.req.param("id"), body));
-    if (event !== undefined) {
-      onMessageSent?.(event);
-      onChannelArchivedChanged?.(channel.id);
-    }
-    return c.json({ channel } satisfies UnarchiveChannelResponse);
-  });
-  app.get("/api/channels", async (c) => {
-    const query = valid(parseWith(channelsQuerySchema, c.req.query()));
-    return c.json(await listChannels(db, c.var.actor, { archived: query.archived }));
-  });
-  app.post("/api/channels/:name/guide", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
-    const { doc } = valid(parseWith(setChannelGuideBodySchema, await jsonBody(c.req)));
-    const { event, ...guide } = await db.transaction((tx) => setChannelGuide(tx, c.var.actor, { channel: c.req.param("name"), doc }));
-    if (event !== undefined) onMessageSent?.(event);
-    return c.json(guide satisfies ChannelGuideResponse);
-  });
-  app.get("/api/runs", async (c) => {
-    return c.json(
-      await listLiveRuns(db, c.var.actor, {
-        localOnly: c.req.query("local") === "true",
-        runActivity,
-        waitingWakes,
-        ...(isRunnerOnline === undefined ? {} : { isRunnerOnline }),
-        ...(runnerPauses === undefined ? {} : { isRunnerHeld: (runnerId: string) => !runnerPauses.acceptsWork(runnerId) }),
-      }),
-    );
-  });
-
-  app.get("/api/background", async (c) => c.json(background === undefined ? { processes: [] } : await background.list(c.var.actor)));
-
-  app.post("/api/background/:id/stop", async (c) => {
-    if (background === undefined) throw new BackgroundNotFoundError(c.req.param("id"));
-    const stopped = await background.stop(c.var.actor, c.req.param("id"));
-    return c.json({ stopping: true, process: stopped });
-  });
-
-  app.get("/api/runs/:id/logs", async (c) => {
-    const { after } = valid(parseWith(runLogsQuerySchema, c.req.query()));
-    if (runLogs === undefined) throw new RunnerUnavailableError("This server reads no transcripts.");
-    return c.json(await runLogs.read(c.var.actor, c.req.param("id"), after));
-  });
-
-  // A question to a Run's agent, answered from a copy of its conversation (runs/sideQuestions.ts).
-  app.post("/api/runs/:id/side-questions", async (c) => {
-    const { question } = valid(parseWith(sideQuestionBodySchema, await jsonBody(c.req)));
-    if (sideQuestions === undefined) throw new SideQuestionUnavailableError("This server asks no side questions.");
-    return c.json(await sideQuestions.ask(c.var.actor, c.req.param("id"), question), 202);
-  });
-
-  app.get("/api/side-questions/:id", async (c) => {
-    const { wait } = valid(parseWith(sideQuestionQuerySchema, c.req.query()));
-    if (sideQuestions === undefined) throw new SideQuestionNotFoundError(c.req.param("id"));
-    return c.json(await sideQuestions.read(c.var.actor, c.req.param("id"), wait ?? 0));
-  });
-
-  app.post("/api/runs/:id/stop", async (c) => {
-    const ended = await db.transaction((tx) => stopRunAsked(tx, c.var.actor, c.req.param("id")));
-    onRunEnded?.(ended);
-    return c.json({ stopped: true, run_id: ended.id });
-  });
-
-  // What messages led to: whom they woke, what waits and why, what Runs did (runs/wakeTraces.ts). Owner and agents.
-  app.get("/api/debug/messages/:id/trace", async (c) => {
-    const id = c.req.param("id");
-    const trace = await traceOfMessage(db, c.var.actor, id);
-    if (trace === undefined) return c.json(errorBody("NOT_FOUND", `No message ${id} was found.`), 404);
-    const response: MessageTraceResponse = trace;
-    return c.json(response);
-  });
-
-  app.get("/api/debug/traces", beforeParsing(requireTraceReader), async (c) => {
-    const query = valid(parseWith(wakeTracesQuerySchema, c.req.query()));
-    const before = query.before === undefined ? undefined : parseTraceCursor(query.before);
-    if (query.before !== undefined && before === undefined) throw new InvalidRequestError("`before` is not a cursor this server gave.");
-    const response: WakeTracesResponse = await listTraces(db, c.var.actor, {
-      agentHandle: query.agent,
-      conversationId: query.conversation_id,
-      runId: query.run_id,
-      before,
-      limit: query.limit ?? 100,
-    });
-    return c.json(response);
-  });
-
-  // `pier debug report`: what the server knows of the agent asking, as far as everyone may see it (runs/debugReport.ts).
-  app.post(DEBUG_REPORT_PATH, async (c) => {
-    const body = valid(parseWith(debugReportBodySchema, await jsonBody(c.req)));
-    const response: ServerDebugReport = await debugReport(db, c.var.actor, body, now());
-    return c.json(response);
-  });
-
-  // An agent's own wake at a later time (wakes/wakes.ts).
-  app.get("/api/wakes", async (c) => {
-    const { conversation } = valid(parseWith(listWakesQuerySchema, c.req.query()));
-    const response: WakesResponse = { wakes: await listWakes(db, c.var.actor, { conversation }) };
-    return c.json(response);
-  });
-
-  app.post("/api/wakes", async (c) => {
-    const body = valid(parseWith(setWakeBodySchema, await jsonBody(c.req)));
-    const set = await db.transaction((tx) => setWake(tx, c.var.actor, body, wakeLimits, now()));
-    if (set.event !== undefined) onMessageSent?.(set.event);
-    const response: WakeResponse = { wake: set.wake, others: set.others };
-    return c.json(response, 201);
-  });
-
-  app.post("/api/wakes/:number/cancel", async (c) => {
-    const number = /^\d{1,15}$/.test(c.req.param("number")) ? Number(c.req.param("number")) : 0;
-    const canceled = await db.transaction((tx) => cancelWake(tx, c.var.actor, number, now()));
-    if (canceled.event !== undefined) onMessageSent?.(canceled.event);
-    const response: WakeResponse = { wake: canceled.wake };
-    return c.json(response);
-  });
-
+  serveManual(app, { release });
+  serveActors(app, { db, smallBody, onActorsChanged, memoryRoot, now });
+  serveInbox(app, { db });
+  serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
+  serveAgents(app, { db, now, onActorsChanged, onRunEnded });
+  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onDocChanged, onRunEnded });
+  serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, onRunEnded });
+  serveWakes(app, { db, wakeLimits, now, onMessageSent });
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
   serveRefs(app, { db, release });
 
-  const tellReceipts = (changes: ReceiptChanges): void => {
-    for (const conversationId of changes) onReceiptsChanged?.(conversationId);
-  };
-
-  app.on(...apiV1.listMessages.route, async (c) => {
-    const query = valid(parseWith(apiV1.listMessages.query, c.req.query()));
-    const changes: ReceiptChanges = new Set();
-    const page = await messageTransaction(db, (tx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes));
-    tellReceipts(changes);
-    return c.json(page);
-  });
-
-  app.get("/api/conversations/:target/receipts", async (c) => {
-    const query = valid(parseWith(receiptsQuerySchema, c.req.query()));
-    return c.json(await readReceipts(db, c.var.actor, c.req.param("target"), query));
-  });
-
-  // Anyone for themselves, an owner for any agent, an admin agent for another in a channel: setWatching decides.
-  app.post("/api/conversations/:target/watch", async (c) => {
-    const { handle, on } = valid(parseWith(watchBodySchema, await jsonBody(c.req)));
-    const { event, ...watch } = await db.transaction((tx) => setWatching(tx, c.var.actor, { target: c.req.param("target"), handle, on }));
-    if (event !== undefined) onMessageSent?.(event);
-    return c.json(watch satisfies WatchResponse);
-  });
-  app.post("/api/conversations/:target/pin", async (c) => {
-    const { pinned } = valid(parseWith(pinChannelBodySchema, await jsonBody(c.req)));
-    const { kind, response } = await db.transaction((tx) =>
-      setConversationPinned(tx, c.var.actor, c.req.param("target"), pinned),
-    );
-    if (kind === "doc") {
-      onDocChanged?.(c.var.actor.id);
-      onInboxChanged?.(c.var.actor.id);
-    } else if (kind === "dm") {
-      onActorsChanged?.(c.var.actor.id);
-      onInboxChanged?.(c.var.actor.id);
-    } else {
-      onChannelsChanged?.(c.var.actor.id);
-    }
-    return c.json(response);
-  });
-  app.get("/api/conversations/:target/threads", async (c) => c.json(await listThreads(db, c.var.actor, c.req.param("target"))));
-
-  app.on(...apiV1.markRead.route, async (c) => {
-    const body = valid(parseWith(apiV1.markRead.body, await jsonBody(c.req)));
-    const changes: ReceiptChanges = new Set();
-    const read = await messageTransaction(db, (tx) => markRead(tx, c.var.actor, c.req.param("target"), body.up_to_seq, changes));
-    tellReceipts(changes);
-    onInboxChanged?.(c.var.actor.id);
-    return c.json(read);
-  });
-
-  app.post("/api/inbox/read", async (c) => {
-    const body = valid(parseWith(markAllReadBodySchema, await jsonBody(c.req)));
-    const changes: ReceiptChanges = new Set();
-    const read = await markAllRead(db, c.var.actor, body.kind, { changes });
-    tellReceipts(changes);
-    if (read.marked > 0) onInboxChanged?.(c.var.actor.id);
-    return c.json(read);
-  });
-
-  app.on(...apiV1.sendMessage.route, async (c) => {
-    const body = valid(parseWith(apiV1.sendMessage.body, await jsonBody(c.req)));
-    const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
-    const { joinEvent, ...result } = await messageTransaction(db, async (tx) => {
-      const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen);
-      // A message sent again was answered for the first time it was sent.
-      return sent.replayed ? sent : { ...sent, ...(await notWokenBy(tx, [sent.message.id])) };
-    }, { durable: (sent) => sent.joinEvent !== undefined }); // Putting someone in a channel changes who sees it.
-    if (!result.replayed) onMessageSent?.(result.message);
-    // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.
-    if (joinEvent !== undefined) onMessageSent?.(joinEvent);
-    return c.json(result, result.replayed ? 200 : 201);
-  });
-
-  app.get("/api/tasks", async (c) => {
-    const query = valid(parseWith(listTasksQuerySchema, c.req.query()));
-    return c.json(await listTasks(db, c.var.actor, query, { runActivity, waitingWakes, release }));
-  });
-
-  app.post("/api/tasks", async (c) => {
-    const body = valid(parseWith(createTaskBodySchema, await jsonBody(c.req)));
-    const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await createTask(tx, c.var.actor, body);
-      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
-    });
-    onTaskChanged?.(change);
-    // Its brief is a message like any other: those it names hear of it.
-    if (change.said !== undefined) onMessageSent?.(change.said);
-    // So is what it said where it came from.
-    if (change.projection !== undefined) onMessageSent?.(change.projection);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
-    return c.json(response, 201);
-  });
-
-  serveTaskDay(app, { db, now, live: { runActivity, waitingWakes, release } }); // Before `/:ref`, which would take `day`.
-  app.get("/api/tasks/:ref", async (c) => {
-    const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, release }) };
-    return c.json(response);
-  });
-
-  app.get("/api/tasks/:ref/flow", async (c) => c.json(await getTaskFlow(db, c.var.actor, c.req.param("ref"))));
-
-  app.patch("/api/tasks/:ref", async (c) => {
-    const body = valid(parseWith(updateTaskBodySchema, await jsonBody(c.req)));
-    // A Task is done once its work is merged: its open pull requests are read first, outside the transaction.
-    const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
-    const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp, publicPreview: publicPreviewOptions });
-      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
-    });
-    onTaskChanged?.(change);
-    // What the Task reported where it came from is a message like any other.
-    if (change.projection !== undefined) onMessageSent?.(change.projection);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
-    return c.json(response);
-  });
-
-  app.post("/api/tasks/:ref/reopen", async (c) => {
-    const { note } = valid(parseWith(reopenTaskBodySchema, await jsonBody(c.req)));
-    const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), { status: "todo" }, { reopening: note });
-      return { change: made, notWoken: await notWokenBy(tx, [...(made.wakingEventIds ?? []), made.said?.id]) };
-    });
-    onTaskChanged?.(change);
-    if (change.said !== undefined) onMessageSent?.(change.said);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
-    return c.json(response);
-  });
-
-  for (const [path, decision] of [["approve", "approved"], ["decline", "declined"]] as const) {
-    app.post(`/api/tasks/:ref/${path}`, async (c) => {
-      const body = valid(parseWith(taskDecisionBodySchema, await jsonBody(c.req)));
-      const decide = () =>
-        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now(), publicPreview: publicPreviewOptions }));
-      // A runner's pause changes in the orchestrator's queue, in the decision's transaction (tasks/waitingAction.ts).
-      const changesPause = decision === "approved" && runnerPauses !== undefined && (await asksToChangePause(db, body.waiting_event_id));
-      const change = changesPause
-        ? await runnerPauses.changePauseInOrder(async () => {
-            const decided = await decide();
-            return { value: decided, pause: decided.carriedOut?.done === true ? decided.carriedOut.pause : undefined };
-          })
-        : await decide();
-      for (const run of change.carriedOut?.done === true ? change.carriedOut.endedRuns : []) onRunEnded?.(run);
-      for (const event of change.carriedOut?.done === true ? (change.carriedOut.events ?? []) : []) void [onMessageSent?.(event), onDocChanged?.()];
-      onTaskChanged?.(change);
-      const response: TaskResponse = { task: withTaskRelease(change.task, release) };
-      return c.json(response);
-    });
-  }
-
-  app.post("/api/tasks/:ref/answer", async (c) => {
-    const body = valid(parseWith(taskAnswerBodySchema, await jsonBody(c.req)));
-    const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
-    const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await answerTask(tx, c.var.actor, c.req.param("ref"), body, seen);
-      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
-    });
-    onTaskChanged?.(change);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
-    return c.json(response);
-  });
-
-  app.put("/api/tasks/:ref/workspaces", async (c) => {
-    const body = valid(parseWith(recordTaskWorkspaceBodySchema, await jsonBody(c.req)));
-    const task = await db.transaction((tx) => recordWorkspace(tx, c.var.actor, c.req.param("ref"), body));
-    onTaskChanged?.({ task, unblockedWorkroomIds: [] });
-    const response: TaskResponse = { task: withTaskRelease(task, release) };
-    return c.json(response);
-  });
-
+  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, notWokenBy });
+  serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, notWokenBy });
   serveCollab(app, { db, now });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
@@ -887,43 +336,5 @@ export function createApp({
   return app;
 }
 
-/** Every error body the app builds names its code to the request's log line here. */
-function errorBody(code: ApiErrorCode, message: string): ApiErrorResponse {
-  noteErrorCode(code);
-  return { error: { code, message } };
-}
-
 /** A pairing's request is a few short strings. Anyone may send one, so it is read no further. */
 const MAX_PAIRING_BODY_BYTES = 4 * 1024;
-
-/** The manual's topics, read on the first request: a deployment never changes them. */
-let manualTopics: readonly ManualTopic[] | undefined;
-const manual = (): readonly ManualTopic[] => (manualTopics ??= loadManual());
-
-const markdown = (c: Context<Env>, text: string): Response => c.body(text, 200, { "content-type": "text/markdown; charset=utf-8" });
-
-async function optionalJsonBody(request: { text(): Promise<string> }): Promise<unknown> {
-  const raw = (await request.text()).trim();
-  if (raw === "") return {};
-  try {
-    return JSON.parse(raw) as unknown;
-  } catch {
-    throw new InvalidRequestError("The request body is not valid JSON.");
-  }
-}
-
-/** Reads the freshness cursor headers. Neither header present means the sender states no cursor. */
-function parseSeenCursor(upToSeq: string | undefined, messageIds: string | undefined): SeenCursor | undefined {
-  if (upToSeq === undefined && messageIds === undefined) return undefined;
-  if (upToSeq === undefined || !/^\d{1,15}$/.test(upToSeq)) {
-    throw new InvalidRequestError(`${SEEN_UP_TO_SEQ_HEADER} must be a non-negative integer.`);
-  }
-
-  const ids = messageIds === undefined || messageIds.trim() === "" ? [] : messageIds.split(",").map((id) => id.trim());
-  if (ids.length > MAX_SEEN_MESSAGE_IDS || !ids.every(isUuid)) {
-    throw new InvalidRequestError(
-      `${SEEN_MESSAGE_IDS_HEADER} must be at most ${MAX_SEEN_MESSAGE_IDS} comma-separated message ids.`,
-    );
-  }
-  return { upToSeq: Number(upToSeq), messageIds: ids };
-}

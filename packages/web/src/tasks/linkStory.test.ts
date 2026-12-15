@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { LinkEdgeDto, LinkNodeDto, LinksResponse } from "@pier/shared/protocol";
 
-import { linkStory, storyIsEmpty } from "./linkStory.ts";
+import { linkStory, mentionTags, storyIsEmpty } from "./linkStory.ts";
 
 const task = (ref: string, side: LinkNodeDto["side"], depth: number): LinkNodeDto => ({
   id: ref,
@@ -164,5 +164,23 @@ describe("linkStory", () => {
     expect(story.chain.map((node) => node.id)).toEqual(["T-6", "T-7", "T-8"]);
     expect(story.further).toBe(1);
     expect(storyIsEmpty(linkStory(links("T-1", [task("T-1", "center", 0)], [])))).toBe(true);
+  });
+});
+
+describe("mentionTags", () => {
+  it("says what a Task joined by a recorded relation also is to the center, both ways, and leaves names untagged", () => {
+    const tags = mentionTags(
+      links("T-1", [task("T-1", "center", 0), task("T-2", "down", 1), task("T-3", "up", 1), doc("D-4", "up", 1), doc("D-5", "down", 1)], [
+        { from: "T-1", to: "T-2", relations: ["made_from"] },
+        { from: "T-2", to: "T-1", relations: ["needed_by"] },
+        { from: "T-3", to: "T-1", relations: ["named_in_brief"] },
+        { from: "D-4", to: "T-1", relations: ["outcome", "named_in_brief"] },
+        { from: "T-1", to: "D-5", relations: ["named_in_result"] },
+      ]),
+    );
+    expect([...tags]).toEqual([
+      ["T-2", "made from it · needed first"],
+      ["D-4", "part of"],
+    ]);
   });
 });

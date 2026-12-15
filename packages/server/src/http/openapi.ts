@@ -112,6 +112,8 @@ const models = {
       avatar_seed: z.string().min(1).max(MAX_AVATAR_SEED_LENGTH).nullable().optional(),
     }),
     session_expires_at: z.iso.datetime().optional().describe("When the web page's sign-in ends; absent for a request with a token."),
+    two_factor_recovery_codes_left: z.int().min(0).nullable().optional()
+      .describe("How many two-factor recovery codes are left, or null when two-factor sign-in is off; absent for a request with a token."),
   }) satisfies z.ZodType<MeResponse>,
   Inbox: z.object({
     entries: z.array(z.object({

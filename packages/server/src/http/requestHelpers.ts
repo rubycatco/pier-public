@@ -2,8 +2,19 @@
 
 import type { MiddlewareHandler } from "hono";
 
+import {
+  MAX_SEEN_MESSAGE_IDS,
+  SEEN_MESSAGE_IDS_HEADER,
+  SEEN_UP_TO_SEQ_HEADER,
+  type ApiErrorCode,
+  type ApiErrorResponse,
+} from "@pier/shared/protocol";
+
 import type { Actor } from "../auth/tokens.ts";
 import { InvalidRequestError } from "../errors.ts";
+import { isUuid } from "../ids.ts";
+import type { SeenCursor } from "../messages/sendMessage.ts";
+import { noteErrorCode } from "../slowOperations.ts";
 
 export type Env = { Variables: { actor: Actor } };
 
@@ -22,4 +33,26 @@ export function jsonBody(request: { json(): Promise<unknown> }): Promise<unknown
 export function valid<T>(parsed: { ok: true; value: T } | { ok: false; message: string }): T {
   if (!parsed.ok) throw new InvalidRequestError(parsed.message);
   return parsed.value;
+}
+
+/** Every error body the app builds names its code to the request's log line here. */
+export function errorBody(code: ApiErrorCode, message: string): ApiErrorResponse {
+  noteErrorCode(code);
+  return { error: { code, message } };
+}
+
+/** Reads the freshness cursor headers. Neither header present means the sender states no cursor. */
+export function parseSeenCursor(upToSeq: string | undefined, messageIds: string | undefined): SeenCursor | undefined {
+  if (upToSeq === undefined && messageIds === undefined) return undefined;
+  if (upToSeq === undefined || !/^\d{1,15}$/.test(upToSeq)) {
+    throw new InvalidRequestError(`${SEEN_UP_TO_SEQ_HEADER} must be a non-negative integer.`);
+  }
+
+  const ids = messageIds === undefined || messageIds.trim() === "" ? [] : messageIds.split(",").map((id) => id.trim());
+  if (ids.length > MAX_SEEN_MESSAGE_IDS || !ids.every(isUuid)) {
+    throw new InvalidRequestError(
+      `${SEEN_MESSAGE_IDS_HEADER} must be at most ${MAX_SEEN_MESSAGE_IDS} comma-separated message ids.`,
+    );
+  }
+  return { upToSeq: Number(upToSeq), messageIds: ids };
 }

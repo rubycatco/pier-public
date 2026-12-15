@@ -75,6 +75,8 @@ fly ssh console --app "$APP" -C "node /pier/packages/server/src/main.ts bootstra
 fly ssh console --app "$APP" --pty -C "node /pier/packages/server/src/main.ts password ada"
 ```
 
+If `ada` turns on two-factor sign-in and later loses both the authenticator app and the recovery codes, `fly ssh console --app "$APP" -C "node /pier/packages/server/src/main.ts two-factor off ada"` turns it off. Its key, `two-factor.key`, is on the `/data` volume, not in the database. To let people reset a forgotten password themselves by email, set the two secrets in [Email and forgotten passwords](self-hosting.md#email-and-forgotten-passwords).
+
 ## Connect the Macs
 
 **First Mac.** Sign in at the HTTPS address as `ada`. In the shell with `PIER_URL` set, install the verified local package using a user-writable npm prefix. Run the last line, paste the **Runner token** for `local` and press Enter.

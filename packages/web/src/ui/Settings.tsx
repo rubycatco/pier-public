@@ -17,6 +17,7 @@ import { messageOf, useRunners, useSession } from "./session.ts";
 import { getTheme, setTheme, subscribeTheme, THEMES, type Theme } from "../theme.ts";
 import { formatFullDateTime } from "../time.ts";
 import { DisplayTimeZoneSection } from "./TimeZoneSettings.tsx";
+import { TwoFactorSettings } from "./TwoFactorSettings.tsx";
 
 const ROW = "flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-3";
 const GROUP = "divide-y divide-ink-200 border-y border-ink-200 dark:divide-ink-800 dark:border-ink-800";
@@ -51,6 +52,7 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
               <StartupTiming />
             </div>
           </section>
+          {me.kind === "human" && <TwoFactorSettings />}
           {me.role === "owner" && me.kind === "human" && (
             <>
               <IdleTimers />

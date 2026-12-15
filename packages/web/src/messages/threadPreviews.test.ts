@@ -1,0 +1,76 @@
+import { describe, expect, it } from "vitest";
+
+import { loadedThreads, MAX_PREVIEW_BATCH, THREADS_LISTED_CAP, previewBatches, previewLines, previewStamp, type CachedPreview } from "./threadPreviews.ts";
+
+const listedOf = (entries: readonly [number, number, string | null][]) =>
+  new Map(entries.map(([seq, chat, at]) => [seq, { replies: chat, chat_replies: chat, last_reply_at: at }]));
+const loaded = (...seqs: number[]) => seqs.map((conv_seq) => ({ conv_seq }));
+
+describe("reply previews (T-655)", () => {
+  it("fetches only loaded threads with replies whose preview is missing or out of date, newest first", () => {
+    const listed = listedOf([
+      [40, 3, "2026-12-14T09:00:00.000Z"],
+      [30, 0, null], // Task updates only: nothing to preview
+      [20, 2, "2026-12-14T08:00:00.000Z"],
+      [10, 5, "2026-12-14T07:00:00.000Z"], // not loaded
+    ]);
+    const cache = new Map<number, CachedPreview>([[20, { stamp: previewStamp(listed.get(20)!), replies: [] }]]);
+    expect(previewBatches(loadedThreads(listed, loaded(20, 30, 40, 41)), cache)).toEqual([[40]]);
+
+    // A message elsewhere changes nothing here: nothing to fetch again.
+    const filled = new Map(cache).set(40, { stamp: previewStamp(listed.get(40)!), replies: [] });
+    expect(previewBatches(loadedThreads(listed, loaded(20, 30, 40, 41)), filled)).toEqual([]);
+
+    // A new reply in the older thread: that thread alone.
+    const later = new Map(listed).set(20, { replies: 3, chat_replies: 3, last_reply_at: "2026-12-14T09:30:00.000Z" });
+    expect(previewBatches(loadedThreads(later, loaded(20, 30, 40, 41)), filled)).toEqual([[20]]);
+    // Scrolling back loads #10: it is fetched then.
+    expect(previewBatches(loadedThreads(later, loaded(10, 20, 30, 40)), filled)).toEqual([[20, 10]]);
+    // Already on its way: not asked twice.
+    expect(previewBatches(loadedThreads(later, loaded(20)), filled, new Set([`20|${previewStamp(later.get(20)!)}`]))).toEqual([]);
+  });
+
+  it("previews a loaded thread older than the threads list's cap from its message's own counts", () => {
+    // /threads lists the 500 threads under messages 1000 to 1499.
+    const listed = listedOf(Array.from({ length: THREADS_LISTED_CAP }, (_, i): [number, number, string] => [1000 + i, 2, "2026-12-14T09:00:00.000Z"]));
+    const messages = [
+      { conv_seq: 3, thread_replies: 4, thread_chat_replies: 2 }, // older than any thread listed
+      { conv_seq: 4, thread_replies: 3, thread_chat_replies: 0 }, // Task updates only
+      { conv_seq: 5 }, // no thread
+      { conv_seq: 1000 },
+    ];
+    const threads = loadedThreads(listed, messages);
+    expect([...threads.keys()]).toEqual([3, 4, 1000]);
+    expect(previewBatches(threads, new Map())).toEqual([[1000, 3]]);
+    // A list short of the cap has every thread (a missing one is new, or not loaded yet): the messages' counts are not used.
+    expect([...loadedThreads(listedOf([[1000, 2, null]]), messages).keys()]).toEqual([1000]);
+    expect(loadedThreads(new Map(), messages).size).toBe(0);
+    // Its count changes when a reply comes: fetched again then.
+    const cache = new Map<number, CachedPreview>([[3, { stamp: previewStamp(threads.get(3)!), replies: [] }]]);
+    const replied = loadedThreads(listed, [{ conv_seq: 3, thread_replies: 5, thread_chat_replies: 3 }]);
+    expect(previewBatches(replied, cache)).toEqual([[3]]);
+  });
+
+  it("asks for at most 50 threads at a time", () => {
+    const listed = listedOf(Array.from({ length: 120 }, (_, i): [number, number, string] => [i + 1, 1, "2026-12-14T09:00:00.000Z"]));
+    const batches = previewBatches(listed, new Map());
+    expect(batches.map((batch) => batch.length)).toEqual([MAX_PREVIEW_BATCH, MAX_PREVIEW_BATCH, 20]);
+    expect(batches[0]![0]).toBe(120);
+  });
+
+  it("shows the last reply of a read thread, and the last three with what is left of an unread one", () => {
+    const preview: CachedPreview = {
+      stamp: "x",
+      replies: [
+        { sender_handle: "keel", text: "one" },
+        { sender_handle: "ada", text: "two" },
+        { sender_handle: "keel", text: "three" },
+      ],
+    };
+    expect(previewLines(preview, { unread: false, chatReplies: 12 })).toEqual({ lines: [{ sender_handle: "keel", text: "three" }], more: 0 });
+    expect(previewLines(preview, { unread: true, chatReplies: 12 })).toEqual({ lines: preview.replies, more: 9 });
+    expect(previewLines(preview, { unread: true, chatReplies: 3 }).more).toBe(0);
+    expect(previewLines(undefined, { unread: true, chatReplies: 3 })).toEqual({ lines: [], more: 0 });
+    expect(previewLines({ stamp: "x", replies: [] }, { unread: false, chatReplies: 0 })).toEqual({ lines: [], more: 0 });
+  });
+});

@@ -419,7 +419,19 @@ describe("reply bar (T-655)", () => {
   });
 
   it("shows at most three repliers, newest first as the server lists them", () => {
-    expect(replyBarAvatars(["keel", "ada", "bob", "marlow"])).toEqual(["keel", "ada", "bob"]);
-    expect(replyBarAvatars(undefined)).toEqual([]);
+    expect(replyBarAvatars(["keel", "ada", "bob", "marlow"], new Map()).map(({ handle }) => handle)).toEqual(["keel", "ada", "bob"]);
+    expect(replyBarAvatars(undefined, new Map())).toEqual([]);
+  });
+
+  it("finds each replier in a roster keyed by actor id, so an agent gets its own avatar (T-798)", () => {
+    const actors = new Map([
+      ["actor-1", { handle: "ada", kind: "human" as const, avatar_seed: "portrait-3" }],
+      ["actor-2", { handle: "Keel", kind: "agent" as const, avatar_seed: "cat-7" }],
+    ]);
+    expect(replyBarAvatars(["keel", "ada", "gone"], actors)).toEqual([
+      { handle: "keel", agent: true, seed: "cat-7" },
+      { handle: "ada", agent: false, seed: "portrait-3" },
+      { handle: "gone", agent: false, seed: undefined },
+    ]);
   });
 });

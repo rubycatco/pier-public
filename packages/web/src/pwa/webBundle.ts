@@ -148,6 +148,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/sendAttempt.ts",
   "packages/web/src/messages/stayAtEnd.ts",
   "packages/web/src/messages/threadInbox.ts",
+  "packages/web/src/messages/threadPreviews.ts",
   "packages/web/src/messages/tldrFold.ts",
   "packages/web/src/mobileSidebar.ts",
   "packages/web/src/paneRoute.ts",
@@ -160,6 +161,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/tasks/taskFormDrafts.ts",
   "packages/web/src/tasks/waitingOptions.ts",
   "packages/web/src/theme.ts",
+  "packages/web/src/twoFactor.ts",
   "packages/web/src/usage/conversationUsage.ts",
   "packages/web/src/ui/Composer.tsx",
   "packages/web/src/ui/ConversationUsage.tsx",
@@ -174,6 +176,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/PaneContext.ts",
   "packages/web/src/ui/References.tsx",
   "packages/web/src/ui/ReplyBar.tsx",
+  "packages/web/src/ui/SecondFactorInput.tsx",
   "packages/web/src/ui/Segmented.tsx",
   "packages/web/src/ui/SidePane.tsx",
   "packages/web/src/ui/StopButton.tsx",
@@ -187,6 +190,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/savedActions.ts",
   "packages/web/src/ui/stayAtEnd.ts",
   "packages/web/src/ui/useLiveWork.ts",
+  "packages/web/src/ui/useThreadPreviews.ts",
 ]);
 
 /**

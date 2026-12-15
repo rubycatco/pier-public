@@ -11,7 +11,9 @@ import { actors, pushSubscriptions, webSessions } from "../db/schema.ts";
 import { createApp } from "../http/app.ts";
 import { InvalidRequestError } from "../errors.ts";
 import { hashPassword, setPassword, verifyPassword } from "./passwords.ts";
-import { isOwnOrigin, isTrustedHost, sessionHash, startPasswordSession, startWebSession, type WebSession } from "./webSessions.ts";
+import { startCheckedSession } from "./twoFactor.ts";
+import { noTwoFactorKey } from "./twoFactorKey.ts";
+import { isOwnOrigin, isTrustedHost, sessionHash, startWebSession, type WebSession } from "./webSessions.ts";
 
 let database: Database;
 let app: ReturnType<typeof createApp>;
@@ -229,7 +231,8 @@ describe("signing the web page in", () => {
     const [checked] = await database.db.select({ hash: actors.passwordHash }).from(actors).where(eq(actors.id, owner.id));
     await inTx((tx) => setPassword(tx, owner.handle, "a new password, set meanwhile"));
 
-    expect(await startPasswordSession(database.db, owner.id, checked?.hash ?? "")).toBeUndefined();
+    const firstFactor = { passwordHash: checked?.hash ?? "" };
+    expect(await startCheckedSession(database.db, { actorId: owner.id, firstFactor, code: undefined, key: noTwoFactorKey })).toEqual({ kind: "changed" });
     expect(await database.db.select().from(webSessions).where(eq(webSessions.actorId, owner.id))).toEqual([]);
   });
 

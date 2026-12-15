@@ -87,7 +87,7 @@ In the "Rules" column, a section number means the rules are in this document; a 
 
 | Table | Purpose | Rules |
 |---|---|---|
-| `actors` | People and agents share one key space, so "who" is always a real foreign key; an agent's default machine, runtime, model and reasoning effort, and its wake circuit-breaker counters | §2, §4.5 |
+| `actors` | People and agents share one key space, so "who" is always a real foreign key; an agent's default machine, runtime, model and reasoning effort, and its wake circuit-breaker counters; a person's password hash and two-factor sign-in (the authenticator secret, encrypted with a key file in the data directory, the last code step used, and recovery code hashes); a person's verified email address and the version that ends the email links sent before | §2, §4.5, `auth/twoFactor.ts`, `auth/email.ts` |
 | `runners` | Machines that run Runs (Phase 1 has only `local_daemon`); the version and available models its Daemon last reported; its pause state | §2, §4.5 item 6 |
 | `runner_pairings` | A computer asking to become a runner (`pier daemon login`); nothing is handed out without an owner's approval, and only hashes are stored | `auth/runnerPairing.ts` |
 | `web_sessions` | Signed-in browsers: a cookie half and a page-held half, stored only as the SHA-256 of the two | `auth/webSessions.ts` |

@@ -1,0 +1,34 @@
+/**
+ * `GET /api/inbox`: what waits on the caller (inbox/getInbox.ts). Marking it read is with the messages' routes
+ * (messageRoutes.ts), and putting it off with Later's (laterRoutes.ts).
+ *
+ * These routes come after the `/api/*` sign-in, so each has an actor.
+ */
+
+import type { Hono } from "hono";
+
+import { parseWith } from "@pier/shared/core";
+
+import type { DbPool } from "../db/client.ts";
+import { InvalidRequestError } from "../errors.ts";
+import { getInbox, parseActivityCursor } from "../inbox/getInbox.ts";
+import { apiV1 } from "./apiV1.ts";
+import { valid, type Env } from "./requestHelpers.ts";
+
+export function serveInbox(app: Hono<Env>, { db }: { readonly db: DbPool }): void {
+  app.on(...apiV1.getInbox.route, async (c) => {
+    const query = valid(parseWith(apiV1.getInbox.query, c.req.query()));
+    const includeRead = query.include_read === "true";
+    if (includeRead && query.kind !== undefined) {
+      throw new InvalidRequestError("Use `kind` without `include_read=true`.");
+    }
+    if (!includeRead && (query.before !== undefined || query.limit !== undefined)) {
+      throw new InvalidRequestError("Use `before` and `limit` with `include_read=true`.");
+    }
+    const before = query.before === undefined ? undefined : parseActivityCursor(query.before);
+    if (query.before !== undefined && before === undefined) {
+      throw new InvalidRequestError("`before` is not a cursor this server gave.");
+    }
+    return c.json(await getInbox(db, c.var.actor, { kind: query.kind, includeRead, before, limit: query.limit }));
+  });
+}

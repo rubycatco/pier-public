@@ -1,0 +1,170 @@
+/**
+ * Tasks: listing and creating them, reading one and its flow, changing, reopening, deciding and answering one, and
+ * recording its workspace. The day's routes (taskDayRoutes.ts) are installed here before `GET /api/tasks/:ref`,
+ * where they always were.
+ *
+ * These routes come after the `/api/*` sign-in, so each has an actor.
+ */
+
+import type { Hono } from "hono";
+
+import {
+  createTaskBodySchema,
+  listTasksQuerySchema,
+  parseWith,
+  recordTaskWorkspaceBodySchema,
+  reopenTaskBodySchema,
+  taskAnswerBodySchema,
+  taskDecisionBodySchema,
+  updateTaskBodySchema,
+} from "@pier/shared/core";
+import { SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, type TaskResponse } from "@pier/shared/protocol";
+
+import type { DbPool } from "../db/client.ts";
+import type { McpConnections } from "../mcp/connections.ts";
+import { answerTask } from "../tasks/answerTask.ts";
+import { createTask } from "../tasks/createTask.ts";
+import { decideTask } from "../tasks/decideTask.ts";
+import { listTasks } from "../tasks/listTasks.ts";
+import { getTaskFlow } from "../tasks/taskFlow.ts";
+import { checkPrsBeforeDone } from "../tasks/taskPrs.ts";
+import { getTask, withTaskRelease } from "../tasks/taskView.ts";
+import { updateTask } from "../tasks/updateTask.ts";
+import { asksToChangePause } from "../tasks/waitingAction.ts";
+import { recordWorkspace } from "../tasks/workspaces.ts";
+import type { AppDependencies } from "./app.ts";
+import type { DocsRoutesOptions } from "./docsRoutes.ts";
+import { jsonBody, parseSeenCursor, valid, type Env } from "./requestHelpers.ts";
+import { serveTaskDay } from "./taskDayRoutes.ts";
+
+export function serveTasks(
+  app: Hono<Env>,
+  {
+    db,
+    now,
+    release,
+    runActivity,
+    waitingWakes,
+    taskPrs,
+    runnerPauses,
+    mcp,
+    publicPreviewOptions,
+    onTaskChanged,
+    onMessageSent,
+    onDocChanged,
+    onRunEnded,
+    notWokenBy,
+  }: {
+    readonly db: DbPool;
+    readonly now: () => Date;
+    readonly release: AppDependencies["release"];
+    readonly runActivity: AppDependencies["runActivity"];
+    readonly waitingWakes: AppDependencies["waitingWakes"];
+    readonly taskPrs: AppDependencies["taskPrs"];
+    readonly runnerPauses: AppDependencies["runnerPauses"];
+    readonly mcp: McpConnections;
+    readonly publicPreviewOptions: AppDependencies["publicPreviewOptions"];
+    readonly onTaskChanged: AppDependencies["onTaskChanged"];
+    readonly onMessageSent: AppDependencies["onMessageSent"];
+    readonly onDocChanged: AppDependencies["onDocChanged"];
+    readonly onRunEnded: AppDependencies["onRunEnded"];
+    /** `not_woken` for an answer: see `createApp`. */
+    readonly notWokenBy: DocsRoutesOptions["notWokenBy"];
+  },
+): void {
+  app.get("/api/tasks", async (c) => {
+    const query = valid(parseWith(listTasksQuerySchema, c.req.query()));
+    return c.json(await listTasks(db, c.var.actor, query, { runActivity, waitingWakes, release }));
+  });
+
+  app.post("/api/tasks", async (c) => {
+    const body = valid(parseWith(createTaskBodySchema, await jsonBody(c.req)));
+    const { change, notWoken } = await db.transaction(async (tx) => {
+      const made = await createTask(tx, c.var.actor, body);
+      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
+    });
+    onTaskChanged?.(change);
+    // Its brief is a message like any other: those it names hear of it.
+    if (change.said !== undefined) onMessageSent?.(change.said);
+    // So is what it said where it came from.
+    if (change.projection !== undefined) onMessageSent?.(change.projection);
+    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    return c.json(response, 201);
+  });
+
+  serveTaskDay(app, { db, now, live: { runActivity, waitingWakes, release } }); // Before `/:ref`, which would take `day`.
+  app.get("/api/tasks/:ref", async (c) => {
+    const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, release }) };
+    return c.json(response);
+  });
+
+  app.get("/api/tasks/:ref/flow", async (c) => c.json(await getTaskFlow(db, c.var.actor, c.req.param("ref"))));
+
+  app.patch("/api/tasks/:ref", async (c) => {
+    const body = valid(parseWith(updateTaskBodySchema, await jsonBody(c.req)));
+    // A Task is done once its work is merged: its open pull requests are read first, outside the transaction.
+    const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
+    const { change, notWoken } = await db.transaction(async (tx) => {
+      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp, publicPreview: publicPreviewOptions });
+      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
+    });
+    onTaskChanged?.(change);
+    // What the Task reported where it came from is a message like any other.
+    if (change.projection !== undefined) onMessageSent?.(change.projection);
+    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    return c.json(response);
+  });
+
+  app.post("/api/tasks/:ref/reopen", async (c) => {
+    const { note } = valid(parseWith(reopenTaskBodySchema, await jsonBody(c.req)));
+    const { change, notWoken } = await db.transaction(async (tx) => {
+      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), { status: "todo" }, { reopening: note });
+      return { change: made, notWoken: await notWokenBy(tx, [...(made.wakingEventIds ?? []), made.said?.id]) };
+    });
+    onTaskChanged?.(change);
+    if (change.said !== undefined) onMessageSent?.(change.said);
+    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    return c.json(response);
+  });
+
+  for (const [path, decision] of [["approve", "approved"], ["decline", "declined"]] as const) {
+    app.post(`/api/tasks/:ref/${path}`, async (c) => {
+      const body = valid(parseWith(taskDecisionBodySchema, await jsonBody(c.req)));
+      const decide = () =>
+        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now(), publicPreview: publicPreviewOptions }));
+      // A runner's pause changes in the orchestrator's queue, in the decision's transaction (tasks/waitingAction.ts).
+      const changesPause = decision === "approved" && runnerPauses !== undefined && (await asksToChangePause(db, body.waiting_event_id));
+      const change = changesPause
+        ? await runnerPauses.changePauseInOrder(async () => {
+            const decided = await decide();
+            return { value: decided, pause: decided.carriedOut?.done === true ? decided.carriedOut.pause : undefined };
+          })
+        : await decide();
+      for (const run of change.carriedOut?.done === true ? change.carriedOut.endedRuns : []) onRunEnded?.(run);
+      for (const event of change.carriedOut?.done === true ? (change.carriedOut.events ?? []) : []) void [onMessageSent?.(event), onDocChanged?.()];
+      onTaskChanged?.(change);
+      const response: TaskResponse = { task: withTaskRelease(change.task, release) };
+      return c.json(response);
+    });
+  }
+
+  app.post("/api/tasks/:ref/answer", async (c) => {
+    const body = valid(parseWith(taskAnswerBodySchema, await jsonBody(c.req)));
+    const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
+    const { change, notWoken } = await db.transaction(async (tx) => {
+      const made = await answerTask(tx, c.var.actor, c.req.param("ref"), body, seen);
+      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
+    });
+    onTaskChanged?.(change);
+    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    return c.json(response);
+  });
+
+  app.put("/api/tasks/:ref/workspaces", async (c) => {
+    const body = valid(parseWith(recordTaskWorkspaceBodySchema, await jsonBody(c.req)));
+    const task = await db.transaction((tx) => recordWorkspace(tx, c.var.actor, c.req.param("ref"), body));
+    onTaskChanged?.({ task, unblockedWorkroomIds: [] });
+    const response: TaskResponse = { task: withTaskRelease(task, release) };
+    return c.json(response);
+  });
+}

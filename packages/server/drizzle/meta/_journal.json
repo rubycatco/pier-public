@@ -330,6 +330,20 @@
       "when": 1797246227991,
       "tag": "0046_read_state_later",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797283363699,
+      "tag": "0047_two_factor",
+      "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797294035158,
+      "tag": "0048_email",
+      "breakpoints": true
     }
   ]
 }

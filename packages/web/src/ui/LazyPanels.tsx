@@ -61,10 +61,21 @@ export function LazyTaskOverviewSlot({ taskRef }: { readonly taskRef: string }) 
  * Lazy Map (T-679) of a Task (`?v=links`), a Doc or a thread: `center` is `T-42`, `D-12` or `<conversation id>:<seq>`.
  * A Task's also says where it is now and holds its Flow.
  */
-export function LazyTaskLinksSlot({ center, name, inSidebar = false }: { readonly center: string; readonly name?: string | undefined; readonly inSidebar?: boolean }) {
+export function LazyTaskLinksSlot({
+  center,
+  name,
+  inSidebar = false,
+  mentionsOf,
+}: {
+  readonly center: string;
+  readonly name?: string | undefined;
+  readonly inSidebar?: boolean;
+  /** A thread's message (`#general:12`), whose mentions are listed rather than the thread's. */
+  readonly mentionsOf?: string | undefined;
+}) {
   return (
     <LazySlot resetKey={`links:${center}`} label="the map">
-      <LazyTaskLinks center={center} name={name} inSidebar={inSidebar} />
+      <LazyTaskLinks center={center} name={name} inSidebar={inSidebar} mentionsOf={mentionsOf} />
     </LazySlot>
   );
 }

@@ -6,6 +6,9 @@ import {
   type RunnerPackageMetadata,
   SESSION_KEY_HEADER,
   type AttachmentResponse,
+  type TwoFactorEnableBody,
+  type TwoFactorRecoveryCodesResponse,
+  type TwoFactorSetupResponse,
   type ActorsResponse,
   type AgentDetailsResponse,
   type AgentMcpResponse,
@@ -192,6 +195,14 @@ export interface Api {
   me(): Promise<MeResponse>;
   /** Updates the signed-in person's own self-service profile fields (such as `avatar_seed`). */
   updateMe(body: UpdateMeBody): Promise<MeResponse>;
+  /** Two-factor sign-in (only from the page's own sign-in): a new secret to scan, nothing stored yet. */
+  twoFactorSetup(): Promise<TwoFactorSetupResponse>;
+  /** Turns it on with that secret, a code from it, and the password or token; signs out the person's other browsers. */
+  twoFactorEnable(body: TwoFactorEnableBody): Promise<TwoFactorRecoveryCodesResponse>;
+  /** Ten new recovery codes in place of the old ones, after a code. */
+  twoFactorRecoveryCodes(code: string): Promise<TwoFactorRecoveryCodesResponse>;
+  /** Turns it off, after a code. */
+  twoFactorDisable(code: string): Promise<unknown>;
   /** With a target, only those who can see that conversation. */
   actors(target?: string): Promise<ActorsResponse>;
   /** What runs an agent, what it has spent, and its latest Runs. */
@@ -298,6 +309,8 @@ export interface Api {
   markAllRead(kind: InboxReadKind): Promise<MarkAllReadResponse>;
   /** The threads under a channel's messages, with how many replies each has. */
   threads(target: string): Promise<ThreadsResponse>;
+  /** Only the threads under messages `seqs` (at most 50), each with its last replies as one line each. Marks nothing read. */
+  threadPreviews(target: string, seqs: readonly number[]): Promise<ThreadsResponse>;
   /** What refers to a Task, a Doc or a message (`T-42`, `#general:12:3`), newest first, from `offset` on. Marks nothing read. */
   /** What refers to `ref`: each reference, one place's (`place`), or one row per place (`group`). */
   refs(ref: string, offset: number, limit: number, view?: RefsView): Promise<RefsResponse>;
@@ -502,6 +515,10 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     },
     me: () => call("GET", "/api/me"),
     updateMe: (body) => call("PATCH", "/api/me", body),
+    twoFactorSetup: () => call("POST", "/api/me/two-factor/setup", {}),
+    twoFactorEnable: (body) => call("POST", "/api/me/two-factor/enable", body),
+    twoFactorRecoveryCodes: (code) => call("POST", "/api/me/two-factor/recovery-codes", { code }),
+    twoFactorDisable: (code) => call("POST", "/api/me/two-factor/disable", { code }),
     // Archived agents too: the page names them in what they wrote, and leaves them out where one picks someone.
     actors: (target) => call("GET", target === undefined ? "/api/actors?archived=include" : `/api/actors?target=${encodeURIComponent(target)}`),
     agent: (handle) => call("GET", `/api/agents/${encodeURIComponent(handle)}`),
@@ -618,6 +635,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     markRead: (target, upToSeq) => call("POST", conversationPath(target, "read"), { up_to_seq: upToSeq }),
     markAllRead: (kind) => call("POST", "/api/inbox/read", { kind }),
     threads: (target) => call("GET", conversationPath(target, "threads")),
+    threadPreviews: (target, seqs) => call("GET", `${conversationPath(target, "threads")}?previews=${seqs.join(",")}`),
     refs: (ref, offset, limit, view = {}) =>
       call(
         "GET",

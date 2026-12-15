@@ -132,3 +132,27 @@ export function linkStory(links: LinksResponse): LinkStory {
 /** Whether the story has anything besides its center. */
 export const storyIsEmpty = (story: LinkStory): boolean =>
   story.chain.length === 0 && story.left.length === 0 && story.right.length === 0 && story.names.length === 0 && story.namedBy.length === 0;
+
+/**
+ * For each Task or Doc that a relation Pier records joins to the center, that relation in the words the Map writes on
+ * its line (`part of it`, `made from it`): what a place that mentions the center also is to it (T-627). A name in a
+ * brief or a result is no tag: the mention already says it. Relations both ways are all kept, each once.
+ */
+export function mentionTags(links: LinksResponse): ReadonlyMap<string, string> {
+  const byId = new Map(links.nodes.map((node) => [node.id, node]));
+  const tags = new Map<string, string[]>();
+  for (const edge of links.edges) {
+    const side = edge.to === links.center ? "up" : edge.from === links.center ? "down" : undefined;
+    if (side === undefined) continue;
+    const node = byId.get(side === "up" ? edge.from : edge.to);
+    if (node === undefined || node.id === links.center) continue;
+    for (const relation of edge.relations) {
+      const group = groupOf([relation], side, node);
+      if (group === "named" || group === "result_names") continue;
+      const known = tags.get(node.id) ?? [];
+      const line = STORY_GROUPS[group].line;
+      if (!known.includes(line)) tags.set(node.id, [...known, line]);
+    }
+  }
+  return new Map([...tags].map(([id, lines]) => [id, lines.join(" · ")]));
+}

@@ -51,6 +51,9 @@ services:
     image: pier:local
     environment:
       DATABASE_URL: postgres://pier:${PIER_DB_PASSWORD:-pier}@postgres:5432/pier
+      # Email, off while empty: docs/self-hosting.md, "Email and forgotten passwords".
+      PIER_EMAIL_RESEND_API_KEY: ${PIER_EMAIL_RESEND_API_KEY:-}
+      PIER_EMAIL_FROM: ${PIER_EMAIL_FROM:-}
     ports:
       - "127.0.0.1:${PIER_PORT:-3000}:3000"
     volumes:

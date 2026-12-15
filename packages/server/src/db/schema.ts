@@ -164,6 +164,17 @@ export const actors = pgTable(
     authHash: text("auth_hash").unique(),
     /** A person's password for the web page, as `scrypt$N$r$p$salt$hash`; null when they have none. */
     passwordHash: text("password_hash"),
+    // Two-factor sign-in (auth/twoFactor.ts), null while off: the encrypted authenticator secret, the last code step used, unused recovery codes' SHA-256.
+    totpSecret: text("totp_secret"),
+    totpLastStep: bigint("totp_last_step", { mode: "number" }),
+    recoveryCodeHashes: text("recovery_code_hashes").array(),
+    /** A person's email address, lowercased, once they opened the link sent to it (auth/email.ts); null when they have none. */
+    email: text("email").unique(),
+    /**
+     * Goes up whenever an email link sent before should stop working: an address verified or removed, a password set.
+     * Every link carries the value it was made under (auth/emailLinks.ts).
+     */
+    emailLinkVersion: integer("email_link_version").notNull().default(0),
     // Agent defaults. Where a Run actually executes is recorded on the Run.
     defaultRunnerId: uuid("default_runner_id").references((): AnyPgColumn => runners.id, { onDelete: "set null" }),
     allowCloudOverflow: boolean("allow_cloud_overflow").notNull().default(false),
@@ -189,6 +200,8 @@ export const actors = pgTable(
     check("actors_kind_check", isOneOf(table.kind, ACTOR_KINDS)),
     check("actors_archived_agent_check", sql`${table.archivedAt} IS NULL OR ${table.kind} = 'agent'`),
     check("actors_role_check", isOneOf(table.role, ACTOR_ROLES)),
+    check("actors_two_factor_check", sql`(${table.totpSecret} IS NULL) = (${table.recoveryCodeHashes} IS NULL) AND (${table.totpSecret} IS NULL OR ${table.kind} = 'human')`),
+    check("actors_email_check", sql`${table.email} IS NULL OR (${table.kind} = 'human' AND ${table.email} = lower(${table.email}))`),
     check("actors_handle_check", sql`${table.handle} ~ ${sql.raw(`'${HANDLE_PATTERN.source}'`)}`),
     check(
       "actors_avatar_seed_check",

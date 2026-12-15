@@ -9,7 +9,7 @@
  *    onto both the parent message row and the channel header.
  */
 
-import { isRunAtWork, type InboxEntry, type MessageDto, type RunDto } from "@pier/shared/protocol";
+import { isRunAtWork, type ActorDto, type InboxEntry, type MessageDto, type RunDto } from "@pier/shared/protocol";
 
 import { hashForTarget, threadOf } from "../routes.ts";
 import { formatTime, sameCalendarDay } from "../time.ts";
@@ -193,9 +193,29 @@ export function describeLastReply(
   return formatTime(lastReplyAt, new Date(nowMs), timeZone);
 }
 
-/** The repliers a reply bar shows avatars for, newest first; none from an older server. */
-export function replyBarAvatars(repliers: readonly string[] | undefined): readonly string[] {
-  return (repliers ?? []).slice(0, MAX_REPLY_BAR_AVATARS);
+export interface ReplyBarAvatar {
+  readonly handle: string;
+  readonly agent: boolean;
+  readonly seed: string | null | undefined;
+}
+
+/**
+ * The repliers a reply bar shows avatars for, newest first; none from an older server. `/threads` names repliers
+ * by handle while the conversation keys its actors by id, so they are matched here by handle (T-798: looked up by
+ * id, every replier fell back to the default human portrait).
+ */
+export function replyBarAvatars(
+  repliers: readonly string[] | undefined,
+  actors: ReadonlyMap<string, Pick<ActorDto, "handle" | "kind" | "avatar_seed">>,
+): readonly ReplyBarAvatar[] {
+  const shown = (repliers ?? []).slice(0, MAX_REPLY_BAR_AVATARS);
+  if (shown.length === 0) return [];
+  const byHandle = new Map<string, Pick<ActorDto, "kind" | "avatar_seed">>();
+  for (const actor of actors.values()) byHandle.set(actor.handle.toLowerCase(), actor);
+  return shown.map((handle) => {
+    const actor = byHandle.get(handle.toLowerCase());
+    return { handle, agent: actor !== undefined && actor.kind !== "human", seed: actor?.avatar_seed };
+  });
 }
 
 function formatCompactHandles(handles: readonly string[], maxShown = 2): string {

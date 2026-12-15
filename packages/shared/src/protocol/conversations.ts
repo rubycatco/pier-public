@@ -1,0 +1,238 @@
+/** Conversations and their messages on the HTTP API: reading, sending, threads, receipts, search and the channel list. */
+
+import type { ApiErrorResponse } from "./apiErrors.ts";
+import type { DocDto, PublishBlockDto } from "./docs.ts";
+import type { ChannelGuideDto } from "./manage.ts";
+import type { RefsResponse } from "./refs.ts";
+import type { ActorKind, ConversationKind, MessageKind } from "./vocabulary.ts";
+import type { NotWoken } from "./wakes.ts";
+
+export interface ConversationDto {
+  readonly id: string;
+  readonly kind: ConversationKind;
+  readonly name: string | null;
+  /**
+   * How the caller addresses this conversation: `#name` for an open channel, `@handle`
+   * of the other participant for a DM, `T-42` for a Task's workroom, `#name:12`
+   * for the thread under message 12 of an open channel, `@handle:12` (the other
+   * participant again) for a thread kept read-only under message 12 of a DM (none are made
+   * since T-669), the id for anything else
+   * (including archived channels and threads under archived channels).
+   */
+  readonly target: string;
+  /** When the conversation (or a thread's parent channel) was archived; absent when open. */
+  readonly archived_at?: string | null | undefined;
+  /**
+   * The handles of the two of a direct conversation, or of the one a thread is under, sorted: present only when the
+   * owner reads it in the web page without being one of them (T-235). Such a conversation is read-only to the owner,
+   * and `target` is then its id, or `<direct conversation id>:<seq>` for a thread.
+   */
+  readonly between?: readonly [string, string] | undefined;
+}
+
+export interface MessageDto {
+  readonly id: string;
+  readonly conversation_id: string;
+  readonly conv_seq: number;
+  readonly sender_id: string;
+  readonly sender_handle: string;
+  readonly kind: MessageKind;
+  readonly content: string;
+  /** Actor ids of the handles mentioned in `content`, with everyone an `@all` in it reached. */
+  readonly mentions: readonly string[];
+  /** How many a person's `@all` reached (protocol/mentions.ts); absent on any other message. */
+  readonly mentions_all?: number | undefined;
+  /** On a `projection`: the Task it reports on, such as `T-42`, which is also the target of the Task's conversation. */
+  readonly task_ref?: string | undefined;
+  /**
+   * On a `projection` written when a Task starts to wait for a person: the `waiting_event_id` of that
+   * question, so the page tells a projection of what is asked now from an earlier one.
+   */
+  readonly waiting_event_id?: string | undefined;
+  /**
+   * Set on a message the server wrote on its own, such as a new build saying which Tasks' pull requests went
+   * live with it. It is shown as Pier server's: `sender_id` is only the actor it is stored under (the owner),
+   * and the message is news for that actor as well.
+   */
+  readonly by_server?: true | undefined;
+  /**
+   * On the event a wake its sender set for itself left when it came back (`pier wake`): the wake's number. Shown runs
+   * of these fold into one line (`foldWakeReturns`). Absent on any other message, and from an older server.
+   */
+  readonly wake_return?: number | undefined;
+  readonly created_at: string;
+  /**
+   * How many replies the thread under this message has, when it has one. The
+   * thread's target is the message's own conversation and `conv_seq`, such as `#general:12` or `@keel:12`.
+   */
+  readonly thread_replies?: number | undefined;
+  /**
+   * How many `chat` replies the thread under this message has, when it has a thread
+   * (`0` when the thread holds only automatic Task projections or system events). Absent
+   * when the message has no thread, or from an older server.
+   */
+  readonly thread_chat_replies?: number | undefined;
+  /**
+   * On a message a person wrote: how far each actor it was meant for has got with it. The actors are fixed
+   * when it is sent: those it mentions, the other person in a direct conversation or a thread under one, and whoever had the Task
+   * then, in a Task's conversation. Absent on any other message.
+   */
+  readonly receipts?: readonly ReceiptDto[] | undefined;
+  /** For the agent that asked to publish Docs only, on the record of the decision: what preflight blocked then. */
+  readonly publish_blocks?: readonly PublishBlockDto[] | undefined;
+}
+
+/** `GET /api/conversations/:target/threads`: the threads under the messages of a channel or a DM, newest message first. */
+export interface ThreadsResponse {
+  readonly threads: readonly {
+    /** The `conv_seq` of the message the thread is under. */
+    readonly seq: number;
+    /** `#general:12` for an open channel, `@keel:12` for a DM, or the thread's conversation id when its channel is archived. */
+    readonly target: string;
+    readonly replies: number;
+    /** How many of the thread's entries are `chat` replies (`0` when all are Task projections or events). Absent from an older server. */
+    readonly chat_replies?: number | undefined;
+    /** When the newest `chat` reply was sent (`null`: none); with `repliers`, the 3 newest repliers, absent from an older server. */
+    readonly last_reply_at?: string | null | undefined;
+    readonly repliers?: readonly string[] | undefined;
+    /** Only with `?previews=<seq>,…` (≤ 50; lists just those): the last 3 `chat` replies, oldest first. Reads nothing. */
+    readonly latest_replies?: readonly ThreadReplyPreview[] | undefined;
+  }[];
+}
+
+/** One reply in a thread's preview under its message: its text on one line, at most 120 characters (T-655). */
+export interface ThreadReplyPreview { readonly sender_handle: string; readonly text: string }
+
+/**
+ * `pending`: not yet given to the actor. `received`: its runtime took input that held the message in full.
+ * `read`: the actor read it, or a turn that was given it in full ended well.
+ */
+export const RECEIPT_STATES = ["pending", "received", "read"] as const;
+export type ReceiptState = (typeof RECEIPT_STATES)[number];
+
+export interface ReceiptDto {
+  readonly actor_id: string;
+  readonly handle: string;
+  readonly kind: ActorKind;
+  readonly state: ReceiptState;
+  /** When the actor reached `state`; absent for `pending`, and for `read` known only from a read cursor. */
+  readonly at?: string | undefined;
+}
+
+/** At most this many messages' receipts are asked for at once. */
+export const MAX_RECEIPTS_SPAN = 1_000;
+
+/** `GET /api/conversations/:target/receipts?from_seq=<n>&to_seq=<n>`: the receipts of the messages in that stretch. */
+export interface ReceiptsResponse {
+  /** By message id; a message without receipts is left out. */
+  readonly receipts: Readonly<Record<string, readonly ReceiptDto[]>>;
+}
+
+/** `GET /api/conversations/:target/messages` */
+export interface ReadMessagesResponse {
+  readonly conversation: ConversationDto;
+  /** Ascending by `conv_seq`. */
+  readonly messages: readonly MessageDto[];
+  readonly last_seq: number;
+  /** The caller's read cursor after this request. */
+  readonly last_read_seq: number;
+  /** With `refs=all|new`: what refers to the Task, the Doc or the thread's message, among what the caller may see. */
+  readonly refs?: RefsResponse | undefined;
+}
+
+/** `GET /api/search?q=<words>[&in=<target>][&limit=<n>][&sort=newest]`: messages that contain every word, the best match first. */
+export interface SearchResult {
+  readonly conversation: ConversationDto;
+  readonly message: MessageDto;
+}
+
+/** A Doc whose title or latest text has every word. */
+export interface SearchDocResult {
+  readonly doc: DocDto;
+  /** Up to `MAX_SEARCH_DOC_LINES` lines of its latest text that hold a word, in order, each cut at `MAX_SEARCH_LINE_LENGTH` characters. */
+  readonly lines: readonly string[];
+}
+
+export const MAX_SEARCH_DOC_LINES = 3;
+export const MAX_SEARCH_LINE_LENGTH = 200;
+
+export interface SearchResponse {
+  readonly results: readonly SearchResult[];
+  /** True when more messages matched than `results` holds. */
+  readonly truncated: boolean;
+  /** The best match first (highest number first with `sort=newest`). */
+  readonly docs: readonly SearchDocResult[];
+  /** True when more Docs matched than `docs` holds. */
+  readonly docs_truncated: boolean;
+}
+
+/** `POST /api/conversations/:target/messages` */
+export interface SendMessageBody {
+  readonly content: string;
+  /** Sending the same key again returns the first message and stores nothing. */
+  readonly idempotency_key?: string | undefined;
+  /** Send even though the Freshness Gate would refuse. */
+  readonly force?: boolean | undefined;
+}
+
+export interface SendMessageResponse {
+  readonly message: MessageDto;
+  /** True when `idempotency_key` matched an earlier send. */
+  readonly replayed: boolean;
+  /** Agents the message would have woken, had the limit on agents waking agents not been reached. */
+  readonly not_woken?: NotWoken | undefined;
+  /** Archived agents the message would have woken (a mention, or a direct message to one), by handle. */
+  readonly not_woken_archived?: readonly string[] | undefined;
+  /**
+   * Those the message mentioned and put in the channel, not in it until then (the owner's mention in a channel or a
+   * thread under one; see `ActorDto.joins_on_mention`). Absent when it put no one there, and on a replay.
+   */
+  readonly joined?: { readonly channel: string; readonly handles: readonly string[] } | undefined;
+}
+
+/** Body of the 409 the Freshness Gate answers with. */
+export interface UnseenMessagesResponse extends ApiErrorResponse {
+  /** What the sender has not seen, oldest first. */
+  readonly unseen: readonly MessageDto[];
+  /** True when there are more unseen messages than `unseen` holds. */
+  readonly unseen_truncated: boolean;
+  /** The cursor the gate judged by: what the sender stated, or else its read cursor. */
+  readonly seen_up_to_seq: number;
+}
+
+/** `GET /api/channels`: the channels the caller can see, by name. */
+export interface ChannelsResponse {
+  readonly channels: readonly (ConversationDto & {
+    readonly member: boolean;
+    /**
+     * How many agents in the channel watch it (a person's new message there wakes them), and how many are on standby.
+     * Only counts: who they are is for those who may see who is in it (`GET /api/channels/:name/members`). Absent from
+     * an older server.
+     */
+    readonly watching_count?: number;
+    readonly standby_count?: number;
+    /** The Doc bound to the channel as its guide; null when there is none, or none the caller can see. */
+    readonly guide?: ChannelGuideDto | null;
+    /**
+     * When the caller pinned the channel to the top of their sidebar, as an ISO-8601 timestamp so pins stay in the
+     * order they were added across devices; null when not pinned. Absent from an older server.
+     */
+    readonly pinned_at?: string | null | undefined;
+    /** Where the caller put it in its sidebar section, from 0; null until placed (protocol/sidebar.ts). */
+    readonly sidebar_position?: number | null | undefined;
+    /** The names it had before it was renamed, which still name it (`#old`, `#old:12`). Absent from an older server. */
+    readonly former_names?: readonly string[];
+  })[];
+}
+
+/** `POST /api/conversations/:target/pin`: pins or unpins a visible open channel, direct message, or unarchived Doc in the caller's own sidebar. */
+export interface PinChannelBody {
+  readonly pinned: boolean;
+}
+
+export interface PinChannelResponse {
+  readonly id: string;
+  readonly target: string;
+  readonly pinned: boolean;
+  readonly pinned_at: string | null;
+}

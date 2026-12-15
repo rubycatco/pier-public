@@ -10,7 +10,7 @@ it("accounts for each public error code and routes every exported error class th
   // The HTTP handlers and the daemon proxy also return some errors directly.
   // Older servers could return STANDBY_REFUSED before the watch route replaced standby.
   type DirectOrRetired =
-    | "UNAUTHENTICATED" | "TOO_MANY_ATTEMPTS" | "NOT_READY" | "INTERNAL" | "RUNNER_PAUSED"
+    | "UNAUTHENTICATED" | "TOO_MANY_ATTEMPTS" | "SECOND_FACTOR_REQUIRED" | "NOT_READY" | "INTERNAL" | "RUNNER_PAUSED"
     | "SERVER_UNREACHABLE" | "WORKSPACE_UNAVAILABLE" | "STANDBY_REFUSED";
   expectTypeOf<Thrown | DirectOrRetired>().toEqualTypeOf<ApiErrorCode>();
 });

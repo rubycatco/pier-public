@@ -7,8 +7,10 @@ import { parseArgs } from "node:util";
 
 import { attachmentStoreFromEnv, StorageConfigError } from "./attachments/store.ts";
 import { githubWebhookSecretFromEnv } from "./github/webhook.ts";
+import { emailSenderFromEnv } from "./email/sender.ts";
 import { createMcpConnections, mcpConnectionsFromEnv } from "./mcp/connections.ts";
 import { setPassword } from "./auth/passwords.ts";
+import { turnOffTwoFactorByHandle } from "./auth/twoFactor.ts";
 import { addToChannel, createAgent, createChannel, createRunner, moveAgent, serverCommand } from "./admin.ts";
 import { AlreadyBootstrappedError, bootstrapOwner, bootstrapWorkspace } from "./bootstrap.ts";
 import { connectDatabase, type DbTx } from "./db/client.ts";
@@ -36,6 +38,9 @@ const USAGE = `Usage: pier-server <command>
                PIER_GITHUB_WEBHOOK_SECRET: the webhook secret of a GitHub App whose webhook URL is <this server>/api/github/webhook.
                A signed delivery about a pull request makes the server ask the daemons how the Tasks' pull requests stand
                within seconds instead of at the next 2-minute round. Without it the server takes no deliveries.
+               PIER_EMAIL_RESEND_API_KEY and PIER_EMAIL_FROM, both or neither: send email through Resend (resend.com), from an
+               address on a domain verified there, such as "Pier <pier@example.com>". People can then add an email address in
+               Settings and reset a forgotten password by it. Links in emails use https:// with the name the page was opened under.
                PIER_ASYNC_MESSAGE_COMMIT=1: sending, reading and marking read do not wait for the database to flush each commit
                to disk, for a database whose disk stalls. A database crash can then lose messages the server already accepted:
                docs/self-hosting.md, "A database whose disk stalls", before you set it.
@@ -58,7 +63,10 @@ const USAGE = `Usage: pier-server <command>
                                  on them, in the web page (Manage)
   password <handle>
                Set a person's password for the web page; it signs them out everywhere.
-               Asks for it twice at a terminal, otherwise reads it from standard input.
+               Asks for it twice at a terminal, otherwise reads it from standard input. Two-factor sign-in stays as it was.
+  two-factor off <handle>
+               Turn off a person's two-factor sign-in, for when they lost both their authenticator app and
+               their recovery codes. They sign in with their password alone and can turn it on again in Settings.
   agent create <handle>
                Add an agent, working on the only runner, in #general.
                --runtime <name>  claude (default), codex, antigravity, pi, kimi, dsh or minimax-code
@@ -132,9 +140,11 @@ async function runServer(): Promise<void> {
   }
   let mcp;
   let githubWebhookSecret;
+  let emailSender;
   try {
     mcp = createMcpConnections(mcpConnectionsFromEnv(process.env));
     githubWebhookSecret = githubWebhookSecretFromEnv(process.env);
+    emailSender = emailSenderFromEnv(process.env);
   } catch (error) {
     console.error(error instanceof Error ? error.message : error);
     process.exit(1);
@@ -152,9 +162,11 @@ async function runServer(): Promise<void> {
     },
     webRoot: webBuilt ? webRoot : undefined,
     memoryRoot: join(dataDir, "memory"),
+    twoFactorKeyPath: join(dataDir, "two-factor.key"),
     attachmentStore,
     mcp,
     githubWebhookSecret,
+    emailSender,
     runnerPackage: process.env.PIER_RUNNER_PACKAGE_DIR ? await loadRunnerPackage(process.env.PIER_RUNNER_PACKAGE_DIR) : undefined,
   });
   console.log(`Pier server listening on ${server.url}`);
@@ -318,6 +330,20 @@ async function change<T>(work: (tx: DbTx) => Promise<T>, report: (result: T) => 
   }
 }
 
+async function runTwoFactor(args: string[]): Promise<void> {
+  const [action, handle, ...extra] = args;
+  if (action !== "off" || handle === undefined || extra.length > 0) {
+    console.error("Usage: pier-server two-factor off <handle>");
+    process.exitCode = 2;
+    return;
+  }
+  const name = handle.replace(/^@/, "");
+  return change(
+    (tx) => turnOffTwoFactorByHandle(tx, handle),
+    (wasOn) => (wasOn ? `Turned off two-factor sign-in for @${name}: the password alone signs in now.` : `@${name} did not have two-factor sign-in on. Nothing changed.`),
+  );
+}
+
 async function runAgent(args: string[]): Promise<void> {
   const { values, positionals } = parseArgs({
     args,
@@ -432,6 +458,9 @@ async function runCommand(name: string, rest: string[]): Promise<void> {
       break;
     case "password":
       await runPassword(rest);
+      break;
+    case "two-factor":
+      await runTwoFactor(rest);
       break;
     case "agent":
       await runAgent(rest);

@@ -1,8 +1,8 @@
 /**
  * End-to-end WebKit check of where the page shows what refers to a Task, a Doc or a message (T-236): without
  * scrolling, even when a long Task workroom or thread opens at its latest message on a phone, a button says in
- * how many places it is referred to, and one click lists them. Nothing is shown where nothing refers to it, and
- * the Docs index fills a wide screen.
+ * how many places it is mentioned, and one click lists them: for a Task or a Doc in its Links view (T-627), for a
+ * thread's message in a dialog. Nothing is shown where nothing refers to it, and the Docs index fills a wide screen.
  */
 
 import type { Page } from "playwright";
@@ -19,10 +19,20 @@ async function inViewport(page: Page, selector: string): Promise<boolean> {
   });
 }
 
-/** Clicks the entry and returns the refs the References dialog lists, then closes it with Escape. */
+/** Clicks the entry and returns the refs the Links view lists under "Mentioned in", whose first is in view. */
+async function listedInLinks(page: Page, selector: string, ref: string): Promise<string[]> {
+  await page.locator(selector).first().click();
+  const rows = page.locator(`[data-links-mentions="${ref}"] [data-ref-source]`);
+  await rows.first().waitFor();
+  await expect.poll(() => inViewport(page, `[data-links-mentions="${ref}"] [data-ref-source]`)).toBe(true);
+  const listed = await rows.evaluateAll((each) => each.map((row) => row.getAttribute("data-ref-source")));
+  return listed.filter((one): one is string => one !== null);
+}
+
+/** Clicks the entry and returns the refs the "Mentioned in" dialog lists, then closes it with Escape. */
 async function listedFrom(page: Page, selector: string): Promise<string[]> {
   await page.locator(selector).first().click();
-  const dialog = page.getByRole("dialog", { name: "References" });
+  const dialog = page.getByRole("dialog", { name: "Mentioned in" });
   await dialog.locator("[data-ref-source]").first().waitFor();
   // The dialog opens with the focus on its list, not on Close, whose ring would read as an error (T-575).
   expect(await page.evaluate("document.activeElement?.getAttribute('aria-label') ?? ''")).not.toBe("Close");
@@ -42,6 +52,8 @@ describeWeb("References entries in WebKit", () => {
     const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "A long workroom", home: channel });
     const { task: quiet } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "Nobody names this one", home: channel });
     const { doc } = await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "A referred Doc", content: "Body.", home: channel });
+    // Work under the Doc, so its Map draws the work above the list.
+    for (const title of ["First part", "Second part"]) await api("POST", "/api/tasks", { title, home: channel, labels: { outcome: doc.ref } });
     for (let n = 1; n <= 40; n += 1) await send(task.ref, `Workroom note ${n}.\n\nSecond line so it takes room.`);
     const root = await send(channel, "The root of a long thread.");
     const thread = `${channel}:${root}`;
@@ -64,13 +76,14 @@ describeWeb("References entries in WebKit", () => {
       const stripEntry = `section[aria-label="Task ${task.ref}"] ${taskEntry}`;
       await page.locator(stripEntry).waitFor();
       expect(await page.locator(taskEntry).count()).toBe(1);
-      expect(await page.locator(stripEntry).getAttribute("aria-label")).toBe("Referenced in 2 places");
+      expect(await page.locator(stripEntry).getAttribute("aria-label")).toBe("Mentioned in 2 places");
       await page.locator("[data-message-scroller]", { hasText: "Seen by whoever sees" }).waitFor({ state: "attached" });
       expect(await page.locator(`section[aria-label="Task ${task.ref}"]`, { hasText: "Seen by whoever sees" }).count()).toBe(0);
       expect((await page.locator(`section[aria-label="Task ${task.ref}"]`).boundingBox())?.height ?? 999).toBeLessThan(60);
       expect(await inViewport(page, taskEntry)).toBe(true);
       expect(await page.locator("[data-referenced-in]").count()).toBe(0);
-      expect(await listedFrom(page, taskEntry)).toEqual([`${doc.ref}:${docNote}`, `${channel}:${citing}`]);
+      expect(await listedInLinks(page, taskEntry, task.ref)).toEqual([`${doc.ref}:${docNote}`, `${channel}:${citing}`]);
+      await page.waitForURL(`**/#/t/${task.ref}?v=links`);
       expect((await page.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
       // The Task in a channel's side pane: one entry, in the pane's fixed header, beside the Task's number.
@@ -78,16 +91,16 @@ describeWeb("References entries in WebKit", () => {
       const paneEntry = `section[aria-label="Task ${task.ref}"] header ${taskEntry}`;
       await page.locator(paneEntry).waitFor();
       expect(await page.locator(`section[aria-label="Task ${task.ref}"] ${taskEntry}`).count()).toBe(1);
-      expect(await page.locator(paneEntry).getAttribute("aria-label")).toBe("Referenced in 2 places");
+      expect(await page.locator(paneEntry).getAttribute("aria-label")).toBe("Mentioned in 2 places");
       expect(await inViewport(page, paneEntry)).toBe(true);
-      expect(await listedFrom(page, paneEntry)).toHaveLength(2);
+      expect(await listedInLinks(page, paneEntry, task.ref)).toHaveLength(2);
 
       // A thread opened at its latest reply: the root message's entry is in the pane's fixed header.
       await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${root}`)}`, { waitUntil: "networkidle" });
       const threadEntry = `section[aria-label^="Thread under message ${root}"] header [data-references-entry="${thread}"]`;
       await page.locator(threadEntry).waitFor();
       expect(await page.locator(`[data-references-entry="${thread}"]`).count()).toBe(1);
-      expect(await page.locator(threadEntry).getAttribute("aria-label")).toBe("Referenced in 1 place");
+      expect(await page.locator(threadEntry).getAttribute("aria-label")).toBe("Mentioned in 1 place");
       expect(await inViewport(page, threadEntry)).toBe(true);
       expect(await listedFrom(page, threadEntry)).toEqual([`${channel}:${citing}`]);
 
@@ -101,10 +114,30 @@ describeWeb("References entries in WebKit", () => {
       const docEntry = `[data-doc-masthead] [data-references-entry="${doc.ref}"]`;
       await desk.locator(docEntry).waitFor();
       expect(await desk.locator(docEntry).innerText()).toBe("1");
-      expect(await desk.locator(docEntry).getAttribute("aria-label")).toBe("Referenced in 1 place");
+      expect(await desk.locator(docEntry).getAttribute("aria-label")).toBe("Mentioned in 1 place");
       expect(await inViewport(desk, docEntry)).toBe(true);
       expect(await desk.locator(`[data-referenced-in="${doc.ref}"]`).count()).toBe(1);
-      expect(await listedFrom(desk, docEntry)).toEqual([`${channel}:${citing}`]);
+      expect(await listedInLinks(desk, docEntry, doc.ref)).toEqual([`${channel}:${citing}`]);
+      await desk.waitForURL(`**/#/d/${doc.ref}?v=links`);
+
+      // The links come late: the list stays in view as they arrive above it. They fail: the list is still there.
+      const late = Promise.withResolvers<void>();
+      await desk.route("**/api/links**", async (route) => {
+        await late.promise;
+        await route.continue();
+      });
+      await desk.goto(`${server.url}/#/d/${doc.ref}`, { waitUntil: "networkidle" });
+      await desk.locator(docEntry).waitFor();
+      expect(await listedInLinks(desk, docEntry, doc.ref)).toEqual([`${channel}:${citing}`]);
+      late.resolve();
+      await desk.locator(`[data-links="${doc.ref}"] [data-link-node]`).first().waitFor({ state: "attached" }).catch(() => undefined);
+      await expect.poll(() => inViewport(desk, `[data-links-mentions="${doc.ref}"] [data-ref-source]`)).toBe(true);
+      await desk.unroute("**/api/links**");
+      await desk.route("**/api/links**", (route) => route.fulfill({ status: 500, contentType: "application/json", body: '{"error":{"code":"INTERNAL","message":"Links failed"}}' }));
+      await desk.goto(`${server.url}/#/d/${doc.ref}?v=links`, { waitUntil: "networkidle" });
+      await desk.locator(`[data-links="${doc.ref}"] [role="alert"]`).waitFor();
+      await desk.locator(`[data-links-mentions="${doc.ref}"] [data-ref-source="${channel}:${citing}"]`).waitFor();
+      await desk.unroute("**/api/links**");
 
       // The Docs index fills a wide screen: the list is no longer held to 67rem.
       await desk.goto(`${server.url}/#/docs`, { waitUntil: "networkidle" });

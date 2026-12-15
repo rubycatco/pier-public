@@ -51,22 +51,13 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-577: the `push_outcomes` table and its check; recording and reading live in server/src/push/outcomes.ts.
   // T-602: the `mcp_grants` and `mcp_calls` tables; granting and calling live in server/src/mcp/.
   // T-687: `read_states.later_until`/`later_seq`, their check and index; Later lives in server/src/inbox/later.ts.
-  "packages/server/src/db/schema.ts": 1326,
+  // T-748: the three columns of two-factor sign-in on actors, and their check.
+  // T-750: a person's verified email address and the version of their email links, and their check.
+  "packages/server/src/db/schema.ts": 1339,
   // T-666: the hooks that draw ```mermaid blocks; drawing and checking them live in server/src/docs/publicDiagram.ts.
   // T-702: the cases that draw a Doc reference; finding and resolving them live in server/src/docs/publicDocRefs.ts.
   "packages/server/src/docs/publicMarkdown.ts": 1289,
   "packages/server/src/docs/publicPreflight.ts": 956,
-  // T-255: lowered from 1138 when the Docs' routes moved to http/docsRoutes.ts; a new domain's routes go in a `serveX` of their own.
-  // T-251: serveCollab and its import; the routes live in http/collabRoutes.ts.
-  // T-263: installs the route-template middleware before authentication and the public routes.
-  // T-586: serveConversationUsage and its import; the routes live in http/conversationUsageRoutes.ts.
-  // T-603: serveAgentMcp and its import; the route lives in http/agentMcpRoutes.ts.
-  // T-602: passing the MCP connections to Task changes and decisions, and how upstream is called to its routes in http/mcpRoutes.ts.
-  // T-649: serveRuntimeAccounts and its import; the routes live in http/runtimeAccountRoutes.ts.
-  // T-688: GitHub's webhook secret and serveGithubWebhook with its import, before the sign-in; the route lives in http/githubRoutes.ts.
-  // T-687: serveLater, its import and its live-update hook; the routes live in http/laterRoutes.ts.
-  // T-737: the runners' liveness says what a paused one drains for.
-  "packages/server/src/http/app.ts": 946,
   // T-217: a Run is started only on the runtime its agent has now.
   // T-239: no Run starts for an agent archived since its need was found.
   // T-263: imports timing for reconcile passes and detaches work queued by HTTP requests.
@@ -76,32 +67,10 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // `runner:drain` for its pause, and forgets it with the pause.
   // T-737: an upgrade's announcing and stopping of busy Task Runs, in its queue; the rules live in runs/upgradeInterrupt.ts.
   "packages/server/src/runs/orchestrator.ts": 1638,
-  // T-228: the Docs' request schemas moved to core/docs.ts.
-  // T-217: `runtime` in the agent update body.
-  // T-239: `archived=include` on GET /api/actors.
-  // T-247: search's `sort`.
-  // T-251: the two query schemas of the collaboration map.
-  // T-421: exporting core/sidebar.ts.
-  // T-577: `push_installation`, shared by both forms of the sign-in body.
-  // T-602: one line each for the MCP grants' vocabulary and schemas, which live in mcp.ts beside it.
-  // T-602: `mcp` on `run:deliver`.
-  // T-649: one line each for the account frames, which live in runtimeAccounts.ts beside it, and `account_switched`.
-  // T-737: the schema of `runner:drain`.
-  "packages/shared/src/core/index.ts": 940,
   "packages/shared/src/protocol/avatar.ts": 1309,
   // T-649: the account frames in the unions, and `account_switched` on `run:turn_end`; they live in runtimeAccounts.ts.
   // T-737: `runner:drain` and `DRAIN_REPORT_FEATURE`.
   "packages/shared/src/protocol/daemonFrames.ts": 832,
-  // T-239: `archived_at` on an actor and an agent's details, and `not_woken_archived` on a sent message.
-  // T-251: exporting protocol/collab.ts.
-  // T-402: `mentions_all` on a message, and exporting protocol/mentions.ts.
-  // T-410: exporting protocol/saved.ts.
-  // T-421: `sidebar_position` on a channel and an actor, and exporting protocol/sidebar.ts.
-  // T-585: `needs_me_message` on an inbox entry.
-  // T-591: exporting protocol/links.ts.
-  // T-602: one line each for the MCP grants' vocabulary and schemas, which live in mcp.ts beside it.
-  // T-737: `runner_paused` and `paused_by`; what a paused computer waits for.
-  "packages/shared/src/protocol/index.ts": 828,
   "packages/web/src/manage/manageView.ts": 866,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.
@@ -109,7 +78,8 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   "packages/web/src/sidebar.ts": 971,
   "packages/web/src/ui/AgentDetails.tsx": 831,
   // T-212: the Doc's "Referenced in" (References.tsx).
-  "packages/web/src/ui/DocPage.tsx": 1927,
+  // T-627: its "Mentioned in N places" opens its Map at that list.
+  "packages/web/src/ui/DocPage.tsx": 1929,
   "packages/web/src/ui/DocPublicPreview.tsx": 850,
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.

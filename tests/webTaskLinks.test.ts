@@ -31,6 +31,13 @@ describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
       assignee: agent.handle,
       brief: `After ${piece.ref} went live, the reminder shows twice.`,
     });
+    // A brief that names a reply in the thread under the asking message, not the message itself.
+    const answered = await post(`${channel}:${asked}`, "Start with the reminders.");
+    const { task: readsReply } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Read the reply",
+      assignee: agent.handle,
+      brief: `As ${channel}:${asked}:${answered} says.`,
+    });
 
     // The longest status, so that a phone's graph box is as crowded as it gets.
     await api("PATCH", `/api/tasks/${piece.ref}`, { status: "in_progress" }, agent.token);
@@ -96,8 +103,11 @@ describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
       expect(await recentered.locator(`[data-map-group="chain"] [data-link-node="${channel}:${asked}"]`).count()).toBe(1);
       // The outline stays open, as it was left.
       await recentered.getByRole("region", { name: "Came from" }).locator(`[data-link-item="${plan.ref}"]`).waitFor();
-      // A node opens what it is.
-      await recentered.locator(`[data-link-mention="${followUp.ref}"]`).getByRole("link", { name: followUp.ref, exact: true }).click();
+      // The follow-up's brief only names it: it is under "Mentioned in" (T-627), not again as a chip, and opens from there.
+      const mentioned = recentered.locator(`[data-links-mentions="${piece.ref}"] [data-ref-source^="${followUp.ref}:"]`);
+      await mentioned.waitFor();
+      expect(await recentered.locator(`[data-link-mention="${followUp.ref}"]`).count()).toBe(0);
+      await mentioned.getByRole("link", { name: new RegExp(`^${followUp.ref}:`) }).first().click();
       await expect.poll(() => page.url()).toContain(followUp.ref);
 
       // From the thread under the message the plan came from, beside its draft.
@@ -109,6 +119,8 @@ describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
       const madeHere = fromThread.getByRole("region", { name: "Led to" }).locator(`[data-link-item="${plan.ref}"]`);
       await madeHere.waitFor();
       expect(await madeHere.innerText()).toContain("made here · reports here");
+      // The thread's "Mentioned in" is its message's (T-627), so a brief naming only a reply stays a chip.
+      await fromThread.locator(`[data-map-mentions] [data-link-mention="${readsReply.ref}"]`).waitFor();
       expect(await reply.isVisible()).toBe(false);
       await page.locator("[data-thread-links]").click();
       expect(await reply.inputValue()).toBe("a draft to keep");
@@ -117,13 +129,14 @@ describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
     }
   });
 
-  it("opens a Doc's Map: its Tasks under it on the map, a mere name below it, and back to its text", { timeout: 90_000 }, async ({
+  it("opens a Doc's Map: its Tasks under it on the map, what mentions it below, and back to its text", { timeout: 90_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const { agent } = workspace;
     const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The phone route", content: "# The phone route\n\nDo A.\n" });
     const { task: part } = await api<TaskResponse>("POST", "/api/tasks", { title: "Fix the push", assignee: agent.handle, labels: { outcome: doc.ref } });
     const { task: named } = await api<TaskResponse>("POST", "/api/tasks", { title: "Only reads it", assignee: agent.handle, brief: `Background: ${doc.ref}.` });
+    await api("POST", `/api/conversations/${part.ref}/messages`, { content: `Follows ${doc.ref}.` });
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
     try {
       const page = await context.newPage();
@@ -135,9 +148,14 @@ describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
       });
       await page.goto(`${server.url}/#/d/${doc.ref}?v=links`, { waitUntil: "networkidle" });
       const graph = page.locator(`[data-links="${doc.ref}"] [data-map]`);
-      // The Task under it is on the map; the one that only names it is a mention below it.
+      // The Task under it is on the map. Below, what mentions it (T-627): the Task under it says so; the one whose
+      // brief only names it is listed there, and not again as a chip.
       await graph.locator(`[data-map-group="under_it"] [data-link-node="${part.ref}"]`).waitFor();
-      expect(await page.locator(`[data-links="${doc.ref}"] [data-map-mentions] [data-link-mention="${named.ref}"]`).count()).toBe(1);
+      const mentions = page.locator(`[data-links-mentions="${doc.ref}"]`);
+      await mentions.locator(`[data-ref-source^="${named.ref}:"]`).waitFor();
+      expect(await mentions.locator(`[data-ref-source^="${part.ref}:"] [data-ref-tag]`).innerText()).toBe("part of it");
+      expect(await mentions.locator(`[data-ref-source^="${named.ref}:"] [data-ref-tag]`).count()).toBe(0);
+      expect(await page.locator(`[data-links="${doc.ref}"] [data-map-mentions] [data-link-mention="${named.ref}"]`).count()).toBe(0);
       await page.waitForTimeout(1_000);
       expect(reads).toEqual([]);
       await page.locator("header[data-doc-toolbar]").getByRole("link", { name: "Text", exact: true }).click();

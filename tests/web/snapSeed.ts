@@ -305,6 +305,10 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     })
   ).doc.ref;
   for (const ref of [plan, reminders, push, header, followUp]) await api("PATCH", `/api/tasks/${ref}`, { labels: { outcome: route } });
+  // Places that only name the route Doc (T-627): a channel message, the push's workroom, a Task's brief.
+  await post(channel, `The route is written up in ${route}; ada still checks three things on her phone.`, keel.token);
+  await post(push, `Grouping follows ${route}: one push per conversation.`, keel.token);
+  await task("Write the store listing", secondAgent.handle, `The listing copy follows ${route}, route A.`);
 
   // A plan review between two agents, then the owner's approval (T-677): a long Markdown answer and its request.
   const handoff = await task("Draw who woke whom in the usage timeline", keel.handle);

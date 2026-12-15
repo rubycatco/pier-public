@@ -6,7 +6,9 @@ import type { LoginBody } from "@pier/shared/protocol";
 import { ApiError, signIn } from "../api/client.ts";
 import { clearPushResume, loadPushResume } from "../pwa/pushSettings.ts";
 import { offersPushResume, renewalDaysLeft, renewalNotice } from "../pwa/signInNotices.ts";
+import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
 import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -31,26 +33,32 @@ function RenewalNotice({ notificationsOn }: { readonly notificationsOn: boolean 
   const [secret, setSecret] = useState("");
   const [checking, setChecking] = useState(false);
   const [problem, setProblem] = useState<string>();
+  /** With two-factor sign-in, the code typed once the server asked for it: the password or token waits here meanwhile. */
+  const [code, setCode] = useState<string>();
   const daysLeft = renewalDaysLeft(expiresAt, Date.now());
   if (daysLeft === undefined) return null;
+  const ready = secret !== "" && (code === undefined || codeReady(code));
+  const close = (): void => { setOpen(false); setSecret(""); setCode(undefined); setProblem(undefined); };
 
   const submit = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (secret === "" || checking) return;
-    const body: LoginBody = withToken ? { token: secret.trim() } : { handle: me.handle, password: secret };
+    if (!ready || checking) return;
+    const first: LoginBody = withToken ? { token: secret.trim() } : { handle: me.handle, password: secret };
+    const body: LoginBody = code === undefined ? first : { ...first, code: typedCode(code) };
     setChecking(true);
     setProblem(undefined);
     try {
       // On failure nothing changes: the current sign-in goes on until it ends.
       const { actor } = await signIn(body);
       // The page stays (see `signedInAgain`): so does this notice, for the next time it is due.
-      setOpen(false);
-      setSecret("");
+      close();
       setChecking(false);
       signedInAgain(actor);
       return;
     } catch (error) {
-      setProblem(error instanceof ApiError && error.code === "UNAUTHENTICATED"
+      if (asksForCode(error)) setCode("");
+      else if (code !== undefined) setProblem(codeProblem(error, messageOf));
+      else setProblem(error instanceof ApiError && error.code === "UNAUTHENTICATED"
         ? withToken ? "The server knows no person with this token." : "Wrong password."
         : messageOf(error));
     }
@@ -62,24 +70,35 @@ function RenewalNotice({ notificationsOn }: { readonly notificationsOn: boolean 
       <span>{renewalNotice(daysLeft, notificationsOn)}</span>
       {open ? (
         <form onSubmit={(event) => void submit(event)} className="flex flex-wrap items-center justify-center gap-2">
-          <label htmlFor="renew-secret" className="sr-only">{withToken ? "API token" : `Password for @${me.handle}`}</label>
-          <input
-            id="renew-secret"
-            type="password"
-            autoComplete={withToken ? "off" : "current-password"}
-            autoFocus
-            value={secret}
-            onChange={(event) => setSecret(event.target.value)}
-            placeholder={withToken ? "pier_usr_…" : `Password for @${me.handle}`}
-            className={`${FIELD} w-48 py-0.5`}
-          />
-          <button type="submit" disabled={secret === "" || checking} className={PRIMARY_BUTTON}>
-            {checking ? "Checking…" : "Sign in"}
+          {code === undefined ? (
+            <>
+              <label htmlFor="renew-secret" className="sr-only">{withToken ? "API token" : `Password for @${me.handle}`}</label>
+              <input
+                id="renew-secret"
+                type="password"
+                autoComplete={withToken ? "off" : "current-password"}
+                autoFocus
+                value={secret}
+                onChange={(event) => setSecret(event.target.value)}
+                placeholder={withToken ? "pier_usr_…" : `Password for @${me.handle}`}
+                className={`${FIELD} w-48 py-0.5`}
+              />
+            </>
+          ) : (
+            <>
+              <label htmlFor="renew-code" className="sr-only">Two-factor code</label>
+              <SecondFactorInput id="renew-code" value={code} onChange={setCode} className={`${FIELD} w-48 py-0.5`} compact />
+            </>
+          )}
+          <button type="submit" disabled={!ready || checking} className={PRIMARY_BUTTON}>
+            {checking ? "Checking…" : code === undefined ? "Sign in" : "Verify"}
           </button>
-          <button type="button" className={QUIET_BUTTON} onClick={() => { setWithToken(!withToken); setSecret(""); setProblem(undefined); }}>
-            {withToken ? "Use password" : "Use API token"}
-          </button>
-          <button type="button" className={QUIET_BUTTON} onClick={() => { setOpen(false); setSecret(""); setProblem(undefined); }}>
+          {code === undefined && (
+            <button type="button" className={QUIET_BUTTON} onClick={() => { setWithToken(!withToken); setSecret(""); setProblem(undefined); }}>
+              {withToken ? "Use password" : "Use API token"}
+            </button>
+          )}
+          <button type="button" className={QUIET_BUTTON} onClick={close}>
             Cancel
           </button>
           {problem !== undefined && <p role="alert" className={`${ALERT} w-full text-xs`}>{problem}</p>}

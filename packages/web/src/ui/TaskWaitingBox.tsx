@@ -11,6 +11,7 @@ import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/
 import { DANGER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm } from "./QuestionCardForm.tsx";
+import { openMentionsInLinks } from "./openMentions.ts";
 import { ReferencesChip } from "./References.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
@@ -227,7 +228,7 @@ export function TaskWaitingBox({
           >
             {task.title}
           </h2>
-          {phone && <ReferencesChip refText={task.ref} compact />}
+          {phone && <ReferencesChip refText={task.ref} compact onOpen={() => openMentionsInLinks(task.ref)} />}
         </div>
       )}
       {!dock && (

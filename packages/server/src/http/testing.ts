@@ -293,8 +293,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         body: {},
         headers: credentials(caller),
       }),
-    threads: (caller: Caller, target: string) =>
-      call<ThreadsResponse>(caller.token, "GET", `/api/conversations/${encodeURIComponent(target)}/threads`, {
+    threads: (caller: Caller, target: string, previews?: string) =>
+      call<ThreadsResponse>(caller.token, "GET", `/api/conversations/${encodeURIComponent(target)}/threads${previews === undefined ? "" : `?previews=${encodeURIComponent(previews)}`}`, {
         headers: credentials(caller),
       }),
     setWake: (caller: Caller, body: unknown) =>

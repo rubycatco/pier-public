@@ -1512,7 +1512,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         expect(barBox).not.toBeNull();
         expect(bodyBox).not.toBeNull();
         expect(barBox!.width).toBeGreaterThanOrEqual(bodyBox!.width - 1);
-        expect(barBox!.height).toBeLessThanOrEqual(40);
+        // Its summary line stays one short line; reply previews under it (and their 4px margins) add their own height.
+        const preview = replyBar.locator("[data-reply-preview]");
+        const previewHeight = (await preview.count()) === 0 ? 0 : (await preview.boundingBox())!.height + 4;
+        expect(barBox!.height - previewHeight).toBeLessThanOrEqual(40);
       }
 
       // T-133: Channel welcome card, desktop quick-open thread toolbar action on existing threads,
@@ -1610,7 +1613,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         const bodyBox = await mPage.locator(`li[data-conv-seq="${seq}"] > div.min-w-0`).boundingBox();
         expect(barBox).not.toBeNull();
         expect(barBox!.width).toBeGreaterThanOrEqual(bodyBox!.width - 1);
-        expect(barBox!.height).toBeLessThanOrEqual(44);
+        const preview = mPage.locator(`[data-reply-bar-row="${seq}"] [data-reply-preview]`);
+        const previewHeight = (await preview.count()) === 0 ? 0 : (await preview.boundingBox())!.height + 4;
+        expect(barBox!.height - previewHeight).toBeLessThanOrEqual(44);
       }
       const mHeaderUnreadBox = await mPage
         .locator(`[data-header-unread-threads="${mentionedRoot.message.conv_seq}"]`)

@@ -26,10 +26,13 @@ import {
 const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   maxEntryScriptBytes: 200_000,
   // Main measured 45,481 bytes on 2026-12-14; a change only to lazy chunks renames their hashes in the entry and
-  // moved it by about 25 bytes either way (T-751), so the cap keeps room for that noise.
-  maxEntryScriptBrotliBytes: 45_700,
-  maxInitialJsTotalBytes: 1_335_000,
-  maxInitialJsBrotliBytes: 360_000,
+  // moved it by about 25 bytes either way (T-751), so the cap keeps room for that noise. The sign-in form's
+  // two-factor code step (T-748) added about 790 bytes: 46,269 measured.
+  maxEntryScriptBrotliBytes: 46_500,
+  // Main measured 1,338,300 and 359,772 (Brotli) on 2026-12-14; the sign-in page's Forgot password? entry and the
+  // emailed links' lazy page (T-750) added about 1,830 and 400: 1,340,128 and 360,167 measured.
+  maxInitialJsTotalBytes: 1_342_000,
+  maxInitialJsBrotliBytes: 360_600,
   expectedPrecachedFontCount: 5,
   maxPrecachedFontBytes: 200_000,
 };

@@ -1,6 +1,7 @@
 /**
  * `POST /auth/login` and `POST /auth/logout`: how the web page signs in and out.
  * The page holds half of its sign-in, the session cookie the other half (see webSessions.ts).
+ * A person with two-factor sign-in (twoFactor.ts) sends a code too.
  */
 
 import { eq } from "drizzle-orm";
@@ -16,10 +17,12 @@ import { actors } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError } from "../errors.ts";
 import { loginThrottle, type LoginThrottle } from "./loginThrottle.ts";
 import { hashPassword, verifyPassword } from "./passwords.ts";
-import { authenticate, type Actor } from "./tokens.ts";
-import { endWebSession, isOwnOrigin, SESSION_DAYS, startPasswordSession, startWebSession } from "./webSessions.ts";
+import { authenticate, hashToken, type Actor } from "./tokens.ts";
+import { hasTwoFactor, startCheckedSession, type CheckedSignIn } from "./twoFactor.ts";
+import { noTwoFactorKey, type TwoFactorKey } from "./twoFactorKey.ts";
+import { endWebSession, isOwnOrigin, SESSION_DAYS, type RenewedSignIn, type StartedWebSession } from "./webSessions.ts";
 
-/** A sign-in is a handle and a password, or a token: far less than this. Anyone may send one, so it is read no further. */
+/** A sign-in is a handle and a password, or a token, and maybe a code: far less than this. Anyone may send one, so it is read no further. */
 const MAX_LOGIN_BODY_BYTES = 8 * 1024;
 
 /** Checked against when the handle has no password, so a wrong handle takes as long as a wrong password. */
@@ -47,17 +50,52 @@ export function requireOwnPageRead(c: Context): void {
   }
 }
 
-/** A person signed in, with the hash of the password they used when they used one. */
-type SignedIn = Actor & { readonly verifiedHash?: string };
+/** How a sign-in went. */
+type SignInOutcome =
+  | { readonly kind: "session"; readonly actor: Actor; readonly session: StartedWebSession }
+  | { readonly kind: "refused" }
+  | { readonly kind: "second_factor_required" }
+  | { readonly kind: "wrong_code" }
+  | { readonly kind: "throttled"; readonly retryAfterSeconds: number; readonly tokenHelps: boolean };
 
-/** The person the body signs in, undefined when it signs in nobody, or in how many seconds to try a password again. */
-async function personSignedInBy(db: DbPool, throttle: LoginThrottle, login: LoginBody): Promise<SignedIn | undefined | { readonly retryAfterSeconds: number }> {
+/** How much a checked sign-in counts against the limits: a wrong code is a failure, a missing one neither. */
+const counted = (checked: CheckedSignIn): boolean | undefined => (checked.kind === "session" ? true : checked.kind === "wrong_code" ? false : undefined);
+
+function outcomeOf(checked: CheckedSignIn, actor: Actor): SignInOutcome {
+  switch (checked.kind) {
+    case "session":
+      return { kind: "session", actor, session: checked.session };
+    case "changed":
+      // The password or token changed while it was being checked: the old one signs nobody in.
+      return { kind: "refused" };
+    default:
+      return { kind: checked.kind };
+  }
+}
+
+const throttled = (retryAfterSeconds: number, tokenHelps: boolean): SignInOutcome => ({ kind: "throttled", retryAfterSeconds, tokenHelps });
+
+/**
+ * Signs the person in whom the body names, by password or token, and by a code when they have two-factor
+ * sign-in. Codes are counted against the person's handle whichever way in, so a token is no way around them.
+ */
+async function signIn(db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, login: LoginBody, renewed: RenewedSignIn | undefined): Promise<SignInOutcome> {
   if ("token" in login) {
     const actor = await authenticate(db, `Bearer ${login.token}`, undefined);
-    return actor?.kind === "human" ? actor : undefined;
+    if (actor?.kind !== "human") return { kind: "refused" };
+    const finish = () => startCheckedSession(db, { actorId: actor.id, firstFactor: { authHash: hashToken(login.token) }, code: login.code, key, renewed });
+    // Without a code nothing is guessed: a token alone is not limited, as before two-factor sign-in.
+    if (login.code === undefined) return outcomeOf(await finish(), actor);
+    let outcome: SignInOutcome = { kind: "refused" };
+    const retryAfterSeconds = await throttle.attempt(actor.handle, async () => {
+      const checked = await finish();
+      outcome = outcomeOf(checked, actor);
+      return counted(checked);
+    });
+    return retryAfterSeconds === undefined ? outcome : throttled(retryAfterSeconds, false);
   }
   const handle = login.handle.replace(/^@/, "").toLowerCase();
-  let person: SignedIn | undefined;
+  let outcome: SignInOutcome = { kind: "refused" };
   const retryAfterSeconds = await throttle.attempt(handle, async () => {
     const [found] = await db
       .select({
@@ -72,20 +110,33 @@ async function personSignedInBy(db: DbPool, throttle: LoginThrottle, login: Logi
       .where(eq(actors.handle, handle));
     const matches = await verifyPassword(login.password, found?.passwordHash ?? (await NO_SUCH_PASSWORD));
     if (found === undefined || found.passwordHash === null || found.kind !== "human" || !matches) return false;
-    person = {
-      id: found.id,
-      kind: found.kind,
-      handle: found.handle,
-      role: found.role,
-      avatarSeed: found.avatarSeed,
-      verifiedHash: found.passwordHash,
-    };
-    return true;
+    const { passwordHash, ...actor } = found;
+    const checked = await startCheckedSession(db, { actorId: found.id, firstFactor: { passwordHash }, code: login.code, key, renewed });
+    outcome = outcomeOf(checked, actor);
+    return counted(checked);
   });
-  return retryAfterSeconds === undefined ? person : { retryAfterSeconds };
+  if (retryAfterSeconds === undefined) return outcome;
+  // A token gets past the password's limit, not past a code's.
+  const [person] = await db.select({ id: actors.id }).from(actors).where(eq(actors.handle, handle));
+  return throttled(retryAfterSeconds, person === undefined || !(await hasTwoFactor(db, person.id)));
 }
 
-export function serveWebLogin(app: Hono<{ Variables: { actor: Actor } }>, { db }: { db: DbPool }): void {
+/** The answer to an attempt the limits refused. */
+export function tooManyAttempts(c: Context, retryAfterSeconds: number, tokenHelps: boolean): Response {
+  c.header("retry-after", String(retryAfterSeconds));
+  const minutes = Math.ceil(retryAfterSeconds / 60);
+  const wait = `Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}`;
+  const tooMany: ApiErrorResponse = {
+    error: { code: "TOO_MANY_ATTEMPTS", message: `Too many sign-in attempts. ${wait}${tokenHelps ? ", or sign in with your API token" : ""}.` },
+  };
+  return c.json(tooMany, 429);
+}
+
+/** Serves signing in and out; returns the sign-in limits, which changing two-factor sign-in shares (twoFactorRoutes.ts). */
+export function serveWebLogin(
+  app: Hono<{ Variables: { actor: Actor } }>,
+  { db, twoFactorKey = noTwoFactorKey }: { db: DbPool; twoFactorKey?: TwoFactorKey | undefined },
+): LoginThrottle {
   const throttle = loginThrottle();
   const small = bodyLimit({
     maxSize: MAX_LOGIN_BODY_BYTES,
@@ -98,30 +149,24 @@ export function serveWebLogin(app: Hono<{ Variables: { actor: Actor } }>, { db }
     });
     const parsed = parseWith(loginBodySchema, body);
     if (!parsed.ok) throw new InvalidRequestError(parsed.message);
-    const actor = await personSignedInBy(db, throttle, parsed.value);
-    if (actor !== undefined && "retryAfterSeconds" in actor) {
-      c.header("retry-after", String(actor.retryAfterSeconds));
-      const minutes = Math.ceil(actor.retryAfterSeconds / 60);
-      const tooMany: ApiErrorResponse = {
-        error: {
-          code: "TOO_MANY_ATTEMPTS",
-          message: `Too many sign-in attempts. Try again in ${minutes === 1 ? "a minute" : `${minutes} minutes`}, or sign in with your API token.`,
-        },
-      };
-      return c.json(tooMany, 429);
-    }
-    if (actor === undefined) {
-      return c.json(refused("Wrong handle or password, or a token that is not a person's."), 401);
-    }
     // Signing in again on this device, before its sign-in ends, keeps this installation's notifications on.
     const [previousCookie, previousKey, installation] = [getCookie(c, SESSION_COOKIE), c.req.header(SESSION_KEY_HEADER), parsed.value.push_installation];
     const renewed = previousCookie && previousKey && installation ? { previous: { cookie: previousCookie, key: previousKey }, installation } : undefined;
-    const session =
-      actor.verifiedHash === undefined
-        ? await db.transaction((tx) => startWebSession(tx, actor.id, new Date(), renewed))
-        : await startPasswordSession(db, actor.id, actor.verifiedHash, renewed);
-    // The password changed while it was being checked: the old one signs nobody in.
-    if (session === undefined) return c.json(refused("Wrong handle or password, or a token that is not a person's."), 401);
+    const outcome = await signIn(db, throttle, twoFactorKey, parsed.value, renewed);
+    switch (outcome.kind) {
+      case "throttled":
+        return tooManyAttempts(c, outcome.retryAfterSeconds, outcome.tokenHelps);
+      case "refused":
+        return c.json(refused("Wrong handle or password, or a token that is not a person's."), 401);
+      case "second_factor_required":
+        return c.json<ApiErrorResponse>(
+          { error: { code: "SECOND_FACTOR_REQUIRED", message: "Type the code your authenticator app shows, or one of your recovery codes." } },
+          401,
+        );
+      case "wrong_code":
+        return c.json(refused("That code is not right. Type the code your authenticator app shows now, or one of your recovery codes."), 401);
+    }
+    const { actor, session } = outcome;
     setCookie(c, SESSION_COOKIE, session.cookie, {
       httpOnly: true,
       sameSite: "Strict",
@@ -144,4 +189,5 @@ export function serveWebLogin(app: Hono<{ Variables: { actor: Actor } }>, { db }
     deleteCookie(c, SESSION_COOKIE, { path: "/" });
     return c.json({ signed_out: true });
   });
+  return throttle;
 }

@@ -6,22 +6,28 @@
  * - after `overall` failures in the window, across all handles (guessing at
  *   many handles, or at ones that do not exist), every password sign-in is;
  * - at most `concurrent` passwords are checked at once.
- * Signing in with an API token is not limited: a token is not guessed.
+ * Signing in with an API token is not limited: a token is not guessed. The code
+ * of two-factor sign-in is, on either way in, and so is the password checked
+ * again to turn two-factor sign-in on (auth/twoFactor.ts).
  * The counts live in this process and start over when it restarts.
  */
 
 export const LOGIN_LIMITS = { concurrent: 4, perHandle: 5, overall: 50, windowMs: 15 * 60_000 } as const;
 
+/** Limits of the same kinds, for another throttle (auth/emailRoutes.ts). */
+export type ThrottleLimits = { readonly [K in keyof typeof LOGIN_LIMITS]: number };
+
 export interface LoginThrottle {
   /**
    * Checks a password for `handle` with `verify` unless a limit refuses it, and
-   * records the outcome. Returns undefined when it went ahead, or else in how
-   * many seconds to try again.
+   * records the outcome: true clears the handle's failures, false is one more,
+   * undefined neither (the password was right but a code is still to come).
+   * Returns undefined when it went ahead, or else in how many seconds to try again.
    */
-  attempt(handle: string, verify: () => Promise<boolean>): Promise<number | undefined>;
+  attempt(handle: string, verify: () => Promise<boolean | undefined>): Promise<number | undefined>;
 }
 
-export function loginThrottle(limits: typeof LOGIN_LIMITS = LOGIN_LIMITS): LoginThrottle {
+export function loginThrottle(limits: ThrottleLimits = LOGIN_LIMITS): LoginThrottle {
   /** Times of recent failures, oldest first: for each handle, and for all of them. */
   const byHandle = new Map<string, number[]>();
   let overall: number[] = [];
@@ -48,9 +54,10 @@ export function loginThrottle(limits: typeof LOGIN_LIMITS = LOGIN_LIMITS): Login
 
       checking += 1;
       try {
-        if (await verify()) {
+        const outcome = await verify();
+        if (outcome === true) {
           byHandle.delete(handle);
-        } else {
+        } else if (outcome === false) {
           const at = Date.now();
           byHandle.set(handle, [...(byHandle.get(handle) ?? []), at]);
           overall.push(at);

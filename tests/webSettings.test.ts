@@ -25,7 +25,7 @@ describeWeb("Owner settings", () => {
       await channel.goto(`${server.url}/#/c/${workspace.channelName}`);
       const composer = channel.locator("[data-composer-box] textarea");
       await composer.fill("A draft stays here.");
-      expect(requests.some((url) => /assets\/(harbor-|pier-titles-|inter-variable-)/.test(url))).toBe(false);
+      expect(requests.some((url) => /assets\/(harbor-|ark-pixel-|inter-variable-)/.test(url))).toBe(false);
 
       await original.press("ArrowRight");
       expect(await pixel.isChecked()).toBe(true);

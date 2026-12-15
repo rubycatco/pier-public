@@ -83,22 +83,6 @@ export async function startWebSession(tx: DbTx, actorId: string, now = new Date(
   return { ...session, pushKept };
 }
 
-/**
- * Starts a session for a person who signed in with the password whose hash is
- * `verifiedHash`, unless that password has changed since it was checked.
- * Locks the person's row, so a password change, which deletes their sessions,
- * comes wholly before or wholly after: it never misses the session made here.
- * Undefined when the password changed.
- */
-export async function startPasswordSession(
-  db: DbPool, actorId: string, verifiedHash: string, renewed?: RenewedSignIn,
-): Promise<StartedWebSession | undefined> {
-  return db.transaction(async (tx) => {
-    const [person] = await tx.select({ passwordHash: actors.passwordHash }).from(actors).where(eq(actors.id, actorId)).for("update");
-    return person?.passwordHash === verifiedHash ? startWebSession(tx, actorId, new Date(), renewed) : undefined;
-  });
-}
-
 export async function endWebSession(db: DbPool, session: WebSession): Promise<void> {
   await db.delete(webSessions).where(eq(webSessions.tokenHash, sessionHash(session)));
 }

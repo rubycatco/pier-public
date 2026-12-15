@@ -33,6 +33,12 @@ Run `bootstrap` once per empty database. Choose a handle without `@` (1–32 low
 | Web password | `docker compose run --rm pier password ada` prompts twice. Use at least eight characters. | Sign in as `ada` in the browser. Running the command again signs you out everywhere. |
 | Owner API token | The **Owner API token** line of `bootstrap`, shown once. The server keeps only a hash. | Optional: set `PIER_TOKEN` for [your CLI](development.md#the-pier-command), or choose **Sign in with an API token instead**. |
 
+To make a leaked password not enough, turn on **Settings → Sign-in → Two-factor sign-in**: signing in to the web page then also takes a code from an authenticator app, whether you sign in with your password or your API token, and turning it on signs out your other browsers. Save the ten recovery codes it shows: each signs in once in place of a code. The CLI, agents and computers keep using their tokens without a code. If you lose both your phone and your recovery codes, turn it off from the server and sign in with your password:
+
+```bash
+docker compose run --rm pier two-factor off ada
+```
+
 Without `--no-agent`, as in `bootstrap --owner ada --agent kit --runtime claude`, `bootstrap` also creates agent `kit` on a computer called `local` and prints that computer's **Runner token** once, for a daemon you start yourself with `PIER_RUNNER_TOKEN` ([development](development.md) uses this). The install command cannot take over `local`: it always adds a new computer.
 
 After **Add a computer**, open your account menu → **Manage → Computers**. Check that the computer is **Online**, and add an agent on it under **Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
@@ -115,9 +121,20 @@ docker compose exec -T postgres pg_restore -U 'pier' -d 'pier' --exit-on-error <
 docker compose run --rm --no-deps -T --entrypoint tar 'pier' -C /data -xf - < "$backup/data.tar"
 ```
 
-Keep the drill isolated from real runners and outbound push services. Run `docker compose up -d --wait` there. Check a known message, an attachment and an agent’s memory: sign in to the web page, or use [your CLI](development.md#the-pier-command) with the owner's API token (`pier read '#general'`, `pier download <attachment link>`), and [clone the agent's memory](running-agents.md#memory) from the restored server. The restored server answers to the same tokens and passwords. To recover onto a new host for real, keep the `COMPOSE_FILE` line and point the domain's DNS records at the new host.
+Keep the drill isolated from real runners and outbound push services. Run `docker compose up -d --wait` there. Check a known message, an attachment and an agent’s memory: sign in to the web page, or use [your CLI](development.md#the-pier-command) with the owner's API token (`pier read '#general'`, `pier download <attachment link>`), and [clone the agent's memory](running-agents.md#memory) from the restored server. The restored server answers to the same tokens and passwords. Two-factor codes from the app need the file `two-factor.key` from `/data` as well, which the `data.tar` holds; a server restored without it still asks for a code but only takes recovery codes, until `two-factor off` turns it off. To recover onto a new host for real, keep the `COMPOSE_FILE` line and point the domain's DNS records at the new host.
 
 For an upgrade, choose the desired tag with `git fetch --tags` and `git tag --list`. Check out that tag and run `docker compose up -d --build --wait`. Then, on each computer, run the command from **Add a computer** again: it waits for the agents' turns to end, moves the service to the package the server now offers, and changes nothing when it runs that one already. Skip `bootstrap`, and check a fresh reply. A computer running a daemon in a terminal instead: pause it, let active turns finish, stop the daemon with Ctrl-C, check out the same tag there, rebuild the CLI and start it again, then resume it. If migrations changed the schema, going back may require restoring both stores together, losing later writes.
+
+## Email and forgotten passwords
+
+Without email, a forgotten password is reset only from the server, with `password` as in [The first sign-in](#the-first-sign-in). With email, people can do it themselves: each adds an address under **Settings → Sign-in → Email**, confirmed by a link sent to it, and the sign-in page then offers **Forgot password?**, which emails a link to set a new one. The link works once, for 30 minutes, and signs out every browser of that person. It does not sign anyone in, and it is no way around [two-factor sign-in](#the-first-sign-in): the next sign-in still takes a code.
+
+Pier sends email through [Resend](https://resend.com). Verify a domain there, which takes a few DNS records, and make an API key that may only send. Then give the server both:
+
+- `PIER_EMAIL_RESEND_API_KEY`: the API key.
+- `PIER_EMAIL_FROM`: the sender, an address on that domain, such as `Pier <pier@example.com>`.
+
+With Docker, put both lines in the checkout's `.env` and run `docker compose up -d --wait`; [compose.yaml](../compose.yaml) passes them to the server. On Fly, run `fly secrets set PIER_EMAIL_RESEND_API_KEY=<key> PIER_EMAIL_FROM='Pier <pier@example.com>'`, which restarts the server. Setting only one of the two stops the server at start, naming the other. Links in the emails use `https://` and the name the page was opened under, one of `PIER_ALLOWED_HOSTS`; on `localhost` or `127.0.0.1` they use `http://`. To turn email off, remove both and restart: addresses stay stored but nothing is sent, and the page offers neither **Email** nor **Forgot password?**.
 
 ## Pull request results from GitHub, sooner
 

@@ -1,7 +1,8 @@
 /**
  * What refers to a Task, a Doc or a message (T-212): `GET /api/refs`, one row per place (T-219), the place referred
  * to most recently first, a page at a time; a place's count opens its references. Only what the viewer may see is
- * listed and counted, and listing it marks nothing read.
+ * listed and counted, and listing it marks nothing read. Shown as "Mentioned in": in the Map of a Task, a Doc
+ * or a thread (T-627), and in a dialog for a single message.
  */
 
 import { useInfiniteQuery } from "@tanstack/react-query";
@@ -69,8 +70,11 @@ function SourceRow({
   refText,
   nested,
   onFollow,
+  tag,
 }: {
   readonly source: RefSourceDto;
+  /** What Pier also records between this place and what it mentions (`part of it`), from the Map. */
+  readonly tag?: string | undefined;
   readonly refText: string;
   /** Listed under its place's row, which already names the place. */
   readonly nested: boolean;
@@ -107,7 +111,13 @@ function SourceRow({
         >
           {source.ref}
         </a>
-        {who !== undefined && <span className="min-w-0 flex-1 truncate font-medium text-ink-900 dark:text-ink-50">{who}</span>}
+        {who !== undefined && <span className="min-w-0 truncate font-medium text-ink-900 dark:text-ink-50">{who}</span>}
+        {tag !== undefined && (
+          <span data-ref-tag className="shrink-0 rounded-full bg-ink-100 px-1.5 py-px text-[11px] font-medium text-ink-700 ring-1 ring-ink-200 ring-inset dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700">
+            {tag}
+          </span>
+        )}
+        <span className="flex-1" />
         <time
           dateTime={source.at}
           title={formatFullDateTime(source.at, displayTimeZone)}
@@ -127,7 +137,7 @@ function SourceRow({
               onClick={() => setOpened((was) => !was)}
             >
               <Icon name="chevronDown" className={`size-3.5 transition-transform ${opened ? "" : "-rotate-90"}`} />
-              {count} references in {place}
+              {count} mentions in {place}
             </button>
           )}
           {madeFrom && (
@@ -158,6 +168,7 @@ export function ReferencesList({
   place,
   onFollow,
   enabled = true,
+  tagOf,
 }: {
   readonly refText: string;
   /** Only this place's references, each on its own. */
@@ -165,6 +176,8 @@ export function ReferencesList({
   /** Called when a place is followed, such as to close the dialog the list is in. */
   readonly onFollow?: (() => void) | undefined;
   readonly enabled?: boolean | undefined;
+  /** A label for a place's row, such as the relation the Map also shows for it. */
+  readonly tagOf?: ((source: RefSourceDto) => string | undefined) | undefined;
 }) {
   const { query, sources, total } = useRefs(refText, enabled, place);
   const pad = place === undefined ? "px-4" : "pr-4 pl-3";
@@ -176,11 +189,11 @@ export function ReferencesList({
     );
   }
   if (total === undefined) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Loading…</p>;
-  if (total === 0) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Nothing refers to {refText} yet.</p>;
+  if (total === 0) return <p className={`${pad} py-3 text-sm text-ink-500 dark:text-ink-400`}>Nothing mentions {refText} yet.</p>;
   return (
     <div>
       <ul
-        aria-label={place === undefined ? `Places that refer to ${refText}` : `References to ${refText} in ${place}`}
+        aria-label={place === undefined ? `Places that mention ${refText}` : `Mentions of ${refText} in ${place}`}
         className="divide-y divide-ink-200/80 dark:divide-ink-700/70"
       >
         {sources.map((source) => (
@@ -190,6 +203,7 @@ export function ReferencesList({
             refText={refText}
             nested={place !== undefined}
             onFollow={onFollow}
+            tag={tagOf?.(source)}
           />
         ))}
       </ul>
@@ -204,8 +218,13 @@ export function ReferencesList({
   );
 }
 
+/** How many places refer to `ref`, once known: the same request as the list's first page. */
+export function useRefsTotal(ref: string, enabled = true): number | undefined {
+  return useRefs(ref, enabled).total;
+}
+
 /**
- * A Task's or a Doc's "Referenced in": how many places refer to it, folded until opened, then the list a page at
+ * A Task's or a Doc's "Mentioned in": how many places refer to it, folded until opened, then the list a page at
  * a time. Nothing is shown while nothing refers to it.
  */
 export function ReferencedIn({ refText, className = "" }: { readonly refText: string; readonly className?: string }) {
@@ -224,11 +243,11 @@ export function ReferencedIn({ refText, className = "" }: { readonly refText: st
 }
 
 const placesCount = (total: number) => (total === 1 ? "1 place" : `${total} places`);
-const placesLabel = (total: number) => `Referenced in ${placesCount(total)}`;
+const placesLabel = (total: number) => `Mentioned in ${placesCount(total)}`;
 
 /**
- * Where a page shows, without scrolling, how many places refer to `refText` (T-236): a button that opens the
- * References dialog. Nothing is shown while nothing refers to it. `compact` shows only the icon and the count, for a
+ * Where a page shows, without scrolling, how many places refer to `refText` (T-236): a button that opens them,
+ * with `onOpen` in the Map (T-627), otherwise in a dialog. Nothing is shown while nothing refers to it. `compact` shows only the icon and the count, for a
  * pane's fixed header; `enabled: false` asks nothing, such as for another two's direct conversation, whose
  * references the viewer may not list.
  */
@@ -237,11 +256,14 @@ export function ReferencesChip({
   compact = false,
   enabled = true,
   className = "",
+  onOpen,
 }: {
   readonly refText: string;
   readonly compact?: boolean | undefined;
   readonly enabled?: boolean | undefined;
   readonly className?: string | undefined;
+  /** Shows the places somewhere else than the dialog, such as the Map. */
+  readonly onOpen?: (() => void) | undefined;
 }) {
   const { total } = useRefs(refText, enabled);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
@@ -253,9 +275,9 @@ export function ReferencesChip({
       ref={buttonRef}
       type="button"
       data-references-entry={refText}
-      aria-haspopup="dialog"
+      aria-haspopup={onOpen === undefined ? "dialog" : undefined}
       aria-label={compact ? label : undefined}
-      onClick={() => setOpen(true)}
+      onClick={() => (onOpen === undefined ? setOpen(true) : onOpen())}
       className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500 ${className}`}
     >
       <Icon name="backlink" className="size-3.5" />
@@ -270,7 +292,7 @@ export function ReferencesChip({
   );
 }
 
-/** "References" from a message's menu: what refers to that message, in a dialog that Escape closes. */
+/** "Mentioned in" from a message's menu: what refers to that message, in a dialog that Escape closes. */
 export function MessageReferencesDialog({
   refText,
   openerRef,
@@ -290,8 +312,8 @@ export function MessageReferencesDialog({
       onClose={onClose}
       initialFocus={listRef}
       finalFocus={() => (openerRef.current?.isConnected === true ? openerRef.current : true)}
-      title="References"
-      subtitle={refText === undefined ? undefined : total === undefined || total === 0 ? `What refers to ${refText}` : `${placesCount(total)} ${total === 1 ? "refers" : "refer"} to ${refText}`}
+      title="Mentioned in"
+      subtitle={refText === undefined ? undefined : total === undefined || total === 0 ? `What mentions ${refText}` : `${placesCount(total)} ${total === 1 ? "mentions" : "mention"} ${refText}`}
     >
       {refText !== undefined && (
         <div ref={listRef} tabIndex={-1} className="outline-none">
@@ -336,7 +358,7 @@ export function MessageRefsProvider({ target, children }: { readonly target: str
 }
 
 /**
- * A message's "Copy reference" and "References" menu actions. `refTarget` is the target of the conversation the
+ * A message's "Copy reference" and "Mentioned in" menu actions. `refTarget` is the target of the conversation the
  * message is in where it differs from the list's (a thread's root message); `copy` puts text on the clipboard.
  */
 export function useReferenceActions(
@@ -352,7 +374,7 @@ export function useReferenceActions(
   const reference = messageRefFor(target, seq, me.handle);
   const actions: MenuAction[] = [{ label: "Copy reference", onSelect: () => copy(reference, `Copied ${reference}`, "Could not copy the reference") }];
   if (scope !== undefined) {
-    actions.push({ label: "References", handsOffFocus: true, onSelect: () => scope.openRefs(reference, triggerRef.current) });
+    actions.push({ label: "Mentioned in", handsOffFocus: true, onSelect: () => scope.openRefs(reference, triggerRef.current) });
   }
   return actions;
 }

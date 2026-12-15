@@ -13,6 +13,8 @@ import { getRequestListener } from "@hono/node-server";
 import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
 
 import { setDeployedCommit, startRequestCounts, timeRequests } from "./slowOperations.ts";
+import { twoFactorKeyFile } from "./auth/twoFactorKey.ts";
+import type { EmailSender } from "./email/sender.ts";
 import { createDaemonHub } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
@@ -51,6 +53,8 @@ export interface ServerOptions {
   readonly webRoot?: string | undefined;
   /** Directory the agents' memory repositories are kept in. Without it the server serves none. */
   readonly memoryRoot?: string | undefined;
+  /** The file two-factor sign-in's key is kept in (auth/twoFactorKey.ts); without it two-factor sign-in cannot be turned on. */
+  readonly twoFactorKeyPath?: string | undefined;
   readonly attachmentsRoot?: string | undefined;
   readonly attachmentStore?: FileStore | undefined;
   /** The remote MCP servers this server calls for agents. Without it there is none. */
@@ -61,6 +65,8 @@ export interface ServerOptions {
   readonly prWatchIntervalMs?: number;
   /** `PIER_GITHUB_WEBHOOK_SECRET`: GitHub's signed deliveries bring those questions forward (T-688). Without it they are not taken. */
   readonly githubWebhookSecret?: string | undefined;
+  /** How the server sends email (email/sender.ts). Without it, nothing that emails is offered. */
+  readonly emailSender?: EmailSender | undefined;
 }
 
 export interface PierServer {
@@ -258,10 +264,12 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     },
     webRoot: options.webRoot,
     memoryRoot: options.memoryRoot,
+    ...(options.twoFactorKeyPath === undefined ? {} : { twoFactorKey: twoFactorKeyFile(options.twoFactorKeyPath) }),
     attachmentsRoot: options.attachmentsRoot,
     attachmentStore: options.attachmentStore,
     mcp: options.mcp,
     runnerPackage: options.runnerPackage,
+    emailSender: options.emailSender,
     githubWebhook: options.githubWebhookSecret === undefined ? undefined : { secret: options.githubWebhookSecret, ring: () => prWatch.soon() },
   });
 
