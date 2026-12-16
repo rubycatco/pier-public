@@ -12,6 +12,7 @@ import {
 
 import type { SignOutReason } from "../App.tsx";
 import { ApiError, createApi, type Api } from "../api/client.ts";
+import { createDocCommentDraftStore, type DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
 import {
   createDocEditDraftStore,
   type DocEditDraftStore,
@@ -35,6 +36,7 @@ import {
 } from "../pwa/connectivity.ts";
 import { createHarbourChimeTracker, harbourChimePlayer, MENTION_PEEK_LIMIT } from "../pwa/harbourChime.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
+import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
 import { debugHashFromLocation, hashForTarget, isImplicitRootHash, navigateHash, streamOf } from "../routes.ts";
 import { loadSessionKey, saveSessionActor } from "../session.ts";
 import {
@@ -111,6 +113,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
   const [drafts] = useState(() => createDraftStore({ actorId: initialActor.id, sessionKey }));
   const [taskDrafts] = useState(() => createTaskFormDraftStore({ actorId: initialActor.id, sessionKey }));
   const [docDrafts] = useState(() => createDocEditDraftStore({ actorId: initialActor.id, sessionKey }));
+  const [docCommentDrafts] = useState(() => createDocCommentDraftStore({ actorId: initialActor.id, sessionKey }));
   const [boardView] = useState(createBoardViewStore);
   const [sidebarCollapsed] = useState(() => createSidebarCollapsedStore({ actorId: initialActor.id }));
   const apiRef = useRef<Api | undefined>(undefined);
@@ -237,7 +240,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
   );
 
   const [detachStores] = useState(() => (clearPersisted: boolean): void => {
-    for (const store of [drafts, taskDrafts, docDrafts]) store.dispose({ clearPersisted });
+    for (const store of [drafts, taskDrafts, docDrafts, docCommentDrafts]) store.dispose({ clearPersisted });
     boardView.dispose();
     channelPins.dispose();
   });
@@ -356,6 +359,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
         drafts={drafts}
         taskDrafts={taskDrafts}
         docDrafts={docDrafts}
+        docCommentDrafts={docCommentDrafts}
         boardView={boardView}
         sidebarCollapsed={sidebarCollapsed}
         channelPins={channelPins}
@@ -376,6 +380,7 @@ interface SignedInProps {
   readonly drafts: DraftStore;
   readonly taskDrafts: TaskFormDraftStore;
   readonly docDrafts: DocEditDraftStore;
+  readonly docCommentDrafts: DocCommentDraftStore;
   readonly boardView: BoardViewStore;
   readonly sidebarCollapsed: SidebarCollapsedStore;
   readonly channelPins: ChannelPinController;
@@ -393,6 +398,7 @@ function SignedIn({
   drafts,
   taskDrafts,
   docDrafts,
+  docCommentDrafts,
   boardView,
   sidebarCollapsed,
   channelPins,
@@ -417,6 +423,7 @@ function SignedIn({
       drafts.dispose({ clearPersisted: true });
       taskDrafts.dispose({ clearPersisted: true });
       docDrafts.dispose({ clearPersisted: true });
+      docCommentDrafts.dispose({ clearPersisted: true });
       boardView.dispose();
       channelPins.dispose();
       saveSessionActor(actor);
@@ -424,7 +431,7 @@ function SignedIn({
       return;
     }
     saveSessionActor(actor);
-  }, [actor, boardView, channelPins, docDrafts, drafts, initialActor.id, onActorChanged, taskDrafts]);
+  }, [actor, boardView, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, onActorChanged, taskDrafts]);
 
   const subscribeConnectivity = useCallback((notify: () => void) => connectivity.subscribe(notify), [connectivity]);
   const getConnectivity = useCallback(() => connectivity.getSnapshot(), [connectivity]);
@@ -441,6 +448,7 @@ function SignedIn({
             drafts,
             taskDrafts,
             docDrafts,
+            docCommentDrafts,
             boardView,
             sidebarCollapsed,
             channelPins,
@@ -450,7 +458,7 @@ function SignedIn({
             signOut: onSignOut,
             signedInAgain: onSignedInAgain,
           },
-    [actor, api, boardView, canSend, channelPins, docDrafts, drafts, initialActor.id, offline, onSignOut, onSignedInAgain, reportNetworkFailure, sidebarCollapsed, taskDrafts],
+    [actor, api, boardView, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, offline, onSignOut, onSignedInAgain, reportNetworkFailure, sidebarCollapsed, taskDrafts],
   );
 
   if (session === undefined) {
@@ -568,6 +576,9 @@ function Shell({
     const clear = (renamed === undefined || drafts.adopt(shown, renamed)) && (stream === undefined || drafts.adopt(streamOf(shown), stream));
     if (clear) navigateHash(hash, "replace");
   }, [channelsList, drafts, place, queries]);
+
+  // An agent was renamed (T-752): as a channel above, its drafts and the page move to its handle now.
+  useFollowRenamedAgents(drafts, place?.kind === "conversation" ? place.target : undefined);
 
   // A wide window has room for a conversation next to the list: open one instead of an empty half.
   useEffect(() => {

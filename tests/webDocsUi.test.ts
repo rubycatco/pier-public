@@ -10,7 +10,7 @@
  *    with the filters on three lines (T-355).
  * 2. `DocPage`: Document Masthead (conditional serif title, Home channel link, contributors
  *    from `created_by` + `blocks`, `Resume draft` / `Discard draft` banner), live prose
- *    selection -> `Quote & comment` auto-expanding a collapsed `Comments` sidebar,
+ *    selection -> `Comment` opening a popup beside the passage while `Comments` stays collapsed,
  *    dismissible attached-quote card, `Draft` pill toggle, and `⌘/Ctrl+Enter` submission
  *    (yielding to `@` mention completion when open).
  */
@@ -61,7 +61,7 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
     privateChannelName = extras.secretName;
   }, 60_000);
 
-  it("supports empty-state creation with Home channel, search/status/unread filters, pinned grouping, j/k stepping, Masthead draft resume, and Quote & comment with Cmd/Ctrl+Enter", async ({ web }) => {
+  it("supports empty-state creation with Home channel, search/status/unread filters, pinned grouping, j/k stepping, Masthead draft resume, and commenting on a selection with Cmd/Ctrl+Enter", async ({ web }) => {
     const { api, browser, database, server, signIn, workspace } = web;
     const desktop = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
     const mobile = await browser.newContext({
@@ -239,6 +239,7 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
         const parts = Array.from(clip.firstElementChild.children);
         return parts.flatMap((part) => {
           const box = part.getBoundingClientRect();
+          if (box.width === 0 && box.height === 0) return [];
           if (box.right > right + 0.5) return ["cut at the right: " + part.textContent];
           const shown = Array.from(part.children).find((child) => child.getAttribute("aria-hidden") !== "true" && !child.classList.contains("sr-only"));
           if (shown !== undefined && shown.getBoundingClientRect().left < left - 0.5) return ["cut at the left: " + part.textContent];
@@ -249,19 +250,33 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
         });
       })`);
       expect(strayDots).toEqual([]);
-      const refGap = await mPage.locator(`main a[data-doc-row="${d2.ref}"] > div > span:first-child`).evaluate((ref) =>
-        ref.getBoundingClientRect().width - (ref.firstElementChild?.getBoundingClientRect().width ?? 0),
-      );
-      expect(refGap).toBeLessThan(1);
-      // T-355: search and Unread share a line, the pickers the next, the status tabs the third.
+      // T-901: on a phone the number moves into the details, so the title starts at the row's left edge; the time sits
+      // at the right of the details' first line, and only a status that tells something shows (not `working`).
+      const mD2Title = await mPage.locator(`main a[data-doc-row="${d2.ref}"] > div:first-child > span:nth-child(2)`).boundingBox();
+      expect((mD2Title?.x ?? 99) - (mD2Row?.x ?? 0)).toBeLessThanOrEqual(13);
+      expect(await mPage.locator(`main a[data-doc-row="${d2.ref}"] [data-doc-row-details]`).textContent()).toContain(d2.ref);
+      const mD1Row = mPage.locator(`main a[data-doc-row="${d1Ref}"]`);
+      const mD1Time = await mD1Row.locator("time").boundingBox();
+      const mD1Details = await mD1Row.locator("[data-doc-row-details]").boundingBox();
+      expect(Math.abs((mD1Time?.y ?? 0) - (mD1Details?.y ?? 99))).toBeLessThanOrEqual(2);
+      expect(await mD1Row.textContent()).not.toContain("working");
+      expect(await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).textContent()).toContain("settled");
+      // T-355, T-901: search, Unread and Filter share a line, the status tabs the next; Filter opens the pickers between them.
       const mSearchBox = await mPage.getByRole("searchbox", { name: "Search Docs" }).boundingBox();
+      const mFilter = mPage.getByRole("button", { name: "Filter", exact: true });
+      expect(Math.abs(middle(mUnreadPillBox) - middle(mSearchBox))).toBeLessThanOrEqual(2);
+      expect(Math.abs(middle(await mFilter.boundingBox()) - middle(mSearchBox))).toBeLessThanOrEqual(2);
+      expect(await mPage.getByRole("combobox", { name: "Sort Docs" }).isVisible()).toBe(false);
+      expect((mStatusGroupBox?.y ?? 999) - (mSearchBox?.y ?? 0)).toBeLessThanOrEqual(50);
+      await mFilter.click();
+      expect(await mFilter.getAttribute("aria-expanded")).toBe("true");
       const mSortBox = await mPage.getByRole("combobox", { name: "Sort Docs" }).boundingBox();
       const mHomeBox = await mPage.getByRole("combobox", { name: "Filter Docs by Home channel" }).boundingBox();
-      expect(Math.abs(middle(mUnreadPillBox) - middle(mSearchBox))).toBeLessThanOrEqual(2);
+      const mOpenStatusBox = await mStatusGroup.boundingBox();
       expect(Math.abs(middle(mHomeBox) - middle(mSortBox))).toBeLessThanOrEqual(2);
       expect(middle(mSortBox)).toBeGreaterThan(middle(mSearchBox) + 20);
-      expect(middle(mStatusGroupBox)).toBeGreaterThan(middle(mSortBox) + 20);
-      expect((mStatusGroupBox?.y ?? 999) - (mSearchBox?.y ?? 0)).toBeLessThanOrEqual(90);
+      expect(middle(mOpenStatusBox)).toBeGreaterThan(middle(mSortBox) + 20);
+      expect((mOpenStatusBox?.y ?? 999) - (mSearchBox?.y ?? 0)).toBeLessThanOrEqual(90);
 
       // 4. `DocPage` Masthead title deduplication, multi-contributor byline, and unsaved draft Resume/Discard banner.
       await page.goto(`${server.url}/#/d/${d2.ref}`, { waitUntil: "networkidle" });
@@ -306,8 +321,8 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       await draftBanner.getByRole("button", { name: "Discard draft" }).click();
       await expect.poll(async () => await draftBanner.count()).toBe(0);
 
-      // 5. Start with empty Comments collapsed on desktop, select prose text -> floating `Quote & comment` auto-expands Comments,
-      //    attaches the quote card, toggles `Draft`, and submits via `Meta+Enter` (after yielding to `@` mention).
+      // 5. Start with empty Comments collapsed on desktop, select prose text -> `Comment` beside it opens a popup with the quote,
+      //    toggles `Draft`, and submits via `Meta+Enter` (after yielding to `@` mention). Comments stays collapsed.
       const commentsAside = page.locator("#doc-comments");
       await expect.poll(async () => await commentsAside.isVisible()).toBe(false);
 
@@ -322,35 +337,37 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
         document.dispatchEvent(new Event('selectionchange'));
       })()`);
 
-      const quoteAndCommentBtn = page.getByRole("button", { name: "Quote & comment" });
-      await quoteAndCommentBtn.waitFor();
-      await quoteAndCommentBtn.click();
+      const commentOnSelection = page.getByRole("region", { name: "Selection actions" }).getByRole("button", { name: "Comment", exact: true });
+      await commentOnSelection.waitFor();
+      await commentOnSelection.click();
 
-      await expect.poll(async () => await commentsAside.isVisible()).toBe(true);
-      const attachedQuoteCard = commentsAside.locator("[data-doc-attached-quote]");
+      const popup = page.getByRole("dialog", { name: "Comment on the passage" });
+      const attachedQuoteCard = popup.locator("[data-doc-attached-quote]");
       await attachedQuoteCard.waitFor();
       expect((await attachedQuoteCard.textContent()) ?? "").toContain("Second paragraph refined by agent for quoting.");
       expect(await page.evaluate('document.activeElement?.getAttribute("aria-label")')).toBe("New comment");
+      expect(await commentsAside.isVisible()).toBe(false);
 
       // Toggle Draft pill ON, type `@` to verify Enter picks mention instead of submitting prematurely, then `Meta+Enter` saves draft!
-      const draftPill = commentsAside.getByRole("button", { name: "Draft", exact: true });
+      const draftPill = popup.getByRole("button", { name: "Draft", exact: true });
       await draftPill.click();
       expect(await draftPill.getAttribute("aria-pressed")).toBe("true");
 
-      const commentBox = commentsAside.locator('textarea[aria-label="New comment"]');
+      const commentBox = popup.locator('textarea[aria-label="New comment"]');
       await commentBox.pressSequentially(`@${reviewerAgent.handle.slice(0, 3)}`);
-      await commentsAside.getByRole("listbox", { name: "Mention" }).waitFor();
+      await popup.getByRole("listbox", { name: "Mention" }).waitFor();
       await page.keyboard.press("Enter");
       expect(await commentBox.inputValue()).toBe(`@${reviewerAgent.handle} `);
 
       await commentBox.pressSequentially("Looks solid — saving as draft via shortcut.");
       await commentBox.press("Meta+Enter");
 
-      await expect.poll(async () => await commentBox.inputValue()).toBe("");
-      expect(await attachedQuoteCard.count()).toBe(0);
+      await popup.waitFor({ state: "detached" });
+      await page.getByRole("button", { name: /^Comments\b/ }).click();
       await expect
         .poll(async () => (await commentsAside.textContent()) ?? "")
         .toContain("1 draft comment, seen only by you.");
+      expect(await commentsAside.locator('textarea[aria-label="New comment"]').inputValue()).toBe("");
 
       // 6. Unpinned unread Doc (`D-1`) stays visible and filterable under `Unread` on `#/docs` even when pushed past
       //    both 200 newer Docs AND 200 newer unread Tasks (which evict unpinned Docs from default `/api/inbox`).

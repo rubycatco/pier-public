@@ -1,8 +1,7 @@
 @import "./icons.css" (forced-colors: none);
 @import "./portraits.css";
-@import "./ark-pixel/ark-pixel.css";
 
-/* Only the device that chooses Pixel Pier needs the two fonts and the harbor. */
+/* Only the device that chooses Pixel Pier needs Inter and the harbor. */
 @font-face {
   font-family: Inter;
   src: url("./inter-variable.woff2") format("woff2");
@@ -136,21 +135,7 @@ html[data-theme="pixel-pier"] {
 .pixel-wordmark[data-beacon-phase="on"]::after { outline: 2px solid var(--color-beacon); }
 
 html[data-theme="pixel-pier"] {
-  /* Ark Pixel 12px (ark-pixel/, split by script so a page fetches only the characters it shows) draws Chinese as pixels
-     too. A pixel of the font is 1/12 em: at 18px it is 3 device pixels on a 2x screen, at 16px 4 on a 3x phone, so the
-     edges stay sharp. It has one weight and must never get a synthesized bold.
-     pier-titles.woff2, the lettering it replaced, stays in this directory until the owner settles on this one (T-802). */
-  .page-title {
-    font-family: "Ark Pixel", var(--font-sans);
-    font-size: 16px;
-    font-weight: 400;
-    font-synthesis: none;
-    letter-spacing: 0;
-    color: var(--color-brand);
-  }
-  @media (min-width: 40rem) {
-    .page-title { font-size: 18px; }
-  }
+  .page-title { color: var(--color-brand); }
   /* Leave room for the channel link beside the title. */
   @media (max-width: 27rem) {
     [data-side-pane] > header { column-gap: .25rem; padding-inline: .5rem; }
@@ -243,16 +228,23 @@ html[data-theme="pixel-pier"] {
     /* Scale the mist with the 2:1 scene so it stays over the lighthouse and horizon. */
     --scene-height: clamp(50cqw, 160cqh, 106cqw);
     --harbor: url("./harbor-day.webp");
-    --haze: #f1fdff73;
-    --mist: #e7f8ff2b;
+    --lighthouse-haze: #fff4e689;
+    --sea-mist: #dceaf979;
+    --horizon-mist: #f3f5f34d;
+    /* The clear center of the sea mist keeps the figures and the cat distinct. */
     background-image:
-      radial-gradient(ellipse 25% 29% at 7% 76%, var(--haze), transparent),
-      linear-gradient(transparent 26%, var(--mist) 75%, transparent),
+      radial-gradient(ellipse 23% 24% at 9% 70%, var(--lighthouse-haze), transparent),
+      radial-gradient(ellipse 19% 20% at 30% 75%, transparent 10%, var(--sea-mist)),
+      linear-gradient(transparent 21%, var(--horizon-mist) 80%, transparent 110%),
       var(--harbor);
     background-size: calc(2 * var(--scene-height)) var(--scene-height);
     background-position: left bottom;
     /* Keep the pixels square and the hat below the fade even with only 80px of room. */
     --fade: min(38%, 100% - 17cqw);
+    /* At multiples of 11px in height, the 56 × 22 mask tiles have whole-pixel widths and leave no seams in WebKit. */
+    @supports (height: round(1px, 1px)) {
+      --fade: min(round(38%, 11px), round(down, 100% - 17cqw, 11px));
+    }
     mask:
       url("./harbor-fade.svg") left top / auto var(--fade) repeat-x,
       linear-gradient(transparent calc(var(--fade) - 2px), #000 0);
@@ -260,8 +252,9 @@ html[data-theme="pixel-pier"] {
   @media (prefers-color-scheme: dark) {
     .sidebar-harbor::after {
       --harbor: url("./harbor-night.webp");
-      --haze: #8cbaee3d;
-      --mist: #86afff17;
+      --lighthouse-haze: #b9b0bd40;
+      --sea-mist: #344d7666;
+      --horizon-mist: #a6bee636;
     }
   }
 }

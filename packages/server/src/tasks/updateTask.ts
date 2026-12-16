@@ -59,10 +59,12 @@ import {
   WAITING_URGENT_KEY,
 } from "./waitingOptions.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
+import type { DocChange } from "../docs/changeDoc.ts";
 import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
 import { revokeTaskGrants } from "../mcp/grants.ts";
 import { heldActionOfEvent, isAdminAction, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
+import { callOffWakesOfClosedTask } from "../wakes/wakes.ts";
 import { refuseArchivedAgents } from "../actors/agentArchive.ts";
 
 const isHeld = (status: TaskStatus): boolean => (HELD_TASK_STATUSES as readonly TaskStatus[]).includes(status);
@@ -83,6 +85,8 @@ export interface TaskChange {
   readonly unblockedWorkroomIds: readonly string[];
   /** The events this left in workrooms for whoever has the Task there to hear of. Whether they woke anyone is another matter (runs/notWoken.ts). */
   readonly wakingEventIds?: readonly string[] | undefined;
+  /** The version of the Doc a new Task's number was appended to (tasks/fromDoc.ts), told as a Doc edit is. */
+  readonly docChange?: (DocChange & { readonly event: MessageDto }) | undefined;
 }
 
 /**
@@ -131,7 +135,7 @@ export async function updateTask(
   if (task === undefined || !(await visibleTaskIds(tx, actor.id, [task.id])).has(task.id)) {
     throw new TaskNotFoundError(reference);
   }
-  // Locks are taken in one order everywhere: a Task's row, Runs' rows, the dependency lock, conversations.
+  // Locks are taken in one order everywhere: a Task's row, Runs' rows, wakes' rows, the dependency lock, conversations.
   // The caller's Run after the Task, then, or it and someone taking this Task from it would wait for each other.
   // The Run at work on the Task. A change from outside it may end it; that is decided below,
   // but its row is locked here, before any lock that the Run's own requests take after theirs.
@@ -473,6 +477,12 @@ export async function updateTask(
   // A turn of the Task that failed is not done again once the Task has left its assignee's hands, even if it comes back.
   if (assigneeId !== task.assigneeId || (status !== task.status && status !== "todo" && status !== "in_progress")) {
     await dropRetriesOfTask(tx, task.id);
+  }
+
+  // What was set to come back to the Task ends with it, and reopening brings none back (wakes/wakes.ts).
+  if (!isClosed(task.status) && isClosed(status)) {
+    const calledOff = await callOffWakesOfClosedTask(tx, task.workroomConversationId, actor.id, new Date());
+    if (calledOff !== undefined) changes.push(calledOff);
   }
 
   const wakeDepth = wakeDepthOf(actor, callersRun);

@@ -6,7 +6,7 @@
 import { useState } from "react";
 
 import { hashForBoard, hashForDocLinks, switchViewOnClick } from "../routes.ts";
-import { decisionsLabel, outcomeLine, outcomeSummary, OUTCOME_ROWS_SHOWN, waitsLabel, type OutcomeRow } from "../tasks/outcome.ts";
+import { decisionsLabel, outcomeLine, outcomeSummary, OUTCOME_ROWS_SHOWN, waitsLabel, type OutcomeRow } from "@pier/shared/protocol";
 import { CHIP, REF, TONE } from "./bits.tsx";
 import { formatFullDateTime } from "../time.ts";
 import { useDisplayTimeZone, useOutcomeTasks, useSession } from "./session.ts";

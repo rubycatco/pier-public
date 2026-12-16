@@ -168,7 +168,24 @@ describe("Docs index filtering, grouping, sorting, and keyboard stepping", () =>
         totalVisible: arranged.totalVisible,
         filter: DEFAULT_DOC_INDEX_FILTER,
       }),
-    ).toBe("4 active");
+    ).toBe("");
+    // The status tab counts its own Docs; the header adds a count once something else narrows the list.
+    expect(
+      describeDocsIndexSummary({
+        totalDocs: docs.length,
+        counts: arranged.counts,
+        totalVisible: arranged.counts.settled,
+        filter: { ...DEFAULT_DOC_INDEX_FILTER, status: "settled" },
+      }),
+    ).toBe("");
+    expect(
+      describeDocsIndexSummary({
+        totalDocs: docs.length,
+        counts: arranged.counts,
+        totalVisible: 1,
+        filter: { ...DEFAULT_DOC_INDEX_FILTER, query: "guide" },
+      }),
+    ).toBe("1 Doc");
   });
 
   it("switches between Recently updated and Newest sorting, status pills, unread filter, and immutable Home channel IDs", () => {

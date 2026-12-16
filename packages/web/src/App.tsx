@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { MeResponse } from "@pier/shared/protocol";
 
 import { ApiError, createApi, signIn, signOut } from "./api/client.ts";
+import { clearPersistedDocCommentDrafts } from "./docs/docCommentDrafts.ts";
 import { clearPersistedDocEditDrafts } from "./docs/docEditDrafts.ts";
 import { emailLinkOf } from "./emailLink.ts";
 import { clearPersistedDrafts } from "./messages/drafts.ts";
@@ -60,6 +61,7 @@ async function resolveInitialBoot(): Promise<BootState> {
       clearPersistedDrafts(previousHint.id);
       clearPersistedTaskFormDrafts(previousHint.id);
       clearPersistedDocEditDrafts(previousHint.id);
+      clearPersistedDocCommentDrafts(previousHint.id);
     }
     saveSessionActor(actor);
     return { kind: "signed_in", actor, sessionKey: loadSessionKey(), sessionExpiresAt };
@@ -69,6 +71,7 @@ async function resolveInitialBoot(): Promise<BootState> {
         clearPersistedDrafts(previousHint.id);
         clearPersistedTaskFormDrafts(previousHint.id);
         clearPersistedDocEditDrafts(previousHint.id);
+        clearPersistedDocCommentDrafts(previousHint.id);
       }
       clearSessionKey();
       return { kind: "signed_out" };

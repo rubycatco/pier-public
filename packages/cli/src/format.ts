@@ -82,7 +82,7 @@ const fromNow = (wake: WakeDto, now: Date): string => {
 const thenEvery = (wake: WakeDto): string => (wake.every === undefined || wake.every === null ? "" : `, then ${describeStoredEvery(wake.every)}`);
 
 /**
- * What `pier wake --in` and `--every` answer: what will happen, and that there is nothing to wait for; then the
+ * What `pier wake --in`, `--at` and `--every` answer: what will happen, and that there is nothing to wait for; then the
  * agent's other wakes still to come in the same conversation, each with the command that calls it off.
  */
 export function formatWakeSet({ wake, others = [] }: WakeResponse): string {
@@ -307,13 +307,15 @@ export function formatGuide(response: ChannelGuideResponse): string {
 }
 
 const KIND = { human: "person", agent: "agent" } as const;
+/** A renamed agent's old handles, which still name it; without the one it has now, which it may have had before too. */
+const formerly = ({ handle, former_handles }: ActorsResponse["actors"][number]): string => ((former_handles ?? []).some((old) => old !== handle) ? `formerly ${(former_handles ?? []).filter((old) => old !== handle).map((old) => `@${old}`).join(", ")}` : "");
 
 /** `pier actors`: who is here. What an agent is for is its owner's text, so it is set off like message text. */
 export function formatActors({ actors }: ActorsResponse): string {
   if (actors.length === 0) return "Nobody is here.";
   // The role says who can help with channels: owners, and agents an owner made admins. Older servers send none.
   const rows = table(
-    actors.map((actor) => [`@${actor.handle}`, KIND[actor.kind], actor.display_name, actor.runtime ?? "", actor.role === "member" ? "" : (actor.role ?? "")]),
+    actors.map((actor) => [`@${actor.handle}`, KIND[actor.kind], actor.display_name, actor.runtime ?? "", actor.role === "member" ? "" : (actor.role ?? ""), formerly(actor)]),
   ).split("\n");
   return actors
     .flatMap((actor, index) => [

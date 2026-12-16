@@ -1,7 +1,6 @@
 /** Small pieces several screens share. */
 
 import {
-  type AvatarSlot,
   type HumanAvatarSlot,
   effectiveAvatarSeed,
   generateHumanPixelAvatar,
@@ -9,6 +8,7 @@ import {
 } from "@pier/shared/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEventHandler } from "react";
 
+import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { portraitFor } from "../pixel/portraits.ts";
@@ -21,18 +21,6 @@ import {
 import { getTheme, subscribeTheme } from "../theme.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
-
-const AVATAR_SLOT_FILL: Readonly<Record<AvatarSlot, string>> = {
-  primary: "var(--avatar-primary)",
-  shade: "var(--avatar-shade)",
-  cream: "var(--avatar-cream)",
-  ink: "var(--avatar-ink)",
-  frame: "var(--avatar-frame)",
-  accent: "var(--avatar-accent)",
-  blush: "var(--avatar-blush)",
-  white: "var(--avatar-white)",
-  leaf: "var(--avatar-leaf)",
-};
 
 const HUMAN_AVATAR_SLOT_FILL: Readonly<Record<HumanAvatarSlot, string>> = {
   skin: "var(--human-avatar-skin)",
@@ -85,7 +73,7 @@ function AgentPixelAvatar({ seed, size }: { readonly seed: string; readonly size
             y={rect.y}
             width={rect.width}
             height={1}
-            fill={AVATAR_SLOT_FILL[rect.slot]}
+            fill={`var(--avatar-${rect.slot})`}
           />
         ))}
       </svg>
@@ -136,7 +124,10 @@ export function Avatar({
   readonly seed?: string | null | undefined;
 }) {
   const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
-  const portrait = portraitFor(theme, handle, agent, seed);
+  // A renamed agent looks as it did: its default is drawn from the handle it had first (agents/firstHandles.ts).
+  const known = useSyncExternalStore(subscribeFirstHandles, firstHandles, firstHandles);
+  const first = avatarHandleOf(known, handle);
+  const portrait = portraitFor(theme, first, agent, seed);
   if (portrait !== undefined) {
     const radius = agent ? agentRadius(size) : "rounded-full";
     return (
@@ -147,7 +138,7 @@ export function Avatar({
       />
     );
   }
-  const resolvedSeed = effectiveAvatarSeed(handle, seed);
+  const resolvedSeed = effectiveAvatarSeed(first, seed);
   if (agent) {
     return <AgentPixelAvatar seed={resolvedSeed} size={size} />;
   }
@@ -400,7 +391,7 @@ export const LIST_PANEL =
   "divide-y divide-ink-200/75 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70";
 
 export const PAGE_TITLE =
-  "page-title font-serif text-[17px] leading-tight font-[680] tracking-[-0.025em] max-[360px]:text-[15px] sm:text-lg";
+  "page-title font-sans text-[17px] leading-tight font-semibold tracking-[-0.01em] max-[360px]:text-[15px] sm:text-lg";
 
 /** Keep a filter trigger compact even when it sits beside a text input. */
 export const FILTER_SELECT =
@@ -423,17 +414,19 @@ export function BackLink({
   label = "Back to all conversations",
   always = false,
   until = "md",
+  className = "",
   onClick,
 }: {
   readonly href?: string;
   readonly label?: string;
   readonly always?: boolean;
   readonly until?: "md" | "lg";
+  readonly className?: string;
   readonly onClick?: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const visibility = always ? "" : until === "lg" ? "lg:hidden" : "md:hidden";
   return (
-    <a href={href} onClick={onClick} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility}`}>
+    <a href={href} onClick={onClick} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility} ${className}`}>
       <Icon name="back" />
     </a>
   );

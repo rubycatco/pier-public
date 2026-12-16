@@ -143,6 +143,24 @@ describe("generatePixelAvatar", () => {
     });
   });
 
+  it("keeps hats, blush and scarves on the same pixels in Letterpress", () => {
+    const beret = generatePixelAvatar("avatar-400").grid;
+    expect(beret[0]?.[5]).toBe("accent");
+    expect(beret[1]?.slice(4, 9)).toEqual(Array(5).fill("accent"));
+    expect(beret[2]?.slice(4, 8)).toEqual(Array(4).fill("frame"));
+
+    const otter = generatePixelAvatar("avatar-1000").grid;
+    expect(otter[1]?.slice(4, 7)).toEqual(["leaf", null, "leaf"]);
+    expect(otter[2]?.[5]).toBe("leaf");
+    expect(otter[6]?.[2]).toBe("blush");
+    expect(otter[6]?.[9]).toBe("blush");
+    expect(otter[8]?.slice(3, 9)).toEqual(Array(6).fill("accent"));
+    expect(otter[9]?.[7]).toBe("accent");
+
+    // The scarf tail is on the other side when the otter faces left.
+    expect(generatePixelAvatar("scout").grid[9]?.[4]).toBe("accent");
+  });
+
   it("keeps each critter's expressions distinct under accessories, blush and mirroring", () => {
     const samples = sampleSeeds.map(generatePixelAvatar);
     for (const species of AVATAR_SPECIES) {

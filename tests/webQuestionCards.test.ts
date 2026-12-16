@@ -79,7 +79,7 @@ describeWeb("a card of several questions (T-473)", () => {
       const answered = page.locator("li[data-conv-seq]").filter({ has: page.locator("dl") }).last();
       await answered.waitFor();
       expect(await answered.locator("dt").allTextContents()).toEqual(["Merge PR #312 now?", "Which docs change?", "Deploy after merging?"]);
-      expect(await answered.locator("dd strong").allTextContents()).toEqual(["After screenshots", "pier manual", "README", 'the "API" doc', "Not yet"]);
+      expect(await answered.locator("dd [data-answer]").allTextContents()).toEqual(["After screenshots", "pier manual", "README", 'the "API" doc', "Not yet"]);
       expect(await answered.innerText()).not.toContain("Merge now");
 
       const request = page.getByRole("button", { name: `@${agent.handle} asked @${owner.handle} 3 questions` });

@@ -5,7 +5,7 @@
  */
 
 import type { McpConnections } from "./mcp/connections.ts";
-import { createServer } from "node:http";
+import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
 import { getRequestListener } from "@hono/node-server";
@@ -13,18 +13,20 @@ import { getRequestListener } from "@hono/node-server";
 import { DAEMON_CONNECT_PATH, WEB_SOCKET_PATH } from "@pier/shared/protocol";
 
 import { setDeployedCommit, startRequestCounts, timeRequests } from "./slowOperations.ts";
-import { twoFactorKeyFile } from "./auth/twoFactorKey.ts";
+import type { MemoryRoot } from "./memory/sharedMemory.ts";
+import { twoFactorKeyFile, type TwoFactorKey } from "./auth/twoFactorKey.ts";
 import type { EmailSender } from "./email/sender.ts";
 import { createDaemonHub } from "./daemon/daemonHub.ts";
 import type { DbPool } from "./db/client.ts";
 import type { FileStore } from "./attachments/store.ts";
 import { recordRunnerMachine, recordRuntimeModels } from "./admin.ts";
+import { databaseWebhookSecretStore, githubWebhookKeys } from "./github/webhookKeys.ts";
 import { createBackgroundRegistry } from "./background/backgroundRegistry.ts";
 import { loadRelease, type RuntimeRelease } from "./release.ts";
 import type { RunnerPackage } from "./http/runnerPackage.ts";
 import { startPushDelivery } from "./push/delivery.ts";
 import { createApp } from "./http/app.ts";
-import { routeUpgrades } from "./http/upgrades.ts";
+import { routeUpgrades, type UpgradeHandler } from "./http/upgrades.ts";
 import { createOrchestrator, DEFAULT_ORCHESTRATOR_CONFIG, type Orchestrator, type OrchestratorConfig } from "./runs/orchestrator.ts";
 import { createRunActivityRegistry } from "./runs/runActivity.ts";
 import { createWaitingWakesRegistry } from "./runs/waitingWakes.ts";
@@ -46,14 +48,15 @@ export interface ServerOptions {
   readonly hostname: string;
   readonly orchestrator?: Partial<OrchestratorConfig>;
   /** How far ahead a wake may be set, and how many an agent may have still to come. How many hops is the orchestrator's `wakeDepthLimit` (four times that for changes to Tasks). */
-  readonly wakes?: Partial<Pick<WakeLimits, "maxDelayMs" | "maxPending">>;
+  readonly wakes?: Partial<Pick<WakeLimits, "maxDelayMs" | "maxTaskDelayMs" | "maxPending">>;
   /** How often daemon and browser connections are pinged. */
   readonly heartbeatMs?: number;
   /** Directory of the built web page. Without it the server is the API alone. */
   readonly webRoot?: string | undefined;
-  /** Directory the agents' memory repositories are kept in. Without it the server serves none. */
-  readonly memoryRoot?: string | undefined;
-  /** The file two-factor sign-in's key is kept in (auth/twoFactorKey.ts); without it two-factor sign-in cannot be turned on. */
+  /** Local directory or shared repository checkout. Omit to disable memory. */
+  readonly memoryRoot?: MemoryRoot | undefined;
+  /** Sign-in and email link key. Embedded servers may supply a local key path instead. */
+  readonly twoFactorKey?: TwoFactorKey;
   readonly twoFactorKeyPath?: string | undefined;
   readonly attachmentsRoot?: string | undefined;
   readonly attachmentStore?: FileStore | undefined;
@@ -63,7 +66,10 @@ export interface ServerOptions {
   readonly release?: RuntimeRelease | undefined;
   /** How often daemons are asked how the Tasks' pull requests stand (T-209). Default `PR_WATCH_INTERVAL_MS`. */
   readonly prWatchIntervalMs?: number;
-  /** `PIER_GITHUB_WEBHOOK_SECRET`: GitHub's signed deliveries bring those questions forward (T-688). Without it they are not taken. */
+  /**
+   * `PIER_GITHUB_WEBHOOK_SECRET`: GitHub's signed deliveries bring those questions forward (T-688). Without it, the
+   * secret the owner made on the Manage page does (T-887); without either they are not taken.
+   */
   readonly githubWebhookSecret?: string | undefined;
   /** How the server sends email (email/sender.ts). Without it, nothing that emails is offered. */
   readonly emailSender?: EmailSender | undefined;
@@ -83,13 +89,60 @@ export interface PierServer {
   close(): Promise<void>;
 }
 
-export async function startServer(options: ServerOptions): Promise<PierServer> {
+/** What a primary of several adds to the server (ha/, T-849). A single server passes none. */
+export interface PrimaryHooks {
+  /** Whether frames may go to daemons now: this process is the primary, by its own clock. */
+  readonly canSend: () => boolean;
+  /** Before a request makes a daemon change its machine: the database still says this process is the primary. */
+  readonly confirm: () => Promise<void>;
+}
+
+/** The server without its listening socket: what answers requests and connections, and the work behind them. */
+export interface PierApp {
+  readonly orchestrator: Orchestrator;
+  /** Answers an HTTP request. */
+  readonly listener: (request: IncomingMessage, response: ServerResponse) => void;
+  /** The WebSocket upgrades it takes, by path. */
+  readonly upgrades: Readonly<Record<string, UpgradeHandler>>;
+  /** Starts the orchestrator and the background work: push delivery, release announcement. */
+  start(): void;
+  /** From now on `/readyz` fails. */
+  drain(): void;
+  /** Requests whose handler has not finished yet, however their connection fares. */
+  inFlight(): number;
+  /** Resolves true once no handler runs, or false when `timeoutMs` passes first. */
+  whenIdle(timeoutMs: number): Promise<boolean>;
+  /**
+   * Ends what the server does on its own and its connections: background work, daemon and browser connections, the
+   * orchestrator. Requests still in flight finish; Runs are left as they are, for the next server.
+   */
+  stopWork(): Promise<void>;
+}
+
+/** Wraps the methods named so that each first asks `confirm`. */
+function confirmedBefore<T extends object>(service: T, methods: readonly (keyof T)[], confirm: (() => Promise<void>) | undefined): T {
+  if (confirm === undefined) return service;
+  const wrapped = { ...service };
+  for (const method of methods) {
+    const original = service[method];
+    if (typeof original !== "function") continue;
+    wrapped[method] = (async (...args: unknown[]) => {
+      await confirm();
+      return (original as (...a: unknown[]) => unknown).apply(service, args);
+    }) as T[keyof T];
+  }
+  return wrapped;
+}
+
+export function createPierApp(options: Omit<ServerOptions, "port">, primary?: PrimaryHooks): PierApp {
   let draining = false;
   const release = options.release ?? loadRelease();
+  setDeployedCommit(release?.build.commit);
   const heartbeat = options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs };
   const browsers = createWebHub({ db: options.db, ...heartbeat });
   const daemons = createDaemonHub({
     db: options.db,
+    ...(primary === undefined ? {} : { canSend: primary.canSend }),
     onFrame: (runnerId, frame) => {
       if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
@@ -116,6 +169,7 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
         return;
       }
       if (frame.type === "runner:ready") {
+        sideQuestions.ready(runnerId);
         background.reported(runnerId, frame.background ?? []);
         taskPrs.ready(runnerId, frame.features);
         runtimeAccounts.ready(runnerId, frame.features);
@@ -125,13 +179,14 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
         console.error(`Handling ${frame.type} from runner ${runnerId} failed:`, error);
       });
     },
-    onDisconnect: (runnerId) => {
+    onDisconnect: (runnerId, { restarting }) => {
       background.disconnected(runnerId);
       runLogs.disconnected(runnerId);
       taskPrs.disconnected(runnerId);
       runtimeUsage.disconnected(runnerId);
       runtimeAccounts.disconnected(runnerId);
-      sideQuestions.disconnected(runnerId).catch((error: unknown) => {
+      // A daemon cut off by a restart sends its answers again to whichever server it reaches next (T-849).
+      sideQuestions.disconnected(runnerId, { restarting }).catch((error: unknown) => {
         console.error(`Ending the side questions of runner ${runnerId} failed:`, error);
       });
       orchestrator.runnerDisconnected(runnerId);
@@ -247,12 +302,13 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     onChannelRenamed: (conversationId) => browsers.channelRenamed(conversationId),
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
     onRunEnded: (run) => orchestrator.runEnded(run),
-    background,
+    // On a primary of several, what would change a machine is asked of the database first (T-849:26).
+    background: confirmedBefore(background, ["stop"], primary?.confirm),
     runLogs,
     taskPrs,
-    sideQuestions,
-    runtimeUsage,
-    runtimeAccounts,
+    sideQuestions: confirmedBefore(sideQuestions, ["ask"], primary?.confirm),
+    runtimeUsage: confirmedBefore(runtimeUsage, ["redeem"], primary?.confirm),
+    runtimeAccounts: confirmedBefore(runtimeAccounts, ["switchTo"], primary?.confirm),
     runActivity,
     waitingWakes,
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
@@ -264,55 +320,101 @@ export async function startServer(options: ServerOptions): Promise<PierServer> {
     },
     webRoot: options.webRoot,
     memoryRoot: options.memoryRoot,
-    ...(options.twoFactorKeyPath === undefined ? {} : { twoFactorKey: twoFactorKeyFile(options.twoFactorKeyPath) }),
+    twoFactorKey: options.twoFactorKey ?? (options.twoFactorKeyPath === undefined ? undefined : twoFactorKeyFile(options.twoFactorKeyPath)),
     attachmentsRoot: options.attachmentsRoot,
     attachmentStore: options.attachmentStore,
     mcp: options.mcp,
     runnerPackage: options.runnerPackage,
     emailSender: options.emailSender,
-    githubWebhook: options.githubWebhookSecret === undefined ? undefined : { secret: options.githubWebhookSecret, ring: () => prWatch.soon() },
+    githubWebhook: { keys: githubWebhookKeys({ envSecret: options.githubWebhookSecret, store: databaseWebhookSecretStore(options.db) }), ring: () => prWatch.soon() },
   });
 
-  const listener = getRequestListener(app.fetch, { hostname: options.hostname });
-  setDeployedCommit(release?.build.commit);
-  const server = createServer(timeRequests(listener));
+  let handling = 0;
+  const idle = new Set<() => void>();
+  const listener = getRequestListener(
+    async (request, env) => {
+      handling += 1;
+      try {
+        return await app.fetch(request, env);
+      } finally {
+        handling -= 1;
+        if (handling === 0) for (const resolve of idle) resolve();
+      }
+    },
+    { hostname: options.hostname },
+  );
+  let stopPush: (() => Promise<void>) | undefined;
+  let announcement: { stop(): Promise<void> } | undefined;
+
+  return {
+    orchestrator,
+    listener,
+    upgrades: { [DAEMON_CONNECT_PATH]: daemons.handleUpgrade, [WEB_SOCKET_PATH]: browsers.handleUpgrade },
+    start() {
+      orchestrator.start();
+      stopPush = startPushDelivery(options.db, {
+        onLaterReturned: (actorIds) => { for (const actorId of actorIds) browsers.inboxChanged(actorId); browsers.tasksChanged(); },
+      });
+      // Which Tasks' pull requests went live with this build, said where they are once it serves.
+      announcement = startReleaseAnnouncement({
+        db: options.db,
+        release,
+        onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
+      });
+    },
+    drain() {
+      draining = true;
+    },
+    inFlight: () => handling,
+    whenIdle(timeoutMs) {
+      if (handling === 0) return Promise.resolve(true);
+      return new Promise((resolve) => {
+        const done = (): void => {
+          clearTimeout(timer);
+          idle.delete(done);
+          resolve(true);
+        };
+        const timer = setTimeout(() => {
+          idle.delete(done);
+          resolve(false);
+        }, timeoutMs);
+        idle.add(done);
+      });
+    },
+    async stopWork() {
+      draining = true;
+      await announcement?.stop();
+      await prWatch.stop();
+      await stopPush?.();
+      sideQuestions.close();
+      runtimeAccounts.close();
+      await Promise.all([daemons.close(), browsers.close()]);
+      await orchestrator.stop();
+    },
+  };
+}
+
+export async function startServer(options: ServerOptions): Promise<PierServer> {
+  const pier = createPierApp(options);
+  const server = createServer(timeRequests(pier.listener));
   const stopRequestCounts = startRequestCounts();
   const port = await new Promise<number>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.hostname, () => resolve((server.address() as AddressInfo).port));
   });
-  const stopUpgrades = routeUpgrades(server, {
-    [DAEMON_CONNECT_PATH]: daemons.handleUpgrade,
-    [WEB_SOCKET_PATH]: browsers.handleUpgrade,
-  });
-  orchestrator.start();
-  const stopPush = startPushDelivery(options.db, {
-    onLaterReturned: (actorIds) => { for (const actorId of actorIds) browsers.inboxChanged(actorId); browsers.tasksChanged(); },
-  });
-  // Which Tasks' pull requests went live with this build, said where they are once it serves.
-  const announcement = startReleaseAnnouncement({
-    db: options.db,
-    release,
-    onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
-  });
+  const stopUpgrades = routeUpgrades(server, pier.upgrades);
+  pier.start();
 
   const host = options.hostname.includes(":") ? `[${options.hostname}]` : options.hostname;
   return {
     url: `http://${host === "0.0.0.0" ? "127.0.0.1" : host}:${port}`,
-    orchestrator,
-    drain() {
-      draining = true;
-    },
+    orchestrator: pier.orchestrator,
+    drain: () => pier.drain(),
     async close() {
-      draining = true;
+      pier.drain();
       stopRequestCounts();
       stopUpgrades();
-      await announcement.stop();
-      await prWatch.stop();
-      await stopPush();
-      sideQuestions.close();
-      await Promise.all([daemons.close(), browsers.close()]);
-      await orchestrator.stop();
+      await pier.stopWork();
       await new Promise<void>((resolve) => {
         server.close(() => resolve());
         // WebSockets are closed above; this ends keep-alive HTTP connections that would hold the port.

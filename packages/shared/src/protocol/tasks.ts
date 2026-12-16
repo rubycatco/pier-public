@@ -200,6 +200,7 @@ export type TaskWaitingActionRequest =
       readonly effort?: string | null | undefined;
       /** By name: moves the agent there. */
       readonly runner?: string | undefined;
+      /** Renames the agent; its old handle still names it. */ readonly new_handle?: string | undefined;
     }
   | { readonly kind: "pause_runner"; readonly runner: string; readonly reason?: string | undefined }
   | { readonly kind: "resume_runner"; readonly runner: string }
@@ -362,20 +363,23 @@ export interface TaskDto {
 export interface CreateTaskBody {
   readonly title: string;
   /**
-   * Target of the Home conversation, such as `#backend`; null for a Task everyone sees. Left out, the Home is
-   * where `from_message` is; or else, when a Run makes the Task, the Home of the conversation the Run is in;
+   * Target of the Home conversation, such as `#backend`; null for a Task everyone sees. Left out, the Home is where
+   * `from_message` or `from_doc` is; or else, when a Run makes the Task, the Home of the conversation the Run is in;
    * or else none.
    */
   readonly home?: string | null | undefined;
   /** The message the Task comes from: the conversation it is in, and its number there. */
   readonly from_message?: { readonly target: string; readonly seq: number } | undefined;
+  /** The Doc it comes from, not with `from_message`: its Home and `outcome`; `quote` appends ` (T-n)` (server's tasks/fromDoc.ts). */
+  readonly from_doc?: { readonly doc: string; readonly quote?: string | undefined } | undefined;
   /** References of the Tasks that must be done first. */
   readonly depends_on?: readonly string[] | undefined;
   /** Handle of who is responsible. */
   readonly assignee?: string | undefined;
   /** Start in `backlog` instead of `todo`. */
   readonly backlog?: boolean | undefined;
-  readonly labels?: Readonly<Record<string, string>> | undefined;
+  /** Null leaves one out, as `outcome`, which a Task's session otherwise passes on (server's `inheritOutcome.ts`). */
+  readonly labels?: Readonly<Record<string, string | null>> | undefined;
   /**
    * What whoever takes the Task needs to know beyond its title: said in the workroom as the maker's message,
    * in the same transaction as the Task is made, so the Task's session is given it with the Task.
@@ -514,6 +518,8 @@ export interface ReopenTaskBody {
 
 export interface TaskResponse {
   readonly task: TaskDto;
+  /** With `from_doc.quote`: the Doc the Task's reference was appended to, and the version that made. */
+  readonly appended_to?: { readonly doc: string; readonly version: number } | undefined;
   /** Agents that what was done to the Task would have woken, had the limit on agents waking agents not been reached. */
   readonly not_woken?: NotWoken | undefined;
   /** Archived agents it would have woken, by handle (`SendMessageResponse.not_woken_archived`). */

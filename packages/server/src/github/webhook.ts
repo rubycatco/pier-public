@@ -1,15 +1,16 @@
 /**
  * GitHub's pushes, used as a doorbell for the Tasks' pull requests (T-688, docs/DESIGN.md §1.1 and §4.5 item 4).
  *
- * The owner may register a GitHub App whose webhook points at `/api/github/webhook` and give the server its secret in
- * `PIER_GITHUB_WEBHOOK_SECRET`. A delivery signed with that secret, of an event that may change how a pull request
+ * The owner may register a GitHub App whose webhook points at `/api/github/webhook`, with the secret the Manage page
+ * makes or the one in `PIER_GITHUB_WEBHOOK_SECRET` (github/webhookKeys.ts). A delivery signed with that secret, of an event that may change how a pull request
  * stands, brings the next round of tasks/prWatch.ts forward (tasks/prWatchSchedule.ts). That is all it does: what the
  * delivery says is not read, stored, logged or shown to anyone, and picks no Task. What becomes of a pull request is
  * still what the daemons read with their `gh` and the server says once, so a delivery forged, replayed or lost can
  * only make a round come sooner or not; the rounds every 2 minutes go on either way.
  *
- * The secret is the only credential, and it stays in the server's environment: no row holds it, and it reaches no
- * daemon or Run. The App needs no private key and no permission to write; without the variable there is no endpoint.
+ * The secret is the only credential: in the server's environment, or in the one row of `github_webhook_secret` when
+ * the owner made it on the Manage page. It reaches no daemon or Run. The App needs no private key and no permission
+ * to write; without a secret there is no endpoint.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";

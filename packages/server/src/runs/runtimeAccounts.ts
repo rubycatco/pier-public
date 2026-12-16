@@ -53,6 +53,11 @@ export interface RuntimeAccounts {
   answered(runnerId: string, frame: RuntimeAccountResultFrame): void;
   ready(runnerId: string, features: readonly string[] | undefined): void;
   disconnected(runnerId: string): void;
+  /**
+   * The server is going away: every request still waiting is answered now. A switch may have been made, so it says
+   * the outcome is unknown and is not sent again (T-849:24); a list changed nothing.
+   */
+  close(): void;
   /** The runtime's sign-in on the machine is being switched now. */
   switching(runnerId: string, runtime: string): boolean;
 }
@@ -214,6 +219,20 @@ export function createRuntimeAccounts({
     },
 
     switching: (runnerId, runtime) => switching.get(runnerId) === runtime,
+
+    close() {
+      for (const [requestId, asked] of pending) {
+        asked.resolve({
+          type: "runtime:account_result",
+          request_id: requestId,
+          runtime: asked.runtime,
+          outcome: asked.switching ? "unknown" : "unavailable",
+          reason: asked.switching
+            ? "The server restarted before the computer said whether it switched. Look at the accounts again before switching."
+            : "The server restarted before the computer answered.",
+        });
+      }
+    },
 
     disconnected(runnerId) {
       featuresOf.delete(runnerId);

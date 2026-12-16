@@ -241,6 +241,29 @@ describe("catching up", () => {
 
     expect(seqsOf(queries, "@keel")).toEqual([1, 2]);
   });
+
+  it("opens again on a (re)connection a conversation that failed to open while the server was away (T-850)", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    vi.mocked(api.messages).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const queries = await opened(api, "#general");
+    expect(queries.getQueryState(timelineKey("#general"))?.status).toBe("error");
+
+    await refreshEverything(api, queries);
+
+    expect(seqsOf(queries, "#general")).toEqual([1, 2]);
+  });
+
+  it("leaves alone, on a (re)connection, a conversation that failed to open but is no longer shown", async () => {
+    const { api, asked } = serverWith({ "#general": 2 });
+    vi.mocked(api.messages).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const queries = await opened(api, "#general");
+    for (const stop of watching.splice(0)) stop();
+    asked.length = 0;
+
+    await refreshEverything(api, queries);
+
+    expect(asked).toEqual([]);
+  });
 });
 
 describe("loading earlier messages", () => {

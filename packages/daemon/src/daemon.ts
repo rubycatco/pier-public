@@ -27,7 +27,7 @@ import {
   type RunSideQuestionFrame,
   type RunnerPauseDto,
   MACHINE_REPORT_INTERVAL_MS,
-  RUNNER_PROTOCOLS,
+  RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
   type RunStartFrame,
   type ServerFrame,
   TASK_PR_WATCH_FEATURE,
@@ -494,7 +494,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       await supervisor.start({
         runId: frame.run_id,
         runtime: frame.runtime,
-        handle: frame.agent_handle,
+        handle: frame.agent_handle, ...(frame.current_handle === undefined ? {} : { currentHandle: frame.current_handle }),
         agentDir,
         ...(frame.idle_stop_minutes === undefined ? {} : { idleLimitMs: frame.idle_stop_minutes * 60_000 }),
         ...(frame.model === undefined ? {} : { model: frame.model }),
@@ -598,7 +598,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         ...(answer.outcome === "answered" ? answer : { outcome: answer.outcome, reason: answer.reason.slice(0, 2_000) }),
         ...(usage === null ? {} : { usage: wireUsage(usage) }),
       },
-      { keep: true, repeatAs: `side_answer ${frame.request_id}` },
+      { keep: true, repeatAs: `side_answer ${frame.request_id}`, keepUntil: Date.now() + SIDE_ANSWER_KEPT_MS },
     );
   }
 

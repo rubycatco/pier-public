@@ -126,7 +126,7 @@ import {
   type WatchBody,
   type WatchResponse,
   LINKS_PATH,
-  OUTCOME_LABEL,
+  outcomeTasksQuery,
   REFS_PATH,
   type RefsResponse,
   type SearchResponse,
@@ -670,7 +670,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
         ? Promise.resolve({ tasks: [], truncated: false })
         : call("GET", `/api/tasks?${new URLSearchParams({ status: "all", ref: refs.join(","), limit: "200" }).toString()}`),
     tasksWaitingOnMe: () => taskPages(new URLSearchParams({ waiting_for: "me", limit: "200" })),
-    tasksOfOutcome: (doc) => taskPages(new URLSearchParams({ status: "all", label: `${OUTCOME_LABEL}=${doc.toUpperCase()}`, limit: "200" })),
+    tasksOfOutcome: (doc) => taskPages(outcomeTasksQuery(doc)),
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     taskView: (query) => call("GET", `/api/tasks?${query}`),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),

@@ -16,6 +16,7 @@ import type {
 
 import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
 import type { Api, DocsQuery } from "../api/client.ts";
+import type { DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
 import type { DocEditDraftStore } from "../docs/docEditDrafts.ts";
 import { originMessageBatches, timelineTaskRefBatches } from "../messages/activity.ts";
 import type { DraftStore } from "../messages/drafts.ts";
@@ -51,6 +52,7 @@ import {
   setDisplayTimeZonePreference,
   subscribeDisplayTimeZone,
 } from "../time.ts";
+import { rememberFirstHandles } from "../agents/firstHandles.ts";
 import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
 import type { BoardViewStore, TaskFormDraftStore } from "../tasks/taskFormDrafts.ts";
 
@@ -61,6 +63,7 @@ export interface Session {
   readonly drafts: DraftStore;
   readonly taskDrafts: TaskFormDraftStore;
   readonly docDrafts: DocEditDraftStore;
+  readonly docCommentDrafts: DocCommentDraftStore;
   readonly boardView: BoardViewStore;
   readonly sidebarCollapsed: SidebarCollapsedStore;
   readonly channelPins: ChannelPinController;
@@ -98,7 +101,15 @@ export function useChangelog(commit: string | undefined, enabled: boolean) {
 }
 export function useActors() {
   const { api } = useSession();
-  return useQuery({ queryKey: ["actors"], queryFn: () => api.actors() });
+  return useQuery({
+    queryKey: ["actors"],
+    queryFn: async () => {
+      const response = await api.actors();
+      // Avatars of renamed agents are drawn from their first handle (agents/firstHandles.ts).
+      rememberFirstHandles(response.actors);
+      return response;
+    },
+  });
 }
 /** Those a mention in the conversation reaches. Under `actors`, so it goes stale with that list. */
 export function useActorsIn(target: string, enabled = true) {

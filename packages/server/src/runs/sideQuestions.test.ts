@@ -292,13 +292,68 @@ describe("an answer that is no longer kept", () => {
     const asked = await questions.ask(owner, runId, "Hi?");
     await questions.answered(workspace.runnerId, { type: "run:side_answer", request_id: asked.id, outcome: "answered", answer: "Hello.", truncated: false });
 
+    // Once the restarted server has heard the daemon say it is ready, an answer that did not come again is gone.
     const restarted = make();
+    restarted.ready(workspace.runnerId);
     expect(await restarted.read(owner, asked.id, 25)).toMatchObject({ status: "answered", gone: true, reason: expect.stringMatching(/kept for 10 minutes/) });
 
     clock.now += SIDE_ANSWER_KEPT_MS;
     const read = await questions.read(owner, asked.id, 25);
     expect(read).toMatchObject({ status: "answered", gone: true });
     expect(read.answer).toBeUndefined();
+  });
+});
+
+describe("an answer across a restart or a change of server (T-849)", () => {
+  it("is kept again when the daemon sends it again, for the time left from the first answer, and counted once", async () => {
+    const { questions, make, clock } = questionsWith();
+    const asked = await questions.ask(owner, runId, "Hi?");
+    const answer = { type: "run:side_answer", request_id: asked.id, outcome: "answered", answer: "Hello.", truncated: false, usage: USAGE } as const;
+    await questions.answered(workspace.runnerId, answer);
+
+    clock.now += 60_000;
+    const next = make();
+    const reading = next.read(owner, asked.id, 25);
+    await new Promise((wake) => setTimeout(wake, 20));
+    // Sent again before the daemon's announcement on its new connection.
+    await next.answered(workspace.runnerId, answer);
+    expect(await reading).toMatchObject({ status: "answered", answer: "Hello." });
+    expect(await rowOf(asked.id)).toMatchObject({ inputNewTokens: 2, outputTokens: 120 });
+
+    // Kept until ten minutes after the first answer, not after the second.
+    clock.now += SIDE_ANSWER_KEPT_MS - 60_000;
+    expect(await next.read(owner, asked.id, 0)).toMatchObject({ gone: true });
+  });
+
+  it("does not keep a different outcome sent again, nor one from another machine", async () => {
+    const { questions, make } = questionsWith();
+    const asked = await questions.ask(owner, runId, "Hi?");
+    await questions.answered(workspace.runnerId, { type: "run:side_answer", request_id: asked.id, outcome: "answered", answer: "Hello.", truncated: false });
+    const next = make();
+    await next.answered(workspace.runnerId, { type: "run:side_answer", request_id: asked.id, outcome: "failed", reason: "nope" });
+    await next.answered(crypto.randomUUID(), { type: "run:side_answer", request_id: asked.id, outcome: "answered", answer: "Forged.", truncated: false });
+    next.ready(workspace.runnerId);
+    expect(await next.read(owner, asked.id, 1)).toMatchObject({ status: "answered", gone: true });
+  });
+
+  it("stays pending when its daemon went with a server restarting, and fails when the daemon itself went", async () => {
+    const { questions } = questionsWith();
+    const asked = await questions.ask(owner, runId, "Hi?");
+    await questions.disconnected(workspace.runnerId, { restarting: true });
+    expect((await rowOf(asked.id))?.status).toBe("pending");
+    await questions.disconnected(workspace.runnerId, { restarting: false });
+    expect((await rowOf(asked.id))?.status).toBe("failed");
+  });
+
+  it("ends a reader's wait for an answer sent again when the server stops", async () => {
+    const { questions, make } = questionsWith();
+    const asked = await questions.ask(owner, runId, "Hi?");
+    await questions.answered(workspace.runnerId, { type: "run:side_answer", request_id: asked.id, outcome: "answered", answer: "Hello.", truncated: false });
+    const next = make();
+    const reading = next.read(owner, asked.id, 25);
+    await new Promise((wake) => setTimeout(wake, 20));
+    next.close();
+    expect(await reading).toMatchObject({ status: "answered", gone: true });
   });
 });
 

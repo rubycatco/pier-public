@@ -19,8 +19,8 @@
  * connected, so a restart loses nothing. Each pass leaves word of what it could not start and why (waitingWakes.ts),
  * for people to see, and a record of what it did and what waits (wakeTraces.ts); no pass reads either.
  *
- * Passes and daemon frames are handled one at a time, in arrival order. That
- * is enough because one server process owns all Runs (Phase 1).
+ * Passes and daemon frames are handled one at a time, in arrival order. That is enough because one server process
+ * owns all Runs: the only one, or the primary of several, its writes fenced on its term (ha/, T-849).
  */
 
 import { and, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
@@ -55,6 +55,7 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import { isFollowedByChoice } from "../conversations/readState.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockChannelArchiveShared } from "../db/locks.ts";
+import { runnerKeyOf } from "../actors/handles.ts";
 import { actors, conversations, messages, readStates, runners, runs, tasks, type SessionStart } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
@@ -619,7 +620,7 @@ export function createOrchestrator({
       // one made since the agent was read sends this Run to the next pass, on the new runner or runtime, with the
       // session found anew; one made later waits and finds this Run.
       const [stillHere] = await tx
-        .select({ runnerId: actors.defaultRunnerId, runtime: actors.runtime, archivedAt: actors.archivedAt })
+        .select({ runnerId: actors.defaultRunnerId, runtime: actors.runtime, archivedAt: actors.archivedAt, handle: actors.handle, formerHandles: actors.formerHandles })
         .from(actors)
         .where(eq(actors.id, agent.id))
         .for("share");
@@ -682,7 +683,8 @@ export function createOrchestrator({
         })
         .returning({ id: runs.id });
       if (created === undefined) throw new Error("Creating a Run returned no row");
-      return created;
+      // Its names as they stand under the lock: a rename waits for this Run, or this Run for the rename (actors/handles.ts).
+      return { id: created.id, names: { handle: stillHere.handle, formerHandles: stillHere.formerHandles } };
     });
     if (run === null || recentlyEnded.has(run.id)) return;
     if (why !== undefined) console.info(`@${agent.handle}${task === undefined ? "" : ` ${taskRef(task.taskNumber)}`}: ${why}`);
@@ -693,7 +695,9 @@ export function createOrchestrator({
       type: "run:start",
       ...(idle === null || readyRunners.get(runnerId)?.idleDefault === undefined ? {} : { idle_stop_minutes: idle }),
       run_id: run.id,
-      agent_handle: agent.handle,
+      // The handle its directory and memory are kept under on runners: the first it had.
+      agent_handle: runnerKeyOf(run.names),
+      ...(runnerKeyOf(run.names) === run.names.handle ? {} : { current_handle: run.names.handle }),
       runtime,
       ...(agent.model === null ? {} : { model: agent.model }),
       ...(agent.effort === null ? {} : { effort: agent.effort }),

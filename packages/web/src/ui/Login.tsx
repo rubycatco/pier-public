@@ -106,7 +106,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
           onSubmit={(event) => void submit(event)}
           className="w-full rounded-2xl bg-white p-5 shadow-sm ring-1 ring-ink-200 sm:p-7 dark:bg-ink-900 dark:ring-ink-800"
         >
-        <h1 className="font-serif text-xl leading-tight font-[680] tracking-tight">{code === undefined ? "Sign in" : "Two-factor sign-in"}</h1>
+        <h1 className="font-sans text-xl leading-tight font-semibold tracking-tight">{code === undefined ? "Sign in" : "Two-factor sign-in"}</h1>
         {notice !== undefined && (
           <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-900 dark:bg-amber-950 dark:text-amber-200">
             {notice}

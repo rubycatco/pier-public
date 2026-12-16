@@ -26,6 +26,8 @@ const MAX_SOURCE_LINES = 800;
  * so they do not grow unchecked. Keep sorted by repository-relative path.
  */
 const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
+  // T-897: a Task made from a Doc (`from_doc`, `appended_to`) is part of the Tasks' wire types.
+  "packages/shared/src/protocol/tasks.ts": 805,
   // T-649: Claude's login gate, and passing account requests and `account_switched` on; the work lives in runtime/runtimeAccounts.ts.
   // T-737: a paused daemon tells the server what it drains for (`runner:drain`).
   // T-753: `runner:ready` names the Runs whose start is still being handled.
@@ -53,7 +55,11 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-687: `read_states.later_until`/`later_seq`, their check and index; Later lives in server/src/inbox/later.ts.
   // T-748: the three columns of two-factor sign-in on actors, and their check.
   // T-750: a person's verified email address and the version of their email links, and their check.
-  "packages/server/src/db/schema.ts": 1339,
+  // T-848: shared Git bundles and the external key digest.
+  // T-752: `actors.former_handles`, its check and index; what they mean lives in server/src/actors/handles.ts.
+  // T-849: the lease of the primary of several servers (`server_leader`).
+  // T-887: the GitHub webhook secret made on the Manage page (`github_webhook_secret`).
+  "packages/server/src/db/schema.ts": 1387,
   // T-666: the hooks that draw ```mermaid blocks; drawing and checking them live in server/src/docs/publicDiagram.ts.
   // T-702: the cases that draw a Doc reference; finding and resolving them live in server/src/docs/publicDocRefs.ts.
   "packages/server/src/docs/publicMarkdown.ts": 1289,
@@ -66,20 +72,24 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-737: a paused runner says so (`runner_paused`) instead of passing for one gone away; keeps a paused runner's
   // `runner:drain` for its pause, and forgets it with the pause.
   // T-737: an upgrade's announcing and stopping of busy Task Runs, in its queue; the rules live in runs/upgradeInterrupt.ts.
-  "packages/server/src/runs/orchestrator.ts": 1638,
+  // T-752: run:start keys a renamed agent by its first handle, read with the agent under the Run's lock.
+  "packages/server/src/runs/orchestrator.ts": 1642,
   "packages/shared/src/protocol/avatar.ts": 1309,
   // T-649: the account frames in the unions, and `account_switched` on `run:turn_end`; they live in runtimeAccounts.ts.
   // T-737: `runner:drain` and `DRAIN_REPORT_FEATURE`.
-  "packages/shared/src/protocol/daemonFrames.ts": 832,
+  // T-752: `run:start.current_handle`, and what `agent_handle` keys on a runner.
+  // T-874: `PrStatusDto.feedback`, and what a request says was said of it; the feedback itself lives in prFeedback.ts.
+  "packages/shared/src/protocol/daemonFrames.ts": 844,
   "packages/web/src/manage/manageView.ts": 866,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.
   // T-410: `saved` among the places a phone's "More" menu holds.
   "packages/web/src/sidebar.ts": 971,
-  "packages/web/src/ui/AgentDetails.tsx": 831,
   // T-212: the Doc's "Referenced in" (References.tsx).
   // T-627: its "Mentioned in N places" opens its Map at that list.
-  "packages/web/src/ui/DocPage.tsx": 1929,
+  // T-721: the new comment moved to DocCommentComposer.tsx and DocSelectionComments.tsx, so the cap came down.
+  // T-897: a New Task from the Doc (DocNewTask.tsx) is wired in with four lines.
+  "packages/web/src/ui/DocPage.tsx": 1792,
   "packages/web/src/ui/DocPublicPreview.tsx": 850,
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.

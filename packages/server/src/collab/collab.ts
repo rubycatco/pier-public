@@ -50,6 +50,7 @@ import { InvalidRequestError } from "../errors.ts";
 import { BY_SERVER, isByServer } from "../messages/byServer.ts";
 import { messageRef } from "../refs/refs.ts";
 import { readEvent } from "../tasks/taskFlow.ts";
+import { isNameOf } from "../actors/handles.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 /** An item's text is cut to this many characters. */
@@ -117,9 +118,14 @@ export interface WorkroomEvent<Where> {
  * The ones a workroom's events reach, `events` in the order they were written. An ask waits until the next event
  * that changes what the Task waits for (a change of status, a new wait, or one that cannot be read), whoever wrote it.
  * `selfAsks`: an ask of oneself counts too, as when the owner makes a Task wait for their own approval; counts of who
- * reached whom leave it out.
+ * reached whom leave it out. `nameOf`: the handle someone named in an event has now, when it was renamed since.
  */
-export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], until: Date, options: { readonly selfAsks?: boolean } = {}): Reach<Where>[] {
+export function eventReaches<Where>(
+  events: readonly WorkroomEvent<Where>[],
+  until: Date,
+  options: { readonly selfAsks?: boolean; readonly nameOf?: (handle: string) => string } = {},
+): Reach<Where>[] {
+  const nameOf = options.nameOf ?? ((handle: string) => handle);
   const read = events.map((event) => readEvent(event.content, event.metadata));
   const endsWait = read.map((each) => each.effects.some((effect) => effect.kind !== "assignee" && effect.kind !== "merged"));
   const out: Reach<Where>[] = [];
@@ -139,7 +145,8 @@ export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], unt
               ? { to: change.whom, kind: "ask" as const }
               : undefined;
       if (reached === undefined || reached.to === null) continue;
-      if (reached.to === by && !(reached.kind === "ask" && options.selfAsks === true)) continue;
+      const to = nameOf(reached.to);
+      if (to === by && !(reached.kind === "ask" && options.selfAsks === true)) continue;
       let waitedMs: number | null = null;
       let open = false;
       let replied = false;
@@ -149,15 +156,15 @@ export function eventReaches<Where>(events: readonly WorkroomEvent<Where>[], unt
         next = Math.max(index + 1, next);
         while (next < events.length && !endsWait[next]) next++;
         const end = events[next];
-        replied = end?.by === reached.to &&
+        replied = end?.by === to &&
           read[next]?.changes.some(({ kind }) => kind === "answered" || kind === "decided") === true;
         open = end === undefined;
         if (end !== undefined) ended = endOf(read[next]?.changes ?? [], end.by);
         waitedMs = Math.max(0, (end?.at ?? until).getTime() - event.at.getTime());
       }
-      if (reachedNow.get(reached.to)?.kind === "ask") continue;
+      if (reachedNow.get(to)?.kind === "ask") continue;
       const asked = change.kind === "asked" ? { waitingOn: change.waiting_on, ...(ended === undefined ? {} : { ended }) } : {};
-      reachedNow.set(reached.to, { from: by, to: reached.to, kind: reached.kind, at: event.at, waitedMs, open, replied, task: event.task, ...asked, where: event.where });
+      reachedNow.set(to, { from: by, to, kind: reached.kind, at: event.at, waitedMs, open, replied, task: event.task, ...asked, where: event.where });
     }
     out.push(...reachedNow.values());
   }
@@ -245,11 +252,16 @@ interface CollabRead {
  */
 async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, options: { from?: string; observe?: boolean } = {}): Promise<CollabRead> {
   const { from } = options;
-  const everyone = await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind, displayName: actors.displayName }).from(actors);
+  const everyone = await tx
+    .select({ id: actors.id, handle: actors.handle, formerHandles: actors.formerHandles, kind: actors.kind, displayName: actors.displayName })
+    .from(actors);
   const byId = new Map(everyone.map((actor) => [actor.id, actor.handle]));
   const byHandle = new Map<string, CollabActorDto>(
     everyone.map((actor) => [actor.handle, { handle: actor.handle, kind: actor.kind, display_name: actor.displayName }]),
   );
+  // Events keep the handles they were written with: a renamed agent's old ones name it as it is called now.
+  const renamed = new Map(everyone.flatMap((actor) => actor.formerHandles.filter((old) => old !== actor.handle).map((old) => [old, actor.handle] as const)));
+  const nameOf = (handle: string): string => (byHandle.has(handle) ? handle : (renamed.get(handle) ?? handle));
   const handlesOf = (ids: readonly string[]): string[] =>
     ids.flatMap((id) => {
       const handle = byId.get(id);
@@ -257,7 +269,7 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, op
     });
   const inSpan = and(gte(messages.createdAt, since), lt(messages.createdAt, until));
   const observe = options.observe === true && isOwnerWebSession(reader);
-  const fromId = from === undefined ? undefined : everyone.find((actor) => actor.handle === from)?.id;
+  const fromId = from === undefined ? undefined : everyone.find((actor) => isNameOf(actor, from))?.id;
   if (from !== undefined && fromId === undefined) return { reaches: [], actors: byHandle, workrooms: new Map() };
 
   const chats = await tx
@@ -344,7 +356,7 @@ async function readReaches(tx: DbTx, reader: Actor, since: Date, until: Date, op
     });
     workrooms.set(event.conversationId, list);
   }
-  for (const list of workrooms.values()) reaches.push(...eventReaches(list, until));
+  for (const list of workrooms.values()) reaches.push(...eventReaches(list, until, { nameOf }));
 
   // An event may name a handle no actor has (any more): it reaches nobody to draw.
   return { workrooms, reaches: reaches.filter((reach) => byHandle.has(reach.from) && byHandle.has(reach.to)), actors: byHandle };

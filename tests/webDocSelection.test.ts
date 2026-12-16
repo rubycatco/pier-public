@@ -79,16 +79,19 @@ describeWeb("Quoting a Doc", () => {
         await page.locator(".doc-prose p").first().waitFor();
         const comments = page.locator("#doc-comments");
         const hide = comments.getByRole("button", { name: "Hide comments" });
-        const quote = page.getByRole("button", { name: "Quote & comment" });
+        const quote = page.getByRole("region", { name: "Selection actions" }).getByRole("button", { name: "Comment", exact: true });
+        const popup = page.getByRole("dialog", { name: "Comment on the passage" });
         const post = async (selected: string, markdown: string, number: number) => {
           await press(quote);
-          expect(await comments.locator("[data-doc-attached-quote] p").textContent()).toBe(selected);
-          await comments.getByLabel("New comment").fill(`Check passage ${number}.`);
+          expect(await popup.locator("[data-doc-attached-quote] p").textContent()).toBe(selected);
+          await popup.getByLabel("New comment").fill(`Check passage ${number}.`);
           const sent = page.waitForResponse((res) => res.url().endsWith(`${path}/comments`) && res.request().method() === "POST");
-          await press(comments.getByRole("button", { name: "Comment", exact: true }));
+          await press(popup.getByRole("button", { name: "Comment", exact: true }));
           const { comment } = await (await sent).json() as DocCommentResponse;
           const start = review.indexOf(markdown);
           expect(comment.anchor).toMatchObject({ quote: markdown, start, end: start + markdown.length });
+          await popup.waitFor({ state: "detached" });
+          await press(page.getByRole("button", { name: /^Comments\b/ }));
           const thread = comments.locator(`#doc-comment-${comment.number}`);
           expect(await thread.getByTitle("Jump to quoted passage in Doc").locator("span").last().textContent()).toBe(selected);
           await press(hide);

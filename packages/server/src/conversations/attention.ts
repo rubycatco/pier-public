@@ -36,6 +36,7 @@ import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, I
 import { assertNotArchived, ensureThread, findConversation, parseTarget, refuseDirectThread } from "./access.ts";
 import { holdCaller, recordChannelChange } from "./channelAdmin.ts";
 import { follow, unfollow } from "./readState.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 /** The handles of the agents in the channel that are on standby there, by handle. */
 export async function standingBy(db: DbPool | DbTx, channelId: string): Promise<string[]> {
@@ -52,7 +53,7 @@ export async function standingBy(db: DbPool | DbTx, channelId: string): Promise<
 
 async function actorByHandle(tx: DbTx, handle: string): Promise<{ readonly id: string; readonly handle: string; readonly kind: "human" | "agent" }> {
   const bare = handle.replace(/^@/, "");
-  const [actor] = await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind }).from(actors).where(eq(actors.handle, bare));
+  const [actor] = await tx.select({ id: actors.id, handle: actors.handle, kind: actors.kind }).from(actors).where(actorNamed(bare));
   if (actor === undefined) throw new InvalidRequestError(`No one is called @${bare}.`);
   return actor;
 }

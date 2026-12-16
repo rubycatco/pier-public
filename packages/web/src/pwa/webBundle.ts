@@ -136,6 +136,8 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/channels/channelAddress.ts",
   "packages/web/src/channels/channelDetails.ts",
   "packages/web/src/channels/renamed.ts",
+  "packages/web/src/docs/docCommentDrafts.ts",
+  "packages/web/src/docs/docDraftStore.ts",
   "packages/web/src/fileSize.ts",
   "packages/web/src/manage/cliInstall.ts",
   "packages/web/src/messages/draftFiles.ts",

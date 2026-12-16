@@ -387,6 +387,29 @@ describe("archivedMentionNotice (T-239)", () => {
   });
 });
 
+describe("mention notices for a renamed agent (T-752)", () => {
+  const renamed = { ...makeActor("rook", "agent", { in_channel: false, joins_on_mention: true }), former_handles: ["keel"] };
+  const ctx = (kind: "channel" | "private") => ({
+    channelTarget: "#den",
+    channelKind: kind,
+    myHandle: "ada",
+    channelActors: [makeActor("ada", "human", { in_channel: true, joins_on_mention: false }), renamed],
+    allActors: [makeActor("ada", "human"), renamed],
+  });
+
+  it("warns of the join for its old handle as for its new one, and names it once by the handle it has now", () => {
+    const warning = { tone: "amber", text: "Sending this adds @rook to #den, where they can read its full history." };
+    expect(channelMentionNotice(mentionedHandles("hello @keel"), ctx("private"))).toEqual(warning);
+    expect(channelMentionNotice(mentionedHandles("hello @keel and @rook"), ctx("private"))).toEqual(warning);
+    expect(channelMentionNotice(mentionedHandles("hello @keel"), ctx("channel"))?.text).toBe("Sending this adds @rook to #den.");
+  });
+
+  it("says it is archived when written by its old handle", () => {
+    const everyone = [{ handle: "rook", former_handles: ["keel"], kind: "agent", archived_at: "2026-12-11T10:00:00.000Z" }];
+    expect(archivedMentionNotice(["keel", "rook"], everyone)?.text).toBe("@rook is archived: sending this wakes nobody.");
+  });
+});
+
 describe("channelMentionNotice", () => {
   const allActors: ActorDto[] = [
     makeActor("marlow", "human"),

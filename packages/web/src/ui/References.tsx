@@ -292,6 +292,28 @@ export function ReferencesChip({
   );
 }
 
+const NO_OPENER: RefObject<HTMLElement | null> = { current: null };
+
+/**
+ * The chip as an item of a phone header's "More" menu (T-853), with the dialog it opens: render `dialog` whether or
+ * not the menu is open. No item while `enabled` is false or nothing refers to `refText`.
+ */
+export function useReferencesAction(
+  refText: string,
+  enabled: boolean,
+  onOpen?: () => void,
+): { readonly action: MenuAction | undefined; readonly dialog: ReactNode } {
+  const { total } = useRefs(refText, enabled);
+  const [open, setOpen] = useState(false);
+  if (!enabled || total === undefined || total === 0) return { action: undefined, dialog: null };
+  return {
+    action: { label: placesLabel(total), handsOffFocus: true, onSelect: () => (onOpen === undefined ? setOpen(true) : onOpen()) },
+    dialog: onOpen === undefined && (
+      <MessageReferencesDialog refText={open ? refText : undefined} openerRef={NO_OPENER} onClose={() => setOpen(false)} />
+    ),
+  };
+}
+
 /** "Mentioned in" from a message's menu: what refers to that message, in a dialog that Escape closes. */
 export function MessageReferencesDialog({
   refText,

@@ -15,6 +15,8 @@ import {
   type TaskAnswerBody,
   type ReopenTaskBody,
   DOC_LIST_STATUSES,
+  DOC_REF_PATTERN,
+  MAX_DOC_COMMENT_LENGTH,
   MAX_MESSAGE_CONTENT_LENGTH,
   MAX_TASK_DEPENDENCIES,
   MAX_TASK_LABEL_VALUE_LENGTH,
@@ -58,11 +60,19 @@ export const createTaskBodySchema: z.ZodType<CreateTaskBody> = z.strictObject({
   title: taskTitle,
   home: z.string().min(1).max(200).nullable().optional(),
   from_message: z.strictObject({ target: z.string().min(1).max(200), seq: z.number().int().min(1) }).optional(),
+  from_doc: z
+    .strictObject({
+      doc: z.string().regex(DOC_REF_PATTERN, "Name the Doc as D-<number>."),
+      quote: z.string().min(1).max(MAX_DOC_COMMENT_LENGTH).optional(),
+    })
+    .optional(),
   depends_on: taskReferences.optional(),
   assignee: z.string().min(1).max(40).optional(),
   backlog: z.boolean().optional(),
-  labels: z.record(labelName, labelValue).refine(atMostLabels, tooManyLabels).optional(),
+  labels: z.record(labelName, labelValue.nullable()).refine(atMostLabels, tooManyLabels).optional(),
   brief: handOff.optional(),
+}).refine((body) => body.from_message === undefined || body.from_doc === undefined, {
+  message: "A Task comes from a message or a Doc, not both",
 });
 
 export const reopenTaskBodySchema: z.ZodType<ReopenTaskBody> = z.strictObject({ note: handOff });
@@ -84,9 +94,10 @@ const waitingAction = z.discriminatedUnion("kind", [
       model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
       effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
       runner: z.string().min(1).max(100).optional(),
+      new_handle: nameSchema.optional(),
     })
-    .refine((asked) => asked.model !== undefined || asked.effort !== undefined || asked.runner !== undefined, {
-      message: "Say what to change: model, effort or runner.",
+    .refine((asked) => asked.model !== undefined || asked.effort !== undefined || asked.runner !== undefined || asked.new_handle !== undefined, {
+      message: "Say what to change: model, effort, runner or handle.",
     }),
   z.strictObject({ kind: z.literal("pause_runner"), runner: z.string().min(1).max(100), reason: z.string().trim().min(1).max(RUNNER_PAUSE_LIMITS.reason).optional() }),
   z.strictObject({ kind: z.literal("resume_runner"), runner: z.string().min(1).max(100) }),

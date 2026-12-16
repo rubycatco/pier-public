@@ -45,5 +45,5 @@ export function selectedQuote(prose: HTMLElement, selection: Selection | null, s
     if (!selection.toString().trim()) return undefined;
     return { ok: false, reason: "This selection could not be matched to the Doc. Try selecting the passage again." };
   }
-  return checkQuote(content.slice(start, end), content);
+  return checkQuote(content.slice(start, end), content, start);
 }

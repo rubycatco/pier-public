@@ -115,12 +115,13 @@ export const setWakeBodySchema: z.ZodType<SetWakeBody> = z
   .strictObject({
     // How long at most is the server's to say: it is a setting there.
     in_seconds: z.number().int().min(1).max(1_000_000_000).optional(),
-    // What the rule may be is `parseEvery`'s to say, so that its message reaches the agent.
+    // What a time may be is `parseWakeAt`'s to say, and the rule `parseEvery`'s, so that their messages reach the agent.
+    due_at: z.string().trim().min(1).max(100).optional(),
     every: z.string().trim().min(1).max(100).optional(),
     reason: z.string().trim().min(1, "Say what to come back for.").max(MAX_WAKE_REASON_LENGTH),
   })
-  .refine((body) => (body.in_seconds === undefined) !== (body.every === undefined), {
-    message: "Say either in how long to come back (in_seconds) or by which rule (every), not both.",
+  .refine((body) => [body.in_seconds, body.due_at, body.every].filter((when) => when !== undefined).length === 1, {
+    message: "Say one of: in how long to come back (in_seconds), at what time (due_at), or by which rule (every).",
   });
 /** `POST /api/debug/report`. */
 export const debugReportBodySchema: z.ZodType<DebugReportBody> = z.strictObject({ about: z.string().trim().min(1).max(300).optional() });

@@ -23,6 +23,9 @@ let hub: DaemonHub;
 let url: string;
 let frames: [string, DaemonFrame][];
 let disconnects: string[];
+let restarting: boolean[];
+/** Whether this server may still send frames: false once it stopped being the primary of several (T-849). */
+let mayStillSend = true;
 const clients: WebSocket[] = [];
 
 beforeAll(async () => {
@@ -35,6 +38,7 @@ beforeEach(async () => {
   workspace = await database.db.transaction(seedWorkspace);
   frames = [];
   disconnects = [];
+  restarting = [];
   server = createServer((_request, response) => response.writeHead(404).end());
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -42,9 +46,14 @@ beforeEach(async () => {
   hub = createDaemonHub({
     db: database.db,
     onFrame: (runnerId, frame) => frames.push([runnerId, frame]),
-    onDisconnect: (runnerId) => disconnects.push(runnerId),
+    onDisconnect: (runnerId, how) => {
+      disconnects.push(runnerId);
+      restarting.push(how.restarting);
+    },
     heartbeatMs: HEARTBEAT_MS,
+    canSend: () => mayStillSend,
   });
+  mayStillSend = true;
   routeUpgrades(server, { [DAEMON_CONNECT_PATH]: hub.handleUpgrade });
 });
 afterEach(async () => {
@@ -180,6 +189,18 @@ describe("frames", () => {
   });
 });
 
+describe("a server that stopped being the primary (T-849)", () => {
+  it("sends its daemons nothing more", async () => {
+    const client = await connect();
+    expect(hub.send(workspace.runnerId, { type: "runner:resumed" })).toBe(true);
+    await eventually(() => client.received.some((frame) => frame.type === "runner:resumed"));
+    mayStillSend = false;
+    expect(hub.send(workspace.runnerId, { type: "runner:resumed" })).toBe(false);
+    await sleep(50);
+    expect(client.received.filter((frame) => frame.type === "runner:resumed")).toHaveLength(1);
+  });
+});
+
 describe("a runner's connection", () => {
   it("is reported gone when it closes", async () => {
     const client = await connect();
@@ -238,11 +259,24 @@ describe("a runner's connection", () => {
     expect(disconnects).toEqual([workspace.runnerId]);
   });
 
+  it("says a connection that its far end closed with 1012 went with a server restarting, and one that dropped did not", async () => {
+    const forwarded = await connect();
+    forwarded.socket.close(1012, "The server is restarting");
+    await eventually(() => disconnects.length === 1);
+    const dropped = await connect();
+    dropped.socket.terminate();
+    await eventually(() => disconnects.length === 2);
+    expect(restarting).toEqual([true, false]);
+  });
+
   it("is closed when the server shuts down", async () => {
     const client = await connect();
 
     await hub.close();
 
-    expect(await client.closed).toBe(1001);
+    // Service Restart: the daemon reconnects at once, and its side questions are not failed (T-849).
+    expect(await client.closed).toBe(1012);
+    await eventually(() => disconnects.length > 0);
+    expect(restarting).toEqual([true]);
   });
 });

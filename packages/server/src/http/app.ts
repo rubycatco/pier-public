@@ -43,6 +43,7 @@ import {
 } from "../docs/publicPreview.ts";
 import { servePushSettings } from "../push/routes.ts";
 import { search } from "../search/search.ts";
+import type { MemoryRoot } from "../memory/sharedMemory.ts";
 import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
 import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
@@ -76,8 +77,9 @@ import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { errorBody, jsonBody, valid, type Env } from "./requestHelpers.ts";
+import { leadershipLostIn } from "../ha/writeFence.ts";
 import { serveWebPage } from "./webPage.ts";
-import { serveGithubWebhook } from "./githubRoutes.ts";
+import { serveGithubSetup, serveGithubWebhook, type GithubWebhookDependencies } from "./githubRoutes.ts";
 
 export interface AppDependencies {
   readonly db: DbPool;
@@ -135,8 +137,8 @@ export interface AppDependencies {
   readonly now?: (() => Date) | undefined;
   /** Directory of the built web page (`packages/web/dist`). Without it the server is the API alone. */
   readonly webRoot?: string | undefined;
-  /** Directory the agents' memory repositories are kept in. Without it the server serves none. */
-  readonly memoryRoot?: string | undefined;
+  /** Local directory or shared repository checkout. Omit to disable memory. */
+  readonly memoryRoot?: MemoryRoot | undefined;
   /** The key two-factor sign-in's secrets are encrypted with (auth/twoFactorKey.ts). Without it two-factor sign-in cannot be turned on. */
   readonly twoFactorKey?: TwoFactorKey | undefined;
   /** How the server sends email (email/sender.ts). Without it, or twoFactorKey, nothing that emails is offered. */
@@ -149,8 +151,8 @@ export interface AppDependencies {
   readonly mcp?: McpConnections | undefined;
   /** How those servers are called (mcp/upstream.ts). Without it, over HTTP. */
   readonly mcpUpstream?: McpUpstream | undefined;
-  /** GitHub's webhook secret, and what a signed delivery rings (github/webhook.ts). Without it there is no such route. */
-  readonly githubWebhook?: { readonly secret: string; readonly ring: () => void } | undefined;
+  /** Which secret GitHub's deliveries are checked with, and what a signed one rings (githubRoutes.ts). Without it there are no such routes. */
+  readonly githubWebhook?: GithubWebhookDependencies | undefined;
   /** Optional overrides for Doc public preview preflight (used in tests). */
   readonly publicPreviewOptions?: PublicPreviewOptions | undefined;
 }
@@ -288,6 +290,7 @@ export function createApp({
   servePushSettings(app, db);
   serveTwoFactor(app, { db, throttle: signInLimits, twoFactorKey });
   serveEmail(app, { db, sender: emailSender, key: twoFactorKey, throttle: signInLimits });
+  if (githubWebhook !== undefined) serveGithubSetup(app, githubWebhook);
 
   serveManual(app, { release });
   serveActors(app, { db, smallBody, onActorsChanged, memoryRoot, now });
@@ -301,7 +304,7 @@ export function createApp({
   serveRefs(app, { db, release });
 
   serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, notWokenBy });
-  serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, notWokenBy });
+  serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveCollab(app, { db, now });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
@@ -322,7 +325,9 @@ export function createApp({
     return c.json(errorBody("NOT_FOUND", `No route for ${c.req.method} ${c.req.path}.`), 404);
   });
 
-  app.onError((error, c) => {
+  app.onError((caught, c) => {
+    // A write refused by the fence of a primary that lost its term comes wrapped by Drizzle (ha/writeFence.ts).
+    const error = leadershipLostIn(caught) ?? caught;
     if (error instanceof ApiError) {
       return c.json({ ...errorBody(error.code, error.message), ...error.details }, error.status);
     }

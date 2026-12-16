@@ -14,6 +14,7 @@ import { fitted } from "./runtimeModels.ts";
 import { fakeServer, type FakeServer } from "./link/testing.ts";
 import { fileMemory } from "./memory/agentMemory.ts";
 import type { RuntimeDriver } from "./runtime/runtimeSession.ts";
+import { pierSystemPrompt } from "./runs/systemPrompt.ts";
 import { heldTurns, scriptedDriver } from "./runtime/testing.ts";
 import { readDrainStatus, type DrainStatus } from "./service/drainStatus.ts";
 import { ensureTaskWorktree } from "./workspaces/taskWorktree.ts";
@@ -95,6 +96,21 @@ onThisPlatform("a Run the server starts", () => {
     runtime.finishTurn();
     await untilSent("run:stopped");
     expect(sentOf("run:stopped").map((frame) => frame.run_id)).toEqual([OTHER_RUN_ID]);
+  });
+
+  it("keeps a renamed agent in the directory of its first handle, and tells its session the handle it has now", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver);
+
+    start(RUN_ID, { current_handle: "ranger" });
+    deliver("the first delivery");
+    const turn = await runtime.untilTurn(1);
+
+    expect(turn.options.cwd).toBe(join(home, "agents", "scout"));
+    expect(turn.options.appendSystemPrompt).toBe(pierSystemPrompt({ handle: "ranger", firstHandle: "scout" }));
+    turn.say("on it");
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
   });
 
   it("runs in the agent's own directory, is given what the server delivers, and reports how its turn ended", async () => {

@@ -6,6 +6,7 @@
 import { createHash } from "node:crypto";
 import { readdir } from "node:fs/promises";
 
+import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { and, eq } from "drizzle-orm";
@@ -16,6 +17,7 @@ import type { Database, DbTx } from "../db/client.ts";
 import { createActor, createConversation, createPgliteDatabase, seedWorkspace, setRunStatus, startRun, type Workspace } from "../db/testing.ts";
 import { conversations } from "../db/schema.ts";
 import { createApp } from "../http/app.ts";
+import { PREVIEW_EDGE, PREVIEW_FROM_BYTES, previewKeyOf } from "./preview.ts";
 import type { FileStore } from "./store.ts";
 
 export interface Backend {
@@ -24,6 +26,10 @@ export interface Backend {
   keys(): Promise<string[]>;
   close(): Promise<void>;
 }
+
+/** A photograph-like JPEG, noisy enough to be larger than PREVIEW_FROM_BYTES. */
+const photo = (width: number, height: number) =>
+  sharp({ create: { width, height, channels: 3, background: "#808080", noise: { type: "gaussian", mean: 128, sigma: 60 } } }).jpeg({ quality: 95 }).toBuffer();
 
 export function describeAttachments(where: string, open: () => Promise<Backend>): void {
   let database: Database;
@@ -121,6 +127,89 @@ export function describeAttachments(where: string, open: () => Promise<Backend>)
       expect(got.status).toBe(404);
       expect(await got.json()).toEqual({ error: { code: "ATTACHMENT_NOT_FOUND", message: `No attachment ${attachment.id}` } });
       expect(log).toHaveBeenCalledExactlyOnceWith(`Attachment ${attachment.id} has no file under ${key}.`);
+    });
+
+    it("give a large picture asked for as a preview as a smaller WebP, still as a download, kept once for the same bytes (T-822)", async () => {
+      const { owner, agent, channelName } = await seed();
+      const bytes = await photo(2400, 1800);
+      expect(bytes.length).toBeGreaterThan(PREVIEW_FROM_BYTES);
+      const first = await upload(owner, `?to=%23${channelName}&name=${encodeURIComponent("Beach ü.jpg")}`, bytes, "image/jpeg");
+      const second = await upload(owner, `?to=%23${channelName}&name=again.jpg`, bytes, "image/jpeg");
+      const key = createHash("sha256").update(bytes).digest("hex");
+
+      const got = await download(agent, `${first.body.attachment.path}?preview=1`);
+
+      expect(got.status).toBe(200);
+      const preview = Buffer.from(await got.arrayBuffer());
+      expect(preview.length).toBeLessThan(bytes.length / 2);
+      expect(Number(got.headers.get("content-length"))).toBe(preview.length);
+      const { format, width, height } = await sharp(preview).metadata();
+      expect([format, width, height]).toEqual(["webp", PREVIEW_EDGE, 1200]);
+      expect(Object.fromEntries(["content-type", "content-disposition", "x-content-type-options", "content-security-policy"].map((name) => [name, got.headers.get(name)]))).toEqual({
+        "content-type": "image/webp",
+        "content-disposition": `attachment; filename="Beach _.webp"; filename*=UTF-8''Beach%20%C3%BC.webp`,
+        "x-content-type-options": "nosniff",
+        "content-security-policy": "default-src 'none'; sandbox",
+      });
+      // The other attachment of the same bytes finds the same preview; the original is unchanged.
+      expect(Buffer.from(await (await download(owner, `${second.body.attachment.path}?preview=1`)).arrayBuffer())).toEqual(preview);
+      expect((await backend.keys()).filter((name) => name.startsWith(key))).toEqual([key, previewKeyOf(key)]);
+      const original = await download(owner, first.body.attachment.path);
+      expect([original.headers.get("content-type"), Buffer.from(await original.arrayBuffer())]).toEqual(["image/jpeg", bytes]);
+    });
+
+    it("give the file itself as the preview of what is not a large raster picture, or cannot be read as one", async () => {
+      const { owner, channelName } = await seed();
+      const small = await sharp({ create: { width: 40, height: 30, channels: 3, background: "#336699" } }).png().toBuffer();
+      const svg = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg">${" ".repeat(PREVIEW_FROM_BYTES)}</svg>`);
+      const broken = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff]), Buffer.alloc(PREVIEW_FROM_BYTES + 1, 7)]);
+      const text = Buffer.from("plain words");
+      // Two frames of noise, so that it is larger than PREVIEW_FROM_BYTES and would lose its motion as a still.
+      const frame = { width: 700, height: 500, channels: 3 as const, background: "#808080", noise: { type: "gaussian" as const, mean: 128, sigma: 60 } };
+      const animated = await sharp([await sharp({ create: frame }).png().toBuffer(), await sharp({ create: frame }).png().toBuffer()], { join: { animated: true } })
+        .webp({ quality: 95, loop: 0 })
+        .toBuffer();
+      expect([animated.length > PREVIEW_FROM_BYTES, (await sharp(animated).metadata()).pages]).toEqual([true, 2]);
+      using log = vi.spyOn(console, "error").mockImplementation(() => {});
+
+      for (const [name, type, bytes] of [["small.png", "image/png", small], ["big.svg", "image/svg+xml", svg], ["broken.jpg", "image/jpeg", broken], ["moving.webp", "image/webp", animated], ["notes.txt", "text/plain", text]] as const) {
+        const made = await upload(owner, `?to=%23${channelName}&name=${name}`, bytes, type);
+        const got = await download(owner, `${made.body.attachment.path}?preview=1`);
+        expect([got.status, got.headers.get("content-type"), got.headers.get("content-disposition")], name).toEqual([200, type, `attachment; filename="${name}"; filename*=UTF-8''${name}`]);
+        expect(Buffer.from(await got.arrayBuffer()), name).toEqual(bytes);
+      }
+      const brokenKey = createHash("sha256").update(broken).digest("hex");
+      expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`^No preview of ${brokenKey}: `)));
+      expect(await backend.keys()).not.toContain(previewKeyOf(brokenKey));
+      expect(await backend.keys()).not.toContain(previewKeyOf(createHash("sha256").update(animated).digest("hex")));
+    });
+
+    it("refuse a preview to whoever does not see the conversation, to a signed-out caller, and when the file is gone", async () => {
+      const { owner, agent } = await seed();
+      const { outsider, room } = await database.db.transaction(async (tx: DbTx) => ({
+        outsider: await createActor(tx, "human"),
+        room: await createConversation(tx, { kind: "private" }, [owner.id]),
+      }));
+      const bytes = await photo(1800, 1200);
+      const made = await upload(owner, `?to=%23${room.name}&name=secret.jpg`, bytes, "image/jpeg");
+      const path = `${made.body.attachment.path}?preview=1`;
+      const key = createHash("sha256").update(bytes).digest("hex");
+
+      for (const stranger of [outsider, agent]) {
+        const got = await download(stranger, path);
+        expect([got.status, ((await got.json()) as ApiErrorResponse).error.code]).toEqual([404, "ATTACHMENT_NOT_FOUND"]);
+      }
+      const signedOut = await app.request(path, { headers: { authorization: "Bearer not-a-token-anyone-has" } });
+      expect([signedOut.status, ((await signedOut.json()) as ApiErrorResponse).error.code]).toEqual([401, "UNAUTHENTICATED"]);
+
+      // Kept files lost, as from a volume restored without them: neither the original nor its preview is there.
+      expect((await download(owner, path)).status).toBe(200);
+      await backend.store.remove(key);
+      await backend.store.remove(previewKeyOf(key));
+      using log = vi.spyOn(console, "error").mockImplementation(() => {});
+      const gone = await download(owner, path);
+      expect([gone.status, ((await gone.json()) as ApiErrorResponse).error.code]).toEqual([404, "ATTACHMENT_NOT_FOUND"]);
+      expect(log).toHaveBeenCalledWith(`Attachment ${made.body.attachment.id} has no file under ${key}.`);
     });
 
     it("keep the same bytes once on disk, and take an HTML page as a file of that type that is never shown as a page", async () => {

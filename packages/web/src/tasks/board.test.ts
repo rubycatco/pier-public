@@ -24,6 +24,7 @@ import {
   firstVisibleBoardCard,
   formatWakeCountdown,
   hasBoardCard,
+  holdsTasks,
   matchesBoardFilters,
   mayAnswer,
   mayDecideApproval,
@@ -802,12 +803,100 @@ describe("work grouped by the next step", () => {
     ];
     const columns = arrangeBoard({
       ...human, open, runs: [runIn("room-12", "starting"), runIn("room-13", "running"), runIn("room-10", "idle")],
-      wakes: [later(205, "2026-12-18T12:53:00Z"), later(220, "2026-12-12T14:35:00Z")],
+      wakes: [later(205, "2026-12-12T22:53:00Z"), later(220, "2026-12-12T14:35:00Z")], now: Date.parse("2026-12-12T12:00:00Z"),
     });
     expect(refsOf(columns)).toMatchObject({
       waiting: ["T-205", "T-220", "T-274", "T-14"], running: ["T-12", "T-13"], unattended: ["T-10"], in_progress: ["T-11"],
     });
     expect(hasBoardCard(visibleBoardColumns(columns, "all"), "T-30")).toBe(false);
     expect(refsOf([...visibleBoardColumns(columns, "all", true)]).backlog).toHaveLength(24);
+  });
+});
+
+const runOf = (agent: string, status: RunDto["status"] = "running", room = "room-877"): RunDto => ({ ...runIn(room, status), agent_handle: agent });
+const snapshot = (agent: string) => ({ id: "run-snap", agent_handle: agent, status: "running" as const, activity: null, last_activity_at: null, started_at: "2026-12-15T18:00:00Z" });
+const every = (wake: WakeDto, rule: string): WakeDto => ({ ...wake, every: rule });
+const backLaterOf = (columns: ReturnType<typeof arrangeBoard>) =>
+  columns.find((column) => column.id === "waiting")?.backLater?.map((card) => card.task.ref);
+
+describe("a Task handed to another agent (D-166 ①)", () => {
+  const human = { closed: [], inbox: [], agents: new Set(["sam"]), viewerKind: "human" as const, me: "tao", queued: [], wakes: [] };
+  const handed = task(877, "waiting", { assignee: "sam", waiting_for: "linus", waiting_for_kind: "agent", waiting_since: "2026-12-15T16:00:00Z" });
+
+  it("is under Running while the agent it asks is at work in its workroom, and back in Waiting afterwards", () => {
+    for (const status of ["starting", "running"] as const) {
+      expect(refsOf(arrangeBoard({ ...human, open: [handed], runs: [runOf("linus", status)] })).running).toEqual(["T-877"]);
+    }
+    expect(refsOf(arrangeBoard({ ...human, open: [handed], runs: [] })).waiting).toEqual(["T-877"]);
+    expect(refsOf(arrangeBoard({ ...human, open: [handed], runs: [runOf("linus", "idle")] })).waiting).toEqual(["T-877"]);
+    expect(cardFor(handed, [], [runOf("linus")]).handedOffAtWork).toBe(true);
+  });
+
+  it("stays in Waiting while only its assignee checks in, or the agent works somewhere else", () => {
+    expect(refsOf(arrangeBoard({ ...human, open: [handed], runs: [runOf("sam")] })).waiting).toEqual(["T-877"]);
+    expect(refsOf(arrangeBoard({ ...human, open: [handed], runs: [runOf("linus", "running", "room-1")] })).waiting).toEqual(["T-877"]);
+  });
+
+  it("falls back to the Task's own Run snapshot while the live Runs are not loaded", () => {
+    expect(columnOf(cardFor({ ...handed, active_run: snapshot("linus") }, [], undefined))).toBe("running");
+    expect(columnOf(cardFor({ ...handed, active_run: snapshot("sam") }, [], undefined))).toBe("waiting");
+  });
+
+  it("never moves a question to a person, or one put to the viewer", () => {
+    const toBob = task(5, "waiting", { assignee: "sam", waiting_for: "bob", waiting_for_kind: "human" });
+    const toMe = task(6, "waiting", { assignee: "sam", waiting_for: "tao", waiting_for_kind: "human" });
+    const columns = arrangeBoard({ ...human, open: [toBob, toMe], runs: [runOf("bob", "running", "room-5"), runOf("sam", "running", "room-6")] });
+    expect(refsOf(columns)).toMatchObject({ waiting: ["T-5"], requests: ["T-6"], running: [] });
+  });
+});
+
+describe("Back later under Waiting (D-166 ②)", () => {
+  const now = Date.parse("2026-12-15T19:00:00Z");
+  const human = { closed: [], inbox: [], agents: new Set(["sam"]), viewerKind: "human" as const, me: "tao", queued: [], runs: [], now };
+
+  it("folds routine and far-off work, the soonest back first, out of the column's cards", () => {
+    const open = [
+      agentTask(696), // every day
+      task(741, "waiting", { assignee: "sam", waiting_on: "external" }), // every 7 days
+      agentTask(504), // once, in 11 days
+      agentTask(220), // once, in 2 hours
+      task(500, "waiting", { assignee: "sam", waiting_on: "external" }), // no wake at all
+    ];
+    const wakes = [
+      every(later(696, "2026-12-16T01:00:00Z"), "day@01:00"),
+      every(later(741, "2026-12-21T09:00:00Z"), "7d"),
+      later(504, "2026-12-26T09:00:00Z"),
+      later(220, "2026-12-15T21:00:00Z"),
+    ];
+    const columns = arrangeBoard({ ...human, open, wakes });
+    expect(refsOf(columns).waiting).toEqual(["T-220", "T-500"]);
+    expect(backLaterOf(columns)).toEqual(["T-696", "T-741", "T-504"]);
+    expect(columns.find((column) => column.id === "requests")?.backLater).toBeUndefined();
+    expect(stepBoardCard(visibleBoardColumns(columns, "all"), "T-220", "down")).toBe("T-500");
+    expect(stepBoardCard(visibleBoardColumns(columns, "all"), "T-500", "down")).toBeUndefined();
+  });
+
+  it("keeps in the column what really waits: a person, an agent, a pull request, another Task, or a return within a day", () => {
+    const open = [
+      task(10, "waiting", { assignee: "sam", waiting_for: "bob", waiting_for_kind: "human" }),
+      task(11, "waiting", { assignee: "sam", waiting_for: "linus", waiting_for_kind: "agent" }),
+      agentTask(12, { watched_prs: [{ pr: "pier/pier#12", last_event_at: "2026-12-15T18:00:00Z" }] }),
+      agentTask(13, { depends_on: [{ ref: "T-2", title: null, status: "todo" }] }),
+      agentTask(14),
+    ];
+    const wakes = [10, 11, 12, 13].map((n) => every(later(n, "2026-12-16T01:00:00Z"), "day@01:00"));
+    // A bystander's return within the day keeps a routine Task in view.
+    wakes.push(every(later(14, "2026-12-16T01:00:00Z"), "day@01:00"), later(14, "2026-12-15T20:00:00Z", "linus"));
+    const columns = arrangeBoard({ ...human, open, wakes });
+    expect(refsOf(columns).waiting).toEqual(["T-10", "T-11", "T-12", "T-13", "T-14"]);
+    expect(backLaterOf(columns)).toEqual([]);
+  });
+
+  it("keeps the Waiting column visible while all it holds is folded", () => {
+    const columns = arrangeBoard({ ...human, open: [agentTask(696)], wakes: [every(later(696, "2026-12-16T01:00:00Z"), "day@01:00")] });
+    expect(visibleBoardColumns(columns, "all").map((column) => column.id)).toContain("waiting");
+    expect(firstVisibleBoardCard(visibleBoardColumns(columns, "all"))).toBeUndefined();
+    // One Doc's work keeps every column holding some of it, folded Tasks included.
+    expect(columns.filter(holdsTasks).map((column) => column.id)).toEqual(["waiting"]);
   });
 });

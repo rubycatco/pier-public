@@ -148,8 +148,13 @@ export interface RunSpec {
   readonly idleLimitMs?: number;
   readonly runId: string;
   readonly runtime: RuntimeKind;
-  /** The agent's handle, without the `@`. */
+  /**
+   * The agent's first handle, without the `@`: its key here (memory, background processes), which stays when it is
+   * renamed (`RunStartFrame.agent_handle`).
+   */
   readonly handle: string;
+  /** The handle it has now, when it was renamed since. */
+  readonly currentHandle?: string;
   /**
    * The agent's own directory, where it keeps its memory and works by default. A Task's session may start in a
    * worktree instead (`taskStartPlace.ts`); the memory stays here.
@@ -514,7 +519,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       }),
       // The Run's own way to the server: its proxy and its token, as `pier` uses them.
       mcpEntry: (connection) => ({ name: connection, url: `${proxy.url}/api/mcp/${connection}`, headers: { authorization: `Bearer ${runToken}` } }),
-      systemPrompt: pierSystemPrompt({ handle: spec.handle }),
+      systemPrompt: pierSystemPrompt(spec.currentHandle === undefined ? { handle: spec.handle } : { handle: spec.currentHandle, firstHandle: spec.handle }),
       // Always the agent's own directory, wherever the session works: the memory is the agent's, not the repository's.
       memory: memoryOf(spec.handle, spec.agentDir),
       guides,

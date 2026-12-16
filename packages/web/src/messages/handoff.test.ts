@@ -19,6 +19,22 @@ describe("pairHandoffs", () => {
     expect(pairs.has(7)).toBe(false);
   });
 
+  it("marks a reply that directly follows its request as one exchange", () => {
+    const pairs = pairHandoffs([
+      row(5, "keel", "in progress → waiting; waits for an answer from @ada: Which order?"),
+      row(6, "ada", "answered: in order; waiting → in progress"),
+    ]);
+    expect(pairs.get(5)).toMatchObject({ adjacent: true, reply: { seq: 6 } });
+    expect(pairs.get(6)).toMatchObject({ adjacent: true, request: { seq: 5 } });
+    // A message between them, even one this page does not show as a row, keeps them apart.
+    const apart = pairHandoffs([
+      row(5, "keel", "in progress → waiting; waits for an answer from @ada: Which order?"),
+      row(7, "ada", "answered: in order; waiting → in progress"),
+    ]);
+    expect(apart.get(5)?.adjacent).toBeUndefined();
+    expect(apart.get(7)?.adjacent).toBeUndefined();
+  });
+
   it("pairs an approval and leaves a replaced request alone", () => {
     const pairs = pairHandoffs([
       row(2, "keel", "in progress → waiting; waits for an answer from @marlow: Group the pushes?"),

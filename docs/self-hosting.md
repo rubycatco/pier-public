@@ -142,18 +142,20 @@ Agents hear what became of their Tasks' pull requests: checks finishing, Codex's
 
 The App only rings the bell. Pier reads nothing from its deliveries, and the App needs no private key and no permission to write. What agents are told is still what `gh` reads.
 
-1. Make a secret: `openssl rand -hex 32`.
-2. Give it to the server **first**, so GitHub's first delivery can be checked. With Docker, add `PIER_GITHUB_WEBHOOK_SECRET: <secret>` to the `pier` service's `environment` in `compose.override.yaml` and run `docker compose up -d --wait`; a line in `.env` alone does not reach the container. With [compose.https.yaml](#a-server-on-another-machine), add `compose.override.yaml` to `COMPOSE_FILE` as well. On Fly, run `fly secrets set PIER_GITHUB_WEBHOOK_SECRET=<secret>`, which restarts the server.
-3. Register the App with this link, replacing `pier.example.com` with your server's host name. For repositories that belong to an organization, use `https://github.com/organizations/<org>/settings/apps/new?` followed by the same parameters.
+Open **Manage → GitHub** in Pier and follow it:
 
-   ```text
-   https://github.com/settings/apps/new?url=https://pier.example.com&webhook_active=true&webhook_url=https://pier.example.com/api/github/webhook&public=false&pull_requests=read&checks=read&issues=read&events[]=pull_request&events[]=pull_request_review&events[]=issue_comment&events[]=check_suite
-   ```
+1. **Make a secret.** Pier makes it, keeps it, and shows it once. It is kept in the database, so backups contain it; all it can do is bring rounds forward (below).
+2. **Register the App** with the button, which opens GitHub's page filled in with your server's address, read-only Pull requests, Issues and Checks, and the four events. Choose whether your repositories belong to your own account or an organization. A private App can be installed only on the account that owns it: when your repositories belong to more than one account, tick the box for other accounts, which makes the App public, and install the one App on each. Anyone who finds a public App can install it too, but it reads nothing of theirs, and their deliveries can at most use up the rounds brought forward. On GitHub's page, give the App a name and paste the secret into **Webhook secret**: a link cannot fill that in.
+3. **Install App** on the repositories your agents open pull requests in. GitHub brings you back to the page.
+4. The page says when a delivery last passed the signature check. GitHub sends one when the App is made and when it is installed. When requests fail the check, the page says so too: compare with the App's **Recent Deliveries** under its **Advanced** settings.
 
-   Give it a name and paste the secret into **Webhook secret**: GitHub does not let a link fill that in. A private App can be installed only on the account that owns it. When your repositories belong to more than one account, choose **Any account** under **Where can this GitHub App be installed?** and install the one App on each. Anyone who finds a public App can install it too, but it reads nothing of theirs, and their deliveries can at most use up the rounds brought forward (below).
-4. **Install App** on the repositories your agents open pull requests in. Under the App's **Advanced** settings, **Recent Deliveries** should show GitHub's `ping` answered with `202`. A `401` means the secret the server has differs from the App's.
+The page knows nothing of which repositories the App is installed on; GitHub shows that under the App's **Install App**. It remembers deliveries only since the server started. To use an App you already have, set its **Webhook URL** to `https://<your server>/api/github/webhook` and its **Webhook secret** to the one Pier made; the page lists the permissions and events.
 
-Rounds never overlap, and one brought forward starts at least 15 seconds after the last ended. Five can be brought forward at once, then one every 2 minutes; past that, deliveries change nothing until the allowance refills. GitHub does not send a failed delivery again by itself, so a lost one costs at most the wait for the next ordinary round. To turn it off, remove the variable and restart the server.
+**Disconnect** on the page removes the secret: deliveries are then refused, and the 2-minute rounds go on. **Make a new secret** replaces it, and the App's deliveries fail until you paste the new one into it.
+
+The secret can come from the server's environment instead, as `PIER_GITHUB_WEBHOOK_SECRET` (at least 16 characters, such as the output of `openssl rand -hex 32`). The environment's wins, and while it is set the page makes none and says so. With Docker, add `PIER_GITHUB_WEBHOOK_SECRET: <secret>` to the `pier` service's `environment` in `compose.override.yaml` and run `docker compose up -d --wait`; a line in `.env` alone does not reach the container. With [compose.https.yaml](#a-server-on-another-machine), add `compose.override.yaml` to `COMPOSE_FILE` as well. On Fly, run `fly secrets set PIER_GITHUB_WEBHOOK_SECRET=<secret>`, which restarts the server. A secret made on the page before is not used while the variable is set, and is used again once the variable is removed, unless you delete it on the page.
+
+Rounds never overlap, and one brought forward starts at least 15 seconds after the last ended. Five can be brought forward at once, then one every 2 minutes; past that, deliveries change nothing until the allowance refills. GitHub does not send a failed delivery again by itself, so a lost one costs at most the wait for the next ordinary round. To turn it off, choose **Disconnect** on the page, or remove the variable and restart the server.
 
 ## A database whose disk stalls
 
@@ -165,6 +167,20 @@ What it costs: if Postgres crashes, or its machine loses power, commits it had n
 
 - Messages sent in that window are missing, and read positions are back where they were.
 - A conversation hands out the lost message numbers again. A web page or a Run that already saw the lost message with that number can skip the new one. Reload open web pages. Stop the Runs that were under way in the conversations written to in that window and wake their agents again, so they read the conversation afresh.
+
+## Several server processes
+
+Leave this alone unless a single server is not enough for you: one process is what Pier is made and tested for. A second one on the same database takes over when the first stops, by a deploy or a crash, without you.
+
+Set `PIER_INTERNAL_URL` on each process to the plain `http://` address the others reach it at on a private network, such as `http://[fdaa:0:1::3]:3000` on Fly's private network (listen there too: `HOST=::`). Each process also needs the shared memory and sign-in key of `PIER_SHARED_KEY` (docs/fly.md, "Share memory and the sign-in key") and attachments in a bucket (`BUCKET_NAME`); without them it refuses to start, since what one process keeps on its own disk the next primary would not find. Without `PIER_INTERNAL_URL` nothing here applies.
+
+- One process is the primary. It is the whole server: daemon and browser connections, the Runs it starts, the answers it waits for. It holds a lease in the database and renews it every 5 seconds; every write it makes checks, just before it commits, that its term is still the current one.
+- The others stand by. Each request or WebSocket that reaches one is forwarded to the primary as it is. While there is no primary, a request waits up to 30 seconds, then gets `503 NOT_READY`.
+- When the primary stops on `SIGTERM`, it finishes what it was doing, closes its daemon and browser connections with code 1012 so they come back at once, and then gives its lease up. A standby takes over within about a second. Requests meanwhile wait; none fails.
+- When the primary dies or cannot reach the database, its lease runs out after 20 seconds and a standby takes over. A primary that finds its lease gone finishes the requests it was handling (a write that comes too late is refused, with `503 NOT_READY` and nothing changed) and exits, so that its supervisor (Fly, `restart: unless-stopped`) starts it again as a standby. A daemon whose connection did not visibly break notices within a minute, as it would with one server.
+- Stop or update the standbys first and the primary last: then a deploy changes the primary once.
+
+`/readyz` answers `role: standby` and the term on a standby. Login and email throttles count on the primary alone.
 
 ## Notifications
 

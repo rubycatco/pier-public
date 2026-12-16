@@ -4,7 +4,7 @@
  * which `pier daemon login` adds a computer without carrying a token to it.
  */
 
-import type { CatPortrait } from "./avatar.ts";
+import type { AgentPortrait } from "./avatar.ts";
 import type { DrainBusyKind, MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
 import type { RuntimeUsageWindowDto } from "./runtimeUsage.ts";
 import type { CredentialLimitDto } from "./index.ts";
@@ -209,11 +209,12 @@ export interface CreateAgentBody {
  * `PATCH /api/agents/:handle`. `model: null` and `effort: null` leave them to the runtime; `runner` moves it; `role`
  * makes it an admin, or a member again. `runtime` switches it to another runtime, which ends its idle Runs as a move
  * does and sets model and effort to the ones given with it, or to the new runtime's defaults. `description` sets what
- * it is for. Owners only.
+ * it is for. `handle` renames it: its old handle still names it, and no one else may take it. Owners only.
  */
 export interface UpdateAgentBody {
-  /** A cat portrait ID, or null to restore the default. */
-  readonly avatar_seed?: CatPortrait | null | undefined;
+  readonly handle?: string | undefined;
+  /** An agent portrait ID, or null to restore the default. */
+  readonly avatar_seed?: AgentPortrait | null | undefined;
   readonly runtime?: AgentRuntime | undefined;
   readonly model?: string | null | undefined;
   readonly effort?: string | null | undefined;
@@ -435,4 +436,26 @@ export interface RunnerSelfResponse {
    * resets. A paused runner is asked no new ones, so these only go down.
    */
   readonly in_flight: { readonly side_questions: number; readonly limit_resets: number };
+}
+
+/**
+ * `GET /api/github`, for the owner: how the GitHub App's webhook stands (T-887). `secret` says where the secret in
+ * use comes from: the server's environment, the one made on the Manage page, or none. Deliveries are remembered by
+ * the server process since `since`, for the current secret only, and only when they passed or failed its check.
+ */
+export interface GithubSetupResponse {
+  /** Where GitHub delivers, on this server's own address. */
+  readonly webhook_path: string;
+  readonly secret: "env" | "pier" | "none";
+  /** When the secret kept by Pier was made; set while the environment's is used too, and null when there is none. */
+  readonly stored_at: string | null;
+  readonly since: string;
+  readonly last_verified_at: string | null;
+  readonly last_rejected_at: string | null;
+}
+
+/** `POST /api/github/secret`, the owner in the web page: a new secret in place of Pier's, shown this once. */
+export interface GithubSecretResponse {
+  readonly secret: string;
+  readonly created_at: string;
 }

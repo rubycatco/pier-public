@@ -27,6 +27,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
 import { AgentNotFoundError, ForbiddenError } from "../errors.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 /** How long the machines are given in all; a batch not asked by then is a `timeout` gap. */
@@ -144,7 +145,7 @@ export async function getAgentMcp(db: DbPool, actor: Actor, handle: string, runL
   const [agent] = await db
     .select({ id: actors.id })
     .from(actors)
-    .where(and(eq(actors.handle, wanted), eq(actors.kind, "agent")));
+    .where(and(actorNamed(wanted), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(handle);
 
   const since = new Date(now.getTime() - AGENT_MCP_WINDOW.days * DAY_MS);

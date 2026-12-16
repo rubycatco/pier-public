@@ -48,6 +48,8 @@ export const HANDLE_PATTERN = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 /** A sanity bound, not a delivery budget: inline delivery to agents has its own, smaller limits. */
 export const MAX_MESSAGE_CONTENT_LENGTH = 100_000;
+/** Most a frame between a daemon and the server may be, in bytes of its JSON: a larger one closes the connection. */
+export const DAEMON_FRAME_MAX_BYTES = 1_000_000;
 
 /**
  * Freshness cursors a client sends with a write (docs/DESIGN.md §4.1). The daemon's

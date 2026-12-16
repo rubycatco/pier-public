@@ -4,49 +4,69 @@ import type { RunnersResponse, WakeDto } from "../packages/shared/src/protocol/i
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Owner settings", () => {
-  it("applies the device theme to open tabs without losing a draft and remembers it on reload", async ({
+  it("starts in Pixel Pier, applies a choice to open tabs without losing a draft and remembers it on reload", async ({
     web: { browser, server, signIn, workspace },
   }) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light" });
     try {
-      const requests: string[] = [];
-      context.on("request", (request) => requests.push(request.url()));
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/settings`);
       const group = page.getByRole("radiogroup", { name: "Theme" });
-      const original = group.getByRole("radio", { name: "Letterpress" });
       const pixel = group.getByRole("radio", { name: "Pixel Pier" });
-      expect(await original.isChecked()).toBe(true);
+      const letterpress = group.getByRole("radio", { name: "Letterpress" });
+      expect(await pixel.isChecked()).toBe(true);
+      expect(await page.evaluate("localStorage.getItem('pier.theme')")).toBeNull();
       const browserTint = () => page.locator('meta[name="theme-color"]').first().getAttribute("content");
       const defaultTint = await browserTint();
-
-      const channel = await context.newPage();
-      await channel.goto(`${server.url}/#/c/${workspace.channelName}`);
-      const composer = channel.locator("[data-composer-box] textarea");
-      await composer.fill("A draft stays here.");
-      expect(requests.some((url) => /assets\/(harbor-|ark-pixel-|inter-variable-)/.test(url))).toBe(false);
-
-      await original.press("ArrowRight");
-      expect(await pixel.isChecked()).toBe(true);
-      await channel.locator(".pixel-wordmark").waitFor();
-      expect(await composer.inputValue()).toBe("A draft stays here.");
-      await page.reload();
-      expect(await pixel.isChecked()).toBe(true);
-      expect(await browserTint()).not.toBe(defaultTint);
       const background = () => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sidebar')");
       const day = await background();
       expect(day).toBeTruthy();
       await page.emulateMedia({ colorScheme: "dark" });
       await expect.poll(background).not.toBe(day);
+      await page.emulateMedia({ colorScheme: "light" });
+
+      const channel = await context.newPage();
+      await channel.goto(`${server.url}/#/c/${workspace.channelName}`);
+      await channel.locator(".pixel-wordmark").waitFor();
+      const composer = channel.locator("[data-composer-box] textarea");
+      await composer.fill("A draft stays here.");
+
+      await pixel.press("ArrowRight");
+      expect(await letterpress.isChecked()).toBe(true);
+      await expect.poll(() => channel.locator("html").getAttribute("data-theme")).toBe("letterpress");
+      expect(await composer.inputValue()).toBe("A draft stays here.");
+      await page.reload();
+      expect(await letterpress.isChecked()).toBe(true);
+      expect(await browserTint()).not.toBe(defaultTint);
 
       await page.setViewportSize({ width: 320, height: 640 });
       await expect.poll(() => group.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-      await original.click();
-      await expect.poll(() => channel.locator("html").getAttribute("data-theme")).toBe("letterpress");
+      await pixel.click();
+      await channel.locator(".pixel-wordmark").waitFor();
       expect(await composer.inputValue()).toBe("A draft stays here.");
       expect(await browserTint()).toBe(defaultTint);
-      expect(await page.evaluate("localStorage.getItem('pier.theme')")).toBeNull();
+      expect(await page.evaluate("localStorage.getItem('pier.theme')")).toBe("pixel-pier");
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("downloads none of Pixel Pier's harbor or font on a device that chose Letterpress", async ({
+    web: { browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light" });
+    try {
+      await context.addInitScript(() => localStorage.setItem("pier.theme", "letterpress"));
+      const requests: string[] = [];
+      context.on("request", (request) => requests.push(request.url()));
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+      await page.locator("[data-composer-box] textarea").waitFor();
+      expect(await page.locator("html").getAttribute("data-theme")).toBe("letterpress");
+      expect(await page.locator(".pixel-wordmark").count()).toBe(0);
+      expect(requests.filter((url) => /assets\/(harbor-|inter-variable-)/.test(url))).toEqual([]);
     } finally {
       await context.close();
     }

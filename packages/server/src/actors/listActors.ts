@@ -10,6 +10,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, readStates } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
 import { mentionsJoin } from "../messages/mentionJoins.ts";
+import { actorNamed } from "./handles.ts";
 
 const otherMember = alias(conversationMembers, "other_member");
 
@@ -22,6 +23,7 @@ const columns = {
   runtime: actors.runtime,
   avatar_seed: actors.avatarSeed,
   role: actors.role,
+  former_handles: actors.formerHandles,
 };
 
 /** Archived agents are left out of every list unless asked for with `archived: "include"` (actors/agentArchive.ts). */
@@ -102,9 +104,10 @@ export async function listActors(
       const found = await db
         .select(targetColumns)
         .from(actors)
-        .where(and(or(eq(actors.id, caller.id), eq(actors.handle, target.handle)), scoped))
+        .where(and(or(eq(actors.id, caller.id), actorNamed(target.handle)), scoped))
         .orderBy(asc(actors.handle));
-      if (found.some((actor) => actor.handle === target.handle)) return { actors: found.map(withArchived) };
+      // Another than the caller, or the caller by its handle: `@old` names whoever had it (actors/handles.ts).
+      if (found.some((actor) => actor.id !== caller.id || actor.handle === target.handle)) return { actors: found.map(withArchived) };
     }
     throw new ConversationNotFoundError(targetText);
   }

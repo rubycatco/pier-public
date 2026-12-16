@@ -31,6 +31,20 @@ export const runtimeAccountResultSchema = z.object({
         plan: text.optional(),
         active: z.boolean(),
         lapsed: z.boolean().optional(),
+        windows: z
+          .array(
+            z.object({
+              name: z.string().min(1).max(RUNTIME_ACCOUNT_LIMITS.text),
+              used: z.number().finite(),
+              remaining: z.number().finite().optional(),
+              unit: z.string().min(1).max(20).optional(),
+              resets_at: z.iso.datetime({ offset: true }).optional(),
+            }),
+          )
+          .max(RUNTIME_ACCOUNT_LIMITS.windows)
+          .optional(),
+        balance: text.optional(),
+        read_at: z.iso.datetime({ offset: true }).optional(),
       }),
     )
     .max(RUNTIME_ACCOUNT_LIMITS.accounts)

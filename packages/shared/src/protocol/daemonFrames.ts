@@ -9,6 +9,7 @@
  */
 
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
+import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
 import type { ContextInputPart, RunContextPartsDto, RunMcpReading } from "./usage.ts";
@@ -213,8 +214,13 @@ export interface RunStartFrame {
   /** Overrides this daemon's idle timer for this Run alone. Zero disables the timer. */
   readonly idle_stop_minutes?: number | undefined;
   readonly run_id: string;
-  /** The agent's handle, without the `@`. */
+  /**
+   * The first handle the agent had, without the `@`: the key of its directory, memory and background processes on the
+   * runner, which stays when the agent is renamed, so its sessions go on where they began.
+   */
   readonly agent_handle: string;
+  /** The handle it has now, when it was renamed since; `agent_handle` still names it too. */
+  readonly current_handle?: string | undefined;
   readonly runtime: string;
   readonly model?: string | undefined;
   /** The runtime's own name for a reasoning effort, such as `high`; the runtime's default when absent. */
@@ -394,7 +400,11 @@ export interface TaskPrWatchRequestFrame {
     readonly workspaces: readonly { readonly repo_path: string; readonly branch: string }[];
     /** When the Task was made: its pull requests are among those changed since. */
     readonly since: string;
+    /** The feedback said in its workroom already (`PrFeedbackDto.id`), which need not be carried again. */
+    readonly said_feedback?: readonly string[] | undefined;
   }[];
+  /** Every handle an agent has or had, in lower case: feedback signed with one is the agent's (T-874). */
+  readonly signers?: readonly string[] | undefined;
 }
 
 /** How often the server asks for `task:pr_watch_request`. */
@@ -640,6 +650,8 @@ export interface PrStatusDto {
         readonly findings: boolean | null;
       }[]
     | undefined;
+  /** What the daemon's own `gh` account wrote on it while open, as comments and reviews (T-874, prFeedback.ts). */
+  readonly feedback?: readonly PrFeedbackDto[] | undefined;
 }
 
 /** The answer to `task:pr_watch_request`, Task by Task. */

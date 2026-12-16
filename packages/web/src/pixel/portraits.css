@@ -1,4 +1,4 @@
-/* Keep all 24 portraits in the cached stylesheet so offline views can draw them too. */
+/* Keep all portraits in the cached stylesheet so offline views can draw them too. */
 [data-portrait="pier:blue-cap"] { background-image: url("./portraits/blue-cap.svg?inline"); }
 [data-portrait="pier:yellow-hat"] { background-image: url("./portraits/yellow-hat.svg?inline"); }
 [data-portrait="pier:red-knit"] { background-image: url("./portraits/red-knit.svg?inline"); }
@@ -23,3 +23,27 @@
 [data-portrait="pier:shades"] { background-image: url("./portraits/shades.svg?inline"); }
 [data-portrait="pier:beret"] { background-image: url("./portraits/beret.svg?inline"); }
 [data-portrait="pier:diver"] { background-image: url("./portraits/diver.svg?inline"); }
+[data-portrait="pier:seal"] { background-image: url("./portraits/seal.svg?inline"); }
+[data-portrait="pier:whale"] { background-image: url("./portraits/whale.svg?inline"); }
+[data-portrait="pier:octopus"] { background-image: url("./portraits/octopus.svg?inline"); }
+[data-portrait="pier:puffin"] { background-image: url("./portraits/puffin.svg?inline"); }
+[data-portrait="pier:jelly"] { background-image: url("./portraits/jelly.svg?inline"); }
+[data-portrait="pier:turtle"] { background-image: url("./portraits/turtle.svg?inline"); }
+[data-portrait="pier:crab"] { background-image: url("./portraits/crab.svg?inline"); }
+[data-portrait="pier:otter"] { background-image: url("./portraits/otter.svg?inline"); }
+[data-portrait="pier:clownfish"] { background-image: url("./portraits/clownfish.svg?inline"); }
+[data-portrait="pier:gull"] { background-image: url("./portraits/gull.svg?inline"); }
+[data-portrait="pier:puffer"] { background-image: url("./portraits/puffer.svg?inline"); }
+[data-portrait="pier:hermit"] { background-image: url("./portraits/hermit.svg?inline"); }
+[data-portrait="pier:terminal"] { background-image: url("./portraits/terminal.svg?inline"); }
+[data-portrait="pier:camera"] { background-image: url("./portraits/camera.svg?inline"); }
+[data-portrait="pier:radio"] { background-image: url("./portraits/radio.svg?inline"); }
+[data-portrait="pier:handheld"] { background-image: url("./portraits/handheld.svg?inline"); }
+[data-portrait="pier:clock"] { background-image: url("./portraits/clock.svg?inline"); }
+[data-portrait="pier:tv"] { background-image: url("./portraits/tv.svg?inline"); }
+[data-portrait="pier:tape"] { background-image: url("./portraits/tape.svg?inline"); }
+[data-portrait="pier:toaster"] { background-image: url("./portraits/toaster.svg?inline"); }
+[data-portrait="pier:fan"] { background-image: url("./portraits/fan.svg?inline"); }
+[data-portrait="pier:typewriter"] { background-image: url("./portraits/typewriter.svg?inline"); }
+[data-portrait="pier:telephone"] { background-image: url("./portraits/telephone.svg?inline"); }
+[data-portrait="pier:floppy"] { background-image: url("./portraits/floppy.svg?inline"); }

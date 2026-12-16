@@ -67,7 +67,7 @@ function ReleaseTasks({ tasks }: Pick<ReleaseAnnouncement, "tasks">) {
  */
 function ReleaseTitles({ titles, expanded }: { readonly titles: readonly string[]; readonly expanded: boolean }) {
   return (
-    <span className="flex min-w-0 flex-[1_1_6rem] items-center gap-1.5">
+    <span className="flex min-w-0 flex-[1_1_5rem] items-center gap-1.5">
       {titles.length > 0 && !expanded && (
         <>
           <span className="min-w-0 truncate text-ink-600 dark:text-ink-300">{titles[0]}</span>
@@ -304,32 +304,33 @@ function PrStates({ prs, count, summary }: { readonly prs: readonly PrState[]; r
   );
 }
 
-const ANSWER_TEXT = "font-semibold text-ink-900 dark:text-ink-100";
+const QUESTION_TITLE = "font-semibold text-ink-900 dark:text-ink-100";
+/** A chosen option reads as a picked chip, quieter than the agent's own words above it. */
+const CHOICE = "rounded-md bg-ink-100 px-1.5 py-0.5 font-medium text-ink-900 dark:bg-ink-800 dark:text-ink-100";
 
-/** Each question stays with its answer, including in the narrow Task pane on a wide screen. */
+/**
+ * Each question stays with its answer, including in the narrow Task pane on a wide screen: the question quiet, its
+ * chosen options as chips under it (beside it when there is room), and words typed instead as plain text.
+ */
 function AnswerList({ answers }: { readonly answers: readonly QuestionAnswer[] }) {
   return (
-    <dl className="mt-1 grid gap-x-3 font-reading text-sm leading-5 @lg:grid-cols-[fit-content(42%)_minmax(0,1fr)] @lg:gap-y-1.5">
+    <dl className="grid gap-x-4 font-reading text-[13px] leading-5 @lg:grid-cols-[fit-content(45%)_minmax(0,1fr)] @lg:gap-y-2">
       {answers.map(({ question, chosen, other }, index) => (
         <Fragment key={index}>
-          <dt className="text-balance not-first:mt-2 @max-lg:text-[13px] @lg:not-first:mt-0">{question}</dt>
-          <dd className="flex min-w-0 gap-2 @max-lg:-ml-5">
-            <span aria-hidden="true" className="text-ink-500 dark:text-ink-400">→</span>
-            <div className="min-w-0 text-balance whitespace-pre-wrap">
-              {chosen.map((choice, i) => (
-                <Fragment key={i}>
-                  {i > 0 && " · "}
-                  <strong className={ANSWER_TEXT}>{choice}</strong>
-                </Fragment>
-              ))}
-              {other !== undefined && (
-                <span className="block">
-                  <span className="text-xs">Other · </span>
-                  <strong className={ANSWER_TEXT}>{other}</strong>
-                </span>
-              )}
-              {chosen.length === 0 && other === undefined && "No answer"}
-            </div>
+          <dt className="text-balance text-ink-600 not-first:mt-3 @lg:not-first:mt-0 @lg:pt-0.5 dark:text-ink-300">{question}</dt>
+          <dd className="mt-1 flex min-w-0 flex-col items-start gap-1 @lg:mt-0">
+            {chosen.length > 0 && (
+              <ul className="flex flex-wrap gap-1">
+                {chosen.map((choice, i) => <li key={i} data-answer className={`${CHOICE} whitespace-pre-wrap`}>{choice}</li>)}
+              </ul>
+            )}
+            {other !== undefined && (
+              <p className="pt-0.5 whitespace-pre-wrap text-ink-900 dark:text-ink-100">
+                <span className="text-xs text-ink-500 dark:text-ink-400">Other: </span>
+                <span data-answer>{other}</span>
+              </p>
+            )}
+            {chosen.length === 0 && other === undefined && <span className="pt-0.5 text-ink-500 italic dark:text-ink-400">No answer</span>}
           </dd>
         </Fragment>
       ))}
@@ -342,7 +343,7 @@ function EarlierQuestions({ questions }: { readonly questions: readonly TaskWait
     <ol className="mt-2 space-y-3 font-reading text-sm">
       {questions.map((question, index) => (
         <li key={index}>
-          <strong className={ANSWER_TEXT}>{index + 1}. {question.text}</strong>{" "}
+          <strong className={QUESTION_TITLE}>{index + 1}. {question.text}</strong>{" "}
           <span className="text-xs">{question.multi ? "Choose any" : "Choose one"}</span>
           {question.detail && <div className="request-prose mt-1"><Markdown text={question.detail} /></div>}
           <ul className="mt-1 list-disc space-y-1 pl-5 marker:text-ink-400">
@@ -466,9 +467,12 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
   // Waiting on something outside Pier is a note, not a handoff: it stays a plain row.
   const card = kind !== "external";
   const surface = isReply ? HANDOFF_SURFACE[kind] : HANDOFF_SURFACE.request;
+  // A reply right under its request needs no quote of it, and the request no pointer down to it.
+  const quote = request !== undefined && handoff?.adjacent !== true;
+  const pointer = reply !== undefined && handoff?.adjacent !== true;
   const body = (
     <>
-      {request && <RepliesTo request={request} />}
+      {quote && <RepliesTo request={request} />}
       {answers && <AnswerList answers={answers} />}
       {showText && (
         <div className={`mt-0.5 font-reading text-sm ${isReply ? "text-ink-900 dark:text-ink-100" : "text-ink-800 dark:text-ink-200"}`}>
@@ -476,10 +480,9 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
         </div>
       )}
       {questions && expanded && <EarlierQuestions questions={questions} />}
-      {reply && <RepliedBy reply={reply} askedAt={message.created_at} />}
     </>
   );
-  const hasBody = request !== undefined || answers !== undefined || showText || (questions !== undefined && expanded) || reply !== undefined;
+  const hasBody = quote || answers !== undefined || showText || (questions !== undefined && expanded);
   return (
     <>
       <span aria-hidden="true" className="flex w-9 shrink-0 justify-center pt-0.5 text-ink-500 dark:text-ink-300">
@@ -507,7 +510,8 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
           </div>
           <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
         </div>
-        {hasBody && (card ? <div className={`mt-1.5 max-w-3xl rounded-lg px-3 py-2 ring-1 ${surface}`}>{body}</div> : body)}
+        {hasBody && (card ? <div className={`mt-1.5 max-w-3xl rounded-lg px-3 py-2.5 ring-1 ${surface}`}>{body}</div> : body)}
+        {pointer && <RepliedBy reply={reply} askedAt={message.created_at} />}
       </div>
     </>
   );

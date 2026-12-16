@@ -2,7 +2,7 @@
 
 import type { CredentialLimitDto, RunnerDto, RunStatus, TokenUsage } from "@pier/shared/protocol";
 
-export const AGENT_DETAIL_TABS = ["overview", "runs", "usage", "memory"] as const;
+export const AGENT_DETAIL_TABS = ["overview", "runs", "usage", "memory", "collab"] as const;
 export type AgentDetailTab = (typeof AGENT_DETAIL_TABS)[number];
 
 export const AGENT_DETAIL_TAB_LABEL: Readonly<Record<AgentDetailTab, string>> = {
@@ -10,6 +10,7 @@ export const AGENT_DETAIL_TAB_LABEL: Readonly<Record<AgentDetailTab, string>> = 
   runs: "Runs",
   usage: "Usage",
   memory: "Memory",
+  collab: "Collab",
 };
 
 /** Keyboard roving navigation (`ArrowLeft`, `ArrowRight`, `Home`, `End`) across the Agent Details tab bar. */

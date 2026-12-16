@@ -789,13 +789,13 @@ describe("who is here", () => {
 
     expect(actors).toEqual(
       expect.arrayContaining([
-        { id: workspace.ownerId, handle: workspace.owner.handle, kind: "human", display_name: workspace.owner.handle, description: null, runtime: null, avatar_seed: null, role: "owner", pinned_at: null, sidebar_position: null, archived_at: null },
-        { id: workspace.agentId, handle: workspace.agent.handle, kind: "agent", display_name: workspace.agent.handle, description: null, runtime: "claude", avatar_seed: null, role: "member", pinned_at: null, sidebar_position: null, archived_at: null },
-        { id: named.id, handle: named.handle, kind: "human", display_name: "Someone Else", description: null, runtime: null, avatar_seed: null, role: "member", pinned_at: null, sidebar_position: null, archived_at: null },
+        { id: workspace.ownerId, handle: workspace.owner.handle, kind: "human", display_name: workspace.owner.handle, description: null, runtime: null, avatar_seed: null, role: "owner", former_handles: [], pinned_at: null, sidebar_position: null, archived_at: null },
+        { id: workspace.agentId, handle: workspace.agent.handle, kind: "agent", display_name: workspace.agent.handle, description: null, runtime: "claude", avatar_seed: null, role: "member", former_handles: [], pinned_at: null, sidebar_position: null, archived_at: null },
+        { id: named.id, handle: named.handle, kind: "human", display_name: "Someone Else", description: null, runtime: null, avatar_seed: null, role: "member", former_handles: [], pinned_at: null, sidebar_position: null, archived_at: null },
       ]),
     );
     expect(actors.map((actor) => actor.handle)).toEqual(actors.map((actor) => actor.handle).toSorted());
-    expect(Object.keys(actors[0] ?? {}).toSorted()).toEqual(["archived_at", "avatar_seed", "description", "display_name", "handle", "id", "kind", "pinned_at", "role", "runtime", "sidebar_position"]);
+    expect(Object.keys(actors[0] ?? {}).toSorted()).toEqual(["archived_at", "avatar_seed", "description", "display_name", "former_handles", "handle", "id", "kind", "pinned_at", "role", "runtime", "sidebar_position"]);
   });
 
   it("says of an agent what runs it and what it is for, to anyone, and nothing of where it is or works", async () => {
@@ -814,6 +814,7 @@ describe("who is here", () => {
       runtime: "codex",
       avatar_seed: null,
       role: "member",
+      former_handles: [],
       pinned_at: null,
       sidebar_position: null,
       archived_at: null,

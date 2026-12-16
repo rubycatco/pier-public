@@ -138,6 +138,24 @@ describe("GET /api/collab", () => {
     expect(find(ok(await api.collab(keel, query)))).toBeUndefined();
   });
 
+  it("counts a renamed agent's Tasks and asks under the handle it has now, the reply too", async () => {
+    const [ada, bob] = await inTx(async (tx) => [await createActor(tx, "agent"), await createActor(tx, "agent")]);
+    const task = ok(await api.createTask(owner, { title: "renamed", assignee: ada.handle, home: null })).task;
+    ok(await api.updateTask(ada, task.ref, { status: "in_progress" }));
+    ok(await api.updateTask(ada, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: bob.handle }));
+    ok(await api.read(bob, task.ref));
+    ok(await api.answerTask(bob, task.ref, { answer: "yes" }));
+    const [a, b] = [`${ada.handle}-new`, `${bob.handle}-new`];
+    for (const [from, to] of [[ada.handle, a], [bob.handle, b]] as const) {
+      ok(await api.call(owner.token, "PATCH", `/api/agents/${from}`, { body: { handle: to } }));
+    }
+
+    const summary = ok(await api.collab(page, `?since=${encodeURIComponent(since)}`));
+    const mine = Object.fromEntries(Object.entries(counts(summary)).filter(([key]) => key.includes(a) || key.includes(b)));
+    expect(mine).toEqual({ [`${owner.handle}→${a}`]: edge(0, 0, 1, 0), [`${a}→${b}`]: edge(0, 0, 0, 1) });
+    expect(summary.edges.find((each) => each.from === a && each.to === b)?.replies?.count).toBe(1);
+  });
+
   it("refuses a span that runs backwards or longer than 31 days", async () => {
     const long = await api.collab(owner, `?since=${encodeURIComponent(new Date(Date.now() - 32 * 86_400_000).toISOString())}`);
     expect([long.status, long.error?.code]).toEqual([400, "INVALID_REQUEST"]);

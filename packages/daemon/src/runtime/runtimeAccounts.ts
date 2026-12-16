@@ -13,6 +13,9 @@
  * server hears after the answer is marked when its session is on the account it was opened with. A limit reset of the
  * runtime's being spent is waited for first, and none is spent while the switch is under way (`switching`).
  *
+ * The list carries what magpie last read of each account's usage (T-828): its allowances, a balance, and when it read
+ * them. Only the owner is shown it, by the same request; nothing of it is kept.
+ *
  * magpie may wait on a keychain prompt nobody answers (a locked keychain: about 15 s, then it gives up); each step is
  * given `RUNTIME_ACCOUNT_TIMING.stepTimeoutMs`.
  */
@@ -26,6 +29,7 @@ import {
   SWITCHABLE_RUNTIMES,
   type RuntimeAccountDto,
   type RuntimeAccountRequestFrame,
+  type RuntimeAccountWindowDto,
   type RuntimeAccountResultFrame,
   type RuntimeUsageDto,
 } from "@pier/shared/protocol";
@@ -62,6 +66,36 @@ const clip = (text: string, limit: number): string => text.trim().slice(0, limit
 const lastWords = ({ stderr, stdout }: Finished): string =>
   clip((stderr.trim() || stdout.trim()).split("\n").filter((line) => line.trim() !== "").at(-1) ?? "", RUNTIME_ACCOUNT_LIMITS.reason);
 
+/** A time magpie wrote, such as `2026-12-19T16:00:00-08:00`, in UTC; undefined when it is not one. */
+const timeOf = (value: unknown): string | undefined => {
+  if (typeof value !== "string") return undefined;
+  const ms = Date.parse(value);
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined;
+};
+
+const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+
+/** An account's allowances as magpie last read them (T-828): a window it wrote oddly is left out, not the account. */
+export function windowsOf(value: unknown): readonly RuntimeAccountWindowDto[] {
+  if (!Array.isArray(value)) return [];
+  const windows: RuntimeAccountWindowDto[] = [];
+  for (const each of value as unknown[]) {
+    if (typeof each !== "object" || each === null) continue;
+    const { name, used, remaining, unit, resetsAt } = each as Record<string, unknown>;
+    if (typeof name !== "string" || name.trim() === "" || !finite(used)) continue;
+    const resets = timeOf(resetsAt);
+    windows.push({
+      name: clip(name, RUNTIME_ACCOUNT_LIMITS.text),
+      used,
+      ...(finite(remaining) ? { remaining } : {}),
+      ...(typeof unit === "string" && unit.trim() !== "" ? { unit: clip(unit, 20) } : {}),
+      ...(resets === undefined ? {} : { resets_at: resets }),
+    });
+    if (windows.length === RUNTIME_ACCOUNT_LIMITS.windows) break;
+  }
+  return windows;
+}
+
 /** magpie's rows (`magpie accounts <agent> --json`): `user` is the email, then " · " and the organization where there is one. */
 export function accountsOf(stdout: string, agent = "claude"): readonly RuntimeAccountDto[] | undefined {
   let rows: unknown;
@@ -74,7 +108,7 @@ export function accountsOf(stdout: string, agent = "claude"): readonly RuntimeAc
   const accounts: RuntimeAccountDto[] = [];
   for (const row of rows as unknown[]) {
     if (typeof row !== "object" || row === null) continue;
-    const { agent: of, user, alias, plan, active, lapsed } = row as Record<string, unknown>;
+    const { agent: of, user, alias, plan, active, lapsed, windows, balance, readAt } = row as Record<string, unknown>;
     if (of !== undefined && of !== agent) continue;
     if (typeof user !== "string" || user.trim() === "" || user.length > RUNTIME_ACCOUNT_LIMITS.id) continue;
     const [email = "", ...rest] = user.split(" · ");
@@ -87,10 +121,22 @@ export function accountsOf(stdout: string, agent = "claude"): readonly RuntimeAc
       ...(typeof plan === "string" && plan.trim() !== "" ? { plan: clip(plan, RUNTIME_ACCOUNT_LIMITS.text) } : {}),
       active: active === true,
       ...(typeof lapsed === "string" && lapsed.trim() !== "" ? { lapsed: true } : {}),
+      ...usageOf(windows, balance, readAt),
     });
     if (accounts.length === RUNTIME_ACCOUNT_LIMITS.accounts) break;
   }
   return accounts;
+}
+
+/** What magpie last read of an account's usage, where it said anything (T-828). */
+function usageOf(windows: unknown, balance: unknown, readAt: unknown): Pick<RuntimeAccountDto, "windows" | "balance" | "read_at"> {
+  const read = windowsOf(windows);
+  const at = timeOf(readAt);
+  return {
+    ...(read.length === 0 ? {} : { windows: read }),
+    ...(typeof balance === "string" && balance.trim() !== "" ? { balance: clip(balance, RUNTIME_ACCOUNT_LIMITS.text) } : {}),
+    ...(at === undefined ? {} : { read_at: at }),
+  };
 }
 
 /** The account a runtime is signed in to: nothing in it when it is signed in to none. */

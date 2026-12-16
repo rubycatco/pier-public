@@ -1,6 +1,7 @@
 import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
+import { fenceClientWrites, type FenceOptions } from "../ha/writeFence.ts";
 import { TimedPool, timeClientQueries } from "./timedPool.ts";
 
 import * as schema from "./schema.ts";
@@ -26,9 +27,19 @@ export interface Database {
   close(): Promise<void>;
 }
 
-export function connectDatabase(databaseUrl: string, options: { maxConnections?: number } = {}): Database {
+export interface ConnectOptions {
+  readonly maxConnections?: number;
+  /** Fence every write on the primary's term: only for a server that runs with others (ha/writeFence.ts). */
+  readonly fence?: FenceOptions;
+}
+
+export function connectDatabase(databaseUrl: string, options: ConnectOptions = {}): Database {
   const pool = new TimedPool({ connectionString: databaseUrl, max: options.maxConnections });
-  pool.on("connect", timeClientQueries);
+  const { fence } = options;
+  pool.on("connect", (client) => {
+    timeClientQueries(client);
+    if (fence !== undefined) fenceClientWrites(client, fence);
+  });
   // pg-pool has already removed the idle client. An unhandled error would exit the process.
   pool.on("error", () => console.warn("An idle database connection was lost."));
   return {

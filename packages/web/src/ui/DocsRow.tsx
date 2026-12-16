@@ -1,12 +1,12 @@
 /** A row of the Docs list (`#/docs`). */
 import type { MouseEventHandler } from "react";
 
-import type { DocFolderSelection, DocIndexRowView } from "../docs/docsIndex.ts";
+import type { DocFolderSelection, DocIndexRowView, DocIndexStatusFilter } from "../docs/docsIndex.ts";
 import { hashForDoc } from "../routes.ts";
+import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import {
   ChannelIcon,
   CHIP,
-  formatTime,
   Icon,
   REF,
   TONE,
@@ -41,20 +41,27 @@ function Dot() {
   );
 }
 
-/** One Doc in `#/docs`: its number, title and status, then its Home, folder, version, author and comments. */
+/**
+ * One Doc in `#/docs`: its number, title and status, then its Home, folder, version, author and comments, with the
+ * time at the right of their first line. On a phone the number joins the details, so the title has the full width.
+ */
 export function DocIndexRow({
   row,
   shownFolder,
+  listStatus,
   onRegisterRow,
   onOpen,
 }: {
   readonly row: DocIndexRowView;
   /** The folder the list shows: a Doc elsewhere (under it, or anywhere in All Docs) says its own. */
   readonly shownFolder: DocFolderSelection;
+  /** The status tab the list shows: a Doc says its status only when it is not `working` and not the tab's. */
+  readonly listStatus: DocIndexStatusFilter;
   readonly onOpen: MouseEventHandler<HTMLAnchorElement>;
   onRegisterRow(ref: string, element: HTMLAnchorElement | null): void;
 }) {
   const { doc } = row;
+  const showStatus = doc.status !== "working" && doc.status !== listStatus;
   return (
     <li>
       <a
@@ -64,8 +71,8 @@ export function DocIndexRow({
         onClick={onOpen}
         className={`block min-h-11 px-3 py-3 sm:px-4 transition-colors focus-visible:-outline-offset-2 ${rowSurfaceClass(row)}`}
       >
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="shrink-0 sm:w-13">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <span className="mt-0.5 shrink-0 max-sm:hidden sm:w-13">
             <span className={REF}>{doc.ref}</span>
           </span>
           <span
@@ -77,16 +84,14 @@ export function DocIndexRow({
           >
             {doc.title}
           </span>
-          <span className="flex shrink-0 items-center gap-1.5">
+          <span className="flex shrink-0 items-center gap-1.5 pt-px empty:hidden">
             {row.hasDraft && (
               <span className={`${CHIP} ${TONE.amber}`}>draft</span>
             )}
             {doc.public_preview_active === true && (
               <span className={`${CHIP} ${TONE.emerald}`}>public</span>
             )}
-            <span className={`${CHIP} ${STATUS_TONE[doc.status]}`}>
-              {doc.status}
-            </span>
+            {showStatus && <span className={`${CHIP} ${STATUS_TONE[doc.status]}`}>{doc.status}</span>}
             <UnreadBadge unread={row.unread} />
           </span>
         </div>
@@ -101,9 +106,13 @@ export function DocIndexRow({
         )}
         {/* Each detail leads with its dot; the line is pulled left by one dot and its gap and clipped, so a
             line that wraps starts with a detail, not a dot (T-405). */}
-        <div className="mt-1 text-xs text-ink-500 sm:pl-15.5 dark:text-ink-400">
-          <div data-doc-row-details className="overflow-hidden">
+        <div className="mt-1 flex items-start gap-3 text-xs text-ink-500 sm:pl-15.5 dark:text-ink-400">
+          <div data-doc-row-details className="min-w-0 flex-1 overflow-hidden">
             <div className="-ml-3.5 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium tabular-nums sm:hidden">
+                <Dot />
+                <span>{doc.ref}</span>
+              </span>
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 <Dot />
                 {doc.home !== null ? (
@@ -137,7 +146,8 @@ export function DocIndexRow({
                   <span className="truncate">{doc.folder}</span>
                 </span>
               )}
-              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
+              {/* A phone leaves the version to the Doc itself, so the details fit beside the time. */}
+              <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums max-sm:hidden">
                 <Dot />
                 <span>
                   v{doc.version}
@@ -165,11 +175,11 @@ export function DocIndexRow({
                   </span>
                 </span>
               )}
-              <span className="ml-auto shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
-                {formatTime(doc.updated_at)}
-              </span>
             </div>
           </div>
+          <time dateTime={doc.updated_at} title={formatFullDateTime(doc.updated_at)} className="shrink-0 tabular-nums">
+            {formatCompactSidebarTime(doc.updated_at)}
+          </time>
         </div>
       </a>
     </li>

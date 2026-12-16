@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import type { RunDeliverFrame, RunStartFrame, ServerFrame, TaskDto, TokenUsage } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { conversationMembers, conversations, runs, wakes } from "../db/schema.ts";
+import { conversationMembers, conversations, runs, tasks, wakes } from "../db/schema.ts";
 import {
   createActor,
   createConversation,
@@ -207,7 +207,35 @@ describe("setting a wake", () => {
     const tooLong = await api.setWake(asRunOf(run.id), { in_seconds: 24 * 3_600 + 1, reason: "x" });
 
     expect([tooLong.status, tooLong.error?.code]).toEqual([409, "WAKE_REFUSED"]);
-    expect(tooLong.error?.message).toBe("No wake was set. A wake waits 1 d at most.");
+    expect(tooLong.error?.message).toBe("No wake was set. Here a wake waits 1 d at most. In an open Task's workroom it may wait 90 d.");
+    const tooFar = await api.setWake(asRunOf(run.id), { due_at: "2026-12-06T12:00:01Z", reason: "x" });
+    expect([tooFar.status, tooFar.error?.code]).toEqual([409, "WAKE_REFUSED"]);
+  });
+
+  it("may be set at a time with its offset from UTC, and is said back in UTC", async () => {
+    const run = await runAtRest();
+
+    const set = await api.setWake(asRunOf(run.id), { due_at: "2026-12-06T04:30+08:00", reason: "see whether the build is green" });
+
+    expect(set.status, JSON.stringify(set.body)).toBe(201);
+    expect(set.body.wake.due_at).toBe("2026-12-05T20:30:00.000Z");
+    expect(await lastLine(run.conversationId)).toBe(
+      `@${workspace.agent.handle} (event) will come back here at 2026-12-05 20:30 UTC, in 8 h 30 min (wake ${set.body.wake.number}): see whether the build is green`,
+    );
+  });
+
+  it("is refused at a time that has passed or is not one, and for two times at once", async () => {
+    const run = await runAtRest();
+    for (const [dueAt, said] of [
+      ["2026-12-05T12:00Z", "No wake was set. 2026-12-05 12:00 UTC has passed: it is 2026-12-05 12:00 UTC now."],
+      ["2026-12-05T13:00", "No wake was set. \"2026-12-05T13:00\" says no offset from UTC"],
+      ["next tuesday", "No wake was set. \"next tuesday\" is not a time."],
+    ] as const) {
+      const refused = await api.setWake(asRunOf(run.id), { due_at: dueAt, reason: "x" });
+      expect([refused.status, refused.error?.code, refused.error?.message.startsWith(said)], refused.error?.message).toEqual([400, "INVALID_REQUEST", true]);
+    }
+    expect((await api.setWake(asRunOf(run.id), { due_at: "2026-12-05T13:00Z", in_seconds: 60, reason: "x" })).status).toBe(400);
+    expect(await database.db.select().from(wakes)).toEqual([]);
   });
 
   it("is refused when the agent has as many still to come as it may, until one comes due or is called off", async () => {
@@ -414,10 +442,50 @@ describe("a wake whose time has come", () => {
       expect((await runsOf(database.db)).find((run) => run.id === taskRun)?.wakeDepth).toBe(1);
     });
 
-    it("does not come back to a Task that was closed since, and says so there", async () => {
+    it("may be set up to 90 days ahead, and comes back once then", async () => {
+      const tooFar = await api.setWake(asRunOf(taskRun), { in_seconds: 90 * 86_400 + 1, reason: "x" });
+      expect([tooFar.status, tooFar.error?.message]).toEqual([409, "No wake was set. In a Task a wake waits 90 d at most."]);
+      const set = await api.setWake(asRunOf(taskRun), { due_at: "2027-01-12T06:30Z", reason: "start on the brief" });
+      expect(set.status, JSON.stringify(set.body)).toBe(201);
+      expect(await lastLine(task.workroom_conversation_id)).toBe(
+        `@${workspace.agent.handle} (event) will come back here at 2027-01-12 06:30 UTC, in 37 d 18 h (wake ${set.body.wake.number}): start on the brief`,
+      );
+      expect((await api.wakes(workspace.owner)).body.wakes).toMatchObject([{ number: set.body.wake.number, due_at: "2027-01-12T06:30:00.000Z" }]);
+      await turnEnds(taskRun);
+      sent = [];
+
+      // So long after, the Task's Run is long gone: the wake starts a new one.
+      advance(37 * 24 * HOUR + 18 * HOUR + 29 * MINUTE);
+      await orchestrator.reconcile();
+      expect(await wakeRow(set.body.wake.number)).toMatchObject({ firedAt: null });
+      advance(MINUTE);
+      await orchestrator.reconcile();
+      await orchestrator.reconcile();
+      expect(await wakeRow(set.body.wake.number)).toMatchObject({ firedAt: now });
+      expect(await lastLine(task.workroom_conversation_id)).toContain(`is back, as it said`);
+      expect(starts().filter((frame) => frame.task_ref === task.ref)).toHaveLength(1);
+    });
+
+    it("is called off when the Task is closed, which its record says, and does not come back when it is reopened", async () => {
       const number = await setWake(taskRun, 600);
       expect((await api.updateTask(workspace.owner, task.ref, { status: "canceled" })).status).toBe(200);
+      expect(await lastLine(task.workroom_conversation_id)).toBe(`@${workspace.owner.handle} (event) todo → canceled; called off @${workspace.agent.handle}'s wake ${number}`);
+      expect(await wakeRow(number)).toMatchObject({ firedAt: null, canceledBy: workspace.ownerId });
+      expect((await api.updateTask(workspace.owner, task.ref, { status: "todo" })).status).toBe(200);
       await orchestrator.reconcile();
+      sent = [];
+
+      advance(10 * MINUTE);
+      await orchestrator.reconcile();
+
+      expect(deliveries().filter((frame) => frame.text.includes("see whether the build is green"))).toEqual([]);
+      expect(await wakeRow(number)).toMatchObject({ firedAt: null, canceledBy: workspace.ownerId });
+    });
+
+    it("does not come back to a Task found closed when it comes due, and says so there: one set before closing called wakes off", async () => {
+      const number = await setWake(taskRun, 600);
+      await database.db.update(tasks).set({ status: "canceled" }).where(eq(tasks.id, task.id));
+      await database.db.update(runs).set({ status: "stopped" }).where(eq(runs.id, taskRun));
       sent = [];
 
       advance(10 * MINUTE);
@@ -829,13 +897,13 @@ describe("a wake that comes back by a rule", () => {
     expect(await nextReturn(taskRun, 6 * HOUR)).toBe(1);
 
     expect((await api.updateTask(workspace.owner, created.body.task.ref, { status: "canceled" })).status).toBe(200);
+    expect(await lastLine(created.body.task.workroom_conversation_id)).toContain(`canceled; called off @${workspace.agent.handle}'s wake ${number}`);
     await orchestrator.reconcile();
+    sent = [];
     advance(6 * HOUR);
     await orchestrator.reconcile();
 
-    expect(await lastLine(created.body.task.workroom_conversation_id)).toBe(
-      `@${workspace.agent.handle} (event) does not come back as it said (wake ${number}): the Task is closed`,
-    );
-    expect(await wakeRow(number)).toMatchObject({ firedAt: null, canceledAt: now });
+    expect(deliveries()).toEqual([]);
+    expect(await wakeRow(number)).toMatchObject({ firedAt: null, canceledBy: workspace.ownerId });
   });
 });

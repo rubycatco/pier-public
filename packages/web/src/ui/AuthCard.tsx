@@ -17,7 +17,7 @@ export function AuthCard({ title, children, onSubmit }: { readonly title: string
           }}
           className="w-full rounded-2xl bg-white p-5 shadow-sm ring-1 ring-ink-200 sm:p-7 dark:bg-ink-900 dark:ring-ink-800"
         >
-          <h1 className="font-serif text-xl leading-tight font-[680] tracking-tight">{title}</h1>
+          <h1 className="font-sans text-xl leading-tight font-semibold tracking-tight">{title}</h1>
           {children}
         </form>
       </div>

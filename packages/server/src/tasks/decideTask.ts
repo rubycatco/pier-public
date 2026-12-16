@@ -30,7 +30,8 @@ import type { McpConnections } from "../mcp/connections.ts";
 import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
 import { checkDeclinedDocs, describeFailedDocs, storedBlocks } from "../docs/publishBlocks.ts";
 import { refuseUnreviewedApproval } from "../docs/publishRequest.ts";
-import { carryOut, heldActionOfEvent, isAdminAction, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
+import { carryOut, decidesHandles, heldActionOfEvent, isAdminAction, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
+import { lockActorHandles } from "../actors/handles.ts";
 
 /** A decision, and what doing an admin agent's approved request came to, which the caller tells the orchestrator of. */
 export interface TaskDecided extends TaskChange {
@@ -61,6 +62,8 @@ export async function decideTask(
 ): Promise<TaskDecided> {
   const verb = decision === "approved" ? "approve" : "decline";
   const named = namedBy(reference);
+  // Making or renaming an agent decides who has which handle: its lock before any row (actors/handles.ts).
+  if (decision === "approved" && decidesHandles(await heldActionOfEvent(tx, body.waiting_event_id?.toLowerCase() ?? null))) await lockActorHandles(tx);
   // Locked as `updateTask` locks it, so that the request decided on is the one the Task still waits for.
   const [task] = named === undefined ? [] : await tx.select().from(tasks).where(named).for("no key update");
   if (task === undefined || !(await visibleTaskIds(tx, actor.id, [task.id])).has(task.id)) throw new TaskNotFoundError(reference);

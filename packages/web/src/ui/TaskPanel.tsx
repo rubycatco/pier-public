@@ -36,6 +36,7 @@ import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
+import { TaskLabels } from "./TaskLabels.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { isArchived } from "../agents/archived.ts";
 
@@ -75,7 +76,8 @@ export interface TaskActionController {
   setNote(note: string): void;
   setClosing(move: TaskMove | undefined): void;
   setConclusion(conclusion: string): void;
-  change(body: UpdateTaskBody | TaskReplyChoice): Promise<void>;
+  /** True when the server took the change; a refusal is reported here. */
+  change(body: UpdateTaskBody | TaskReplyChoice): Promise<boolean>;
   move(to: TaskMove): void;
   close(to: TaskMove): Promise<void>;
 }
@@ -123,9 +125,10 @@ export function useTaskActions(taskRef: string): TaskActionController {
     [taskDrafts, upperRef],
   );
 
-  const change = async (body: UpdateTaskBody | TaskReplyChoice): Promise<void> => {
-    if (task === undefined) return;
+  const change = async (body: UpdateTaskBody | TaskReplyChoice): Promise<boolean> => {
+    if (task === undefined) return false;
     setBusy(true);
+    let changedOk = false;
     try {
       const changed =
         body === "answer" || body === "discuss"
@@ -150,11 +153,13 @@ export function useTaskActions(taskRef: string): TaskActionController {
       }
       void queries.invalidateQueries({ queryKey: ["tasks"] });
       void queries.invalidateQueries({ queryKey: ["inbox"] });
+      changedOk = true;
     } catch (error) {
       // What was being written stays, to be tried again.
       reportFailure(`${task.ref} was not changed`, messageOf(error));
     }
     setBusy(false);
+    return changedOk;
   };
 
   const move = (to: TaskMove): void => {
@@ -164,8 +169,9 @@ export function useTaskActions(taskRef: string): TaskActionController {
       void change({ status: to.status });
     }
   };
-  const close = (to: TaskMove): Promise<void> =>
-    change({ status: to.status, ...(conclusion.trim() === "" ? {} : { result: conclusion.trim() }) });
+  const close = async (to: TaskMove): Promise<void> => {
+    await change({ status: to.status, ...(conclusion.trim() === "" ? {} : { result: conclusion.trim() }) });
+  };
 
   const asking = task !== undefined && asksAnAgent(task);
   const liveActivity = task === undefined ? null : describeTaskActivity(task, runs, now);
@@ -395,6 +401,7 @@ export function TaskOverview({
             {task.home.archived_at != null && <span className="text-ink-400 dark:text-ink-500"> (archived)</span>}
           </span>
         )}
+        <TaskLabels task={task} busy={busy} change={change} />
         {!inSidebar && (
           <a href={BOARD_HASH} className={LINK}>
             Board

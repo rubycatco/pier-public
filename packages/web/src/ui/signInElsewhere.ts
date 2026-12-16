@@ -1,6 +1,7 @@
 import type { MeResponse } from "@pier/shared/protocol";
 
 import type { Api } from "../api/client.ts";
+import { clearPersistedDocCommentDrafts } from "../docs/docCommentDrafts.ts";
 import { clearPersistedDocEditDrafts } from "../docs/docEditDrafts.ts";
 import { clearPersistedDrafts } from "../messages/drafts.ts";
 import { saveKeptChat } from "../messages/keptChat.ts";
@@ -29,6 +30,7 @@ const clearSaved = (actorId: string): void => {
   clearPersistedDrafts(actorId);
   clearPersistedTaskFormDrafts(actorId);
   clearPersistedDocEditDrafts(actorId);
+  clearPersistedDocCommentDrafts(actorId);
 };
 
 /**

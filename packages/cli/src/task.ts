@@ -5,11 +5,16 @@ import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
 
 import {
+  briefFromPassage,
+  DOC_REF_PATTERN,
+  docPassageSource,
   formatMessage,
   LOCAL_TASK_WORKSPACE_PATH,
   PIER_COMMANDS,
   verbOf,
+  OUTCOME_LABEL,
   type CreateTaskBody,
+  type DocContentResponse,
   type TaskAnswerBody,
   type ReopenTaskBody,
   type ApiErrorResponse,
@@ -39,6 +44,12 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --from-msg <target>:<seq>    the message it comes from, such as general:12; its conversation is the Home.
                                    From a direct conversation, --home a public channel or --everyone may
                                    name another Home, so that someone not in it can take the Task
+      --from-doc <D-n>             the Doc it comes from: its Home is the Doc's (another only when everyone sees
+                                   the Doc), it gets outcome=D-n, and its brief starts with where it comes from.
+                                   Not with --from-msg
+      --quote <text>               with --from-doc: text that occurs once in the Doc, on one line outside code.
+                                   The brief quotes it, and " (T-n)" is appended to its line in the Doc, which
+                                   must be working. When that cannot be done, no Task is made
       --brief <file|->             what whoever takes the Task needs to know beyond its title (- is standard input):
                                    said in the workroom together with the Task, so its session starts with it.
                                    That session has none of your conversation: write out the question and what is
@@ -49,6 +60,10 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --assign <@handle>           who is responsible
       --backlog                    not to be picked up yet
       --label <name=value>         (repeatable)
+      --no-label <name>            leave this label out (repeatable). Made in the session of a Task labelled
+                                   outcome=D-n, the Task gets that label too, unless you give --label outcome=...
+                                   or --no-label outcome (as for a fix that is not part of that work). Not when
+                                   that would show the label in a Home that does not see the Task it comes from
   list                           Open Tasks, newest first
       --ready                      what you could start now: todo, held up by nothing, nobody else's
       --mine                       yours
@@ -152,6 +167,25 @@ function labelsFrom(pairs: readonly string[] = []): Record<string, string> {
   );
 }
 
+/** What `--label` and `--no-label` say, null for a label left out; the same label in both is refused. */
+function labelsGiven(set: readonly string[] = [], unset: readonly string[] = []): Record<string, string | null> {
+  const labels: Record<string, string | null> = labelsFrom(set);
+  for (const name of unset) {
+    if (Object.hasOwn(labels, name)) throw new UsageError(`Give ${name} with --label or --no-label, not both.`);
+    labels[name] = null;
+  }
+  return labels;
+}
+
+/** The server gave the Task an `outcome` it was not asked for: it comes from the Task of this session. */
+function inheritedOutcome(body: CreateTaskBody, response: TaskResponse): string[] {
+  const value = response.task.labels[OUTCOME_LABEL];
+  if (value === undefined || (body.labels !== undefined && Object.hasOwn(body.labels, OUTCOME_LABEL))) return [];
+  return [
+    `${OUTCOME_LABEL}=${value} comes from the Task this session works on. If ${response.task.ref} is not part of that work: pier task update ${response.task.ref} --no-label ${OUTCOME_LABEL}`,
+  ];
+}
+
 /** `general:12`, `#general:12`, `@keel:3`, `T-4:7`, `D-12:3` or `<conversation id>:9`. */
 function messageFrom(text: string): NonNullable<CreateTaskBody["from_message"]> {
   const at = text.lastIndexOf(":");
@@ -160,6 +194,36 @@ function messageFrom(text: string): NonNullable<CreateTaskBody["from_message"]> 
     throw new UsageError(`Name the message as <target>:<number>, such as general:12, not "${text}".`);
   }
   return { target: conversationTarget(target), seq };
+}
+
+/** What `--from-doc` and `--quote` ask for. */
+function docFrom(doc: string | undefined, quote: string | undefined, message: string | undefined): CreateTaskBody["from_doc"] {
+  if (doc === undefined) {
+    if (quote !== undefined) throw new UsageError("--quote goes with --from-doc: name the Doc the text is in.");
+    return undefined;
+  }
+  if (message !== undefined) throw new UsageError("A Task comes from a message or a Doc: use --from-msg or --from-doc, not both.");
+  if (!DOC_REF_PATTERN.test(doc)) throw new UsageError(`Name the Doc as D-<number>, such as D-12, not "${doc}".`);
+  if (quote !== undefined && quote.trim() === "") throw new UsageError("The quote is empty. Give text of the line, or leave --quote out.");
+  return { doc: doc.toUpperCase(), ...(quote === undefined ? {} : { quote }) };
+}
+
+/** The Doc's latest text, to quote where the Task comes from. */
+async function docText(client: Client, ref: string): Promise<string> {
+  return (await client.get<DocContentResponse>(`/api/docs/${ref}`)).content;
+}
+
+/** What the receipt says of the Doc a Task was made from: the outcome it got from it, and the version its number went into. */
+function fromDocLines(body: CreateTaskBody, response: TaskResponse): string[] {
+  const doc = body.from_doc?.doc;
+  if (doc === undefined) return [];
+  const named = body.labels !== undefined && Object.hasOwn(body.labels, OUTCOME_LABEL);
+  return [
+    ...(!named && response.task.labels[OUTCOME_LABEL] === doc ? [`${OUTCOME_LABEL}=${doc} comes from ${doc}.`] : []),
+    ...(response.appended_to === undefined
+      ? []
+      : [`${response.task.ref} was appended to the quoted line of ${response.appended_to.doc}, now version ${response.appended_to.version}.`]),
+  ];
 }
 
 /** Everything on standard input, without the newlines a here-document or `echo` ends with. */
@@ -193,10 +257,13 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
       home: { type: "string" },
       everyone: { type: "boolean", default: false },
       "from-msg": { type: "string" },
+      "from-doc": { type: "string" },
+      quote: { type: "string" },
       "depends-on": multiple,
       assign: { type: "string" },
       backlog: { type: "boolean", default: false },
       label: multiple,
+      "no-label": multiple,
       brief: { type: "string" },
     },
   });
@@ -204,24 +271,32 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
   if (title === "") throw new UsageError("Give the Task a title.");
   const home = values.home;
   if (values.everyone && home !== undefined) throw new UsageError("Use --home or --everyone, not both.");
+  const fromDoc = docFrom(values["from-doc"], values.quote, values["from-msg"]);
+  const brief = values.brief === undefined ? undefined : await briefFrom(values.brief);
   const body: CreateTaskBody = {
     title,
     ...(home === undefined ? {} : { home: conversationTarget(home) }),
     ...(values.everyone ? { home: null } : {}),
     ...(values["from-msg"] === undefined ? {} : { from_message: messageFrom(values["from-msg"]) }),
+    ...(fromDoc === undefined ? {} : { from_doc: fromDoc }),
     ...(values["depends-on"] === undefined ? {} : { depends_on: values["depends-on"] }),
     ...(values.assign === undefined ? {} : { assignee: values.assign }),
     ...(values.backlog ? { backlog: true } : {}),
-    ...(values.label === undefined ? {} : { labels: labelsFrom(values.label) }),
-    ...(values.brief === undefined ? {} : { brief: await briefFrom(values.brief) }),
+    ...(values.label === undefined && values["no-label"] === undefined ? {} : { labels: labelsGiven(values.label, values["no-label"]) }),
+    ...(fromDoc === undefined
+      ? brief === undefined
+        ? {}
+        : { brief }
+      : { brief: briefFromPassage(docPassageSource(fromDoc.doc, await docText(client, fromDoc.doc), fromDoc.quote), brief) }),
   };
-  const inherited = env.PIER_PROXY_URL !== undefined && home === undefined && !values.everyone && values["from-msg"] === undefined;
+  const inherited = env.PIER_PROXY_URL !== undefined && home === undefined && !values.everyone && values["from-msg"] === undefined && fromDoc === undefined;
   show(await client.post<TaskResponse>("/api/tasks", body), (response) =>
     withNotWoken(
       [
         `Created ${formatTask(response.task)}`,
         ...(body.brief === undefined ? [] : [`Its brief is the first thing said in its workroom.`]),
         formatAudience("Task", response.task.home, inherited),
+        ...(fromDoc === undefined ? inheritedOutcome(body, response) : fromDocLines(body, response)),
       ].join("\n"),
       response,
     ),

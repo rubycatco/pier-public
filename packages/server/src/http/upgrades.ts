@@ -9,7 +9,7 @@ import type { Duplex } from "node:stream";
 export type UpgradeHandler = (request: IncomingMessage, socket: Duplex, head: Buffer) => void;
 
 /** Answers an upgrade request with an HTTP error instead of a WebSocket. */
-export function refuseUpgrade(socket: Duplex, status: 401 | 404 | 500, reason: string): void {
+export function refuseUpgrade(socket: Duplex, status: 401 | 404 | 500 | 503, reason: string): void {
   socket.end(`HTTP/1.1 ${status} ${reason}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
 }
 

@@ -18,7 +18,7 @@ function Thumbnail({ item }: { readonly item: DraftFile }) {
   const [source] = useState(() => item.state === "ready" ? undefined : item.file);
   const local = useBlobUrl(source);
   const path = item.state === "ready" && !source ? item.path : undefined;
-  const { url, error } = useAttachmentObjectUrl(path, path !== undefined);
+  const { url, error } = useAttachmentObjectUrl(path, path !== undefined, true);
   const [failed, setFailed] = useState(false);
   if (failed || error) return <Icon name="docs" className="size-6" />;
   if (!local && !url) return <span className="text-xs">Loading…</span>;

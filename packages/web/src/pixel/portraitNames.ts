@@ -1,6 +1,6 @@
-import type { CatPortrait, HUMAN_PORTRAITS } from "@pier/shared/protocol";
+import type { AgentPortrait, HUMAN_PORTRAITS } from "@pier/shared/protocol";
 
-export const PORTRAIT_NAMES: Readonly<Record<CatPortrait | (typeof HUMAN_PORTRAITS)[number], string>> = {
+export const PORTRAIT_NAMES: Readonly<Record<AgentPortrait | (typeof HUMAN_PORTRAITS)[number], string>> = {
   "pier:blue-cap": "Blue cap",
   "pier:yellow-hat": "Girl in a yellow hat",
   "pier:red-knit": "Red knit cap",
@@ -25,4 +25,28 @@ export const PORTRAIT_NAMES: Readonly<Record<CatPortrait | (typeof HUMAN_PORTRAI
   "pier:shades": "Gold tabby in sunglasses",
   "pier:beret": "Pink cat with a red beret",
   "pier:diver": "Sleepy silver cat in a teal hood",
+  "pier:seal": "Seal in a red scarf",
+  "pier:whale": "Blue whale with a spout",
+  "pier:octopus": "Octopus in round glasses",
+  "pier:puffin": "Puffin with a tangerine bill",
+  "pier:jelly": "Moon jellyfish",
+  "pier:turtle": "Green sea turtle",
+  "pier:crab": "Scarlet crab",
+  "pier:otter": "Otter holding a shell",
+  "pier:clownfish": "Striped clownfish",
+  "pier:gull": "Gull in a blue cap",
+  "pier:puffer": "Lemon pufferfish",
+  "pier:hermit": "Hermit crab in a spiral shell",
+  "pier:terminal": "Desktop computer with a mint smile",
+  "pier:camera": "Instant camera with rainbow stripes",
+  "pier:radio": "Coral radio with brass dials",
+  "pier:handheld": "Lavender handheld console",
+  "pier:clock": "Twin bell alarm clock",
+  "pier:tv": "Portable television with rabbit ears",
+  "pier:tape": "Mixtape in headphones",
+  "pier:toaster": "Toaster with two slices",
+  "pier:fan": "Desk fan with ocean blue blades",
+  "pier:typewriter": "Mint typewriter and a love note",
+  "pier:telephone": "Green rotary telephone",
+  "pier:floppy": "Indigo floppy disk",
 };

@@ -8,6 +8,7 @@ import { lockSidebar } from "../db/locks.ts";
 import { actors, conversationMembers, docs, readStates } from "../db/schema.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { dmKey, ensureDirectConversation, findConversation, parseTarget, type Target, type VisibleConversation } from "./access.ts";
+import { actorNamed, actorsNamed } from "../actors/handles.ts";
 
 export interface SetSidebarOrderResult {
   readonly response: SidebarOrderResponse;
@@ -149,7 +150,7 @@ async function makeDirectConversations(tx: DbTx, actorId: string, targets: reado
   const peers = await tx
     .select({ id: actors.id, handle: actors.handle })
     .from(actors)
-    .where(and(inArray(actors.handle, [...handles]), isNull(actors.archivedAt), ne(actors.id, actorId)));
+    .where(and(actorsNamed([...handles]), isNull(actors.archivedAt), ne(actors.id, actorId)));
   const keyed = peers.map((peer) => ({ handle: peer.handle, key: dmKey(actorId, peer.id) }));
   for (const peer of keyed.toSorted((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))) {
     await ensureDirectConversation(tx, actorId, peer.handle);
@@ -169,7 +170,7 @@ async function resolve(tx: DbTx, actorId: string, text: string): Promise<Visible
   const target = parsed(text);
   if (target === undefined || target.type === "thread" || target.type === "task") return undefined;
   if (target.type === "dm") {
-    const [peer] = await tx.select({ archivedAt: actors.archivedAt }).from(actors).where(eq(actors.handle, target.handle));
+    const [peer] = await tx.select({ archivedAt: actors.archivedAt }).from(actors).where(actorNamed(target.handle));
     if (peer === undefined || peer.archivedAt !== null) return undefined;
   }
   const conversation = await findConversation(tx, actorId, target);

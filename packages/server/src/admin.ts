@@ -12,9 +12,7 @@ import {
   AGENT_RUNTIMES,
   DEFAULT_TASK_SLOTS,
   HANDLE_PATTERN,
-  isReservedHandle,
   isRunAtWork,
-  reservedHandleRefusal,
   type AgentRole,
   type ChannelMembersResponse,
   type ManagedAgentsResponse,
@@ -44,6 +42,7 @@ import { listLimits } from "./runs/credentialLimits.ts";
 import { idleStopOfConfig, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
 import { pauseColumns, pauseOf, protocolsOf, speaksWith } from "./runs/runnerPause.ts";
+import { actorNamed, actorsNamed, claimHandle, isNameOf, lockActorHandles, refuseTakenHandle } from "./actors/handles.ts";
 
 const NAME_RULE = 'Use 1 to 32 lower-case letters, digits, "-" or "_", starting with a letter or digit.';
 const bare = (name: string): string => name.replace(/^[@#]/, "");
@@ -79,6 +78,8 @@ export interface CreatedAgent {
 
 export async function createAgent(tx: DbTx, caller: AdminCaller, options: CreateAgentOptions): Promise<CreatedAgent> {
   requireOwnerOrServer(caller);
+  // Who has which handle is decided under its lock, taken before any row (actors/handles.ts).
+  await lockActorHandles(tx);
   return insertAgent(tx, caller, await resolveNewAgent(tx, options));
 }
 
@@ -111,11 +112,6 @@ export async function resolveNewAgent(tx: DbTx, options: CreateAgentOptions): Pr
   return { handle, runtime: options.runtime, model: options.model ?? null, effort: options.effort ?? null, runner, channels };
 }
 
-async function refuseTakenHandle(tx: DbTx, handle: string): Promise<void> {
-  if (isReservedHandle(handle)) throw new InvalidRequestError(reservedHandleRefusal(handle));
-  const [taken] = await tx.select({ id: actors.id }).from(actors).where(eq(actors.handle, handle));
-  if (taken !== undefined) throw new InvalidRequestError(`@${handle} already exists.`);
-}
 
 /**
  * Makes the agent. Its handle is checked again, since an agent may have taken it since it was asked for; the runner
@@ -123,7 +119,7 @@ async function refuseTakenHandle(tx: DbTx, handle: string): Promise<void> {
  */
 export async function insertAgent(tx: DbTx, caller: AdminCaller, agent: NewAgent): Promise<CreatedAgent> {
   requireOwnerOrServer(caller);
-  await refuseTakenHandle(tx, agent.handle);
+  await claimHandle(tx, agent.handle);
   const [made] = await tx
     .insert(actors)
     .values({
@@ -202,7 +198,7 @@ export async function moveAgent(
 ): Promise<MovedAgent> {
   requireOwnerOrServer(caller);
   const handle = bare(options.handle);
-  const [named] = await tx.select({ id: actors.id, kind: actors.kind }).from(actors).where(eq(actors.handle, handle));
+  const [named] = await tx.select({ id: actors.id, kind: actors.kind }).from(actors).where(actorNamed(handle));
   if (named?.kind !== "agent") throw new InvalidRequestError(`No agent is called @${handle}.`);
   const { approved } = options;
   // An approval names the runner by id: renamed since, it is the same runner, and another that took its old name is not.
@@ -294,7 +290,7 @@ export async function setAgentRuntime(
   if (!(AGENT_RUNTIMES as readonly string[]).includes(options.runtime)) {
     throw new InvalidRequestError(`"${options.runtime}" is not a runtime the daemon can start: use ${AGENT_RUNTIMES.join(", ")}.`);
   }
-  const [named] = await tx.select({ id: actors.id, kind: actors.kind }).from(actors).where(eq(actors.handle, handle));
+  const [named] = await tx.select({ id: actors.id, kind: actors.kind }).from(actors).where(actorNamed(handle));
   if (named?.kind !== "agent") throw new InvalidRequestError(`No agent is called @${handle}.`);
   // In the order moveAgent takes them: the Runs, then the agent.
   const locked = await liveRunsOf(tx, named.id).for("update");
@@ -518,10 +514,14 @@ async function actorsByIds(tx: DbTx, ids: readonly string[]): Promise<{ readonly
 async function actorsByHandle(tx: DbTx, handles: readonly string[]): Promise<{ readonly id: string; readonly handle: string }[]> {
   const unique = [...new Set(handles)];
   if (unique.length === 0) return [];
-  const found = await tx.select({ id: actors.id, handle: actors.handle }).from(actors).where(inArray(actors.handle, unique));
-  const missing = unique.filter((handle) => !found.some((actor) => actor.handle === handle));
+  const found = await tx.select({ id: actors.id, handle: actors.handle, formerHandles: actors.formerHandles }).from(actors).where(actorsNamed(unique));
+  const missing = unique.filter((handle) => !found.some((actor) => isNameOf(actor, handle)));
   if (missing.length > 0) throw new InvalidRequestError(`No one is called ${missing.map((handle) => `@${handle}`).join(", ")}.`);
-  return unique.flatMap((handle) => found.filter((actor) => actor.handle === handle));
+  // Each once, by id: `@new` and `@old` name one agent.
+  const seen = new Set<string>();
+  return unique.flatMap((handle) =>
+    found.filter((actor) => isNameOf(actor, handle) && !seen.has(actor.id) && seen.add(actor.id)).map(({ id, handle: now }) => ({ id, handle: now })),
+  );
 }
 
 export interface ChannelRemoval {
@@ -551,7 +551,7 @@ export async function removeFromChannel(
   const [actor] = await tx
     .select({ id: actors.id, handle: actors.handle, kind: actors.kind, role: actors.role })
     .from(actors)
-    .where(eq(actors.handle, bare(options.handle)));
+    .where(actorNamed(bare(options.handle)));
   if (actor === undefined) throw new InvalidRequestError(`No one is called @${bare(options.handle)}.`);
   if (isOwner(actor) && !isOwner(caller)) throw new ForbiddenError(`@${actor.handle} is an owner. Only an owner takes an owner out of a channel.`);
   await lockConversationsInOrder(tx, [channel.id]);
@@ -658,7 +658,7 @@ export async function setAgentModel(
     const [now] = await tx
       .select({ model: actors.model, effort: actors.effort })
       .from(actors)
-      .where(and(eq(actors.handle, handle), eq(actors.kind, "agent")))
+      .where(and(actorNamed(handle), eq(actors.kind, "agent")))
       .for("update");
     if (now === undefined) throw new InvalidRequestError(`No agent is called @${handle}.`);
     if (approved.model !== undefined && now.model !== approved.model) {
@@ -674,7 +674,7 @@ export async function setAgentModel(
       ...(options.model === undefined ? {} : { model: options.model }),
       ...(options.effort === undefined ? {} : { effort: options.effort }),
     })
-    .where(and(eq(actors.handle, handle), eq(actors.kind, "agent")))
+    .where(and(actorNamed(handle), eq(actors.kind, "agent")))
     .returning({ id: actors.id });
   if (updated.length === 0) throw new InvalidRequestError(`No agent is called @${handle}.`);
 }
@@ -690,7 +690,7 @@ export async function setAgentRole(tx: DbTx, caller: Actor, options: { readonly 
   const updated = await tx
     .update(actors)
     .set({ role: options.role })
-    .where(and(eq(actors.handle, bare(options.handle)), eq(actors.kind, "agent")))
+    .where(and(actorNamed(bare(options.handle)), eq(actors.kind, "agent")))
     .returning({ id: actors.id });
   if (updated.length === 0) throw new InvalidRequestError(`No agent is called @${bare(options.handle)}.`);
 }

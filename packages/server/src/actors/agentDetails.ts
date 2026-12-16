@@ -15,6 +15,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
 import { AgentNotFoundError } from "../errors.ts";
 import { listLimits } from "../runs/credentialLimits.ts";
+import { actorNamed } from "./handles.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 
@@ -59,7 +60,7 @@ export async function getAgentDetails(db: DbPool, actor: Actor, handle: string, 
     })
     .from(actors)
     .leftJoin(runners, eq(runners.id, actors.defaultRunnerId))
-    .where(and(eq(actors.handle, wanted), eq(actors.kind, "agent")));
+    .where(and(actorNamed(wanted), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(handle);
 
   const { runtime, runnerId } = agent;

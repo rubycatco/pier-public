@@ -5,16 +5,17 @@ import type { MessageDto } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
 import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } from "../messages/timelineStore.ts";
-import { hashForTarget } from "../routes.ts";
+import { hashForTarget, navigateHash } from "../routes.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { CHIP, LINK, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
-import { ConversationUsageBadge } from "./ConversationUsage.tsx";
-import { ReferencesChip } from "./References.tsx";
+import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
+import type { MenuAction } from "./kit.tsx";
+import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { askForMentions } from "../tasks/mentionsFocus.ts";
-import { messageOf, useActors, useRuns, useSession } from "./session.ts";
+import { messageOf, useActors, useCompactViewport, useRuns, useSession } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
 import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
@@ -164,6 +165,19 @@ export function TaskPane({
     return () => observer.disconnect();
   }, [task?.id, hasTimeline, hidden, mayDecide, answerable, shown]);
 
+  // A phone's header keeps back, the Task, its status, More and close; the rest is in More (T-853).
+  const phone = useCompactViewport();
+  const showMentions = useCallback(() => {
+    askForMentions(upperRef);
+    setView({ ref: upperRef, view: "links" });
+  }, [upperRef]);
+  const refsMore = useReferencesAction(task?.ref ?? upperRef, phone && task !== undefined, showMentions);
+  const usageMore = useConversationUsageAction(conversationId, phone);
+  const more: MenuAction[] = [];
+  if (refsMore.action) more.push(refsMore.action);
+  if (usageMore.action) more.push(usageMore.action);
+  more.push({ label: `Open ${upperRef} as a full page`, onSelect: () => navigateHash(hashForTarget(upperRef)) });
+
   return (
     <SidePane
       ariaLabel={`Task ${upperRef}`}
@@ -174,15 +188,8 @@ export function TaskPane({
             <span className={`${CHIP} min-w-0 truncate ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
               {statusLabel(task)}
             </span>
-            <ReferencesChip
-              refText={task.ref}
-              compact
-              onOpen={() => {
-                askForMentions(upperRef);
-                setView({ ref: upperRef, view: "links" });
-              }}
-            />
-            <ConversationUsageBadge conversationId={conversationId} />
+            <ReferencesChip refText={task.ref} compact enabled={!phone} onOpen={showMentions} />
+            <ConversationUsageBadge conversationId={phone ? undefined : conversationId} />
           </>
         ) : undefined
       }
@@ -194,15 +201,18 @@ export function TaskPane({
               <span className="hidden sm:inline">{workingLabel}</span>
             </p>
           )}
-          <a
-            href={hashForTarget(upperRef)}
-            aria-label={`Open ${upperRef} as a full page`}
-            className={`mr-1 text-xs ${LINK}`}
-          >
-            Open
-          </a>
+          {!phone && (
+            <a
+              href={hashForTarget(upperRef)}
+              aria-label={`Open ${upperRef} as a full page`}
+              className={`mr-1 text-xs ${LINK}`}
+            >
+              Open
+            </a>
+          )}
         </>
       }
+      more={phone ? more : undefined}
       backHref={backHref}
       backLabel={backLabel}
       maximized={maximized}
@@ -213,6 +223,7 @@ export function TaskPane({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
+      {usageMore.dialog}
       {task !== undefined && !mayDecide && !answerable && titleScrolledOut && (
         <p
           title={task.title}

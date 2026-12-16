@@ -24,6 +24,7 @@ import {
   steppedSidePaneWidth,
 } from "../sidePane.ts";
 import { BackLink, HEADER, Icon, ICON_BUTTON, PAGE_TITLE } from "./bits.tsx";
+import { MoreMenu, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
@@ -46,6 +47,11 @@ export interface SidePaneProps {
   readonly subtitle?: ReactNode;
   /** Shown on the right before the maximize and close buttons. */
   readonly headerExtra?: ReactNode;
+  /**
+   * What a phone's header has no room for, in a "More" menu before the close button. A pane passes it only on a
+   * phone (`useCompactViewport`), and shows the same things in `subtitle` or `headerExtra` on wider screens (T-853).
+   */
+  readonly more?: readonly MenuAction[] | undefined;
   /** For narrow screens when closing the pane navigates to a fragment URL (such as a thread returning to its channel). */
   readonly backHref?: string | undefined;
   readonly backLabel: string;
@@ -63,6 +69,9 @@ export interface SidePaneProps {
   readonly className?: string;
 }
 
+/** On a phone, the 28px header buttons answer a 44px square of touch around them; `max-sm:gap-4` keeps the squares apart. */
+const PHONE_TAP = "relative max-sm:after:absolute max-sm:after:-inset-2";
+
 const subscribeWidth = (listener: () => void): (() => void) => sidePaneWidthStore.subscribe(listener);
 const getWidthSnapshot = (): number | undefined => sidePaneWidthStore.get();
 
@@ -72,6 +81,7 @@ export function SidePane({
   title,
   subtitle,
   headerExtra,
+  more,
   backHref,
   backLabel,
   maximized,
@@ -231,22 +241,23 @@ export function SidePane({
           }`}
         />
       </div>
-      <header className={HEADER}>
+      <header className={`${HEADER} max-sm:flex-nowrap`}>
         {backHref !== undefined ? (
-          <BackLink href={backHref} label={backLabel} until="lg" onClick={(event) => {
+          <BackLink href={backHref} label={backLabel} until="lg" className={PHONE_TAP} onClick={(event) => {
             if (!isPlainLeftClick(event)) return;
             event.preventDefault();
             onClose();
           }} />
         ) : (
-          <button type="button" aria-label={backLabel} className={`${ICON_BUTTON} -ml-1.5 lg:hidden`} onClick={onClose}>
+          <button type="button" aria-label={backLabel} className={`${ICON_BUTTON} ${PHONE_TAP} -ml-1.5 lg:hidden`} onClick={onClose}>
             <Icon name="back" />
           </button>
         )}
         <h2 className={`min-w-0 truncate ${PAGE_TITLE}`}>{title}</h2>
         {subtitle}
-        <div className="ml-auto flex shrink-0 items-center gap-1">
+        <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:gap-4">
           {headerExtra}
+          {more !== undefined && <MoreMenu label={`More for ${title}`} actions={more} align="end" triggerClassName={PHONE_TAP} />}
           {!maximized && (
             <button
               type="button"
@@ -273,7 +284,7 @@ export function SidePane({
           >
             <Icon name={maximized ? "collapse" : "expand"} />
           </button>
-          <button type="button" className={ICON_BUTTON} aria-label={closeLabel} title={closeLabel} onClick={onClose}>
+          <button type="button" className={`${ICON_BUTTON} ${PHONE_TAP}`} aria-label={closeLabel} title={closeLabel} onClick={onClose}>
             <Icon name="close" />
           </button>
         </div>

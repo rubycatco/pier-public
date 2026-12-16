@@ -1,0 +1,103 @@
+import { describe, expect, it } from "vitest";
+
+import { UsageError, type Client } from "./api.ts";
+import { taskCommand } from "./task.ts";
+
+const fail = (): never => {
+  throw new Error("not used");
+};
+
+/** A client that records what `pier task create` sends and answers with a Task labelled as the server would. */
+function creating(labels: Record<string, string>) {
+  const sent: unknown[] = [];
+  const shown: string[] = [];
+  const task = {
+    ref: "T-9", title: "Fix it", status: "todo", waiting_note: null, waiting_since: null, assignee: null, home: null,
+    created_at: "2026-12-15T21:00:00Z", created_by: "ada", labels, depends_on: [], result: null, decisions: [], workspaces: [],
+  };
+  const client: Client = {
+    get: fail, put: fail, delete: fail, upload: fail, download: fail, patch: fail,
+    post: <T>(_path: string, body: unknown): Promise<T> => {
+      sent.push(body);
+      return Promise.resolve({ task } as T);
+    },
+  };
+  const context = { client, env: {}, show: <T>(response: T, asText: (response: T) => string) => void shown.push(asText(response)) };
+  return { sent, shown, context };
+}
+
+describe("the outcome label of a Task made in a Task's session (T-893)", () => {
+  it("leaves a label out with --no-label, next to the ones given", async () => {
+    const { sent, context } = creating({ phase: "two" });
+    await taskCommand(context, ["create", "Fix it", "--label", "phase=two", "--no-label", "outcome"]);
+    expect(sent).toEqual([{ title: "Fix it", labels: { phase: "two", outcome: null } }]);
+  });
+
+  it("refuses the same label given and left out", async () => {
+    const { context } = creating({});
+    await expect(taskCommand(context, ["create", "Fix it", "--label", "outcome=D-2", "--no-label", "outcome"])).rejects.toThrow(UsageError);
+  });
+
+  it("says where an outcome nobody named comes from, and how to drop it", async () => {
+    const { shown, context } = creating({ outcome: "D-165" });
+    await taskCommand(context, ["create", "Fix it"]);
+    expect(shown[0]?.split("\n").at(-1)).toBe(
+      "outcome=D-165 comes from the Task this session works on. If T-9 is not part of that work: pier task update T-9 --no-label outcome",
+    );
+  });
+
+  it("says nothing of an outcome its maker named", async () => {
+    const { shown, context } = creating({ outcome: "D-9" });
+    await taskCommand(context, ["create", "Fix it", "--label", "outcome=D-9"]);
+    expect(shown[0]).not.toContain("comes from");
+  });
+});
+
+describe("a Task made from a Doc (T-897)", () => {
+  const content = "# Plan\n\n## Split @ada\n\nSplit the work, then ship.\n";
+
+  /** As `creating`, with the Doc's text to read and the server's answer to give. */
+  function fromDoc(answer: { labels: Record<string, string>; appended?: { doc: string; version: number } }) {
+    const made = creating(answer.labels);
+    const read: string[] = [];
+    const client: Client = {
+      ...made.context.client,
+      get: <T>(path: string): Promise<T> => {
+        read.push(path);
+        return Promise.resolve({ content } as T);
+      },
+      post: async <T>(path: string, body: unknown): Promise<T> => {
+        const response = await made.context.client.post<Record<string, unknown>>(path, body);
+        return { ...response, ...(answer.appended === undefined ? {} : { appended_to: answer.appended }) } as T;
+      },
+    };
+    return { ...made, read, context: { ...made.context, client } };
+  }
+
+  it("quotes where it comes from at the head of the brief, and says what it got from the Doc", async () => {
+    const { sent, shown, read, context } = fromDoc({ labels: { outcome: "D-7" }, appended: { doc: "D-7", version: 4 } });
+
+    await taskCommand(context, ["create", "Split it", "--from-doc", "d-7", "--quote", "then ship."]);
+
+    expect(read).toEqual(["/api/docs/D-7"]);
+    expect(sent).toEqual([
+      { title: "Split it", from_doc: { doc: "D-7", quote: "then ship." }, brief: "> From D-7 §1「Split @ada」:\n>\n> then ship." },
+    ]);
+    expect(shown[0]?.split("\n").slice(-2)).toEqual(["outcome=D-7 comes from D-7.", "T-9 was appended to the quoted line of D-7, now version 4."]);
+    expect(shown[0]).not.toContain("the Task this session works on");
+  });
+
+  it("says nothing of an outcome its maker named or left out", async () => {
+    const { shown, context } = fromDoc({ labels: {} });
+    await taskCommand(context, ["create", "Split it", "--from-doc", "D-7", "--no-label", "outcome"]);
+    expect(shown[0]).not.toContain("comes from");
+    expect(shown[0]).not.toContain("appended");
+  });
+
+  it("refuses a quote without a Doc, a Doc and a message, and a Doc named otherwise", async () => {
+    const { context } = fromDoc({ labels: {} });
+    await expect(taskCommand(context, ["create", "x", "--quote", "then ship."])).rejects.toThrow(UsageError);
+    await expect(taskCommand(context, ["create", "x", "--from-doc", "D-7", "--from-msg", "general:3"])).rejects.toThrow(UsageError);
+    await expect(taskCommand(context, ["create", "x", "--from-doc", "plan"])).rejects.toThrow(UsageError);
+  });
+});

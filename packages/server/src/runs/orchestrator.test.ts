@@ -206,6 +206,18 @@ async function threadTheAgentCanNoLongerSee(): Promise<string> {
 describe("what wakes an agent", () => {
   beforeEach(() => ready());
 
+  it("a renamed agent, by its old handle: the Run is keyed by its first handle and told the one it has now", async () => {
+    const first = workspace.agent.handle;
+    const current = `renamed-${first.slice(-8)}`;
+    const renamed = await api.call(workspace.owner.token, "PATCH", `/api/agents/${first}`, { body: { handle: current } });
+    expect([renamed.status, renamed.error?.message]).toEqual([200, undefined]);
+
+    await say(channel, `@${first} what is the plan?`);
+
+    const [run] = await allRuns();
+    expect(starts()).toEqual([{ type: "run:start", run_id: run?.id, agent_handle: first, current_handle: current, runtime: "claude" }]);
+  });
+
   it("a mention in a channel: a Run is created and given the message", async () => {
     await say(channel, `${mention} what is the plan?`);
 

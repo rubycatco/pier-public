@@ -31,6 +31,7 @@ import { AgentNotFoundError } from "../errors.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { actors, conversations, messages, wakeTraces, wakeTraceSources } from "../db/schema.ts";
 import { agentSight, forAgent } from "./wakeTracesForAgents.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 /** How many ids one statement takes: however many messages wait, each keeps its record, in statements of this size. */
 const CHUNK = 500;
@@ -430,7 +431,7 @@ export async function listTraces(db: DbPool, viewer: Actor, filter: TraceFilter)
   let agentId: string | undefined;
   if (filter.agentHandle !== undefined) {
     const handle = filter.agentHandle.replace(/^@/u, "");
-    const [agent] = await db.select({ id: actors.id }).from(actors).where(and(eq(actors.handle, handle), eq(actors.kind, "agent")));
+    const [agent] = await db.select({ id: actors.id }).from(actors).where(and(actorNamed(handle), eq(actors.kind, "agent")));
     if (agent === undefined) throw new AgentNotFoundError(handle);
     agentId = agent.id;
   }

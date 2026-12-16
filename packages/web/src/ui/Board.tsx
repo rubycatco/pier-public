@@ -9,13 +9,14 @@ import {
   useSyncExternalStore,
 } from "react";
 
-import { outcomeOf } from "@pier/shared/protocol";
+import { outcomeLine, outcomeOf, outcomeSummary } from "@pier/shared/protocol";
 
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { BOARD_HASH, hashForBoard, hashForDoc, hashForDocLinks, hashForTarget, navigateHash } from "../routes.ts";
 import {
   arrangeBoard,
   boardLanes,
+  holdsTasks,
   type BoardColumn,
   CLOSED_TASKS_FETCHED,
   directionForBoardKey,
@@ -31,7 +32,7 @@ import {
   type HomeFilterValue,
 } from "../tasks/board.ts";
 import { columnHolding, foldedTaskCount, isBookmarkColumn, isFixedColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
-import { outcomeLine, outcomeOptionLabel, outcomeOptions, outcomeSummary } from "../tasks/outcome.ts";
+import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { BackLink, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
@@ -214,7 +215,7 @@ export function Board({ taskRef, outcome }: { readonly taskRef?: string | undefi
         : outcome === undefined
           ? layOutBoard(columns, effectiveFocus, { wide, out })
           : // One Doc's work shows whole: every column that has some of it, Backlog and Closed included.
-            { columns: columns.filter((column) => column.cards.length > 0), bookmarks: [] },
+            { columns: columns.filter(holdsTasks), bookmarks: [] },
     [columns, effectiveFocus, wide, out, outcome],
   );
   const displayedColumns = useMemo(() => layout && boardLanes(layout.columns, stack), [layout, stack]);

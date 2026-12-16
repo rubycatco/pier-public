@@ -46,13 +46,14 @@ export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task 
       --channel <channel>          a public channel to put it in; again for more (default: #general)
       --reason <text>              why, added to the request
   agents set @handle --task <T-n>
-                                 Admin agents: ask an owner to approve changing an agent's model, effort or machine.
-                                 Moving it ends its Runs that are between turns; the request lists them. Its model,
-                                 effort and machine change in one request; another agent is another request, made
-                                 once this one is decided
+                                 Admin agents: ask an owner to approve changing an agent's model, effort, machine or
+                                 handle. Moving it ends its Runs that are between turns; the request lists them. Its
+                                 model, effort, machine and handle change in one request; another agent is another
+                                 request, made once this one is decided
       --model <model|default>      its model, or default to leave it to the runtime
       --effort <effort|default>    its effort, or default
       --runner <name>              move it to this machine
+      --handle <new>               rename it: its old handle still names it, and no one else may take it
       --reason <text>              why
   agents describe @handle "<text>"
                                  Set what an agent is for, which pier actors shows under it (at most
@@ -140,18 +141,19 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
     const { values, positionals } = parseArgs({
       args: rest,
       allowPositionals: true,
-      options: { model: { type: "string" }, effort: { type: "string" }, runner: { type: "string" }, task: { type: "string" }, reason: { type: "string" } },
+      options: { model: { type: "string" }, effort: { type: "string" }, runner: { type: "string" }, handle: { type: "string" }, task: { type: "string" }, reason: { type: "string" } },
     });
-    const usage = "Name the agent, what to change and the Task to ask in: pier agents set @handle [--model m] [--effort e] [--runner name] --task T-<n>.";
+    const usage = "Name the agent, what to change and the Task to ask in: pier agents set @handle [--model m] [--effort e] [--runner name] [--handle new] --task T-<n>.";
     const [handle, ...more] = positionals;
     if (handle === undefined || more.length > 0) throw new UsageError(usage);
-    if (values.model === undefined && values.effort === undefined && values.runner === undefined) throw new UsageError(usage);
+    if (values.model === undefined && values.effort === undefined && values.runner === undefined && values.handle === undefined) throw new UsageError(usage);
     return ask(context, values.task, values.reason, {
       kind: "update_agent",
       handle: handle.replace(/^@/, ""),
       ...(values.model === undefined ? {} : { model: orDefault(values.model) }),
       ...(values.effort === undefined ? {} : { effort: orDefault(values.effort) }),
       ...(values.runner === undefined ? {} : { runner: values.runner }),
+      ...(values.handle === undefined ? {} : { new_handle: values.handle.replace(/^@/, "") }),
     });
   }
   return unhandledVerb(verb);

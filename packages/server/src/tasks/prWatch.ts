@@ -13,7 +13,7 @@
  *
  * The event is the wake, by the rules that are there already (runs/wake.ts): it wakes whoever has the Task as any
  * change to the Task does (`wakes_assignee`), so it waits with a Task that waits or is held up, and comes with the
- * Task when it is back. A merge or a close while the Task waits for someone, and every result while it waits for
+ * Task when it is back. The owner's words, a merge or a close while the Task waits for someone, and every result while it waits for
  * something outside Pier, come at once instead, as the agent's own wake does (`self_wake`, under the agent's name):
  * what is waited for stays as it was, and the agent decides what follows. Each result is one hop further than the
  * Task's last Run, which pushed what it is about; once that reaches the limit for changes to Tasks, it is only said.
@@ -25,12 +25,12 @@
  * to read GitHub is not asked or says nothing that round; its agents set their own wakes as before. How a daemon
  * finds a Task's pull requests and reads their checks and Codex reviews is in the daemon's workspaces/prWatch.ts.
  *
- * What is said: only three kinds of result, each once, as an event shown as Pier server's, stored under the
+ * What is said: only four kinds of result, each once, as an event shown as Pier server's, stored under the
  * assignee's name, not unread, and no reason for the Freshness Gate. (1) The checks on a head passed, or which
  * failed: a pass the first time and again once a failure was said after it; each failure, down to the runs that
  * failed, the first time and again once a pass was said after it. A pass says how many checks GitHub listed then,
  * since one not created yet is not among them (`pier manual wakes` says so once). (2) A Codex review ended, once per kind and head. (3) The pull request
- * merged or closed. Besides these, the first time an open one is seen a line says it is watched, so the agent knows
+ * merged or closed. (4) What the owner wrote on an open one, a comment or a review, once by GitHub's id (prFeedback.ts). Besides these, the first time an open one is seen a line says it is watched, so the agent knows
  * it need set no wake to look; that line wakes nobody, not even while the Task waits for something outside Pier. It
  * is said again when one said to be closed is seen open by a later reading (`watching:<asked_at>`), and a later
  * close is said again too. The question a waiting Task asks, and its buttons, stay as they were.
@@ -45,7 +45,7 @@
 
 import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 
-import { PR_WATCH_INTERVAL_MS, taskRef, type PrStatusDto } from "@pier/shared/protocol";
+import { PR_FEEDBACK_SAID_MAX, PR_FEEDBACK_SIGNERS_MAX, PR_WATCH_INTERVAL_MS, taskRef, type PrStatusDto } from "@pier/shared/protocol";
 
 import { timeTick } from "../slowOperations.ts";
 import type { DbPool } from "../db/client.ts";
@@ -54,6 +54,7 @@ import { actors, conversations, messages, runs, tasks, taskWorkspaces } from "..
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { agentSignatures, feedbackResults, saidFeedback } from "./prFeedback.ts";
 import { schedulePrRounds, type PrRoundSchedule } from "./prWatchSchedule.ts";
 import type { TaskPrs } from "./taskPrs.ts";
 
@@ -143,8 +144,11 @@ export async function watchedPrsByRoom(db: DbPool, roomIds: readonly string[]): 
 interface PrResult {
   readonly key: string;
   readonly content: string;
-  /** `said`: a record that wakes nobody. `result`: news for whoever has the Task. `ended`: the pull request is merged or closed. */
-  readonly kind: "said" | "result" | "ended";
+  /**
+   * `said`: a record that wakes nobody. `result`: news for whoever has the Task. `ended`: the pull request is merged
+   * or closed. `person`: the owner wrote on it (prFeedback.ts).
+   */
+  readonly kind: "said" | "result" | "ended" | "person";
 }
 
 const short = (sha: string): string => sha.slice(0, 7);
@@ -162,7 +166,7 @@ export interface PrBefore {
  * one says nothing of it. A pull request closed and opened again is watched again, and a second close is said
  * too; each such line after the first of its kind has the reading's time in its key.
  */
-export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrResult[] {
+export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore, signers: ReadonlySet<string> = new Set()): PrResult[] {
   const name = `${pr.repo}#${pr.number}`;
   const results: PrResult[] = [];
   const transitions = before.marks.filter((mark) => prTransition(mark) !== undefined);
@@ -176,7 +180,7 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
       key: reopened ? `watching:${before.asked_at}` : "watching",
       kind: "said",
       content:
-        `${reopened ? `sees ${name} open again and watches it` : `watches ${name}`} for ${ref} (${pr.url}): checks, Codex reviews and merge or close are ` +
+        `${reopened ? `sees ${name} open again and watches it` : `watches ${name}`} for ${ref} (${pr.url}): checks, Codex reviews, the owner's comments and merge or close are ` +
         "posted here and wake whoever has the Task. No pier wake needed.",
     });
   }
@@ -212,6 +216,7 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore): PrRes
             : "is done";
     results.push({ key: `review:${review.kind}:${pr.head}:${review.status}`, kind: "result", content: `${name}: Codex ${review.kind} review at ${short(pr.head)} ${outcome}.` });
   }
+  for (const said of feedbackResults(pr, name, signers)) results.push({ ...said, kind: "person" });
   return results;
 }
 
@@ -319,6 +324,7 @@ export async function recordPrResults(
     const ref = taskRef(task.number);
     const askedAt = input.askedAt.toISOString();
 
+    const signers = input.prs.some((pr) => (pr.feedback?.length ?? 0) > 0) ? await agentSignatures(tx) : new Set<string>();
     let wrote = false;
     let wakes = false;
     for (const pr of input.prs.toSorted((a, b) => prId(a).localeCompare(prId(b)))) {
@@ -326,14 +332,14 @@ export async function recordPrResults(
       const ofThis = said.filter((mark) => mark.pr === id);
       // A reading that started before one that saw another head is late: what it says of its head is old news.
       const late = input.late?.has(id) === true || ofThis.some((mark) => mark.asked_at > askedAt && mark.head !== pr.head);
-      for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis })) {
+      for (const result of resultsOf(pr, ref, { asked_at: askedAt, marks: ofThis }, signers)) {
         if (input.parts === "checks" ? !isChecks(result.key) : input.parts === "all_but_checks" && isChecks(result.key)) continue;
         if (ofThis.some((mark) => mark.key === result.key)) continue;
         if (late && result.kind === "result") continue;
-        // Whoever has the Task hears of it once the Task is theirs to work on; an end, or any result while the
-        // Task waits for something outside Pier, at once, without answering what the Task waits for. That it is
-        // watched wakes nobody.
-        const now = mayWake && waits && result.kind !== "said" && (result.kind === "ended" || task.waitingOn === "external");
+        // Whoever has the Task hears of it once the Task is theirs to work on; an end, the owner's words, or any
+        // result while the Task waits for something outside Pier, at once, without answering what the Task waits
+        // for. That it is watched wakes nobody.
+        const now = mayWake && waits && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
         const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: askedAt };
         await appendMessage(tx, {
           conversationId: task.workroomId,
@@ -414,6 +420,9 @@ export async function watchOnce(options: {
   const asking = [...(await watchedWorktrees(options.db))]
     .filter(([runnerId]) => options.taskPrs.canWatch(runnerId))
     .map(([runnerId, watched]) => ({ runnerId, some: [...watched].slice(0, MAX_TASKS_PER_REQUEST) }));
+  // What of the owner's feedback each Task has said, and whose signatures leave it out: the daemon carries the rest.
+  const said = asking.length === 0 ? new Map<string, string[]>() : await saidFeedback(options.db, asking.flatMap(({ some }) => some.map(([taskId]) => taskId)), PR_FEEDBACK_SAID_MAX);
+  const signers = asking.length === 0 ? [] : [...(await agentSignatures(options.db))].toSorted();
   // A Task asked about of more than one daemon (D-74 A1): their readings of its checks may cross, even when asked
   // for in the same millisecond, and a wake cannot be taken back. So its checks are said once every one of them has
   // answered or given up, from the reading of each pull request asked for last in the round that answered for it;
@@ -461,7 +470,13 @@ export async function watchOnce(options: {
       try {
         let answer;
         try {
-          const answering = options.taskPrs.watch(runnerId, { tasks: some.map(([, task]) => ({ task_ref: task.ref, since: task.since, workspaces: task.workspaces })) });
+          const answering = options.taskPrs.watch(runnerId, {
+            tasks: some.map(([taskId, task]) => {
+              const ids = said.get(taskId);
+              return { task_ref: task.ref, since: task.since, workspaces: task.workspaces, ...(ids === undefined ? {} : { said_feedback: ids }) };
+            }),
+            signers: signers.slice(0, PR_FEEDBACK_SIGNERS_MAX),
+          });
           answer = await (options.halted === undefined ? answering : Promise.race([answering, options.halted.then(() => undefined)]));
         } catch {
           // Not connected any more, or no answer in time: the next round asks again.

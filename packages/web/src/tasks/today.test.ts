@@ -99,6 +99,7 @@ const card = (t: TaskDto, waitsOnMe = false): TaskCard => ({
   task: t,
   inbox: undefined,
   working: false,
+  handedOffAtWork: false,
   activeRun: undefined,
   queued: undefined,
   scheduledWakes: [],

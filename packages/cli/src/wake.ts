@@ -6,6 +6,7 @@ import {
   EVERY_FORMS,
   MAX_WAKE_REASON_LENGTH,
   parseEvery,
+  parseWakeAt,
   secondsIn,
   unhandledVerb,
   verbOf,
@@ -29,19 +30,25 @@ export async function wakeCommand({ client, env, show }: WakeContext, args: stri
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
-    options: { in: { type: "string" }, every: { type: "string" } },
+    options: { in: { type: "string" }, at: { type: "string" }, every: { type: "string" } },
   });
 
-  if (values.in !== undefined || values.every !== undefined) {
-    const flag = values.in === undefined ? "--every" : "--in";
-    if (values.in !== undefined && values.every !== undefined) {
-      throw new UsageError("Use --in for a wake that comes due once, or --every for one that comes back by a rule: not both.");
+  const given = (["in", "at", "every"] as const).filter((name) => values[name] !== undefined);
+  if (given.length > 0) {
+    const [name = "in"] = given;
+    const flag = `--${name}`;
+    if (given.length > 1) {
+      throw new UsageError("Use one of --in or --at for a wake that comes due once, or --every for one that comes back by a rule.");
     }
     if (env.PIER_PROXY_URL === undefined) {
       throw new UsageError(`pier wake ${flag} works inside a Run: it brings the agent back to the conversation that Run is in.`);
     }
-    let when: Pick<SetWakeBody, "in_seconds" | "every">;
-    if (values.in !== undefined) {
+    let when: Pick<SetWakeBody, "in_seconds" | "due_at" | "every">;
+    if (values.at !== undefined) {
+      const parsed = parseWakeAt(values.at);
+      if ("error" in parsed) throw new UsageError(parsed.error);
+      when = { due_at: parsed.at.toISOString() };
+    } else if (values.in !== undefined) {
       const seconds = secondsIn(values.in);
       if (seconds === undefined || seconds < 1) {
         throw new UsageError(`Say how long from now as a length of time such as 90s, 10m, 2h or 1h30m, not "${values.in}".`);
@@ -54,7 +61,7 @@ export async function wakeCommand({ client, env, show }: WakeContext, args: stri
     }
     const reason = positionals.join(" ").trim();
     if (reason === "") {
-      throw new UsageError(`Say what to come back for: pier wake ${flag} ${values.in ?? values.every} "look at the review". You are given it back when woken.`);
+      throw new UsageError(`Say what to come back for: pier wake ${flag} ${values[name] ?? ""} "look at the review". You are given it back when woken.`);
     }
     if (reason.length > MAX_WAKE_REASON_LENGTH) {
       throw new UsageError(`Keep the reason to ${MAX_WAKE_REASON_LENGTH} characters: say where the rest is written down.`);
@@ -80,6 +87,6 @@ export async function wakeCommand({ client, env, show }: WakeContext, args: stri
     return unhandledVerb(verb);
   }
   throw new UsageError(
-    'Set a wake with pier wake --in <time> "<reason>" or pier wake --every <rule> "<reason>", or use pier wake list and pier wake cancel <number>.',
+    'Set a wake with pier wake --in <time> "<reason>", pier wake --at <date and time> "<reason>" or pier wake --every <rule> "<reason>", or use pier wake list and pier wake cancel <number>.',
   );
 }

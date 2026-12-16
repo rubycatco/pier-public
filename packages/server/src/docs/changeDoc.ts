@@ -233,6 +233,22 @@ export async function editDoc(tx: DbTx, editor: Actor, reference: string, body: 
   return { ...written, applied, refused };
 }
 
+/**
+ * Writes the locked Doc's next version with `content`, as a quoting edit would: refused on unread comments on the
+ * blocks it touches and on a settled Doc. A Task made from a passage appends its reference with it (tasks/fromDoc.ts).
+ */
+export async function writeQuotedChange(
+  tx: DbTx,
+  writer: Actor,
+  doc: LockedDoc,
+  content: string,
+  summary: string,
+): Promise<DocChange & { event: MessageDto }> {
+  await refuseIfUnreadComments(tx, writer, doc, content);
+  refuseIfSettled(doc, false);
+  return writeVersion(tx, writer, doc, { content, baseVersion: doc.version, summary, note: "" });
+}
+
 export interface DocSubmission extends DocChange {
   readonly changed: boolean;
   readonly merged: boolean;

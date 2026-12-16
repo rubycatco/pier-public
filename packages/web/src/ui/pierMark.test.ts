@@ -4,10 +4,11 @@ import { inflateSync } from "node:zlib";
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { CALLSIGN, SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
 import { PierMark, Wordmark } from "./bits.tsx";
+import { setTheme } from "../theme.ts";
 
 interface DecodedPng {
   readonly width: number;
@@ -98,6 +99,13 @@ function decodePng(bytes: Uint8Array): DecodedPng {
 
   return { width, height, colorType, bytesPerPixel, rows };
 }
+
+/** These drawings are Letterpress's; Pixel Pier, the default, draws portraits and its own wordmark. */
+beforeAll(() => {
+  vi.stubGlobal("document", { documentElement: { dataset: {} } });
+  setTheme("letterpress");
+  vi.unstubAllGlobals();
+});
 
 describe("PierMark and static brand icons", () => {
   it("spaces the rows farther apart on small marks and keeps the upper left dot clickable in both wordmarks", () => {

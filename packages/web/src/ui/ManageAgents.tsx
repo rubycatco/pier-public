@@ -40,7 +40,8 @@ import {
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 import { ArchivedAgents } from "./ManageAgentArchive.tsx";
-import { AgentRow, FORM_FIELD, FORM_GRID, ModelFields, RUNTIME_OPTIONS } from "./ManageAgentRow.tsx";
+import { FORM_FIELD, FORM_GRID, ModelFields, RUNTIME_OPTIONS } from "./AgentSettingsForm.tsx";
+import { AgentRow } from "./ManageAgentRow.tsx";
 import { messageOf, useActors, useManagedAgents, useSession } from "./session.ts";
 import {
   FilterSearchInput,

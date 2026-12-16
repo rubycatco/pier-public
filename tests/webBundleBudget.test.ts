@@ -30,9 +30,21 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // two-factor code step (T-748) added about 790 bytes: 46,269 measured.
   maxEntryScriptBrotliBytes: 46_500,
   // Main measured 1,338,300 and 359,772 (Brotli) on 2026-12-14; the sign-in page's Forgot password? entry and the
-  // emailed links' lazy page (T-750) added about 1,830 and 400: 1,340,128 and 360,167 measured.
-  maxInitialJsTotalBytes: 1_342_000,
-  maxInitialJsBrotliBytes: 360_600,
+  // emailed links' lazy page (T-750) added about 1,830 and 400: 1,340,128 and 360,167 measured. Main measured 360,558
+  // (Brotli) on 2026-12-15; the agent settings form shared by Manage and the lazy details pane (T-840) added 113 bytes
+  // of chunk names, no eager code: 360,671 measured. Main measured 1,341,701 and 360,581 on 2026-12-15; the Doc
+  // comment draft store that signing out clears (T-721) added about 1,030 and 230: 1,342,731 and 360,808 measured.
+  // A renamed agent's old handles in avatars, mentions, refs and the DM route (T-752) added 1,630 and 563: 1,344,361
+  // and 361,371 measured.
+  // A phone side pane's header moving its chips and buttons into a More menu (T-853) added 1,929 and 605: 1,346,290
+  // and 361,976 measured.
+  // The Board's hand-off rule and Back later fold under Waiting (T-891, D-166) added 747 and 169: 1,347,037 and
+  // 362,145 measured; the fold's wording for a wake's rule stays in a lazy chunk.
+  // Main measured 1,347,896 and 362,398 on 2026-12-15 (after #502), over the caps above; a Task from a Doc's line
+  // (T-897) added 149 and 157, the fence step that Doc headings and the passage code share: 1,348,045 and 362,555
+  // measured. The rest stays in lazy chunks.
+  maxInitialJsTotalBytes: 1_348_500,
+  maxInitialJsBrotliBytes: 362_900,
   expectedPrecachedFontCount: 5,
   maxPrecachedFontBytes: 200_000,
 };

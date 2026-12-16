@@ -56,26 +56,34 @@ const HEADING = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?[ \t]*$/;
 /** A closing sequence of `#`, which is no part of the heading's text: `## Merging ##`. */
 const CLOSING = /(?:^|[ \t]+)#+$/;
 
+/**
+ * The fence still open after a line, given the one open before it, and whether the line is part of a fenced code
+ * block (its fences included), by the rules above.
+ */
+export function fenceAfter(fence: string | undefined, line: string): { readonly fence: string | undefined; readonly fenced: boolean } {
+  const [, marker, rest = ""] = FENCE.exec(line.replace(/\r$/, "")) ?? [];
+  if (fence !== undefined) {
+    // Only a bare run of the same character, as long as the opening one or longer, closes it.
+    const closes = marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(rest);
+    return { fence: closes ? undefined : fence, fenced: true };
+  }
+  // After backticks, a backtick on the rest of the line makes it inline code in a paragraph, not a fence.
+  if (marker !== undefined && !(marker[0] === "`" && rest.includes("`"))) return { fence: marker, fenced: true };
+  return { fence: undefined, fenced: false };
+}
+
 /** The headings of the text, in order. A `#` line inside a fenced code block is no heading. */
 function headingLines(content: string): HeadingLine[] {
   const headings: HeadingLine[] = [];
   let fence: string | undefined;
   let offset = 0;
   for (const line of content.split("\n")) {
-    const text = line.replace(/\r$/, "");
-    const [, marker, rest = ""] = FENCE.exec(text) ?? [];
-    if (fence !== undefined) {
-      // Only a bare run of the same character, as long as the opening one or longer, closes it.
-      if (marker !== undefined && marker[0] === fence[0] && marker.length >= fence.length && /^[ \t]*$/.test(rest)) fence = undefined;
-    } else if (marker !== undefined && !(marker[0] === "`" && rest.includes("`"))) {
-      // After backticks, a backtick on the rest of the line makes it inline code in a paragraph, not a fence.
-      fence = marker;
-    } else {
-      const match = HEADING.exec(text);
-      if (match !== null) {
-        const level = match[1]!.length as HeadingLine["level"];
-        headings.push({ start: offset, level, line: line.trim(), text: (match[2] ?? "").replace(CLOSING, "").trim() });
-      }
+    const step = fenceAfter(fence, line);
+    fence = step.fence;
+    const match = step.fenced ? null : HEADING.exec(line.replace(/\r$/, ""));
+    if (match !== null) {
+      const level = match[1]!.length as HeadingLine["level"];
+      headings.push({ start: offset, level, line: line.trim(), text: (match[2] ?? "").replace(CLOSING, "").trim() });
     }
     offset += line.length + 1;
   }

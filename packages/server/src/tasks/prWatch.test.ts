@@ -123,7 +123,7 @@ describe("what becomes of a Task's pull request", () => {
     expect(await said(task)).toEqual([
       {
         key: "watching",
-        content: `watches rubycatco/pier#210 for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
+        content: `watches rubycatco/pier#210 for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews, the owner's comments and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
         wakes: [],
         depth: 3,
         byServer: true,
@@ -218,7 +218,7 @@ describe("what becomes of a Task's pull request", () => {
       [expect.stringMatching(new RegExp(`^closed:${HEAD}:`)), ["assignee", "now"]],
     ]);
     expect(marks[3]?.content).toBe(
-      `sees rubycatco/pier#210 open again and watches it for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
+      `sees rubycatco/pier#210 open again and watches it for ${task.ref} (https://github.com/rubycatco/pier/pull/210): checks, Codex reviews, the owner's comments and merge or close are posted here and wake whoever has the Task. No pier wake needed.`,
     );
   });
 

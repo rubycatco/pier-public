@@ -3,6 +3,7 @@ import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "r
 
 import { taskNumberOf, type MessageDto } from "@pier/shared/protocol";
 
+import { actorCalled } from "../agents/firstHandles.ts";
 import { ApiError } from "../api/client.ts";
 import { resolveChannelThreadCopyHref, resolveChannelThreadHref, resolveChannelView } from "../channels/channelAddress.ts";
 import { channelVisibilityCopy, formatChannelAttentionCounts } from "../channels/channelDetails.ts";
@@ -211,7 +212,8 @@ function Stream({
     : isChannel
       ? { placeholder: formatChannelComposerPlaceholder(channelLabel, compactViewport), hint: `New topic in ${channelLabel}` }
       : { placeholder: `Message ${timeline.data?.conversation?.target ?? target}` };
-  const direct = dmTarget !== undefined ? actorList?.find((actor) => `@${actor.handle}` === dmTarget) : undefined;
+  // `@old` of a renamed agent still names it (T-752); the page moves to its handle now (Workspace.tsx).
+  const direct = dmTarget !== undefined && actorList !== undefined ? actorCalled(actorList, dmTarget) : undefined;
   const nobody = target.startsWith("@") && actorList !== undefined && direct === undefined;
   const agent = direct?.kind === "agent" ? direct : undefined;
   const { isDmPinned, togglePin: toggleDmPin } = useDmPins();

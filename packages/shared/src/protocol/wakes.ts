@@ -4,6 +4,7 @@
  *
  * `pier wake --in 10m "look at the review"`: once, at that time, the agent is
  * woken in the conversation it set the wake in, and given its reason back.
+ * `pier wake --at 2027-01-12T06:30Z "start on the brief"`: the same, at that time.
  * `pier wake --every day@00:20 "post the merge list"`: the same, at every time
  * the rule names, until it is called off.
  */
@@ -33,10 +34,13 @@ export interface WakeDto {
 
 /**
  * `POST /api/wakes`: an agent, from a Run, plans to come back to the conversation that Run is in, once
- * (`in_seconds`) or at every time a rule names (`every`, see `parseEvery`). Exactly one of the two.
+ * (after `in_seconds`, or at `due_at`, a time `parseWakeAt` reads) or at every time a rule names (`every`, see
+ * `parseEvery`). Exactly one of the three.
  */
 export interface SetWakeBody {
   readonly in_seconds?: number | undefined;
+  /** Absent from an older CLI. */
+  readonly due_at?: string | undefined;
   readonly every?: string | undefined;
   readonly reason: string;
 }
@@ -86,6 +90,37 @@ export function secondsIn(text: string): number | undefined {
   if (parts === null || parts[0] === "") return undefined;
   const [, days = "0", hours = "0", minutes = "0", seconds = "0"] = parts;
   return Number(days) * UNITS.d + Number(hours) * UNITS.h + Number(minutes) * UNITS.m + Number(seconds) * UNITS.s;
+}
+
+/** The forms `pier wake --at` takes, as said when one is not understood. */
+export const AT_FORMS = "2027-01-12T06:30Z, 2027-01-12T14:30+08:00, or a date alone, 2027-01-12, which is 00:00 UTC that day";
+
+/**
+ * The moment a time written for `pier wake --at` names: an ISO 8601 date and time with its offset from UTC (`Z`
+ * or `+08:00`), or a date alone, which is 00:00 UTC that day. A time without an offset is refused rather than
+ * read in some zone, and so is a date that does not exist, such as 2027-02-30.
+ */
+export function parseWakeAt(text: string): { readonly at: Date } | { readonly error: string } {
+  const written = text.trim();
+  const parts =
+    /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,9}))?)?(Z|z|[+-]\d{2}:?\d{2})?)?$/.exec(written);
+  if (parts === null) return { error: `"${written}" is not a time. Write ${AT_FORMS}.` };
+  const [, year, month, day, hour, minute, second = "0", fraction = "", zone] = parts;
+  if (hour !== undefined && zone === undefined) {
+    return { error: `"${written}" says no offset from UTC: add Z for UTC or one such as +08:00, as in ${written}Z.` };
+  }
+  const [y, mo, d, h, mi, s] = [year, month, day, hour ?? "0", minute ?? "0", second].map(Number) as [number, number, number, number, number, number];
+  const utc = new Date(Date.UTC(y, mo - 1, d, h, mi, s, Number(fraction.padEnd(3, "0").slice(0, 3))));
+  if (utc.getUTCFullYear() !== y || utc.getUTCMonth() !== mo - 1 || utc.getUTCDate() !== d || h > 23 || mi > 59 || s > 59) {
+    return { error: `"${written}" does not exist as a day and time.` };
+  }
+  let offsetMinutes = 0;
+  if (zone !== undefined && zone.toUpperCase() !== "Z") {
+    const [, sign, zh, zm] = /^([+-])(\d{2}):?(\d{2})$/.exec(zone) ?? [];
+    if (Number(zh) > 14 || Number(zm) > 59) return { error: `"${zone}" is not an offset from UTC.` };
+    offsetMinutes = (sign === "-" ? -1 : 1) * (Number(zh) * 60 + Number(zm));
+  }
+  return { at: new Date(utc.getTime() - offsetMinutes * 60_000) };
 }
 
 /** A length of time in its two largest units, such as `1 h 30 min`, `10 min` or `45 s`. */

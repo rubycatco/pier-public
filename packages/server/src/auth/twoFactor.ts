@@ -20,6 +20,7 @@ import { createHash, randomBytes } from "node:crypto";
 
 import { and, eq, ne } from "drizzle-orm";
 
+import { actorNamed } from "../actors/handles.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, webSessions } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
@@ -238,7 +239,7 @@ export async function turnOffTwoFactor(db: DbPool, actorId: string, code: string
 export async function turnOffTwoFactorByHandle(tx: DbTx, handle: string): Promise<boolean> {
   const name = handle.replace(/^@/, "").toLowerCase();
   const [person] = await tx.select({ id: actors.id, totpSecret: actors.totpSecret }).from(actors)
-    .where(and(eq(actors.handle, name), eq(actors.kind, "human"))).for("update");
+    .where(and(actorNamed(name), eq(actors.kind, "human"))).for("update");
   if (person === undefined) throw new InvalidRequestError(`No person has the handle @${name}.`);
   if (person.totpSecret === null) return false;
   await tx.update(actors).set(OFF).where(eq(actors.id, person.id));

@@ -18,6 +18,8 @@ export const RUNTIME_ACCOUNT_LIMITS = {
   id: 300,
   text: 200,
   reason: 500,
+  /** Usage windows of one account (T-828). */
+  windows: 12,
 } as const;
 
 /** How long the daemon gives magpie, and the runtime's own check of the sign-in, each; the server waits for all of it. */
@@ -39,6 +41,19 @@ export const MAGPIE_AGENTS: Readonly<Record<string, string>> = { claude: "claude
 /** The runtimes whose accounts Pier lists and switches. */
 export const SWITCHABLE_RUNTIMES: readonly string[] = Object.keys(MAGPIE_AGENTS);
 
+/**
+ * One allowance of an account as magpie last read it (T-828), such as `5 hours`, `7 days` or `7 days · Fable`. Without
+ * `unit`, `used` and `remaining` are percentages of the allowance; with one (`USD` for Claude's usage credits), amounts.
+ * magpie may leave `remaining` out.
+ */
+export interface RuntimeAccountWindowDto {
+  readonly name: string;
+  readonly used: number;
+  readonly remaining?: number | undefined;
+  readonly unit?: string | undefined;
+  readonly resets_at?: string | undefined;
+}
+
 export interface RuntimeAccountDto {
   /** magpie's name for it, which a switch names: the email, with " · " and the organization where it has one. */
   readonly id: string;
@@ -51,6 +66,12 @@ export interface RuntimeAccountDto {
   readonly active: boolean;
   /** Its sign-in has lapsed: it must be signed in to again on the machine before it can be switched to. */
   readonly lapsed?: boolean | undefined;
+  /** The account's allowances as magpie last read them (T-828); absent when magpie reported none, or is older. */
+  readonly windows?: readonly RuntimeAccountWindowDto[] | undefined;
+  /** What is left of a balance, in magpie's words, such as Codex's `26010.96 credits`. */
+  readonly balance?: string | undefined;
+  /** When magpie last read the account's usage: it reads accounts not in use less often. */
+  readonly read_at?: string | undefined;
 }
 
 /**

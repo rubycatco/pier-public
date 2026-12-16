@@ -13,6 +13,7 @@ import {
   bigserial,
   boolean,
   check,
+  customType,
   date,
   index,
   integer,
@@ -194,10 +195,21 @@ export const actors = pgTable(
      * handle, messages, Docs, memory and settings stay, and unarchiving gives it all back (actors/agentArchive.ts).
      */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
+    /**
+     * Agents only: every handle it had before it was renamed, each once, the first first (actors/handles.ts). `@old`
+     * still names it, and no one else may take an old name. After renaming back, its current handle may be here too.
+     * The first is its key on runners: its directory, memory and background processes are filed under it.
+     */
+    formerHandles: text("former_handles")
+      .array()
+      .notNull()
+      .default(sql`'{}'::text[]`),
     createdAt: createdAt(),
   },
   (table) => [
     check("actors_kind_check", isOneOf(table.kind, ACTOR_KINDS)),
+    check("actors_former_handles_check", sql`cardinality(${table.formerHandles}) = 0 OR ${table.kind} = 'agent'`),
+    index("idx_actors_former_handles").using("gin", table.formerHandles),
     check("actors_archived_agent_check", sql`${table.archivedAt} IS NULL OR ${table.kind} = 'agent'`),
     check("actors_role_check", isOneOf(table.role, ACTOR_ROLES)),
     check("actors_two_factor_check", sql`(${table.totpSecret} IS NULL) = (${table.recoveryCodeHashes} IS NULL) AND (${table.totpSecret} IS NULL OR ${table.kind} = 'human')`),
@@ -1337,3 +1349,39 @@ export const mcpCalls = pgTable(
     index("idx_mcp_calls_agent").on(table.agentId, table.calledAt),
   ],
 );
+
+// The presence of this row requires the matching external key, even before the first push.
+export const sharedStorage = pgTable("shared_storage", {
+  singleton: boolean("singleton").primaryKey().default(true),
+  keyDigest: text("key_digest").notNull(),
+}, (t) => [check("shared_storage_singleton", sql`${t.singleton}`)]);
+
+export const memoryBundles = pgTable("memory_bundles", {
+  agentId: uuid("agent_id").primaryKey().references(() => actors.id),
+  bundle: customType<{ data: Buffer }>({ dataType: () => "bytea" })("bundle").notNull(),
+});
+
+/**
+ * Which server process is the primary when several serve one database (ha/, T-849). Unused by a single process.
+ * One row: `term` goes up by one at each election and is its key, so an election's update conflicts with the
+ * `FOR KEY SHARE` every fenced write takes on the row (ha/writeFence.ts), while a renewal, which changes only
+ * `expires_at`, does not. `url` is where the others forward requests; it is not an identity.
+ */
+export const serverLeader = pgTable("server_leader", {
+  term: bigint("term", { mode: "number" }).primaryKey(),
+  url: text("url").notNull(),
+  expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+}, () => [uniqueIndex("server_leader_one_row").on(sql`(true)`)]);
+
+/**
+ * The secret of the GitHub App whose webhook rings the pull-request watch (github/webhookKeys.ts, T-887), when the
+ * owner made it on the Manage page rather than in `PIER_GITHUB_WEBHOOK_SECRET`, which wins over it. One row at most.
+ * The secret is in the database, so backups contain it: all it can do is bring a round of the watch forward
+ * (docs/DESIGN.md §1.1). `id` is new with each secret, so what is known of deliveries belongs to one secret only.
+ */
+export const githubWebhookSecret = pgTable("github_webhook_secret", {
+  singleton: boolean("singleton").primaryKey().default(true),
+  id: uuid("id").notNull().defaultRandom(),
+  secret: text("secret").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [check("github_webhook_secret_singleton", sql`${t.singleton}`)]);

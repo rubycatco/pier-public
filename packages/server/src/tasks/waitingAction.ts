@@ -89,6 +89,7 @@ import {
 import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
 import { liftPause, readPause, setPause, type PauseChange } from "../runs/runnerPause.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
+import { actorNamed, refuseTakenHandle, renameAgent } from "../actors/handles.ts";
 
 export const WAITING_ACTION_KEY = "waiting_action";
 
@@ -114,6 +115,8 @@ export type HeldAction =
       readonly model?: { readonly from: string | null; readonly to: string | null } | undefined;
       readonly effort?: { readonly from: string | null; readonly to: string | null } | undefined;
       readonly runner?: { readonly from: Named | null; readonly to: Named } | undefined;
+      /** Renames it, from the handle it had when asked (actors/handles.ts). */
+      readonly rename?: { readonly from: string; readonly to: string } | undefined;
       /** Its Runs when it was asked: the move ends those between turns, and no others. */
       readonly runs: readonly string[];
     }
@@ -181,18 +184,20 @@ async function hold(tx: DbTx, actor: Pick<Actor, "id">, asked: Exclude<TaskWaiti
         .select({ id: actors.id, handle: actors.handle, model: actors.model, effort: actors.effort, runnerId: actors.defaultRunnerId, runnerName: runners.name })
         .from(actors)
         .leftJoin(runners, eq(runners.id, actors.defaultRunnerId))
-        .where(and(eq(actors.handle, handle), eq(actors.kind, "agent")));
+        .where(and(actorNamed(handle), eq(actors.kind, "agent")));
       if (agent === undefined) throw new InvalidRequestError(`No agent is called @${handle}.`);
       const model = asked.model === undefined || asked.model === agent.model ? undefined : { from: agent.model, to: asked.model };
       const effort = asked.effort === undefined || asked.effort === agent.effort ? undefined : { from: agent.effort, to: asked.effort };
       const to = asked.runner === undefined ? undefined : await pickRunner(tx, asked.runner);
       if (to !== undefined && to.id === agent.runnerId) throw new InvalidRequestError(`@${handle} is on runner ${to.name} already.`);
       const runner = to === undefined ? undefined : { from: agent.runnerId === null ? null : { id: agent.runnerId, name: agent.runnerName ?? "" }, to };
-      if (model === undefined && effort === undefined && runner === undefined) {
-        throw new InvalidRequestError(`@${handle} has that model, effort and runner already: there is nothing to change.`);
+      if (asked.new_handle !== undefined && asked.new_handle !== agent.handle) await refuseTakenHandle(tx, asked.new_handle, { except: agent.id });
+      const rename = asked.new_handle === undefined || asked.new_handle === agent.handle ? undefined : { from: agent.handle, to: asked.new_handle };
+      if (model === undefined && effort === undefined && runner === undefined && rename === undefined) {
+        throw new InvalidRequestError(`@${agent.handle} has that model, effort, runner and handle already: there is nothing to change.`);
       }
       const live = runner === undefined ? [] : await liveRuns(tx, eq(runs.agentId, agent.id));
-      return { kind: "update_agent", agent: { id: agent.id, handle: agent.handle }, model, effort, runner, runs: live };
+      return { kind: "update_agent", agent: { id: agent.id, handle: agent.handle }, model, effort, runner, ...(rename === undefined ? {} : { rename }), runs: live };
     }
     case "pause_runner": {
       const runner = await pickRunner(tx, asked.runner);
@@ -265,7 +270,7 @@ function approveText(held: HeldAction): string {
     case "create_agent":
       return `Create @${held.handle}`;
     case "update_agent":
-      return held.runner === undefined ? `Change @${held.agent.handle}` : `Move @${held.agent.handle}`;
+      return held.runner !== undefined ? `Move @${held.agent.handle}` : held.rename !== undefined && held.model === undefined && held.effort === undefined ? `Rename @${held.agent.handle}` : `Change @${held.agent.handle}`;
     case "pause_runner":
       return `Pause ${held.runner.name}`;
     case "resume_runner":
@@ -293,6 +298,12 @@ export function describe(held: HeldAction, askedBy: string): string {
       const lines = [`Change agent @${held.agent.handle}:`];
       if (held.model !== undefined) lines.push(`- model: ${shown(held.model.from)} → ${shown(held.model.to)}`);
       if (held.effort !== undefined) lines.push(`- effort: ${shown(held.effort.from)} → ${shown(held.effort.to)}`);
+      if (held.rename !== undefined) {
+        const { from, to } = held.rename;
+        lines.push(
+          `- handle: @${from} → @${to}. @${from} still names it, in what was written before and in new messages, and no one else may take it. Its directory, memory and sessions on its machine stay where they are, and its Runs go on. To undo it, rename it back to @${from}.`,
+        );
+      }
       if (held.runner !== undefined) {
         lines.push(`- runner: ${held.runner.from?.name ?? "none"} → ${held.runner.to.name}`);
         lines.push(
@@ -349,6 +360,10 @@ export async function heldActionOfEvent(
   return held === undefined || event === undefined ? undefined : { held, askedById: event.senderId };
 }
 
+/** Whether carrying out the request makes or renames an agent. */
+export const decidesHandles = (asked: { readonly held: HeldAction } | undefined): boolean =>
+  asked?.held.kind === "create_agent" || (asked?.held.kind === "update_agent" && asked.held.rename !== undefined);
+
 /**
  * Locks, in ascending id order, the live Runs that doing the request may touch or wait on: the Task's own, and every
  * Run of the agent it changes. Taken before any agent's row, as a Run's end takes its row before its agent's
@@ -391,6 +406,8 @@ export type CarriedOut =
       readonly pause?: PauseChange | undefined;
       /** Events written elsewhere than the workroom, such as each published Doc's, for the caller to tell of. */
       readonly events?: readonly MessageDto[] | undefined;
+      /** Who is called what changed: open pages refetch their lists of people and agents. */
+      readonly actorsChanged?: boolean | undefined;
     }
   | {
       readonly done: false;
@@ -463,6 +480,7 @@ async function doIt(
         done: true,
         said: `created @${made.handle} on ${made.runner}, in ${listed(made.channels.map((name) => `#${name}`), "no channel")}.`,
         endedRuns: [],
+        actorsChanged: true,
       };
     }
     case "update_agent": {
@@ -488,7 +506,12 @@ async function doIt(
         if (held.model !== undefined) said.push(`model ${shown(held.model.to)}`);
         if (held.effort !== undefined) said.push(`effort ${shown(held.effort.to)}`);
       }
-      return { done: true, said: `changed @${agent.handle}: ${said.join("; ")}.`, endedRuns: moved?.ended ?? [] };
+      // Last, while the handle is the one asked about: a rename made since is not undone (actors/handles.ts).
+      if (held.rename !== undefined) {
+        const renamed = await renameAgent(tx, { handle: held.rename.from, to: held.rename.to, expected: { id: held.agent.id, handle: held.rename.from } });
+        said.push(`handle @${renamed.to} (@${renamed.from} still names it)`);
+      }
+      return { done: true, said: `changed @${agent.handle}: ${said.join("; ")}.`, endedRuns: moved?.ended ?? [], actorsChanged: held.rename !== undefined };
     }
     case "pause_runner": {
       if (!context.pausesRunners) throw new NotDone("This server pauses no runners.");

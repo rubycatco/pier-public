@@ -9,9 +9,17 @@ import {
 } from "@pier/shared/protocol";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it, vi } from "vitest";
 
 import { Avatar, ChannelIcon, channelSigil } from "./bits.tsx";
+import { setTheme } from "../theme.ts";
+
+/** These drawings are Letterpress's; Pixel Pier, the default, draws portraits and its own wordmark. */
+beforeAll(() => {
+  vi.stubGlobal("document", { documentElement: { dataset: {} } });
+  setTheme("letterpress");
+  vi.unstubAllGlobals();
+});
 
 describe("Avatar rendering", () => {
   it("renders circular crisp-edge H-1a pixel portraits for humans at 36px (3x)", () => {
@@ -75,6 +83,8 @@ describe("Avatar rendering", () => {
     expect(html).toContain('class="size-9"');
     const rects = html.match(/<rect\b/g) ?? [];
     expect(rects).toHaveLength(expected.rects.length);
+    const fills = [...html.matchAll(/fill="([^"]+)"/g)].map((match) => match[1]);
+    expect(fills).toEqual(expected.rects.map((rect) => `var(--avatar-${rect.slot})`));
   });
 
   it("uses 2px inset padding and a 24px (2x) inner SVG for small 28px agent avatars", () => {

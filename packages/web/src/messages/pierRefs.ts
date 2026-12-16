@@ -70,10 +70,13 @@ const HAS_ASCII_LOWER = /[a-z]/;
 const PIER_REF_IN_TEXT = new RegExp(`${REF_PATTERN_SOURCE}|${MENTION_PATTERN_SOURCE}`, "g");
 const MENTION_GROUP = REF_PATTERN_GROUPS + 1;
 
-/** Maps `message.mentions` actor IDs to lowercase-handle metadata for decorating valid message mentions. */
+/**
+ * Maps `message.mentions` actor IDs to lowercase-handle metadata for decorating valid message mentions: under the
+ * handle each has now and under the handles a renamed agent had, which the text may have been written with.
+ */
 export function mentionedActorsForMessage(
   mentionIds: readonly string[],
-  actors: ReadonlyMap<string, Pick<ActorDto, "handle" | "display_name">>,
+  actors: ReadonlyMap<string, Pick<ActorDto, "handle" | "display_name" | "former_handles">>,
   fallbackMe?: Pick<ActorDto, "id" | "handle"> & { readonly display_name?: string | undefined },
 ): ReadonlyMap<string, MentionedActor> | undefined {
   if (mentionIds.length === 0) return undefined;
@@ -81,10 +84,8 @@ export function mentionedActorsForMessage(
   for (const id of mentionIds) {
     const actor = actors.get(id) ?? (fallbackMe !== undefined && fallbackMe.id === id ? fallbackMe : undefined);
     if (actor === undefined) continue;
-    byHandle.set(actor.handle.toLowerCase(), {
-      handle: actor.handle,
-      display_name: actor.display_name ?? actor.handle,
-    });
+    const mentioned = { handle: actor.handle, display_name: actor.display_name ?? actor.handle };
+    for (const name of [...("former_handles" in actor ? (actor.former_handles ?? []) : []), actor.handle]) byHandle.set(name.toLowerCase(), mentioned);
   }
   return byHandle.size > 0 ? byHandle : undefined;
 }
@@ -152,6 +153,7 @@ function resolveMatchedRef(
     if (mentionedHandles === undefined) return undefined;
     const normalized = rawHandle.toLowerCase();
     if (!mentionedHandles.has(normalized)) return undefined;
+    // An old handle of a renamed agent stays as written: its card and its direct conversation are found by it too.
     return { label: `@${rawHandle}`, href: hashForTarget(`@${normalized}`) };
   }
   const ref = refOfMatch(match);

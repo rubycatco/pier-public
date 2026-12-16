@@ -255,6 +255,20 @@ describe("pierRefs remark plugin", () => {
     expect(mentionLinkTitle({ handle: "v50", display_name: "V50" })).toBe("Direct message @v50");
   });
 
+  it("decorates a renamed agent's mention under its old handle too, as the handle it has now (T-752)", () => {
+    const actors = new Map([["id-rook", { id: "id-rook", handle: "rook", display_name: "rook", former_handles: ["keel"] }]]);
+    const mapped = mentionedActorsForMessage(["id-rook"], actors);
+    expect(mapped).toEqual(
+      new Map<string, MentionedActor>([
+        ["keel", { handle: "rook", display_name: "rook" }],
+        ["rook", { handle: "rook", display_name: "rook" }],
+      ]),
+    );
+    const html = renderToStaticMarkup(createElement(Markdown, { text: "ask @keel", mentions: { actors: mapped ?? new Map(), myHandle: "rook" } }));
+    expect(html).toContain('data-pier-mention="self" data-finger-trigger="rook"');
+    expect(html).toContain(">@keel</button>");
+  });
+
   it("highlights counted @mentions as finger card buttons for others and self while preserving written casing", () => {
     const mentioned = new Map<string, MentionedActor>([
       ["tibo", { handle: "tibo", display_name: "Tibo Reviewer" }],

@@ -43,6 +43,7 @@ import { channelJoinedByMention } from "../messages/mentionJoins.ts";
 import { mentionedHandles } from "../messages/mentions.ts";
 import { isTaskChangeFor, readStateOf, taskWakeDepthLimit, wouldWake } from "./wake.ts";
 import { writeTraces } from "./wakeTraces.ts";
+import { actorsNamed } from "../actors/handles.ts";
 
 /**
  * The agents the message would wake, however many hops it is from a person's: by handle. `taskChange` when it
@@ -163,7 +164,7 @@ export async function sayWhoIsArchived(tx: DbTx, messageIds: readonly string[]):
           eq(messages.kind, "chat"),
           or(
             sql`${actors.id} = ANY(${messages.mentions})`,
-            named.length === 0 ? undefined : and(inArray(actors.handle, named), namedJoin ? undefined : visibleTo(actors.id)),
+            named.length === 0 ? undefined : and(actorsNamed(named), namedJoin ? undefined : visibleTo(actors.id)),
             and(
               inArray(conversations.kind, ["dm", "thread"]),
               eq(root.kind, "dm"),

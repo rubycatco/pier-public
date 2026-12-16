@@ -18,6 +18,11 @@ export interface ActorDto {
   /** `owner` (a person), `admin` (an agent that manages the channels it sees) or `member`. Absent from older servers. */
   readonly role?: ActorRole | undefined;
   /**
+   * Every handle a renamed agent had before, which still name it, the first first: its default avatar is drawn from
+   * that one. After renaming back it holds the current handle too. Empty for everyone else; absent from older servers.
+   */
+  readonly former_handles?: readonly string[] | undefined;
+  /**
    * When the caller pinned their direct message with this actor to the top of their sidebar, as an ISO-8601
    * timestamp so pins stay in the order they were added across devices; null when not pinned (or for the caller
    * itself). Populated on workspace-wide `GET /api/actors`; absent on other endpoints or older servers.

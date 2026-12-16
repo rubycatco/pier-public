@@ -473,56 +473,67 @@ export interface ChannelMentionContext {
  */
 export function archivedMentionNotice(
   draftHandles: readonly string[],
-  allActors: readonly { readonly handle: string; readonly kind: string; readonly archived_at?: string | null | undefined }[] | undefined,
+  allActors: readonly (Named & { readonly kind: string; readonly archived_at?: string | null | undefined })[] | undefined,
   dmWith?: string,
 ): MentionNotice | undefined {
   if (allActors === undefined) return undefined;
   const wanted = new Set([...draftHandles, ...(dmWith === undefined ? [] : [dmWith])].map((handle) => handle.toLowerCase()));
-  const archived = allActors.filter((actor) => actor.kind === "agent" && actor.archived_at != null && wanted.has(actor.handle.toLowerCase()));
+  const archived = allActors.filter((actor) => actor.kind === "agent" && actor.archived_at != null && namesOf(actor).some((name) => wanted.has(name)));
   if (archived.length === 0) return undefined;
   const who = formatHandleList(archived.map((actor) => actor.handle));
   return { tone: "amber", text: `${who} ${archived.length === 1 ? "is" : "are"} archived: sending this wakes nobody.` };
 }
+
+/** An actor's names: the handle it has, and those a renamed agent had, which still name it (`ActorDto.former_handles`). */
+interface Named {
+  readonly handle: string;
+  readonly former_handles?: readonly string[] | undefined;
+}
+
+const namesOf = (actor: Named): string[] => [actor.handle, ...(actor.former_handles ?? [])].map((name) => name.toLowerCase());
+
+/** Each actor under every name it has or had. */
+const byEveryName = <A extends Named>(actors: readonly A[]): Map<string, A> => new Map(actors.flatMap((actor) => namesOf(actor).map((name) => [name, actor] as const)));
 
 export function channelMentionNotice(draftHandles: readonly string[], context: ChannelMentionContext): MentionNotice | undefined {
   const me = context.myHandle.toLowerCase();
   const handles = draftHandles.filter((handle) => handle !== me);
   if (handles.length === 0 || context.channelActors === undefined) return undefined;
 
-  const byChannelHandle = new Map(context.channelActors.map((actor) => [actor.handle.toLowerCase(), actor]));
+  const byChannelHandle = byEveryName(context.channelActors);
   const hasExplicitMembership = context.channelActors.some(
     (actor) => typeof actor.in_channel === "boolean" && typeof actor.joins_on_mention === "boolean",
   );
   if (!hasExplicitMembership) return undefined;
 
-  const joining: string[] = [];
-  const unreached: string[] = [];
-  const byAllHandle =
-    context.allActors === undefined ? undefined : new Map(context.allActors.map((actor) => [actor.handle.toLowerCase(), actor]));
+  // By its handle now, once however many of its names the draft writes.
+  const joining = new Set<string>();
+  const unreached = new Set<string>();
+  const byAllHandle = context.allActors === undefined ? undefined : byEveryName(context.allActors);
 
   for (const handle of handles) {
     const listed = byChannelHandle.get(handle);
     if (listed !== undefined) {
       if (listed.in_channel === false && listed.joins_on_mention === true) {
-        joining.push(listed.handle);
+        joining.add(listed.handle);
       } else if (context.channelKind === "private" && listed.in_channel === false && listed.joins_on_mention === false) {
-        unreached.push(listed.handle);
+        unreached.add(listed.handle);
       }
     } else if (context.channelKind === "private") {
       const known = byAllHandle?.get(handle);
-      if (known !== undefined) unreached.push(known.handle);
+      if (known !== undefined) unreached.add(known.handle);
     }
   }
 
-  if (joining.length > 0) {
-    const who = formatHandleList(joining);
+  if (joining.size > 0) {
+    const who = formatHandleList([...joining]);
     return context.channelKind === "private"
       ? { tone: "amber", text: `Sending this adds ${who} to ${context.channelTarget}, where they can read its full history.` }
       : { tone: "amber", text: `Sending this adds ${who} to ${context.channelTarget}.` };
   }
-  if (unreached.length > 0) {
-    const who = formatHandleList(unreached);
-    const verb = unreached.length === 1 ? "is" : "are";
+  if (unreached.size > 0) {
+    const who = formatHandleList([...unreached]);
+    const verb = unreached.size === 1 ? "is" : "are";
     return { tone: "amber", text: `${who} ${verb} not in ${context.channelTarget} and will not see this message.` };
   }
   return undefined;

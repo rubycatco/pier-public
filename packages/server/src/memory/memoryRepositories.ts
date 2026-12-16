@@ -6,7 +6,7 @@
  * id. `git http-backend`, the program git ships for this, does the protocol;
  * this file decides who may reach which repository and passes the bytes
  * through. The branch `main` is the one truth of what an agent's memory is:
- * nothing about it is stored in the database.
+ * shared deployments persist the whole repository as a Git bundle.
  *
  * Only `info/refs`, `git-upload-pack` and `git-receive-pack` are routed; no file is ever served by path. The
  * caller gives a Pier API token as the git password, with any user name. Allowed are the agent itself, the
@@ -26,12 +26,14 @@ import { canAccessMemory } from "../auth/permissions.ts";
 import { hashToken } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, runners } from "../db/schema.ts";
+import { GIT_ENV, type MemoryRoot } from "./sharedMemory.ts";
 import { callerKind, noteCaller } from "../slowOperations.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 export interface MemoryRepositoriesOptions {
   readonly db: DbPool;
-  /** Directory the repositories are kept in. Created when missing. */
-  readonly root: string;
+  /** Local repository directory or a per-request shared checkout. */
+  readonly root: MemoryRoot;
 }
 
 /** What git's smart HTTP protocol asks for, and nothing else: no file of a repository is served by path. */
@@ -83,7 +85,7 @@ async function accessTo(db: DbPool, authorization: string | undefined, handle: s
   const [agent] = await db
     .select({ id: actors.id, defaultRunnerId: actors.defaultRunnerId })
     .from(actors)
-    .where(and(eq(actors.handle, handle), eq(actors.kind, "agent")));
+    .where(and(actorNamed(handle), eq(actors.kind, "agent")));
   if (agent === undefined) return { allowed: false, status: 404, reason: `There is no agent @${handle}.` };
 
   if (runner !== undefined) {
@@ -95,9 +97,6 @@ async function accessTo(db: DbPool, authorization: string | undefined, handle: s
     ? { allowed: true, agentId: agent.id, as: `@${caller.handle}` }
     : { allowed: false, status: 403, reason: `The memory of @${handle} is for the agent itself and for the workspace's owner.` };
 }
-
-/** git kept from the configuration of whoever runs the server: no hooks from templates, no settings that change what a push may do. */
-export const GIT_ENV: NodeJS.ProcessEnv = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_NOSYSTEM: "1" };
 
 function git(args: readonly string[]): Promise<void> {
   return new Promise((resolve, reject) => {
@@ -152,17 +151,17 @@ function readHead(output: Readable): Promise<string> {
 export function serveMemoryRepositories<E extends object>(app: Hono<E>, { db, root }: MemoryRepositoriesOptions): void {
   /** Repositories made or found since the server started, by agent id. */
   const ready = new Map<string, Promise<void>>();
-  const ensureRepository = (agentId: string): Promise<void> => {
+  const ensureRepository = (localRoot: string, agentId: string): Promise<void> => {
     const known = ready.get(agentId);
     if (known !== undefined) return known;
-    const directory = join(root, `${agentId}.git`);
+    const directory = join(localRoot, `${agentId}.git`);
     const made = (async () => {
       const there = await stat(join(directory, "HEAD")).then(
         () => true,
         () => false,
       );
       if (there) return;
-      await mkdir(root, { recursive: true, mode: 0o700 });
+      await mkdir(localRoot, { recursive: true, mode: 0o700 });
       await git(["init", "--quiet", "--bare", "--initial-branch=main", directory]);
       // The history of a memory only grows: what was once recorded stays readable.
       await git(["--git-dir", directory, "config", "receive.denyNonFastForwards", "true"]);
@@ -183,15 +182,15 @@ export function serveMemoryRepositories<E extends object>(app: Hono<E>, { db, ro
       // git asks its user for a password only when told which kind.
       return plain(access.status, access.reason, access.status === 401 ? { "www-authenticate": 'Basic realm="Pier"' } : {});
     }
-    await ensureRepository(access.agentId);
-
+    if (typeof root === "string") await ensureRepository(root, access.agentId);
     const { searchParams } = new URL(c.req.url);
+    const copy = typeof root === "string" ? undefined : await root(db, access.agentId);
     const contentLength = c.req.header("content-length");
     const child = spawn("git", ["http-backend"], {
       stdio: ["pipe", "pipe", "pipe"],
       env: {
         ...GIT_ENV,
-        GIT_PROJECT_ROOT: root,
+        GIT_PROJECT_ROOT: typeof root === "string" ? root : copy?.root,
         GIT_HTTP_EXPORT_ALL: "1",
         PATH_INFO: `/${access.agentId}.git/${service}`,
         REQUEST_METHOD: c.req.method,
@@ -206,6 +205,16 @@ export function serveMemoryRepositories<E extends object>(app: Hono<E>, { db, ro
         REMOTE_ADDR: "127.0.0.1",
       },
     });
+    const finished = new Promise<boolean>((resolve) => {
+      child.on("error", () => resolve(false));
+      child.on("close", (code) => resolve(code === 0));
+    });
+    const publishing = copy !== undefined && service === "git-receive-pack";
+    const clean = async () => {
+      await finished;
+      await copy?.dispose().catch(() => console.warn("Could not remove a temporary memory repository."));
+    };
+    if (!publishing) void clean();
     let complaints = "";
     child.stderr.on("data", (chunk: Buffer) => (complaints += chunk.toString("utf8")));
     child.on("close", (code) => {
@@ -223,6 +232,7 @@ export function serveMemoryRepositories<E extends object>(app: Hono<E>, { db, ro
       head = await readHead(child.stdout);
     } catch (error) {
       child.kill();
+      if (publishing) void clean();
       console.error(`Serving the memory of @${handle} failed:`, error);
       return plain(500, "The server could not run git for this request.");
     }
@@ -234,6 +244,17 @@ export function serveMemoryRepositories<E extends object>(app: Hono<E>, { db, ro
       const [name, value] = [line.slice(0, colon).trim(), line.slice(colon + 1).trim()];
       if (name.toLowerCase() === "status") status = Number.parseInt(value, 10) || 500;
       else headers.append(name, value);
+    }
+    if (publishing) {
+      try {
+        // Git's report-status must not reach the client before COMMIT.
+        const bytes = await new Response(Readable.toWeb(child.stdout) as ReadableStream).arrayBuffer();
+        if (!await finished) return plain(500, "Git did not finish the push.");
+        if (status === 200 && !await copy.publish()) return plain(409, "Memory changed during the push. Fetch and retry.");
+        return new Response(bytes, { status, headers });
+      } finally {
+        await clean();
+      }
     }
     return new Response(Readable.toWeb(child.stdout) as ReadableStream, { status, headers });
   });

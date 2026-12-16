@@ -423,6 +423,19 @@ export async function refreshEverything(
 ): Promise<void> {
   await Promise.all([
     refresher.refresh({ predicate: (query) => query.queryKey[0] !== "timeline" }),
+    // A conversation opened while the server was away holds only that error, and would show it until opened again
+    // (T-850): open the ones on screen now. One that is still opening is left to that request.
+    queries.refetchQueries(
+      {
+        type: "active",
+        predicate: (query) =>
+          isTimelineKey(query.queryKey) &&
+          query.state.data === undefined &&
+          query.state.status === "error" &&
+          query.state.fetchStatus === "idle",
+      },
+      { cancelRefetch: false },
+    ),
     // Receipts too: messages held from before may have been read while nobody was listening.
     catchUpOpenTimelines(api, queries, () => true, async (target) => {
       await catchUp(api, queries, target);

@@ -5,6 +5,10 @@ import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const edge = (from: string, to: string, mention: number): CollabEdgeDto =>
   ({ from, to, mention, dm: 0, task: 0, ask: 0, ask_open: 0, ask_waited_ms: 0 });
+const item = (kind: "mention" | "ask", seq: number) => ({
+  kind, at: "2026-12-12T14:00:00.000Z", target: "T-42", seq, ref: `T-42:${seq}`, task: "T-42",
+  excerpt: `${kind} number ${seq}`, waited_ms: kind === "ask" ? 60_000 : null, open: false,
+});
 
 describeWeb("Collaboration map", () => {
   it("finds a participant on a phone and follows both directions over the same period", async ({ web }) => {
@@ -98,6 +102,65 @@ describeWeb("Collaboration map", () => {
       await page.getByRole("button", { name: /@fox → @agent-19/ }).click();
       await hidden.waitFor();
       await page.getByRole("heading", { name: "@fox → @agent-19 · 1" }).waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 90_000);
+
+  it("shows an agent's dealings with me in its details, then with everyone, and remembers the choice", async ({ web }) => {
+    const context = await web.browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await web.signIn(page);
+      const me = web.workspace.owner.handle;
+      const agent = web.workspace.agent.handle;
+      const data: CollabResponse = {
+        since: "2026-12-05T15:00:00.000Z",
+        until: "2026-12-12T15:00:00.000Z",
+        actors: [me, agent, "fox"].map((handle) => ({ handle, display_name: handle, kind: handle === me ? "human" : "agent" })),
+        edges: [
+          { ...edge(agent, me, 3), ask: 2, ask_open: 1, oldest_open_ask: { task: "T-42", at: "2026-12-12T14:00:00.000Z" } },
+          { ...edge(me, agent, 1), task: 4 },
+          edge("fox", agent, 6),
+          edge("fox", me, 9),
+        ],
+      };
+      const requests: Record<string, string>[] = [];
+      let collab = data;
+      await page.route("**/api/collab?**", (route) => route.fulfill({ json: collab }));
+      await page.route("**/api/collab/items?**", (route) => {
+        const query = Object.fromEntries(new URL(route.request().url()).searchParams);
+        requests.push(query);
+        const items = query.from === agent ? [item("ask", 9), item("mention", 7), item("ask", 5)] : [];
+        return route.fulfill({ json: { ...query, total: items.length, items } });
+      });
+      await page.goto(`${web.server.url}/#/dm/${agent}?details=1`);
+      await page.locator("#agent-tab-collab").click();
+      const out = page.getByRole("button", { name: new RegExp(`@${agent} → you`) });
+      await out.getByText("3 @ · 2 asks").waitFor();
+      expect(await out.getAttribute("aria-pressed")).toBe("true");
+      await page.getByRole("button", { name: new RegExp(`you → @${agent}`) }).getByText("1 @ · 4 Tasks").waitFor();
+      await page.getByRole("link", { name: "T-42:9" }).waitFor();
+      expect(requests).toEqual([{ since: data.since, until: data.until, from: agent, to: me }]);
+      await page.getByRole("button", { name: "@ 3" }).click();
+      await expect.poll(() => page.getByRole("link", { name: /^T-42:/ }).count()).toBe(1);
+      expect(await page.getByRole("link", { name: "T-42:7" }).getAttribute("href")).toContain("T-42");
+
+      await page.getByRole("button", { name: "Everyone" }).click();
+      const partners = page.getByRole("region", { name: `Who @${agent} dealt with` });
+      await partners.getByText("2 partners").waitFor();
+      await partners.getByRole("button", { name: /@fox/ }).click();
+      await page.getByRole("button", { name: new RegExp(`@fox → @${agent}`) }).getByText("6 @").waitFor();
+
+      await page.reload();
+      await page.locator("#agent-tab-collab").click();
+      await partners.getByText("2 partners").waitFor();
+      expect(await page.getByRole("button", { name: "Everyone" }).getAttribute("aria-pressed")).toBe("true");
+
+      collab = { ...data, edges: [edge("fox", me, 9)] };
+      await page.getByRole("button", { name: "With me" }).click();
+      await page.getByRole("button", { name: "Refresh" }).click();
+      await page.getByText(`No mentions, DMs, Tasks or asks between @${agent} and you in the last 7 days.`).waitFor();
     } finally {
       await context.close();
     }

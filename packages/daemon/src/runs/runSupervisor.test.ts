@@ -780,6 +780,36 @@ onThisPlatform("a Run's pier bg", () => {
   });
 });
 
+onThisPlatform("a renamed agent's pier bg", () => {
+  it("lists, keeps the name of and stops a process started before the rename, from a Run started after it (T-752)", async () => {
+    const background = await startBackgroundProcesses({ pierHome: home, onChange: () => undefined, graceMs: 500 });
+    cleanups.push(async () => {
+      await Promise.all(background.list().map((entry) => background.stop(entry.id)));
+      await background.close();
+    });
+    // Started by a Run of @scout, which is @ranger now: its first handle stays its key here.
+    const before = await background.start({ name: "web", agentHandle: "scout", command: ["sleep", "30"], cwd: workspace });
+    const runtime = heldTurns();
+    const { supervising } = await supervisor(runtime.driver, { serverUrl: (await recordingServer({ status: 200, body: {} })).url, background });
+    await supervising.start(spec({ currentHandle: "ranger" }));
+    await supervising.deliver(RUN_ID, { text: "look after the site", urgent: true });
+    const environment = environmentOf(await runtime.untilTurn(1));
+    const ask = async (route: string, body: unknown) => {
+      const response = await fetch(`${environment.PIER_PROXY_URL}/local/bg/${route}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${environment.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      return { status: response.status, body: (await response.json()) as { processes?: { id: string }[] } };
+    };
+
+    expect((await ask("list", {})).body.processes?.map((entry) => entry.id)).toEqual([before.id]);
+    expect((await ask("start", { name: "web", command: ["sleep", "30"], cwd: workspace })).status).toBe(409);
+    expect((await ask("stop", { name: "web" })).status).toBe(200);
+    expect(background.list()).toEqual([]);
+  });
+});
+
 /** A scripted runtime that also answers side questions, as `answer` says, and notes what each was asked. */
 function sideQuestionDriver(answer: (options: SideQuestionOptions) => Promise<SideAnswer>) {
   const asked: SideQuestionOptions[] = [];

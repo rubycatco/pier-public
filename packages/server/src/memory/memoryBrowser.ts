@@ -33,7 +33,8 @@ import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors } from "../db/schema.ts";
 import { AgentNotFoundError, ForbiddenError, InvalidRequestError, MemoryNotFoundError } from "../errors.ts";
-import { GIT_ENV } from "./memoryRepositories.ts";
+import { GIT_ENV, type MemoryRoot } from "./sharedMemory.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 const MAIN = "refs/heads/main";
 /** Bytes git may print for a read that is not cut: a list of files or of commits. */
@@ -51,7 +52,7 @@ class GitFailed extends Error {
   }
 }
 
-interface Repository {
+interface Repository extends AsyncDisposable {
   readonly handle: string;
   /** The bare repository; undefined while there is none on disk. */
   readonly directory: string | undefined;
@@ -102,24 +103,29 @@ function gitPrefix(directory: string, args: readonly string[], limit: number): P
 }
 
 /** Finds the agent, checks the caller may read its memory, and where its repository is: on disk by the agent's id, not its handle. */
-async function repositoryOf(db: DbPool, actor: Actor, handle: string, root: string | undefined): Promise<Repository> {
+async function repositoryOf(db: DbPool, actor: Actor, handle: string, root: MemoryRoot | undefined): Promise<Repository> {
   const wanted = handle.toLowerCase();
   if (!HANDLE_PATTERN.test(wanted)) throw new AgentNotFoundError(handle);
   const [agent] = await db
     .select({ id: actors.id, handle: actors.handle })
     .from(actors)
-    .where(and(eq(actors.handle, wanted), eq(actors.kind, "agent")));
+    .where(and(actorNamed(wanted), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(handle);
   if (!canAccessMemory(actor, agent.id)) {
     throw new ForbiddenError(`The memory of @${agent.handle} is for the agent itself and for the workspace's owner.`);
   }
-  if (root === undefined) return { handle: agent.handle, directory: undefined };
+  if (typeof root === "function") {
+    const copy = await root(db, agent.id);
+    return { handle: agent.handle, directory: copy.directory, [Symbol.asyncDispose]: copy.dispose };
+  }
+  const local = { handle: agent.handle, [Symbol.asyncDispose]: async () => {} };
+  if (root === undefined) return { ...local, directory: undefined };
   const directory = join(root, `${agent.id}.git`);
   const there = await stat(join(directory, "HEAD")).then(
     () => true,
     () => false,
   );
-  return { handle: agent.handle, directory: there ? directory : undefined };
+  return { ...local, directory: there ? directory : undefined };
 }
 
 /** The commit `main` is at; undefined while nothing was pushed. */
@@ -199,8 +205,8 @@ function textWithin(bytes: Buffer, limit: number): string {
   return bytes.subarray(0, end).toString("utf8");
 }
 
-export async function getAgentMemory(db: DbPool, actor: Actor, handle: string, root: string | undefined): Promise<AgentMemoryResponse> {
-  const repository = await repositoryOf(db, actor, handle, root);
+export async function getAgentMemory(db: DbPool, actor: Actor, handle: string, root: MemoryRoot | undefined): Promise<AgentMemoryResponse> {
+  await using repository = await repositoryOf(db, actor, handle, root);
   const head = await mainOf(repository.directory);
   if (head === undefined || repository.directory === undefined) return { rev: null, commit: null, files: [] };
   const [commit, tree] = await Promise.all([
@@ -225,11 +231,11 @@ export async function getAgentMemoryFile(
   db: DbPool,
   actor: Actor,
   handle: string,
-  root: string | undefined,
+  root: MemoryRoot | undefined,
   query: { readonly path?: string | undefined; readonly rev?: string | undefined },
 ): Promise<AgentMemoryFileResponse> {
   const path = checkedPath(query.path);
-  const repository = await repositoryOf(db, actor, handle, root);
+  await using repository = await repositoryOf(db, actor, handle, root);
   const rev = await commitOf(repository, query.rev);
   const directory = repository.directory as string;
   const notFound = new MemoryNotFoundError(`@${repository.handle}'s memory has no file ${path} at ${rev.slice(0, 12)}.`);
@@ -253,11 +259,11 @@ export async function getAgentMemoryLog(
   db: DbPool,
   actor: Actor,
   handle: string,
-  root: string | undefined,
+  root: MemoryRoot | undefined,
   query: { readonly path?: string | undefined; readonly rev?: string | undefined },
 ): Promise<AgentMemoryLogResponse> {
   const path = query.path === undefined ? undefined : checkedPath(query.path);
-  const repository = await repositoryOf(db, actor, handle, root);
+  await using repository = await repositoryOf(db, actor, handle, root);
   if (query.rev === undefined && (await mainOf(repository.directory)) === undefined) return { commits: [] };
   const rev = await commitOf(repository, query.rev);
   const output = await git(repository.directory as string, [
@@ -275,11 +281,11 @@ export async function getAgentMemoryCommit(
   db: DbPool,
   actor: Actor,
   handle: string,
-  root: string | undefined,
+  root: MemoryRoot | undefined,
   sha: string,
 ): Promise<AgentMemoryCommitResponse> {
   if (!MEMORY_REV_PATTERN.test(sha)) throw new InvalidRequestError("Name a commit by its full hash, in lowercase hex.");
-  const repository = await repositoryOf(db, actor, handle, root);
+  await using repository = await repositoryOf(db, actor, handle, root);
   const rev = await commitOf(repository, sha);
   const directory = repository.directory as string;
   const [commit, patch] = await Promise.all([

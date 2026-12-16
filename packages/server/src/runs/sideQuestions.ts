@@ -104,10 +104,15 @@ export interface SideQuestions {
   ask(actor: Actor, runId: string, question: string): Promise<SideQuestionDto>;
   /** How the caller's question stands, waiting up to `waitSeconds` for its answer while it is pending. */
   read(actor: Actor, id: string, waitSeconds: number): Promise<SideQuestionDto>;
-  /** A daemon's `run:side_answer`. */
+  /** A daemon's `run:side_answer`, also one it sends again after a reconnection. */
   answered(runnerId: string, frame: RunSideAnswerFrame): Promise<void>;
-  /** The questions the machine had in flight get no answer now; what they spent is still counted if it says. */
-  disconnected(runnerId: string): Promise<void>;
+  /** The runner's daemon said `runner:ready`: what it had to send again has come before it. */
+  ready(runnerId: string): void;
+  /**
+   * The questions the machine had in flight get no answer now; what they spent is still counted if it says. Not when
+   * it went with a server restarting: its daemon sends the answers again to the next one, or the questions time out.
+   */
+  disconnected(runnerId: string, how?: { readonly restarting: boolean }): Promise<void>;
   /** Gives up on the questions that have waited past the machine's limit, and forgets the answers kept too long. */
   sweep(): Promise<void>;
   close(): void;
@@ -120,7 +125,7 @@ interface Kept {
   readonly until: number;
 }
 
-type Row = Pick<typeof sideQuestions.$inferSelect, "id" | "runId" | "askedBy" | "status" | "failure" | "askedAt" | "answeredAt">;
+type Row = Pick<typeof sideQuestions.$inferSelect, "id" | "runId" | "runnerId" | "askedBy" | "status" | "failure" | "askedAt" | "answeredAt">;
 
 const failedReason = (row: Pick<Row, "status" | "failure">): string =>
   row.status === "timed_out" ? FAILED_REASON.timed_out! : (FAILED_REASON[row.failure ?? "failed"] ?? FAILED_REASON.failed!);
@@ -158,14 +163,21 @@ export function createSideQuestions({
   const kept = new Map<string, Kept>();
   /** Those waiting in `read`, told when the question's row changes. */
   const waiting = new Map<string, Set<() => void>>();
+  /** Runners whose daemon has said `runner:ready` to this server since it last connected. */
+  const readyHere = new Set<string>();
+  /** Answers being recorded now, by runner: a reader after `runner:ready` waits for those that came before it. */
+  const recording = new Map<string, Set<Promise<void>>>();
+  /** Told when a runner says `runner:ready`. */
+  const readyWaiters = new Map<string, Set<() => void>>();
+  let closed = false;
   const giveUpAfterMs = SIDE_QUESTION_LIMITS.answerTimeoutMs + SIDE_QUESTION_GRACE_MS;
 
   const notify = (id: string): void => {
     for (const wake of waiting.get(id) ?? []) wake();
     waiting.delete(id);
   };
-  const keep = (id: string, what: Omit<Kept, "until">): void => {
-    kept.set(id, { ...what, until: now() + SIDE_ANSWER_KEPT_MS });
+  const keep = (id: string, what: Omit<Kept, "until">, from = now()): void => {
+    kept.set(id, { ...what, until: from + SIDE_ANSWER_KEPT_MS });
   };
 
   const rowOf = async (id: string): Promise<Row | undefined> => {
@@ -173,6 +185,7 @@ export function createSideQuestions({
       .select({
         id: sideQuestions.id,
         runId: sideQuestions.runId,
+        runnerId: sideQuestions.runnerId,
         askedBy: sideQuestions.askedBy,
         status: sideQuestions.status,
         failure: sideQuestions.failure,
@@ -235,6 +248,86 @@ export function createSideQuestions({
     for (const [id, entry] of kept) if (entry.until <= now()) kept.delete(id);
   }
 
+  /**
+   * An ended question whose answer this server does not have, within the time answers are kept: another server, or
+   * this one before a restart, had it, and the daemon sends it again when it connects (T-849:24).
+   */
+  const mayBeResent = (row: Row): boolean =>
+    !kept.has(row.id) && row.answeredAt !== null && row.answeredAt.getTime() + SIDE_ANSWER_KEPT_MS > now();
+
+  /**
+   * Waits until the answer is here, or the runner's daemon has said `runner:ready` and its answers are recorded, or
+   * `until` on the monotonic clock.
+   */
+  const resent = async (row: Row, until: number): Promise<void> => {
+    const ended = (): boolean => closed || kept.has(row.id) || performance.now() >= until;
+    while (!ended()) {
+      if (readyHere.has(row.runnerId)) {
+        const inFlight = [...(recording.get(row.runnerId) ?? [])];
+        if (inFlight.length === 0) return;
+        await Promise.allSettled(inFlight);
+        continue;
+      }
+      await new Promise<void>((resolve) => {
+        const done = (): void => {
+          clearTimeout(timeout);
+          waiting.get(row.id)?.delete(done);
+          readyWaiters.get(row.runnerId)?.delete(done);
+          resolve();
+        };
+        const timeout = setTimeout(done, Math.max(0, until - performance.now()));
+        for (const [map, key] of [[waiting, row.id], [readyWaiters, row.runnerId]] as const) {
+          const set = map.get(key) ?? new Set();
+          set.add(done);
+          map.set(key, set);
+        }
+      });
+    }
+  };
+
+  async function record(runnerId: string, frame: RunSideAnswerFrame): Promise<void> {
+    if (!isUuid(frame.request_id)) return;
+    const id = frame.request_id.toLowerCase();
+    const usage = frame.usage;
+    const status: Exclude<SideQuestionStatus, "pending"> = frame.outcome === "answered" ? "answered" : frame.outcome === "timed_out" ? "timed_out" : "failed";
+    // Only the machine that was asked answers for it. A question still pending ends with this answer; what it
+    // spent is counted once, by the first answer that says, even one that comes after the server gave up. One that
+    // ended with this very answer on another server, or before a restart, has it kept here again, for as long as
+    // it would have been kept there.
+    const outcome = await db.transaction(async (tx) => {
+      const [row] = await tx
+        .select({ status: sideQuestions.status, counted: sideQuestions.inputNewTokens, answeredAt: sideQuestions.answeredAt })
+        .from(sideQuestions)
+        .where(and(eq(sideQuestions.id, id), eq(sideQuestions.runnerId, runnerId)))
+        .for("update");
+      if (row === undefined) return undefined;
+      const pending = row.status === "pending";
+      const counts = usage !== undefined && row.counted === null;
+      if (counts || pending) {
+        await tx
+          .update(sideQuestions)
+          .set({
+            ...(pending ? { status, failure: status === "failed" ? frame.outcome : null, answeredAt: new Date(now()) } : {}),
+            ...(counts
+              ? { inputNewTokens: usage.input_new, cacheReadTokens: usage.cache_read, cacheWriteTokens: usage.cache_write, outputTokens: usage.output }
+              : {}),
+          })
+          .where(eq(sideQuestions.id, id));
+      }
+      if (pending) return { from: now() };
+      return row.status === status && row.answeredAt !== null ? { from: row.answeredAt.getTime() } : undefined;
+    });
+    if (outcome === undefined || kept.has(id) || outcome.from + SIDE_ANSWER_KEPT_MS <= now()) return;
+    keep(
+      id,
+      frame.outcome === "answered"
+        ? { answer: frame.answer ?? "", truncated: frame.truncated === true }
+        : { reason: frame.reason ?? FAILED_REASON[frame.outcome] ?? FAILED_REASON.failed! },
+      outcome.from,
+    );
+    notify(id);
+  }
+
   return {
     async ask(actor, runId, asked) {
       const question = asked.trim();
@@ -295,6 +388,10 @@ export function createSideQuestions({
         return row;
       };
       const row = await mine();
+      if (row.status !== "pending" && waitSeconds > 0 && mayBeResent(row)) {
+        await resent(row, performance.now() + waitSeconds * 1_000);
+        return dto(await mine());
+      }
       if (row.status !== "pending" || waitSeconds <= 0) return dto(row);
       await new Promise<void>((resolve) => {
         const done = (): void => {
@@ -313,44 +410,27 @@ export function createSideQuestions({
     },
 
     async answered(runnerId, frame) {
-      if (!isUuid(frame.request_id)) return;
-      const id = frame.request_id.toLowerCase();
-      const usage = frame.usage;
-      const status: Exclude<SideQuestionStatus, "pending"> = frame.outcome === "answered" ? "answered" : frame.outcome === "timed_out" ? "timed_out" : "failed";
-      // Only the machine that was asked answers for it. A question still pending ends with this answer; what it
-      // spent is counted once, by the first answer that says, even one that comes after the server gave up.
-      const endedHere = await db.transaction(async (tx) => {
-        const [row] = await tx
-          .select({ status: sideQuestions.status, counted: sideQuestions.inputNewTokens })
-          .from(sideQuestions)
-          .where(and(eq(sideQuestions.id, id), eq(sideQuestions.runnerId, runnerId)))
-          .for("update");
-        if (row === undefined) return false;
-        const pending = row.status === "pending";
-        const counts = usage !== undefined && row.counted === null;
-        if (!pending && !counts) return false;
-        await tx
-          .update(sideQuestions)
-          .set({
-            ...(pending ? { status, failure: status === "failed" ? frame.outcome : null, answeredAt: new Date(now()) } : {}),
-            ...(counts
-              ? { inputNewTokens: usage.input_new, cacheReadTokens: usage.cache_read, cacheWriteTokens: usage.cache_write, outputTokens: usage.output }
-              : {}),
-          })
-          .where(eq(sideQuestions.id, id));
-        return pending;
-      });
-      if (!endedHere) return;
-      keep(
-        id,
-        frame.outcome === "answered"
-          ? { answer: frame.answer ?? "", truncated: frame.truncated === true }
-          : { reason: frame.reason ?? FAILED_REASON[frame.outcome] ?? FAILED_REASON.failed! },
-      );
-      notify(id);
+      const recorded = record(runnerId, frame);
+      const set = recording.get(runnerId) ?? new Set();
+      set.add(recorded);
+      recording.set(runnerId, set);
+      try {
+        await recorded;
+      } finally {
+        set.delete(recorded);
+        if (set.size === 0) recording.delete(runnerId);
+      }
     },
 
-    async disconnected(runnerId) {
+    ready(runnerId) {
+      readyHere.add(runnerId);
+      for (const wake of readyWaiters.get(runnerId) ?? []) wake();
+      readyWaiters.delete(runnerId);
+    },
+
+    async disconnected(runnerId, how) {
+      readyHere.delete(runnerId);
+      if (how?.restarting === true) return;
       const ended = await db
         .update(sideQuestions)
         .set({ status: "failed", failure: "failed", answeredAt: new Date(now()) })
@@ -365,9 +445,11 @@ export function createSideQuestions({
     sweep,
 
     close() {
+      closed = true;
       clearInterval(timer);
-      for (const wakes of waiting.values()) for (const wake of wakes) wake();
+      for (const wakes of [...waiting.values(), ...readyWaiters.values()]) for (const wake of wakes) wake();
       waiting.clear();
+      readyWaiters.clear();
     },
   };
 }

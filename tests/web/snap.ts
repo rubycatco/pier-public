@@ -25,7 +25,7 @@ const SIZES = {
 } as const satisfies Record<string, BrowserContextOptions>;
 const THEMES = ["light", "dark"] as const;
 /** The looks people can pick in Settings (`packages/web/src/theme.ts`). */
-const LOOKS = ["letterpress", "pixel-pier"] as const;
+const LOOKS = ["pixel-pier", "letterpress"] as const;
 type Look = (typeof LOOKS)[number];
 
 /** How long a view may take to show its content before the picture is taken anyway, with an error. */
@@ -113,8 +113,8 @@ async function snapRoutes(stack: WebStack, routes: readonly string[], out: strin
     for (const theme of THEMES) {
       const context = await stack.browser.newContext({ ...sizeOptions, colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block" });
       try {
-        // The look is chosen per browser, as in Settings; Letterpress is the default and stores nothing.
-        if (look !== "letterpress") await context.addInitScript(`localStorage.setItem("pier.theme", ${JSON.stringify(look)})`);
+        // The look is chosen per browser, as in Settings; Pixel Pier is the default when nothing is stored.
+        if (look !== "pixel-pier") await context.addInitScript(`localStorage.setItem("pier.theme", ${JSON.stringify(look)})`);
         await stack.signIn(await context.newPage());
         for (const { route, hash } of hashes) {
           // A page of its own for each route: a fresh load, as when a person opens a link, and the errors are its own.
@@ -152,7 +152,7 @@ function describeWorld(world: SnapWorld): string {
   ].join("\n");
 }
 
-const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--look pixel-pier]
+const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--look letterpress]
 
 Screenshots of the first screen of each route against an in-memory Pier with example data: desktop
 (1280×800) and phone (375×812 at 2×), light and dark. It builds the page from this checkout first.
@@ -164,7 +164,7 @@ a card of questions waiting, done), a chain of Tasks T-8 to T-12 for the Links v
 pier-view blocks, a Task whose pull request was watched through three pushes, Runs.
 
   --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<theme>.png.
-  --look <look> The look chosen in Settings: letterpress (default) or pixel-pier.
+  --look <look> The look chosen in Settings: pixel-pier (default) or letterpress.
 `;
 
 async function main(): Promise<number> {
@@ -172,7 +172,7 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: { out: { type: "string" }, look: { type: "string" }, help: { type: "boolean" } },
   });
-  const look = values.look ?? "letterpress";
+  const look = values.look ?? "pixel-pier";
   if (!(LOOKS as readonly string[]).includes(look)) {
     process.stderr.write(`--look must be one of ${LOOKS.join(", ")}.\n`);
     return 2;

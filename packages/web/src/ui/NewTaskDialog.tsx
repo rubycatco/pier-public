@@ -2,7 +2,7 @@ import type { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 
-import { MAX_TASK_TITLE_LENGTH } from "@pier/shared/protocol";
+import { MAX_TASK_TITLE_LENGTH, OUTCOME_LABEL } from "@pier/shared/protocol";
 
 import { isImeComposing } from "../keyboard.ts";
 import {
@@ -12,14 +12,16 @@ import {
   resolveNewTaskChoice,
   resolveNewTaskHome,
 } from "../tasks/board.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON, FIELD_LABEL } from "./bits.tsx";
+import { buildDocTaskBody, type DocTaskSource } from "../tasks/docTaskBody.ts";
+import { ALERT, CHIP, FIELD, FIELD_HELP, FIELD_LABEL, Icon, PRIMARY_BUTTON, TONE } from "./bits.tsx";
 import { ModalDialog, Select } from "./kit.tsx";
 import { messageOf, useActors, useChannels, useSession } from "./session.ts";
 
 /**
  * A Task is made with a title and, if wanted, someone to have it and a Home channel that scopes who sees it. Opened
  * from the Board's New Task button, or over any page with `c` or the command palette (T-425), where `initialHome` is
- * the channel on screen.
+ * the channel on screen. From a Doc (`source`, T-897): its Home, an `outcome` pill, a brief and, for a passage, the box
+ * that appends the new Task's number to its line (tasks/docTaskSource.ts).
  */
 export function NewTaskDialog({
   open,
@@ -27,12 +29,14 @@ export function NewTaskDialog({
   onCreated,
   finalFocus,
   initialHome = null,
+  source,
 }: {
   readonly open: boolean;
   onClose(): void;
   onCreated(ref: string, title: string): void;
   readonly finalFocus?: Dialog.Popup.Props["finalFocus"];
   readonly initialHome?: string | null | undefined;
+  readonly source?: DocTaskSource | undefined;
 }) {
   const { api } = useSession();
   const queries = useQueryClient();
@@ -40,9 +44,12 @@ export function NewTaskDialog({
   const channelsQuery = useChannels();
   const titleInputRef = useRef<HTMLInputElement>(null);
   const pendingRefocusTitleRef = useRef(false);
-  const [title, setTitle] = useState("");
+  const [title, setTitle] = useState(source?.title ?? "");
   const [assignee, setAssignee] = useState<string | null>(null);
-  const [home, setHome] = useState<string | null>(initialHome);
+  const [home, setHome] = useState<string | null>(source === undefined ? initialHome : source.home);
+  const [brief, setBrief] = useState(source?.brief ?? "");
+  const [outcome, setOutcome] = useState(true);
+  const [append, setAppend] = useState(source?.canAppend ?? false);
   const [adding, setAdding] = useState(false);
   const [problem, setProblem] = useState<string>();
 
@@ -57,11 +64,17 @@ export function NewTaskDialog({
   const channels = channelsQuery.data?.channels;
   const homeChoices = useMemo(() => newTaskHomeOptions(channels ?? []), [channels]);
   const effectiveAssignee = resolveNewTaskChoice(assignee, assigneeChoices);
-  const effectiveHome = resolveNewTaskHome(home, homeChoices, channels !== undefined);
+  // A private Doc's Home is the only one: shown, not chosen, so a direct conversation need not be among the channels.
+  const effectiveHome =
+    source?.homeFixed === true
+      ? { value: source.home, options: [{ value: source.home, label: `In ${source.home ?? "everyone"}` }], unavailable: undefined }
+      : resolveNewTaskHome(home, homeChoices, channels !== undefined);
   const requestBody =
-    effectiveHome.unavailable === undefined
-      ? buildCreateTaskBody({ title, assignee: effectiveAssignee, home: effectiveHome.value })
-      : undefined;
+    effectiveHome.unavailable !== undefined
+      ? undefined
+      : source === undefined
+        ? buildCreateTaskBody({ title, assignee: effectiveAssignee, home: effectiveHome.value })
+        : buildDocTaskBody(source, { title, assignee: effectiveAssignee, home: effectiveHome.value, brief, outcome, append });
 
   const add = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
@@ -74,6 +87,7 @@ export function NewTaskDialog({
       setTitle("");
       onClose();
       void queries.invalidateQueries({ queryKey: ["tasks"] });
+      if (source !== undefined) void queries.invalidateQueries({ queryKey: ["docs", "one", source.doc] });
     } catch (error) {
       pendingRefocusTitleRef.current = true;
       setProblem(`Not added: ${messageOf(error)}`);
@@ -93,7 +107,7 @@ export function NewTaskDialog({
       }}
       initialFocus={titleInputRef}
       finalFocus={finalFocus}
-      title="New Task"
+      title={source === undefined ? "New Task" : `New Task from ${source.doc}`}
     >
       <form onSubmit={(event) => void add(event)} className="space-y-4 p-4">
         <div className="space-y-1.5">
@@ -136,11 +150,68 @@ export function NewTaskDialog({
               value={effectiveHome.value}
               options={effectiveHome.options}
               onChange={setHome}
-              disabled={adding}
+              disabled={adding || source?.homeFixed === true}
               className={`${FIELD} w-full`}
             />
           </div>
         </div>
+        {source !== undefined && (
+          <>
+            {source.homeFixed && <p className={FIELD_HELP}>{source.doc} is not seen by everyone, so a Task from it stays in its Home.</p>}
+            <div className="space-y-1.5">
+              <label htmlFor="new-task-brief" className={FIELD_LABEL}>
+                Brief
+              </label>
+              <textarea
+                id="new-task-brief"
+                value={brief}
+                onChange={(event) => setBrief(event.target.value)}
+                rows={5}
+                readOnly={adding}
+                placeholder="What whoever takes the Task needs to know"
+                className={`${FIELD} block w-full resize-y py-1.5 read-only:opacity-60`}
+              />
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className={FIELD_LABEL}>Labels</span>
+              {outcome ? (
+                <span className={`${CHIP} ${TONE.neutral} gap-1 pr-0.5`}>
+                  {OUTCOME_LABEL}={source.doc}
+                  <button
+                    type="button"
+                    aria-label={`Remove the label ${OUTCOME_LABEL}=${source.doc}`}
+                    onClick={() => setOutcome(false)}
+                    disabled={adding}
+                    className="inline-flex size-4 items-center justify-center rounded-sm hover:bg-ink-200 dark:hover:bg-ink-700"
+                  >
+                    <Icon name="close" className="size-3" />
+                  </button>
+                </span>
+              ) : (
+                <button type="button" onClick={() => setOutcome(true)} disabled={adding} className="text-xs text-ink-600 underline dark:text-ink-300">
+                  Add {OUTCOME_LABEL}={source.doc}
+                </button>
+              )}
+            </div>
+            {source.quote !== undefined && (
+              <label className={`flex items-start gap-2 text-sm ${source.canAppend ? "cursor-pointer text-ink-800 dark:text-ink-200" : "text-ink-500"}`}>
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={append && source.canAppend}
+                  disabled={!source.canAppend || adding}
+                  onChange={(event) => setAppend(event.target.checked)}
+                />
+                <span>
+                  Append (T-n) to the selected line in {source.doc}
+                  {!source.canAppend && (
+                    <span className="block text-xs">Only on a working Doc, for text on one line, outside code, that occurs once in it.</span>
+                  )}
+                </span>
+              </label>
+            )}
+          </>
+        )}
         {effectiveHome.unavailable === "missing" && (
           <p role="alert" className={ALERT}>
             {effectiveHome.value} cannot be the Home of a Task. Pick another Home channel, or For everyone.

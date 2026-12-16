@@ -12,6 +12,7 @@ import { and, eq, sql } from "drizzle-orm";
 import type { DbTx } from "../db/client.ts";
 import { actors, webSessions } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 const COST = { N: 2 ** 15, r: 8, p: 1 } as const;
 const KEY_BYTES = 32;
@@ -53,7 +54,7 @@ export async function setPassword(tx: DbTx, handle: string, password: string): P
   const [person] = await tx
     .update(actors)
     .set({ passwordHash: await hashPassword(password), emailLinkVersion: sql`${actors.emailLinkVersion} + 1` })
-    .where(and(eq(actors.handle, handle.replace(/^@/, "").toLowerCase()), eq(actors.kind, "human")))
+    .where(and(actorNamed(handle.replace(/^@/, "").toLowerCase()), eq(actors.kind, "human")))
     .returning({ id: actors.id });
   if (person === undefined) throw new InvalidRequestError(`No person has the handle @${handle.replace(/^@/, "")}. Agents sign in with tokens only.`);
   await tx.delete(webSessions).where(eq(webSessions.actorId, person.id));

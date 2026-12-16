@@ -194,7 +194,7 @@ export function AttachmentImage({
   const queries = useQueryClient();
   const preview = useImagePreview();
   const scope = useContext(MarkdownAttachmentContext);
-  const { url, error } = useAttachmentObjectUrl(src, true);
+  const { url, error } = useAttachmentObjectUrl(src, true, true);
   const [saveProblem, setSaveProblem] = useState<string>();
 
   const rawAlt = alt?.trim() ?? "";

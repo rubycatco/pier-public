@@ -14,7 +14,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { attachmentIdOf } from "@pier/shared/protocol";
+import { attachmentIdOf, attachmentPreviewPath } from "@pier/shared/protocol";
 
 import type { Api } from "../api/client.ts";
 import {
@@ -27,8 +27,9 @@ import { useImageZoom } from "./useImageZoom.ts";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
-/** TanStack Query key for an attachment's authenticated `Blob`. */
-export const attachmentQueryKey = (path: string) => ["attachment", attachmentIdOf(path)] as const;
+/** TanStack Query key for an attachment's authenticated `Blob`, or for the smaller copy shown in place (T-822). */
+export const attachmentQueryKey = (path: string, preview = false) =>
+  preview ? (["attachment", attachmentIdOf(path), "preview"] as const) : (["attachment", attachmentIdOf(path)] as const);
 
 /** Fetches an attachment's `Blob` once through the query cache. */
 export function fetchAttachmentBlob(api: Api, queries: QueryClient, path: string): Promise<Blob> {
@@ -39,9 +40,9 @@ export function fetchAttachmentBlob(api: Api, queries: QueryClient, path: string
   });
 }
 
-/** The cached `Content-Type` of an attachment that has already been fetched, if any. */
+/** The cached `Content-Type` of an attachment that has already been fetched, or shown in place, if any. */
 export function cachedAttachmentMime(queries: QueryClient, path: string): string | undefined {
-  return queries.getQueryData<Blob>(attachmentQueryKey(path))?.type;
+  return (queries.getQueryData<Blob>(attachmentQueryKey(path)) ?? queries.getQueryData<Blob>(attachmentQueryKey(path, true)))?.type;
 }
 
 /** Saves a `Blob` to disk under `filename` without opening a tab. */
@@ -68,18 +69,20 @@ export async function fetchAndSaveAttachment(
 /**
  * An attachment's bytes, fetched with the session's credentials, as an object
  * URL usable only by `<img>` on this page. Returns `undefined` immediately when
- * `path` changes so a revoked URL is never painted for a frame.
+ * `path` changes so a revoked URL is never painted for a frame. With `preview`,
+ * the smaller copy a picture is shown in place with.
  */
 export function useAttachmentObjectUrl(
   path: string | undefined,
   wanted: boolean,
+  preview = false,
 ): { readonly url: string | undefined; readonly error: unknown } {
   const { api } = useSession();
   const blob = useQuery({
-    queryKey: path === undefined ? ["attachment", undefined] : attachmentQueryKey(path),
+    queryKey: path === undefined ? ["attachment", undefined] : attachmentQueryKey(path, preview),
     queryFn: () => {
       if (path === undefined) throw new Error("Missing attachment path.");
-      return api.attachment(path);
+      return api.attachment(preview ? attachmentPreviewPath(path) : path);
     },
     enabled: wanted && path !== undefined,
     staleTime: Infinity,
@@ -126,8 +129,10 @@ function PreviewThumbnail({ item, selected, choose }: {
   readonly selected: boolean;
   readonly choose: () => void;
 }) {
-  // Reuse the Markdown image's cache entry without initiating downloads for unseen links.
-  const { url } = useAttachmentObjectUrl(item.path, false);
+  // Reuse the Markdown image's cache entries without initiating downloads for unseen links.
+  const { url: shown } = useAttachmentObjectUrl(item.path, false, true);
+  const { url: original } = useAttachmentObjectUrl(item.path, false);
+  const url = shown ?? original;
   const ref = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (selected) ref.current?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -160,6 +165,8 @@ function PreviewBody({ active, choose, close, closeRef }: {
   const multiple = items.length > 1;
   const step = (delta: -1 | 1) => choose(stepPreviewIndex(index, items.length, delta));
   const { url, error } = useAttachmentObjectUrl(current.path, true);
+  // The smaller copy already shown in place stands in, still, until the full picture arrives.
+  const { url: placeholder } = useAttachmentObjectUrl(current.path, false, true);
   const [failedUrl, setFailedUrl] = useState<string>();
   const [saving, setSaving] = useState(false);
   const zoom = useImageZoom(`${index}:${url ?? ""}`, step, close);
@@ -253,7 +260,17 @@ function PreviewBody({ active, choose, close, closeRef }: {
           {problem !== undefined ? (
             <p role="alert" className="max-w-full rounded-lg bg-ink-900 px-4 py-3 text-center text-sm wrap-anywhere text-red-300">{problem}</p>
           ) : !url ? (
-            <p className="text-sm text-ink-300">Loading…</p>
+            placeholder ? (
+              <img
+                src={placeholder}
+                alt={current.alt}
+                aria-busy="true"
+                draggable={false}
+                className="block max-h-full max-w-full shrink-0 rounded-sm object-contain shadow-2xl"
+              />
+            ) : (
+              <p className="text-sm text-ink-300">Loading…</p>
+            )
           ) : (
             <img
               key={url}

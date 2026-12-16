@@ -1,7 +1,7 @@
 // Beside `protocol/`, not in it: what is in there imports nothing from outside it, a test runner included.
 import { describe, expect, it } from "vitest";
 
-import { describeEvery, describeStoredEvery, everyText, formatDuration, formatNotWoken, nextEvery, parseEvery, secondsIn } from "./protocol/wakes.ts";
+import { describeEvery, describeStoredEvery, everyText, formatDuration, formatNotWoken, nextEvery, parseEvery, parseWakeAt, secondsIn } from "./protocol/wakes.ts";
 
 describe("a length of time as pier wake --in takes it", () => {
   it.each([
@@ -19,6 +19,40 @@ describe("a length of time as pier wake --in takes it", () => {
 
   it.each(["", "10", "ten minutes", "10 m", "m", "30m1h", "1.5h", "-5m", "10min", "5m5m"])("%j is not one", (text) => {
     expect(secondsIn(text)).toBeUndefined();
+  });
+});
+
+describe("a time as pier wake --at takes it", () => {
+  it.each([
+    ["2027-01-12T06:30Z", "2027-01-12T06:30:00.000Z"],
+    ["2027-01-12T06:30:15z", "2027-01-12T06:30:15.000Z"],
+    ["2027-01-12T14:30+08:00", "2027-01-12T06:30:00.000Z"],
+    ["2027-01-12T01:30-0500", "2027-01-12T06:30:00.000Z"],
+    ["2027-01-12 06:30Z", "2027-01-12T06:30:00.000Z"],
+    ["2027-01-12T06:30:00.123Z", "2027-01-12T06:30:00.123Z"],
+    [" 2027-01-12 ", "2027-01-12T00:00:00.000Z"],
+    ["2028-02-29", "2028-02-29T00:00:00.000Z"],
+    ["2027-01-01T05:00+08:00", "2026-12-31T21:00:00.000Z"],
+  ])("%j is %s", (text, iso) => {
+    const parsed = parseWakeAt(text);
+    expect("at" in parsed ? parsed.at.toISOString() : parsed.error).toBe(iso);
+  });
+
+  it("refuses a time without an offset from UTC rather than read it in some zone, and says how to write one", () => {
+    expect(parseWakeAt("2027-01-12T06:30")).toEqual({
+      error: '"2027-01-12T06:30" says no offset from UTC: add Z for UTC or one such as +08:00, as in 2027-01-12T06:30Z.',
+    });
+  });
+
+  it.each(["2027-02-29", "2027-02-30", "2027-13-01", "2027-01-12T24:00Z", "2027-01-12T06:60Z", "2027-01-12T06:30+15:00", "2027-01-12T06:30+08:60"])(
+    "%j is refused as a time that does not exist",
+    (text) => {
+      expect(parseWakeAt(text)).toMatchObject({ error: expect.stringMatching(/do(es)? not exist|is not an offset/) });
+    },
+  );
+
+  it.each(["", "tomorrow", "12/01/2027", "2027-1-12", "2027-01-12T6:30Z", "2027-01-12Z", "1736663400", "2027-01-12T06:30 UTC"])("%j is not a time", (text) => {
+    expect(parseWakeAt(text)).toMatchObject({ error: expect.stringContaining("is not a time. Write 2027-01-12T06:30Z") });
   });
 });
 

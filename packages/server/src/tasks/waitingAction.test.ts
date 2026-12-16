@@ -348,6 +348,31 @@ describe("changing an agent", () => {
     expect(ended).toEqual([idle.id]);
   });
 
+  it("renames it as shown, and not once it was renamed otherwise since", async () => {
+    const target = workspace.agent;
+    const old = target.handle;
+    const asked = (await ask(admin, { kind: "update_agent", handle: old, new_handle: fresh("renamed") })).body.task;
+    expect(asked.waiting_note).toContain(`- handle: @${old} → @`);
+    expect(asked.waiting_note).toContain(`@${old} still names it`);
+    expect(asked.waiting_options?.[0]?.text).toBe(`Rename @${old}`);
+    // A name someone has is refused when asked.
+    expect((await ask(admin, { kind: "update_agent", handle: old, new_handle: admin.handle }, { waiting_note: "taken" })).error?.message).toBe(`@${admin.handle} already exists.`);
+
+    // The owner renames it meanwhile: approving the request would undo that, so it is refused.
+    const meanwhile = fresh("meanwhile");
+    const renamed = await api.call(workspace.owner.token, "PATCH", `/api/agents/${old}`, { body: { handle: meanwhile } });
+    expect([renamed.status, renamed.error?.message]).toEqual([200, undefined]);
+    await approve(workspace.owner, asked);
+    expect(await lastEvent()).toContain(`Not done: @${old} is called @${meanwhile} now: ask again.`);
+
+    // Asked again by its old handle: it is renamed, and both earlier handles still name it.
+    const to = fresh("renamed");
+    const again = (await ask(admin, { kind: "update_agent", handle: old, new_handle: to }, { waiting_note: "again" })).body.task;
+    await approve(workspace.owner, again);
+    expect(await lastEvent()).toContain(`Done: changed @${meanwhile}: handle @${to} (@${meanwhile} still names it).`);
+    expect(await agentNamed(to)).toMatchObject({ id: target.id, formerHandles: [old, meanwhile] });
+  });
+
   it("refuses a change to nothing", async () => {
     expect((await ask(admin, { kind: "update_agent", handle: workspace.agent.handle })).status).toBe(400);
     expect((await ask(admin, { kind: "update_agent", handle: workspace.agent.handle, runner: `laptop-${workspace.owner.handle}` })).error?.message).toContain("already");

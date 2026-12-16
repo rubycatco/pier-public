@@ -8,7 +8,7 @@ import { KeepOpenContext } from "./KeepOpen.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { ChatCoverContext, PaneContext, usePane, type ChatCover, type WorkspacePane } from "./PaneContext.ts";
 import { SaveAllowedContext } from "./savedActions.ts";
-import { useChannels, useLookOnRefresh, useSession } from "./session.ts";
+import { useChannels, useCompactViewport, useLookOnRefresh, useSession } from "./session.ts";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { Thread } from "./Thread.tsx";
 
@@ -47,7 +47,9 @@ export function KeptChatHost({ hash, pane, children }: { hash: string; pane: Wor
   }, [me.id]);
   const control = useMemo(() => ({ chat, change }), [chat, change]);
   const windowKey = chat && (chat.seq === undefined && chat.parent.startsWith("@") ? chat.parent : chatKey(chat));
-  const visible = chat && !alreadyShown(chat, hash, channels);
+  // A phone shows no kept chat (T-870); what was kept stays saved and comes back on a wider screen.
+  const phone = useCompactViewport();
+  const visible = chat && !phone && !alreadyShown(chat, hash, channels);
   return (
     <KeepOpenContext value={control}>
       <ChatCoverContext value={visible ? cover : "none"}>{children}</ChatCoverContext>

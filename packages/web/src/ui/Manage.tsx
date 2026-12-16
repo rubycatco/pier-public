@@ -37,6 +37,7 @@ import { ComputerPane } from "./ComputerPane.tsx";
 import { usePane } from "./PaneContext.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { Computers } from "./ManageComputers.tsx";
+import { GithubSection } from "./ManageGithub.tsx";
 import { RepeatingWakes } from "./ManageWakes.tsx";
 
 /** Workspace settings: token usage entry, the computers that run agents, the agents, and who is in which channel. */
@@ -155,6 +156,8 @@ export function Manage({ pairCode, section }: ManageProps) {
               channelsQuery={channelsQuery}
               managedAgents={agentsQuery.data?.agents ?? []}
             />
+
+            <GithubSection nowMs={nowMs} />
           </div>
         </div>
       </div>

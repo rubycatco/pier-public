@@ -39,6 +39,7 @@ import { actors, runs, tasks, wakes } from "../db/schema.ts";
 import { AgentNotFoundError, InvalidRequestError, TaskConflictError } from "../errors.ts";
 import { endRun, type EndedRun } from "../runs/runLifecycle.ts";
 import { visibleTaskIds } from "../tasks/taskView.ts";
+import { actorNamed } from "./handles.ts";
 
 export interface ArchivedAgent {
   readonly response: ArchiveAgentResponse;
@@ -52,7 +53,7 @@ async function agentNamed(tx: DbTx, handle: string): Promise<{ readonly id: stri
   const [agent] = await tx
     .select({ id: actors.id, handle: actors.handle })
     .from(actors)
-    .where(and(eq(actors.handle, bare(handle)), eq(actors.kind, "agent")));
+    .where(and(actorNamed(bare(handle)), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(`@${bare(handle)}`);
   return agent;
 }

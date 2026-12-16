@@ -19,6 +19,7 @@ import {
 } from "../runs/slots.ts";
 import { CHIP, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { AllAccountsButton } from "./AccountsUsage.tsx";
 import { AttentionChips, Warning } from "./ComputerAttention.tsx";
 import { reportFailure } from "./kit.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
@@ -92,7 +93,10 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
           </p>
         ) : limits ? (
           <>
-            <p className={`mb-2.5 px-3.5 ${NOTE}`}>Account limits on {runner.name}. Use Refresh to read a runtime again.</p>
+            <div className="mb-2.5 flex flex-wrap items-baseline justify-between gap-x-3 px-3.5">
+              <p className={NOTE}>Account limits on {runner.name}. Use Refresh to read a runtime again.</p>
+              <AllAccountsButton className={`${QUIET_BUTTON} -my-1 text-xs`} />
+            </div>
             <RuntimeUsage runner={runner} limits={work.limits} />
           </>
         ) : (

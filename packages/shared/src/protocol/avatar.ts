@@ -307,21 +307,13 @@ export interface PixelAvatar {
 type Cell = AvatarSlot | null;
 type MutableGrid = Cell[][];
 
-interface Point {
-  readonly x: number;
-  readonly y: number;
-}
-
-interface HorizontalSpan {
-  readonly y: number;
-  readonly xStart: number;
-  readonly xEnd: number;
-}
-
-interface ExpressionSpec {
-  readonly name: Exclude<AvatarExpression, "normal">;
+interface Overlay {
   readonly y: number;
   readonly rows: readonly string[];
+}
+
+interface ExpressionSpec extends Overlay {
+  readonly name: Exclude<AvatarExpression, "normal">;
 }
 
 interface SpeciesSpec {
@@ -332,8 +324,8 @@ interface SpeciesSpec {
   readonly allowedHead: readonly Exclude<AvatarHeadgear, "none">[];
   /** Keep these in seed order so existing critters keep the same expression. */
   readonly expressions: readonly ExpressionSpec[];
-  readonly blushPoints?: readonly Point[];
-  readonly scarf?: readonly HorizontalSpan[];
+  readonly blush?: Overlay;
+  readonly scarf?: Overlay;
 }
 
 const CHAR_TO_SLOT: Readonly<Record<string, AvatarSlot>> = {
@@ -383,11 +375,8 @@ const DEFAULT_SPECIES: SpeciesSpec = {
   headY: 1,
   allowedHead: ["sailor", "beret", "bucket", "kelp", "beacon"],
   expressions: [SPARKLE, WINK, GLASSES],
-  blushPoints: [{ x: 2, y: 7 }, { x: 9, y: 7 }],
-  scarf: [
-    { y: 8, xStart: 2, xEnd: 9 },
-    { y: 9, xStart: 7, xEnd: 7 },
-  ],
+  blush: { y: 7, rows: ["..b......b.."] },
+  scarf: { y: 8, rows: ["..aaaaaaaa..", ".......a...."] },
 };
 
 const SPECIES_SPECS: readonly SpeciesSpec[] = [
@@ -413,11 +402,8 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
       { name: "sparkle", y: 4, rows: ["....wk..wk..", "....kk..kk.."] },
       { name: "wink", y: 4, rows: ["........kp..", ".......kpk.."] },
     ],
-    blushPoints: [{ x: 4, y: 6 }, { x: 9, y: 6 }],
-    scarf: [
-      { y: 8, xStart: 4, xEnd: 9 },
-      { y: 9, xStart: 8, xEnd: 8 },
-    ],
+    blush: { y: 6, rows: ["....b....b.."] },
+    scarf: { y: 8, rows: ["....aaaaaa..", "........a..."] },
   },
   {
     name: "puffin",
@@ -438,11 +424,8 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
     headY: 1,
     allowedHead: ["sailor", "beret", "bucket", "beacon"],
     expressions: [],
-    blushPoints: [{ x: 5, y: 6 }],
-    scarf: [
-      { y: 7, xStart: 3, xEnd: 7 },
-      { y: 8, xStart: 4, xEnd: 4 },
-    ],
+    blush: { y: 6, rows: [".....b......"] },
+    scarf: { y: 7, rows: ["...aaaaa....", "....a......."] },
   },
   {
     name: "crab",
@@ -466,7 +449,7 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
       { name: "wink", y: 4, rows: [".......pkp..", ".......kpk.."] },
       GLASSES,
     ],
-    blushPoints: [{ x: 2, y: 6 }, { x: 9, y: 6 }],
+    blush: { y: 6, rows: ["..b......b.."] },
   },
   {
     name: "buoy",
@@ -511,11 +494,8 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
       { name: "wink", y: 4, rows: ["........k...", ".......kck.."] },
       GLASSES,
     ],
-    blushPoints: [{ x: 2, y: 6 }, { x: 9, y: 6 }],
-    scarf: [
-      { y: 8, xStart: 3, xEnd: 8 },
-      { y: 9, xStart: 7, xEnd: 7 },
-    ],
+    blush: { y: 6, rows: ["..b......b.."] },
+    scarf: { y: 8, rows: ["...aaaaaa...", ".......a...."] },
   },
   {
     name: "angler",
@@ -554,9 +534,10 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
     ],
     allowedHead: [],
     expressions: [{ name: "sparkle", y: 5, rows: ["...wkk......", "...kkk......", "...cwc......"] }],
-    blushPoints: [{ x: 5, y: 7 }],
+    blush: { y: 7, rows: [".....b......"] },
   },
   {
+    ...DEFAULT_SPECIES,
     name: "mist",
     rows: [
       "............",
@@ -572,14 +553,7 @@ const SPECIES_SPECS: readonly SpeciesSpec[] = [
       "..ppsppspp..",
       "..p..p..p...",
     ],
-    headY: 1,
-    allowedHead: ["sailor", "beret", "bucket", "kelp", "beacon"],
-    expressions: [SPARKLE, WINK, GLASSES],
-    blushPoints: [{ x: 2, y: 7 }, { x: 9, y: 7 }],
-    scarf: [
-      { y: 9, xStart: 2, xEnd: 9 },
-      { y: 10, xStart: 3, xEnd: 3 },
-    ],
+    scarf: { y: 9, rows: ["..aaaaaaaa..", "...a........"] },
   },
 ];
 
@@ -619,18 +593,6 @@ function createRng(initialState: number): () => number {
   };
 }
 
-function setPixel(grid: MutableGrid, x: number, y: number, slot: AvatarSlot): void {
-  if (y < 0 || y >= AVATAR_GRID_SIZE || x < 0 || x >= AVATAR_GRID_SIZE) return;
-  const row = grid[y];
-  if (row !== undefined) row[x] = slot;
-}
-
-function setSpan(grid: MutableGrid, y: number, xStart: number, xEnd: number, slot: AvatarSlot): void {
-  for (let x = xStart; x <= xEnd; x += 1) {
-    setPixel(grid, x, y, slot);
-  }
-}
-
 // Dots leave the pixels beneath a face, accessory or outfit untouched.
 function overlayRows<Slot extends string>(
   grid: (Slot | null)[][],
@@ -652,33 +614,14 @@ function decodeRows(rows: readonly string[]): MutableGrid {
   return rows.map((row) => Array.from(row, (ch) => CHAR_TO_SLOT[ch] ?? null));
 }
 
-function applyHeadgear(grid: MutableGrid, headY: number, headgear: Exclude<AvatarHeadgear, "none">): void {
-  switch (headgear) {
-    case "sailor":
-      setSpan(grid, headY, 4, 7, "white");
-      setSpan(grid, headY + 1, 3, 8, "frame");
-      break;
-    case "beret":
-      setPixel(grid, 5, headY - 1, "accent");
-      setSpan(grid, headY, 4, 8, "accent");
-      setSpan(grid, headY + 1, 4, 7, "frame");
-      break;
-    case "bucket":
-      setSpan(grid, headY - 1, 4, 7, "accent");
-      setSpan(grid, headY, 4, 7, "frame");
-      setSpan(grid, headY + 1, 2, 9, "accent");
-      break;
-    case "kelp":
-      setPixel(grid, 4, headY - 1, "leaf");
-      setPixel(grid, 6, headY - 1, "leaf");
-      setPixel(grid, 5, headY, "leaf");
-      break;
-    case "beacon":
-      setPixel(grid, 5, headY - 1, "accent");
-      setPixel(grid, 5, headY, "frame");
-      break;
-  }
-}
+// The second row sits at headY. As in the face drawings, dots keep the pixels underneath.
+const HEADGEAR_ROWS: Readonly<Record<Exclude<AvatarHeadgear, "none">, readonly string[]>> = {
+  sailor: ["............", "....wwww....", "...ffffff..."],
+  beret: [".....a......", "....aaaaa...", "....ffff...."],
+  bucket: ["....aaaa....", "....ffff....", "..aaaaaaaa.."],
+  kelp: ["....l.l.....", ".....l......"],
+  beacon: [".....a......", ".....f......"],
+};
 
 function flipHorizontal(grid: MutableGrid): MutableGrid {
   return grid.map((row) => row.toReversed());
@@ -718,42 +661,27 @@ export function generatePixelAvatar(seed: string): PixelAvatar {
   const flipped = (next() & 1) === 1;
 
   const accessoryRoll = next() % 100;
-  let headgear: AvatarHeadgear = "none";
-  let scarf = false;
-
-  // Keep ~35% of avatars unadorned so the set stays quiet and uncrowded.
-  if (accessoryRoll >= 35) {
-    const wantHead = accessoryRoll < 75 || accessoryRoll >= 90;
-    const wantScarf = accessoryRoll >= 75;
-    if (wantHead && spec.allowedHead.length > 0 && spec.headY !== undefined) {
-      headgear = spec.allowedHead[next() % spec.allowedHead.length] ?? "none";
-    }
-    if (wantScarf && spec.scarf !== undefined) {
-      scarf = true;
-    }
-  }
+  // Rolls below 35 leave the critter unadorned. Rolls of 90 or more allow both a hat and a scarf.
+  const wantHead = (accessoryRoll >= 35 && accessoryRoll < 75) || accessoryRoll >= 90;
+  const headgear = wantHead && spec.allowedHead.length > 0 && spec.headY !== undefined
+    ? spec.allowedHead[next() % spec.allowedHead.length] ?? "none"
+    : "none";
+  const scarf = accessoryRoll >= 75 ? spec.scarf : undefined;
 
   const expression =
     spec.expressions.length > 0 && next() % 100 >= 55
       ? spec.expressions[next() % spec.expressions.length]
       : undefined;
-  const blush = spec.blushPoints !== undefined && next() % 100 < 45;
+  const blush = spec.blush !== undefined && next() % 100 < 45 ? spec.blush : undefined;
 
   let grid = decodeRows(spec.rows);
 
   if (expression !== undefined) overlayRows(grid, expression.rows, CHAR_TO_SLOT, expression.y);
-
-  if (blush && spec.blushPoints !== undefined) {
-    for (const point of spec.blushPoints) setPixel(grid, point.x, point.y, "blush");
-  }
-
+  if (blush !== undefined) overlayRows(grid, blush.rows, CHAR_TO_SLOT, blush.y);
   if (headgear !== "none" && spec.headY !== undefined) {
-    applyHeadgear(grid, spec.headY, headgear);
+    overlayRows(grid, HEADGEAR_ROWS[headgear], CHAR_TO_SLOT, spec.headY - 1);
   }
-
-  if (scarf && spec.scarf !== undefined) {
-    for (const span of spec.scarf) setSpan(grid, span.y, span.xStart, span.xEnd, "accent");
-  }
+  if (scarf !== undefined) overlayRows(grid, scarf.rows, CHAR_TO_SLOT, scarf.y);
 
   if (flipped) {
     grid = flipHorizontal(grid);
@@ -767,9 +695,9 @@ export function generatePixelAvatar(seed: string): PixelAvatar {
     species: spec.name,
     flipped,
     headgear,
-    scarf,
+    scarf: scarf !== undefined,
     expression: expression?.name ?? "normal",
-    blush,
+    blush: blush !== undefined,
     grid,
     rects: compressAvatarGrid(grid),
   };
@@ -1248,6 +1176,21 @@ export const CAT_PORTRAITS = [
   "pier:captain", "pier:shades", "pier:beret", "pier:diver",
 ] as const;
 export type CatPortrait = (typeof CAT_PORTRAITS)[number];
+
+// Only explicit choices use the full list. Default cats depend on the original order and length.
+export const TIDEPOOL_PORTRAITS = [
+  "pier:seal", "pier:whale", "pier:octopus", "pier:puffin",
+  "pier:jelly", "pier:turtle", "pier:crab", "pier:otter",
+  "pier:clownfish", "pier:gull", "pier:puffer", "pier:hermit",
+] as const;
+export const WORKSHOP_PORTRAITS = [
+  "pier:terminal", "pier:camera", "pier:radio", "pier:handheld",
+  "pier:clock", "pier:tv", "pier:tape", "pier:toaster",
+  "pier:fan", "pier:typewriter", "pier:telephone", "pier:floppy",
+] as const;
+export const AGENT_PORTRAITS = [...CAT_PORTRAITS, ...TIDEPOOL_PORTRAITS, ...WORKSHOP_PORTRAITS] as const;
+export type AgentPortrait = (typeof AGENT_PORTRAITS)[number];
+
 export const HUMAN_PORTRAITS = [
   "pier:blue-cap", "pier:yellow-hat", "pier:red-knit", "pier:hibiscus",
   "pier:spectacles", "pier:skipper", "pier:topknot", "pier:sou-wester",

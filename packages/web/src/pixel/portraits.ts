@@ -1,8 +1,8 @@
-import { CAT_PORTRAITS, HUMAN_PORTRAITS, type CatPortrait } from "@pier/shared/protocol";
+import { AGENT_PORTRAITS, CAT_PORTRAITS, HUMAN_PORTRAITS, type CatPortrait } from "@pier/shared/protocol";
 
 import type { Theme } from "../theme.ts";
 
-export function isCatPortrait(value: string): value is CatPortrait {
+function isCatPortrait(value: string): value is CatPortrait {
   return CAT_PORTRAITS.some((id) => id === value);
 }
 
@@ -19,8 +19,8 @@ function defaultCat(handle: string): CatPortrait {
 
 /** Explicit choices travel across themes. Only Letterpress still draws legacy portraits. */
 export function portraitFor(theme: Theme, handle: string, agent: boolean, saved?: string | null) {
-  const choices = agent ? CAT_PORTRAITS : HUMAN_PORTRAITS;
-  const selected = choices.find((id) => id === saved);
+  const choices = agent ? AGENT_PORTRAITS : HUMAN_PORTRAITS;
+  const selected = saved ? choices.find((id) => id === saved) : undefined;
   if (selected !== undefined || theme === "letterpress") return selected;
   return agent ? defaultCat(handle) : HUMAN_PORTRAITS[0];
 }

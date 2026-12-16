@@ -1,8 +1,9 @@
 import type { MeResponse, RunDto } from "@pier/shared/protocol";
 
-import type { BoardColumn, BoardColumnId } from "../tasks/board.ts";
+import { describeScheduledTaskWake, type BoardColumn, type BoardColumnId, type TaskCard } from "../tasks/board.ts";
+import { backLaterWhen } from "../tasks/backLaterWhen.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { ICON_BUTTON_SM } from "./bits.tsx";
+import { formatTime, ICON_BUTTON_SM } from "./bits.tsx";
 import { BoardIcon } from "./BoardIcon.tsx";
 import { Card } from "./BoardCard.tsx";
 import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
@@ -74,7 +75,7 @@ export function Column({
   const titleId = `board-column-${column.id}`;
   const empty = column.cards.length === 0;
   // A column holding put-off items keeps its width, so its Later fold has room.
-  const holdsLater = (column.later?.length ?? 0) > 0;
+  const holdsLater = (column.later?.length ?? 0) > 0 || (column.backLater?.length ?? 0) > 0;
   const layout = boardColumnLayout({ id: column.id, singleColumn, empty: empty && !onFold && !keepPlace && !holdsLater, hasNote: note !== undefined });
   const classes = boardColumnClasses(layout, column.id, stacked, empty);
   const requests = column.id === "requests";
@@ -173,7 +174,52 @@ export function Column({
           </ul>
         </LaterFoldSlot>
       )}
+      {column.backLater !== undefined && column.backLater.length > 0 && (
+        <LaterFoldSlot count={column.backLater.length} title="Back later" className="mt-2 shrink-0">
+          <ul aria-label="Back later" className="mt-1 max-h-60 divide-y divide-ink-200/75 overflow-y-auto rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900">
+            {column.backLater.map((card) => (
+              <BackLaterRow key={card.task.id} card={card} now={now} displayTimeZone={displayTimeZone} onSelectCard={onSelectCard} />
+            ))}
+          </ul>
+        </LaterFoldSlot>
+      )}
       {note !== undefined && <p className="shrink-0 px-2 pt-2 text-xs text-ink-500 dark:text-ink-300">{note}</p>}
     </section>
+  );
+}
+
+/** A Task under Back later: what it is, whose it is, and when it comes back, with every planned return on hover. */
+function BackLaterRow({ card, now, displayTimeZone, onSelectCard }: {
+  readonly card: TaskCard;
+  readonly now: number;
+  readonly displayTimeZone: string;
+  onSelectCard(ref: string): void;
+}) {
+  const { task, scheduledWakes } = card;
+  const first = scheduledWakes[0];
+  const at = (iso: string) => formatTime(iso, new Date(now), displayTimeZone);
+  const wakes = describeScheduledTaskWake(scheduledWakes, task.assignee, now, at);
+  return (
+    <li data-back-later-target={task.ref} title={wakes?.title} className="flex flex-wrap items-baseline gap-x-2 px-2.5 py-1.5">
+      <a
+        href={hashForTarget(task.ref)}
+        title={task.title}
+        onClick={(event) => {
+          if (!isPlainLeftClick(event)) return;
+          event.preventDefault();
+          onSelectCard(task.ref);
+        }}
+        className="flex min-w-[10rem] flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500"
+      >
+        <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{task.ref}</span>
+        <span className="min-w-0 truncate text-[13px] text-ink-700 dark:text-ink-200">{task.title}</span>
+      </a>
+      {/* When there is no room beside the title, it moves to its own line rather than being cut off. */}
+      {first !== undefined && (
+        <time dateTime={first.due_at} className="ml-auto shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
+          {backLaterWhen(first, now, displayTimeZone)}
+        </time>
+      )}
+    </li>
   );
 }

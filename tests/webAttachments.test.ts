@@ -4,6 +4,9 @@ import type { ReadMessagesResponse } from "../packages/shared/src/protocol/index
 import { describeWeb, webTest as it } from "./web/harness.ts";
 import { buildSolidPng } from "./web/png.ts";
 
+/** A picture fetched as its smaller copy, to show it in place (T-822). */
+const isPreview = (url: string) => new URL(url).searchParams.get("preview") === "1";
+
 describeWeb("Chat attachments", () => {
   it("retries just the failed upload, restores the draft, and sends ordered Markdown for the same conversation", async ({ web }) => {
     const context = await web.browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
@@ -56,6 +59,9 @@ describeWeb("Chat attachments", () => {
       await area.press("Enter");
       const group = page.locator(".chat-images");
       await group.locator("img").nth(1).waitFor();
+      // Pictures are shown in place from their smaller copies; only the full view fetches the files themselves.
+      expect(downloads.length).toBeGreaterThan(0);
+      expect(downloads.filter((url) => !isPreview(url))).toEqual([]);
       const file = page.locator("[data-file-card]");
       expect(await file.innerText()).toContain("summary.txt");
       expect(await area.inputValue()).toBe("");
@@ -76,6 +82,7 @@ describeWeb("Chat attachments", () => {
       await image.waitFor();
       const reset = viewer.getByRole("button", { name: "Reset zoom" });
       await expect.poll(() => reset.isEnabled()).toBe(true);
+      expect(downloads.filter((url) => !isPreview(url)).map((url) => new URL(url).pathname)).toContainEqual(expect.stringMatching(/\/wide%20%281%29\.png$/));
       const fitted = await reset.textContent();
       await viewer.getByRole("button", { name: "Zoom in" }).click();
       await expect.poll(() => reset.textContent()).not.toBe(fitted);

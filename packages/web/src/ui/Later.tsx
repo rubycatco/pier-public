@@ -105,10 +105,12 @@ export function LaterBack({ conversationId, name, until, now }: {
 }
 
 /** What the reader put off, folded under one line: `Later 2`. Opens to show each item and when it comes back. */
-export function LaterFold({ count, children, className = "" }: {
+export function LaterFold({ count, children, className = "", title = "Later" }: {
   readonly count: number;
   readonly children: ReactNode;
   readonly className?: string;
+  /** What the fold is called: Later, or Back later under the Board's Waiting (D-166 ②). */
+  readonly title?: string;
 }) {
   if (count === 0) return null;
   return (
@@ -116,7 +118,7 @@ export function LaterFold({ count, children, className = "" }: {
       <summary className="flex cursor-pointer list-none items-center gap-1.5 rounded-md px-1 py-1 text-sm font-medium text-ink-600 select-none hover:text-ink-900 dark:text-ink-300 dark:hover:text-white [&::-webkit-details-marker]:hidden">
         <Icon name="chevronDown" className="size-3.5 -rotate-90 transition-transform group-open/later:rotate-0" />
         <Icon name="clock" className="size-3.5" />
-        Later
+        {title}
         <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">{count}</span>
       </summary>
       {children}

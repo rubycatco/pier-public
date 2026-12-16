@@ -12,6 +12,7 @@ import { actorsWhoSee } from "../conversations/access.ts";
 import { isUuid } from "../ids.ts";
 import type { TaskIdentity } from "./dependencies.ts";
 import { visibleTaskIds } from "./taskView.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 /** The actor a handle names, written with or without its `@`. */
 export async function actorByHandle(
@@ -27,7 +28,7 @@ export async function actorByHandle(
   const [actor] = await db
     .select({ id: actors.id, handle: actors.handle, kind: actors.kind, role: actors.role })
     .from(actors)
-    .where(eq(actors.handle, handle));
+    .where(actorNamed(handle));
   if (actor === undefined) throw new InvalidRequestError(`Nobody here is called @${handle}.`);
   return actor;
 }

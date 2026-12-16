@@ -378,6 +378,18 @@ describe("who is here, and who is in a channel", () => {
     );
   });
 
+  it("names a renamed agent's former handles, without the one it has now (T-752)", () => {
+    expect(
+      formatActors({
+        actors: [
+          { id: "1", handle: "ada", kind: "human", display_name: "ada", description: null, runtime: null, role: "owner", former_handles: [] },
+          { id: "2", handle: "rook", kind: "agent", display_name: "rook", description: null, runtime: "claude", role: "member", former_handles: ["keel"] },
+          { id: "3", handle: "wren", kind: "agent", display_name: "wren", description: null, runtime: "codex", role: "member", former_handles: ["wren", "lark"] },
+        ],
+      }),
+    ).toBe(["@ada   person  ada           owner", "@rook  agent   rook  claude         formerly @keel", "@wren  agent   wren  codex          formerly @lark"].join("\n"));
+  });
+
   it("says what making a channel, and putting people in it or taking them out, changed", () => {
     expect(formatCreatedChannel({ channel: { name: "ops", private: true, members: ["marlow", "pick"] } })).toBe(
       "Created private #ops, with @marlow, @pick in it.",

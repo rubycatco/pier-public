@@ -19,8 +19,10 @@
 
 import { createHash } from "node:crypto";
 
+import { ownersFeedback } from "@pier/shared/core";
 import type { PrStatusDto, TaskPrWatchFrame, TaskPrWatchRequestFrame } from "@pier/shared/protocol";
 
+import { FEEDBACK_FIELDS, feedbackOf, fitFeedback, type FeedbackNode } from "./prFeedback.ts";
 import { branchOf, execProgram, gh, matchOf, ReadError, type Branch, type Exec, type GhPullRequest } from "./taskPrs.ts";
 
 /** Pull requests read at once, and how many such pages are read before older ones are left unread. */
@@ -286,21 +288,25 @@ interface DetailNode {
   readonly number?: number;
   readonly headRefOid?: string;
   readonly commits?: { readonly nodes?: readonly { readonly commit?: { readonly oid?: string; readonly statusCheckRollup?: Rollup | null } }[] };
-  readonly comments?: { readonly nodes?: readonly ReviewNode[] };
+  readonly comments?: { readonly nodes?: readonly (ReviewNode & FeedbackNode)[] };
   readonly reviews?: { readonly nodes?: readonly ReviewNode[] };
+  readonly people?: { readonly nodes?: readonly FeedbackNode[] };
 }
 
 const DETAIL_FIELDS = `number headRefOid
   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage }
     nodes { kind: __typename ... on CheckRun { databaseId name status conclusion checkSuite { app { slug } workflowRun { workflow { databaseId } } } } ... on StatusContext { context state } } } } } } }
-  comments(last: 100) { nodes { author { login } body } }
-  reviews(last: 100) { nodes { author { login } body } }`;
+  reviews(last: 100) { nodes { author { login } body } }
+  ${FEEDBACK_FIELDS}`;
 
-/** What is read of an open pull request's head: the commit it was at when read, its checks and Codex's reviews. */
-type Details = Pick<PrStatusDto, "checks" | "reviews"> & { readonly head: string };
+/**
+ * What is read of an open pull request's head: the commit it was at when read, its checks and Codex's reviews; and
+ * the owner's comments and reviews on it since `since` (prFeedback.ts).
+ */
+type Details = Pick<PrStatusDto, "checks" | "reviews" | "feedback"> & { readonly head: string };
 
-/** The checks and Codex's reviews of open pull requests' heads, by number. */
-async function detailsOf(exec: Exec, cwd: string, repo: string, numbers: readonly number[]): Promise<Map<number, Details>> {
+/** The checks and Codex's reviews of open pull requests' heads, and the owner's feedback on them, by number. */
+async function detailsOf(exec: Exec, cwd: string, repo: string, numbers: readonly number[], since: number): Promise<Map<number, Details>> {
   const [owner, name] = repo.split("/") as [string, string];
   const details = new Map<number, Details>();
   for (let start = 0; start < numbers.length; start += DETAILS_PER_QUERY) {
@@ -321,7 +327,13 @@ async function detailsOf(exec: Exec, cwd: string, repo: string, numbers: readonl
       // The checks of another commit than the head say nothing of it.
       const checks = last?.oid?.toLowerCase() === head ? checksOf(last.statusCheckRollup) : undefined;
       const reviews = codexReviewsOf(head, node.comments?.nodes ?? [], node.reviews?.nodes ?? []);
-      details.set(number, { head, ...(checks === undefined ? {} : { checks }), ...(reviews.length === 0 ? {} : { reviews }) });
+      const feedback = feedbackOf(node.comments?.nodes ?? [], node.people?.nodes ?? [], since);
+      details.set(number, {
+        head,
+        ...(checks === undefined ? {} : { checks }),
+        ...(reviews.length === 0 ? {} : { reviews }),
+        ...(feedback.length === 0 ? {} : { feedback }),
+      });
     });
   }
   return details;
@@ -335,8 +347,21 @@ async function detailsOf(exec: Exec, cwd: string, repo: string, numbers: readonl
  */
 function sameHead(details: Details | undefined, head: string): Pick<PrStatusDto, "checks" | "reviews"> {
   if (details?.head !== head) return {};
-  const { head: _head, ...rest } = details;
+  const { head: _head, feedback: _feedback, ...rest } = details;
   return rest;
+}
+
+/**
+ * What the owner wrote on a pull request since the Task was made and is still to be said: neither said in its
+ * workroom already (`said`) nor an agent's (`signers`). Words on it hold whatever its head is now.
+ */
+function feedbackToSay(details: Details | undefined, since: number, said: ReadonlySet<string>, signers: ReadonlySet<string>): Pick<PrStatusDto, "feedback"> {
+  const feedback = (details?.feedback ?? []).flatMap((each) => {
+    if (Date.parse(each.created_at) < since || said.has(each.id)) return [];
+    const owners = ownersFeedback(each, signers);
+    return owners === undefined ? [] : [owners];
+  });
+  return feedback.length === 0 ? {} : { feedback };
 }
 
 type TaskAnswer = TaskPrWatchFrame["tasks"][number];
@@ -345,7 +370,8 @@ const stateOf = (node: ChangedNode): PrStatusDto["state"] | undefined =>
   node.state === "OPEN" ? "open" : node.state === "MERGED" ? "merged" : node.state === "CLOSED" ? "closed" : undefined;
 
 /** How the pull requests of each Task asked about stand now, or why they could not be read. */
-export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "tasks">, exec: Exec = execProgram): Promise<TaskAnswer[]> {
+export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "tasks" | "signers">, exec: Exec = execProgram): Promise<TaskAnswer[]> {
+  const signers = new Set(request.signers ?? []);
   const errors = new Map<string, string>();
   const failed = (ref: string, error: unknown): void => {
     if (!(error instanceof ReadError)) throw error;
@@ -397,8 +423,11 @@ export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "
         );
       }
       const open = [...new Set([...mine.values()].flat().filter((node) => node.state === "OPEN").map((node) => node.number))];
-      const details = open.length === 0 ? new Map<number, Details>() : await detailsOf(exec, cwd, repo, open);
+      const details = open.length === 0 ? new Map<number, Details>() : await detailsOf(exec, cwd, repo, open, since);
       for (const [ref, nodes] of mine) {
+        const asked = request.tasks.find((each) => each.task_ref === ref)!;
+        const made = Date.parse(asked.since);
+        const said = new Set(asked.said_feedback ?? []);
         for (const node of nodes) {
           const state = stateOf(node);
           if (state === undefined) continue;
@@ -410,7 +439,9 @@ export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "
             state,
             head: node.headRefOid.toLowerCase(),
             ...(state === "merged" && merge !== undefined && SHA.test(merge) ? { merge_commit: merge } : {}),
-            ...(state === "open" ? sameHead(details.get(node.number), node.headRefOid.toLowerCase()) : {}),
+            ...(state === "open"
+              ? { ...sameHead(details.get(node.number), node.headRefOid.toLowerCase()), ...feedbackToSay(details.get(node.number), made, said, signers) }
+              : {}),
           });
         }
       }
@@ -419,10 +450,11 @@ export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "
     }
   }
 
-  return request.tasks.map((task) => {
+  const answers = request.tasks.map((task) => {
     const error = errors.get(task.task_ref);
     // A Task whose pull requests were read only in part is said nothing of: a missing one is not a closed one.
     if (error !== undefined) return { task_ref: task.task_ref, prs: [], error };
     return { task_ref: task.task_ref, prs: (prsOf.get(task.task_ref) ?? []).toSorted((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number).slice(0, 100) };
   });
+  return fitFeedback(answers);
 }

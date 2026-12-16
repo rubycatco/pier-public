@@ -143,8 +143,9 @@ export async function resolve(db: DbPool, reader: Actor, asked: string): Promise
   const written = parseRef(text);
   if (written?.kind === "dm") {
     // The same for both of its two; for anyone else it names nothing.
-    const me = reader.handle.toLowerCase();
-    const other = written.first === me ? written.second : written.second === me ? written.first : undefined;
+    // The reader by any of its names: `dm:alice+old:7` is still a renamed agent's (actors/handles.ts).
+    const mine = await namesOf(db, reader.id);
+    const other = mine.has(written.first) ? written.second : mine.has(written.second) ? written.first : undefined;
     if (other === undefined) throw new ConversationNotFoundError(asked, `Message ${asked} was not found`);
     text = `@${other}:${written.seq}${written.reply === undefined ? "" : `:${written.reply}`}`;
   }
@@ -211,12 +212,21 @@ async function prefixesOf(db: DbPool, conversationId: string): Promise<string[]>
   }
   if (conversation.kind !== "dm") return [];
   const members = await db
-    .select({ handle: actors.handle })
+    .select({ handle: actors.handle, formerHandles: actors.formerHandles })
     .from(conversationMembers)
     .innerJoin(actors, eq(actors.id, conversationMembers.actorId))
     .where(eq(conversationMembers.conversationId, conversationId));
-  if (members.length !== 2) return [];
-  return [`dm:${members.map((member) => member.handle.toLowerCase()).toSorted().join("+")}`];
+  const [one, two] = members;
+  if (members.length !== 2 || one === undefined || two === undefined) return [];
+  // With every name each of the two has or had: a text written before a rename names it by the old one.
+  const names = (member: typeof one): string[] => [...new Set([member.handle, ...member.formerHandles].map((name) => name.toLowerCase()))];
+  return names(one).flatMap((a) => names(two).map((b) => `dm:${[a, b].toSorted().join("+")}`));
+}
+
+/** Every handle the actor has or had. */
+async function namesOf(db: DbPool, actorId: string): Promise<Set<string>> {
+  const [actor] = await db.select({ handle: actors.handle, formerHandles: actors.formerHandles }).from(actors).where(eq(actors.id, actorId));
+  return new Set(actor === undefined ? [] : [actor.handle, ...actor.formerHandles].map((name) => name.toLowerCase()));
 }
 
 interface Source extends RefSourceDto {

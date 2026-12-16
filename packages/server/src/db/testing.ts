@@ -19,7 +19,7 @@ import pg from "pg";
 import type { ActorKind, DocStatus, RunStatus, TaskMergedPrDto } from "@pier/shared/protocol";
 
 import { generateToken, hashToken, issueActorToken } from "../auth/tokens.ts";
-import { connectDatabase, type Database, type DbPool, type DbTx } from "./client.ts";
+import { connectDatabase, type ConnectOptions, type Database, type DbPool, type DbTx } from "./client.ts";
 import { MIGRATIONS_FOLDER, migrateDatabase } from "./migrations.ts";
 import * as schema from "./schema.ts";
 import { ensureThreadForMessage } from "../conversations/access.ts";
@@ -50,7 +50,7 @@ export async function emptyDatabase(db: DbPool): Promise<void> {
 export interface RealPgDatabase {
   readonly url: string;
   /** Opens another pool on the same database; each pool is its own set of connections. */
-  connect(options?: { maxConnections?: number }): Database;
+  connect(options?: ConnectOptions): Database;
   /** Closes every pool opened through `connect` and drops the database. */
   drop(): Promise<void>;
 }

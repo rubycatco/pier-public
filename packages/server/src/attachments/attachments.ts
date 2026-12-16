@@ -8,7 +8,8 @@
  * Where the bytes are kept, on disk or in a private bucket, is store.ts's
  * business: downloads always come through here, after the permission check.
  * Downloads always come as a download, never as a page (DESIGN §4.3): what
- * someone uploads cannot run as this site.
+ * someone uploads cannot run as this site. A picture can also be asked for
+ * as a smaller copy to show in place (`?preview=1`, preview.ts).
  *
  * An attachment belongs to the conversation it was uploaded to and is visible to whoever sees that
  * conversation. One uploaded to a thread that has no reply yet, and so does not exist until its first
@@ -53,6 +54,7 @@ import { attachments, conversations } from "../db/schema.ts";
 import { AttachmentNotFoundError, AttachmentTooLargeError, ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
+import { previewFilename, previewKeyOf, previewMaker, wantsPreview } from "./preview.ts";
 import type { FileStore } from "./store.ts";
 
 type Row = typeof attachments.$inferSelect;
@@ -193,8 +195,8 @@ export async function findAttachment(db: DbPool, actor: Actor, id: string): Prom
 
 /**
  * `POST /api/attachments?to=<target>&name=<file name>` with the file as the
- * body, and `GET /api/attachments/<id>[/<file name>]`. Mounted behind the API's
- * authentication.
+ * body, and `GET /api/attachments/<id>[/<file name>][?preview=1]`. Mounted behind
+ * the API's authentication.
  */
 export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { db, store }: { db: DbPool; store: FileStore }): void {
   /** For each file name (its SHA-256), the work on it last queued; each waits for the one before. One server process writes the files. */
@@ -208,6 +210,7 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
     });
     return done;
   };
+  const previews = previewMaker(store);
   app.post("/api/attachments", async (c) => {
     const to = c.req.query("to");
     if (to === undefined || to.trim() === "") throw new InvalidRequestError("Say which conversation the file is for with ?to=<#channel, @handle, T-42, D-12 or id>.");
@@ -241,24 +244,31 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
         throw error;
       }
     }).finally(() => rm(received.temporary, { force: true }));
+    // Made now, so that the picture shows quickly the first time someone opens the message; not waited for.
+    if (wantsPreview(attachment.mime, attachment.size_bytes)) void previews.ensure(received.key);
     const response: AttachmentResponse = { attachment };
     return c.json(response, 201);
   });
 
-  const download = async (c: { var: { actor: Actor }; req: { param(name: "id"): string } }): Promise<Response> => {
+  /** With `?preview=1`, a picture's smaller copy where it has one (preview.ts); otherwise, and for anything else, the file itself. */
+  const download = async (c: { var: { actor: Actor }; req: { param(name: "id"): string; query(name: "preview"): string | undefined } }): Promise<Response> => {
     const id = c.req.param("id");
     const row = await findAttachment(db, c.var.actor, id);
-    const file = await store.get(row.storageKey);
-    if (file === undefined) {
+    const wanted = c.req.query("preview") === "1" && wantsPreview(row.mime, row.sizeBytes);
+    let file = wanted ? await store.get(previewKeyOf(row.storageKey)) : undefined;
+    if (wanted && file === undefined && (await previews.ensure(row.storageKey))) file = await store.get(previewKeyOf(row.storageKey));
+    const served = file ?? (await store.get(row.storageKey));
+    if (served === undefined) {
       console.error(`Attachment ${row.id} has no file under ${row.storageKey}.`);
       throw new AttachmentNotFoundError(id);
     }
-    const ascii = row.filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
-    return new Response(Readable.toWeb(file.body) as ReadableStream, {
+    const filename = file === undefined ? row.filename : previewFilename(row.filename);
+    const ascii = filename.replace(/[^\x20-\x7e]|["\\]/g, "_");
+    return new Response(Readable.toWeb(served.body) as ReadableStream, {
       headers: {
-        "content-type": row.mime,
-        "content-length": String(file.size),
-        "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+        "content-type": file === undefined ? row.mime : "image/webp",
+        "content-length": String(served.size),
+        "content-disposition": `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
         "x-content-type-options": "nosniff",
         // Should it be opened anyway, it is a page that can do nothing.
         "content-security-policy": "default-src 'none'; sandbox",

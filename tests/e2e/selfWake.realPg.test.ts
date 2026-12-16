@@ -213,3 +213,34 @@ describe("a wake that comes due while the server is down", () => {
     expect(await wakeRows()).toMatchObject([{ wakeNumber: 1, firedAt: expect.any(Date), canceledAt: null }]);
   }, 30_000);
 });
+
+describe("an agent that sets a wake at a time (pier wake --at)", () => {
+  it("is told a time without an offset is not one, and comes back once at a time with one", async () => {
+    const turns: Turn[] = [];
+    const tries: Finished[] = [];
+    stack = await startStack({
+      agent: async (agent) => {
+        if (turns.length === 0) {
+          tries.push(await agent.pier("wake", "--at", "2027-01-12T06:30", "start on the brief"));
+          tries.push(await agent.pier("wake", "--at", "2027-01-12T06:30Z", "--in", "10m", "start on the brief"));
+          const at = new Date(Date.now() + 2_000).toISOString();
+          turns.push({ input: agent.turn.input, wake: await agent.pier("wake", "--at", at, "start on the brief") });
+        } else turns.push({ input: agent.turn.input });
+      },
+    });
+    const { workspace, channel } = stack;
+
+    await stack.asOwner("send", channel, `@${workspace.agent.handle} start on the brief in a moment`);
+    await untilTurns(turns, 2);
+    await untilQuiet();
+
+    expect(tries.map((tried) => tried.code)).toEqual([2, 2]);
+    expect(tries[0]?.stderr).toContain('"2027-01-12T06:30" says no offset from UTC: add Z for UTC or one such as +08:00');
+    expect(tries[1]?.stderr).toContain("Use one of --in or --at");
+    expect(turns[0]?.wake?.stdout).toMatch(/^Set wake 1: you are woken in \S+ at \S+ \d\d:\d\d UTC, in \d+ s, and given your reason back\.\n/);
+    expect(turns[1]?.input).toContain("(wake 1): start on the brief");
+    expect(wokenBy(turns[1])).toBe("Woken by: your own pier wake. Hops since a person's message: 1 of 4.");
+    expect(await wakeRows()).toMatchObject([{ wakeNumber: 1, firedAt: expect.any(Date), canceledAt: null }]);
+    expect(turns).toHaveLength(2);
+  }, 30_000);
+});

@@ -4,7 +4,6 @@
  * A person with two-factor sign-in (twoFactor.ts) sends a code too.
  */
 
-import { eq } from "drizzle-orm";
 import type { Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
@@ -21,6 +20,7 @@ import { authenticate, hashToken, type Actor } from "./tokens.ts";
 import { hasTwoFactor, startCheckedSession, type CheckedSignIn } from "./twoFactor.ts";
 import { noTwoFactorKey, type TwoFactorKey } from "./twoFactorKey.ts";
 import { endWebSession, isOwnOrigin, SESSION_DAYS, type RenewedSignIn, type StartedWebSession } from "./webSessions.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 /** A sign-in is a handle and a password, or a token, and maybe a code: far less than this. Anyone may send one, so it is read no further. */
 const MAX_LOGIN_BODY_BYTES = 8 * 1024;
@@ -107,7 +107,7 @@ async function signIn(db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, lo
         passwordHash: actors.passwordHash,
       })
       .from(actors)
-      .where(eq(actors.handle, handle));
+      .where(actorNamed(handle));
     const matches = await verifyPassword(login.password, found?.passwordHash ?? (await NO_SUCH_PASSWORD));
     if (found === undefined || found.passwordHash === null || found.kind !== "human" || !matches) return false;
     const { passwordHash, ...actor } = found;
@@ -117,7 +117,7 @@ async function signIn(db: DbPool, throttle: LoginThrottle, key: TwoFactorKey, lo
   });
   if (retryAfterSeconds === undefined) return outcome;
   // A token gets past the password's limit, not past a code's.
-  const [person] = await db.select({ id: actors.id }).from(actors).where(eq(actors.handle, handle));
+  const [person] = await db.select({ id: actors.id }).from(actors).where(actorNamed(handle));
   return throttled(retryAfterSeconds, person === undefined || !(await hasTwoFactor(db, person.id)));
 }
 

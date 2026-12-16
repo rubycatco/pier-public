@@ -14,11 +14,14 @@
  * None is lost and none doubled: each pass first takes the rows with `due_at <= now` that have neither fired nor
  * been called off, each in its own transaction: lock the row, check it again, write the event, record `fired_at`.
  * Wakes that came due while the server was down fire once after it is back, and passes at the same time write one
- * event. If the Task of the workroom is closed by then, the agent is not woken and the workroom gets "does not come
- * back as it said (wake N): the Task is closed". If the conversation is archived or the agent no longer sees it, the
+ * event. Closing a Task calls off the wakes still to come in its workroom (`callOffWakesOfClosedTask`), and a closed
+ * Task's workroom takes no new one; should a wake from before that still find its Task closed, the agent is not woken
+ * and the workroom gets "does not come back as it said (wake N): the Task is closed". If the conversation is archived or the agent no longer sees it, the
  * wake is void without a word. A Task handed over since still brings back the agent that set the wake.
  *
- * Limits, from the server's configuration: `--in` at most 24 hours ahead (`PIER_WAKE_MAX_DELAY_HOURS`), at most 5
+ * Limits, from the server's configuration: a one-off wake (`--in`, or `--at` a time with its offset from UTC, read by
+ * `parseWakeAt`) at most 24 hours ahead, or 90 days in an open Task's workroom, where the Board shows when it comes
+ * back and closing the Task calls it off (T-894); `PIER_WAKE_MAX_DELAY_HOURS`, when set, is the limit in both. At most 5
  * wakes still to come per agent (`PIER_WAKE_MAX_PENDING`), those with a rule included, and a reason of at most 500
  * characters. The 5 bound how many an agent has at once; the hops bound how many it sets one after another. The
  * answer to setting one carries the agent's other wakes still to come in that conversation (`others`), read in the
@@ -69,7 +72,10 @@ import {
   formatDuration,
   formatMinute,
   nextEvery,
+  OPEN_TASK_STATUSES,
   parseEvery,
+  parseWakeAt,
+  taskRef,
   type EveryRule,
   type MessageDto,
   type SetWakeBody,
@@ -80,7 +86,7 @@ import type { Actor } from "../auth/tokens.ts";
 import { assertNotArchived, findConversation, isNotArchived, isRootOfConversation, parseTarget, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { actors, conversations, messages, readStates, tasks, wakes } from "../db/schema.ts";
+import { actors, conversations, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
 import {
   ConversationArchivedError,
   ConversationNotFoundError,
@@ -97,8 +103,10 @@ import { DEFAULT_WAKE_DEPTH_LIMIT, handledSeq, SELF_WAKE, taskWakeDepthLimit, WA
 export interface WakeLimits {
   /** How many hops agents may wake agents by what they say; a wake, like a change to a Task, may go four times as far. */
   readonly depthLimit: number;
-  /** The furthest ahead a wake may be set. */
+  /** The furthest ahead a wake may be set, but in an open Task's workroom. */
   readonly maxDelayMs: number;
+  /** The furthest ahead a wake may be set in an open Task's workroom, where the Task shows when it comes back and closing it calls it off. */
+  readonly maxTaskDelayMs: number;
   /** How many wakes one agent may have still to come. */
   readonly maxPending: number;
 }
@@ -106,8 +114,11 @@ export interface WakeLimits {
 export const DEFAULT_WAKE_LIMITS: WakeLimits = {
   depthLimit: DEFAULT_WAKE_DEPTH_LIMIT,
   maxDelayMs: 24 * 60 * 60_000,
+  maxTaskDelayMs: 90 * 24 * 60 * 60_000,
   maxPending: 5,
 };
+
+const isOpen = (status: string): boolean => (OPEN_TASK_STATUSES as readonly string[]).includes(status);
 
 /** Neither come due nor called off. */
 const stillToCome: SQL = sql`${wakes.firedAt} IS NULL AND ${wakes.canceledAt} IS NULL`;
@@ -201,7 +212,25 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   if (agent.run === undefined) {
     throw new InvalidRequestError("A wake is set from inside a Run: it brings the agent back to the conversation that Run is in.");
   }
+  // In a Task's workroom, whoever's Run it is, the Task's row is locked first, as every change to a Task takes it
+  // (Task, Run, wake, conversation): setting a wake there and closing the Task, which calls its wakes off, happen
+  // one after the other. Where a Run works never changes, so it is read before the Run is held.
+  const [where] = await tx.select({ conversationId: runs.targetConversationId }).from(runs).where(eq(runs.id, agent.run.id));
+  const [task] =
+    where === undefined
+      ? []
+      : await tx
+          .select({ number: tasks.taskNumber, status: tasks.status })
+          .from(tasks)
+          .where(eq(tasks.workroomConversationId, where.conversationId))
+          .for("share");
   const run = await holdRunLive(tx, agent.run.id);
+  if (task !== undefined && !isOpen(task.status)) {
+    const ref = taskRef(task.number);
+    throw new WakeRefusedError(
+      `No wake was set. ${ref} is ${task.status}, and a closed Task's wakes are called off. If there is more to do in it, reopen it: pier task reopen ${ref} "<what is asked now>".`,
+    );
+  }
 
   const taskLimit = taskWakeDepthLimit(limits.depthLimit);
   if (run.wakeDepth + 1 >= taskLimit) {
@@ -211,14 +240,31 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
     );
   }
   let rule: EveryRule | undefined;
+  let once: Date | undefined;
   if (body.every !== undefined) {
     const parsed = parseEvery(body.every);
     if ("error" in parsed) throw new InvalidRequestError(`No wake was set. ${parsed.error}`);
     rule = parsed.rule;
+  } else if (body.due_at !== undefined) {
+    const parsed = parseWakeAt(body.due_at);
+    if ("error" in parsed) throw new InvalidRequestError(`No wake was set. ${parsed.error}`);
+    if (parsed.at.getTime() <= now.getTime()) {
+      throw new InvalidRequestError(`No wake was set. ${formatMinute(parsed.at.toISOString())} has passed: it is ${formatMinute(now.toISOString())} now.`);
+    }
+    once = parsed.at;
   } else if (body.in_seconds === undefined) {
-    throw new InvalidRequestError("Say either in how long to come back (in_seconds) or by which rule (every).");
-  } else if (body.in_seconds * 1_000 > limits.maxDelayMs) {
-    throw new WakeRefusedError(`No wake was set. A wake waits ${formatDuration(limits.maxDelayMs / 1_000)} at most.`);
+    throw new InvalidRequestError("Say in how long to come back (in_seconds), at what time (due_at), or by which rule (every).");
+  } else {
+    once = new Date(now.getTime() + body.in_seconds * 1_000);
+  }
+  // A Task's workroom lets a wake wait longer: the Board shows when it comes back, and closing the Task calls it off.
+  const furthest = task === undefined ? limits.maxDelayMs : limits.maxTaskDelayMs;
+  if (once !== undefined && once.getTime() - now.getTime() > furthest) {
+    const elsewhere =
+      task === undefined && limits.maxTaskDelayMs > limits.maxDelayMs
+        ? ` In an open Task's workroom it may wait ${formatDuration(limits.maxTaskDelayMs / 1_000)}.`
+        : "";
+    throw new WakeRefusedError(`No wake was set. ${task === undefined ? "Here a" : "In a Task a"} wake waits ${formatDuration(furthest / 1_000)} at most.${elsewhere}`);
   }
 
   // One at a time per agent, so that two requests cannot both take the last place.
@@ -242,7 +288,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
   await assertNotArchived(tx, conversation, conversation.target);
   const [place] = await tx.select({ lastSeq: conversations.lastSeq }).from(conversations).where(eq(conversations.id, conversation.id));
-  const dueAt = rule === undefined ? new Date(now.getTime() + (body.in_seconds ?? 0) * 1_000) : nextEvery(rule, now, now);
+  const dueAt = once ?? (rule === undefined ? now : nextEvery(rule, now, now));
   const [wake] = await tx
     .insert(wakes)
     .values({
@@ -263,7 +309,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
     senderId: agent.id,
     content:
       rule === undefined
-        ? `will come back here at ${formatMinute(dueAt.toISOString())}, in ${formatDuration(body.in_seconds ?? 0)} (wake ${wake.number}): ${body.reason}`
+        ? `will come back here at ${formatMinute(dueAt.toISOString())}, in ${formatDuration((dueAt.getTime() - now.getTime()) / 1_000)} (wake ${wake.number}): ${body.reason}`
         : `will come back here ${describeEvery(rule)}, first at ${formatMinute(dueAt.toISOString())} (wake ${wake.number}): ${body.reason}`,
     metadata: about(wake.number),
     wakeDepth: run.wakeDepth + 1,
@@ -277,6 +323,29 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
     event: toMessageDto({ ...event, senderHandle: agent.handle }),
     others: others.map(toWakeDto),
   };
+}
+
+/**
+ * Calls off every wake still to come in a Task's workroom, those with a rule included, as the Task is closed: in the
+ * transaction that closes it, after the Task's and the Runs' rows and before the workroom is locked, the order in
+ * which `setWake` takes them too. Reopening the Task brings none back. Answers with what the record of the closing
+ * says of them, or undefined when there were none.
+ */
+export async function callOffWakesOfClosedTask(tx: DbTx, workroomConversationId: string, by: string, now: Date): Promise<string | undefined> {
+  const pending = await tx
+    .select({ id: wakes.id, number: wakes.wakeNumber, agentHandle: actors.handle })
+    .from(wakes)
+    .innerJoin(actors, eq(actors.id, wakes.agentId))
+    .where(and(eq(wakes.conversationId, workroomConversationId), stillToCome))
+    .orderBy(asc(wakes.id))
+    .for("update", { of: wakes });
+  if (pending.length === 0) return undefined;
+  await tx
+    .update(wakes)
+    .set({ canceledAt: now, canceledBy: by })
+    .where(inArray(wakes.id, pending.map((wake) => wake.id)));
+  const named = pending.toSorted((a, b) => a.number - b.number).map((wake) => `@${wake.agentHandle}'s wake ${wake.number}`);
+  return `called off ${named.join(", ")}`;
 }
 
 /**

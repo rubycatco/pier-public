@@ -103,6 +103,10 @@
   ::selection {
     background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
   }
+  /* The passage a comment popup quotes, still marked once its field has the focus (DocSelectionComments). */
+  ::highlight(doc-pending-quote) {
+    background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
+  }
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--color-ink-300) transparent;

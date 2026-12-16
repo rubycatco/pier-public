@@ -17,6 +17,14 @@ export function outcomeOf(labels: Readonly<Record<string, string>>): string | un
   return value !== undefined && /^D-[1-9]\d{0,14}$/.test(value) ? value : undefined;
 }
 
+/**
+ * `GET /api/tasks` query for the first page of the Tasks under a Doc; later pages add `before`. Here rather than in
+ * `outcome.ts`, so the web's first screen, which builds it, does not carry how the Tasks are summed up.
+ */
+export function outcomeTasksQuery(doc: string): URLSearchParams {
+  return new URLSearchParams({ status: "all", label: `${OUTCOME_LABEL}=${doc.toUpperCase()}`, limit: "200" });
+}
+
 import type { ConversationKind } from "./index.ts";
 import type { TaskStatus, TaskWaitingOn } from "./tasks.ts";
 

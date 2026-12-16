@@ -1,9 +1,12 @@
 /** The browser owns the visual theme. Both themes follow the system color scheme. */
-export const THEMES = { letterpress: "Letterpress", "pixel-pier": "Pixel Pier" } as const;
+/** Listed in Settings in this order, the default first. */
+export const THEMES = { "pixel-pier": "Pixel Pier", letterpress: "Letterpress" } as const;
 export type Theme = keyof typeof THEMES;
+/** A browser that has stored no choice gets this one; `index.html` and the web manifest start in it too. */
+export const DEFAULT_THEME: Theme = "pixel-pier";
 const KEY = "pier.theme";
 const listeners = new Set<() => void>();
-let theme: Theme = "letterpress";
+let theme: Theme = DEFAULT_THEME;
 
 export const getTheme = (): Theme => theme;
 
@@ -12,11 +15,16 @@ export function subscribeTheme(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+function isTheme(value: string | null): value is Theme {
+  return value !== null && Object.hasOwn(THEMES, value);
+}
+
 export function readTheme(): Theme {
   try {
-    return localStorage.getItem(KEY) === "pixel-pier" ? "pixel-pier" : "letterpress";
+    const stored = localStorage.getItem(KEY);
+    return isTheme(stored) ? stored : DEFAULT_THEME;
   } catch {
-    return "letterpress";
+    return DEFAULT_THEME;
   }
 }
 
@@ -26,11 +34,11 @@ function applyTheme(next: Theme): void {
   for (const listener of listeners) listener();
 }
 
+/** Every choice is stored, the default included, so a later change of default does not override it. */
 export function setTheme(next: Theme): void {
   applyTheme(next);
   try {
-    if (next === "letterpress") localStorage.removeItem(KEY);
-    else localStorage.setItem(KEY, next);
+    localStorage.setItem(KEY, next);
   } catch {
     // The choice still works for this page when storage is unavailable.
   }
@@ -41,7 +49,7 @@ export function installTheme(): void {
   for (const meta of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) {
     const original = meta.content;
     subscribeTheme(() => {
-      meta.content = theme === "pixel-pier" ? meta.dataset.pixelPier ?? original : original;
+      meta.content = theme === "letterpress" ? meta.dataset.letterpress ?? original : original;
     });
   }
   applyTheme(readTheme());

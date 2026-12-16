@@ -17,6 +17,12 @@ export const ATTACHMENTS_PATH = "/api/attachments";
 
 export const attachmentPath = (id: string, filename: string): string => `${ATTACHMENTS_PATH}/${id}/${encodeURIComponent(filename)}`;
 
+/**
+ * Where to fetch a picture to show it in place: a smaller copy for a large photo or screenshot, made by the server
+ * the first time it is asked for, and the file itself for anything else. Downloads use the attachment's own path.
+ */
+export const attachmentPreviewPath = (path: string): string => `${path.split(/[?#]/)[0] ?? path}?preview=1`;
+
 /** The id of the attachment a link points at: its path, alone or after any origin, or the id itself. */
 export function attachmentIdOf(text: string): string | undefined {
   const match = /^(?:[a-z][a-z0-9+.-]*:\/\/[^/]+)?(?:\/api\/attachments\/)?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/[^?#]*)?$/i.exec(

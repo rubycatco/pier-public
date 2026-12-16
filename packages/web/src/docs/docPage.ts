@@ -50,19 +50,36 @@ export function hasPendingDocComments({ comments, unseen_comments }: DocComments
   );
 }
 
-export type QuoteCheck = { readonly ok: true; readonly quote: string; readonly start: number } | { readonly ok: false; readonly reason: string };
+export type QuoteCheck =
+  | { readonly ok: true; readonly quote: string; readonly start: number }
+  | {
+      readonly ok: false;
+      readonly reason: string;
+      /** A selection found where it is, whose text occurs again: no comment can quote it, a Task can (T-897). */
+      readonly passage?: { readonly quote: string; readonly start: number } | undefined;
+    };
 
-/** Check the exact Markdown slice again at submission in case a collaborator changed the Doc. */
-export function checkQuote(selected: string, content: string): QuoteCheck {
+/**
+ * Check the exact Markdown slice again at submission in case a collaborator changed the Doc. `at` is where a
+ * selection's slice starts, to keep its own place when its text occurs more than once.
+ */
+export function checkQuote(selected: string, content: string, at?: number): QuoteCheck {
   const quote = selected.trim();
   if (quote === "") return { ok: false, reason: "Select the text the comment is about." };
   if (quote.length > MAX_DOC_COMMENT_LENGTH) return { ok: false, reason: "The quote is too long. Select a shorter passage." };
-  const at = content.indexOf(quote);
-  if (at === -1) {
+  const first = content.indexOf(quote);
+  if (first === -1) {
     return { ok: false, reason: "The quoted text has changed. Select the passage again." };
   }
-  if (content.indexOf(quote, at + 1) !== -1) return { ok: false, reason: "The selection occurs more than once in the Doc. Select more of the text around it." };
-  return { ok: true, quote, start: at };
+  if (content.indexOf(quote, first + 1) !== -1) {
+    const start = at === undefined ? undefined : at + selected.length - selected.trimStart().length;
+    return {
+      ok: false,
+      reason: "The selection occurs more than once in the Doc. Select more of the text around it.",
+      ...(start === undefined || content.slice(start, start + quote.length) !== quote ? {} : { passage: { quote, start } }),
+    };
+  }
+  return { ok: true, quote, start: first };
 }
 
 export type ConflictChoice = "theirs" | "yours";
@@ -335,7 +352,7 @@ export function formatDocContributorsLabel(handles: readonly string[]): DocContr
 }
 
 /**
- * True when the Document Masthead should display `docTitle` as a standalone serif heading.
+ * True when the Document Masthead should display `docTitle` as a standalone heading.
  * Suppressed when the Markdown body itself opens with a leading `# H1` so the reader never
  * sees two large `H1` titles stacked back-to-back.
  */

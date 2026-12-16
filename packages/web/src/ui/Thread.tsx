@@ -45,7 +45,7 @@ import {
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { KeepOpenButton, useKeepChatIdentity } from "./KeepOpen.tsx";
-import { Tip } from "./kit.tsx";
+import { Tip, type MenuAction } from "./kit.tsx";
 import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
 import { bringIntoView } from "./focusMessage.ts";
 import {
@@ -56,9 +56,9 @@ import {
   MessageReceiptsDialog,
   OriginTaskChips,
 } from "./MessageList.tsx";
-import { ConversationUsageBadge } from "./ConversationUsage.tsx";
-import { ReferencesChip } from "./References.tsx";
-import { messageOf, useActors, useChannels, useRuns, useSession, useTimelineTasks } from "./session.ts";
+import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
+import { ReferencesChip, useReferencesAction } from "./References.tsx";
+import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useTimelineTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
 import { Wakes } from "./Wakes.tsx";
 
@@ -120,7 +120,7 @@ function ThreadParentSubtitle({
               }
             }
       }
-      className={`inline-flex min-w-0 items-center gap-1 text-sm ${LINK}`}
+      className={`inline-flex min-w-12 items-center gap-1 text-sm ${LINK}`}
     >
       {lookOn ? (
         <span className="truncate">{channel}</span>
@@ -358,6 +358,18 @@ export function Thread({
   const [showLinks, setShowLinks] = useState(false);
   const mayLink = channelId !== undefined && lookOn === undefined && onClose !== undefined;
   const liveRootMessage = root.data ?? undefined;
+  // A phone's header keeps back, where the thread is, More and close; the rest is in More (T-853).
+  const phone = useCompactViewport() && onClose !== undefined;
+  const rootRef = messageRefFor(rootRefTarget, seq, me.handle);
+  const keepAddress =
+    channelId && liveRootMessage ? { parent: lookOn ? channelId : channel, parentId: channelId, seq, threadId, between: lookOn } : undefined;
+  const refsMore = useReferencesAction(rootRef, phone && lookOn === undefined);
+  const usageMore = useConversationUsageAction(threadId, phone);
+  const more: MenuAction[] = [];
+  if (mayLink && !showLinks) more.push({ label: "Show the Map", onSelect: () => setShowLinks(true) });
+  if (refsMore.action) more.push(refsMore.action);
+  if (usageMore.action) more.push(usageMore.action);
+  if (onLocateRoot !== undefined) more.push({ label: `Show #${seq} in ${channel}`, onSelect: onLocateRoot });
   const rootHasOwnReceipts = liveRootMessage !== undefined && ownMessageReceipts(liveRootMessage, me.id) !== undefined;
   const onOpenRootReceipts = useCallback((_message: MessageDto, opener?: HTMLElement | null): void => {
     rootReceiptsOpenerRef.current = opener ?? null;
@@ -496,8 +508,8 @@ export function Thread({
           <span className="shrink-0 font-mono text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">
             #{seq}
           </span>
-          <ReferencesChip refText={messageRefFor(rootRefTarget, seq, me.handle)} compact enabled={lookOn === undefined} />
-          <ConversationUsageBadge conversationId={threadId} />
+          <ReferencesChip refText={rootRef} compact enabled={lookOn === undefined && !phone} />
+          <ConversationUsageBadge conversationId={phone ? undefined : threadId} />
           {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
           {lookOn !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
         </span>
@@ -510,7 +522,7 @@ export function Thread({
               <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
             </p>
           )}
-          {mayLink && (
+          {mayLink && (!phone || showLinks) && (
             <button
               type="button"
               aria-pressed={showLinks}
@@ -522,10 +534,8 @@ export function Thread({
               Map
             </button>
           )}
-          {channelId && liveRootMessage && (
-            <KeepOpenButton compact address={{ parent: lookOn ? channelId : channel, parentId: channelId, seq, threadId, between: lookOn }} />
-          )}
-          {onLocateRoot !== undefined && (
+          {!phone && keepAddress && <KeepOpenButton compact address={keepAddress} />}
+          {!phone && onLocateRoot !== undefined && (
             <Tip label={`Show #${seq} in ${channel}`}>
               <button
                 type="button"
@@ -540,6 +550,7 @@ export function Thread({
           )}
         </>
       }
+      more={phone ? more : undefined}
       backHref={addresses.backHash}
       backLabel={listedFrom !== undefined ? backLabelFor(listedFrom) : `Back to ${channel}`}
       maximized={maximized}
@@ -550,7 +561,9 @@ export function Thread({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
-      {showLinks && mayLink && <LazyTaskLinksSlot center={`${channelId}:${seq}`} name={`the thread under message ${seq} of ${channel}`} mentionsOf={messageRefFor(rootRefTarget, seq, me.handle)} />}
+      {refsMore.dialog}
+      {usageMore.dialog}
+      {showLinks && mayLink && <LazyTaskLinksSlot center={`${channelId}:${seq}`} name={`the thread under message ${seq} of ${channel}`} mentionsOf={rootRef} />}
       <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${showLinks && mayLink ? "hidden" : ""}`}>{content}</div>
     </SidePane>
   );

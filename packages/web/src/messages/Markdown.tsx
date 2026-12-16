@@ -387,7 +387,8 @@ function MarkdownLink({
       }
       const actor = mentions?.actors.get(refTag.handle);
       if (actor !== undefined) {
-        const isSelf = mentions?.myHandle !== undefined && refTag.handle === mentions.myHandle.toLowerCase();
+        // By the handle it has now: the text may name it by one a renamed agent had.
+        const isSelf = mentions?.myHandle !== undefined && actor.handle.toLowerCase() === mentions.myHandle.toLowerCase();
         return (
           <MemberFingerPopover
             handle={actor.handle}

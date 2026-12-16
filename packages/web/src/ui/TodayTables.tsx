@@ -9,6 +9,7 @@ import { managePaneHash } from "../paneRoute.ts";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
 import { formatSpan } from "../tasks/flow.ts";
 import { type TodayAgent, usageFigures } from "../tasks/todayReport.ts";
+import { AllAccountsButton } from "./AccountsUsage.tsx";
 import { Avatar, formatTime } from "./bits.tsx";
 import { usePane } from "./PaneContext.ts";
 import { Next, ReportLink } from "./TodayCharts.tsx";
@@ -126,6 +127,7 @@ export function TodayComputers({ runners, runs, agents, now, inPanel }: {
           </div>
         );
       })}
+      {machines?.length ? <AllAccountsButton className="td-foot">All Claude and Codex accounts<Next /></AllAccountsButton> : null}
     </section>
   );
 }

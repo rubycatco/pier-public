@@ -298,6 +298,7 @@ function DialogBody({ children }: { readonly children: ReactNode }) {
 /** A modal sheet centered over the workspace, dismissed by Escape, the backdrop, or its Close button. */
 const DEFAULT_POPUP =
   "max-h-[min(36rem,calc(var(--app-height,100dvh)-1.5rem-var(--safe-top)-var(--safe-bottom)))] max-w-lg sm:max-h-[min(38rem,calc(var(--app-height,100dvh)-2rem))]";
+const MEDIUM_POPUP = DEFAULT_POPUP.replace("max-w-lg", "max-w-2xl");
 const WIDE_POPUP =
   "h-[calc(var(--app-height,100dvh)-1.5rem-var(--safe-top)-var(--safe-bottom))] max-w-[min(120rem,100%)] sm:h-[calc(var(--app-height,100dvh)-2rem)]";
 
@@ -311,17 +312,20 @@ export function ModalDialog({
   finalFocus,
   size = "default",
   children,
+  footer,
 }: {
   readonly open: boolean;
   onClose(): void;
-  /** `wide`: nearly the whole window, for a large canvas such as a timeline; the whole screen on a phone. */
-  readonly size?: "default" | "wide";
+  /** `wide`: nearly the whole window, for a large canvas such as a timeline; the whole screen on a phone. `medium`: wider than default, for rows of figures side by side. */
+  readonly size?: "default" | "medium" | "wide";
   readonly title: ReactNode;
   readonly subtitle?: ReactNode;
   readonly actions?: ReactNode;
   readonly initialFocus?: Dialog.Popup.Props["initialFocus"];
   readonly finalFocus?: Dialog.Popup.Props["finalFocus"];
   readonly children: ReactNode;
+  /** Actions here stay visible without covering controls in the scrolling body. */
+  readonly footer?: ReactNode;
 }) {
   return (
     <Dialog.Root
@@ -337,7 +341,7 @@ export function ModalDialog({
             aria-modal="true"
             initialFocus={initialFocus}
             finalFocus={finalFocus}
-            className={`${SURFACE} flex w-full flex-col overflow-hidden transition-[scale,opacity] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0 ${size === "wide" ? WIDE_POPUP : DEFAULT_POPUP}`}
+            className={`${SURFACE} flex w-full flex-col overflow-hidden transition-[scale,opacity] duration-150 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0 ${size === "wide" ? WIDE_POPUP : size === "medium" ? MEDIUM_POPUP : DEFAULT_POPUP}`}
           >
             <header className="flex shrink-0 items-start justify-between gap-3 border-b border-ink-200 px-4 py-3 dark:border-ink-700/80">
               <div className="min-w-0 flex-1">
@@ -356,6 +360,7 @@ export function ModalDialog({
               </div>
             </header>
             <DialogBody>{children}</DialogBody>
+            {footer}
           </Dialog.Popup>
         </Dialog.Viewport>
       </Dialog.Portal>

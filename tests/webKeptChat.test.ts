@@ -184,12 +184,44 @@ describeWeb("Keeping a chat open across pages", () => {
     }
   }, 60_000);
 
-  it("returns from a full-screen DM to the same Task and its unsent text on a phone", async ({ web }) => {
+  it("offers and shows no kept chat on a phone, and keeps it for a wider screen", async ({ web }) => {
     const { agent } = web.workspace;
-    const { task } = await web.api<TaskResponse>("POST", "/api/tasks", { title: "Review on a phone" });
     await web.api("POST", messagesPath("@" + agent.handle), { content: "Check the phone layout." });
+    const context = await web.browser.newContext({ serviceWorkers: "block", viewport: { width: 1366, height: 830 } });
+    try {
+      const page = await context.newPage();
+      await web.signIn(page);
+      await page.goto(`${web.server.url}/#/dm/${agent.handle}`);
+      await page.locator("main [data-keep-chat]").click();
+      await page.goto(`${web.server.url}/#/board`);
+      const chat = page.locator("[data-kept-chat]");
+      await chat.waitFor();
+      // T-870: a phone has no keep-open control and no kept chat, and does not forget what was kept.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await chat.waitFor({ state: "detached" });
+      expect(await page.locator("[data-restore-chat]").count()).toBe(0);
+      await page.goto(`${web.server.url}/#/activity?pane=/dm/${agent.handle}`);
+      await page.getByRole("button", { name: `More for @${agent.handle}` }).click();
+      await page.getByRole("menuitem", { name: `Open @${agent.handle} as a full page` }).waitFor();
+      expect(await page.getByRole("menuitem", { name: /keeping this chat open|Keep this chat open/ }).count()).toBe(0);
+      await page.keyboard.press("Escape");
+      await page.goto(`${web.server.url}/#/dm/${agent.handle}`);
+      await page.locator("main [data-composer-box]").waitFor();
+      expect(await page.locator("[data-keep-chat]").count()).toBe(0);
+      await page.goto(`${web.server.url}/#/board`);
+      await page.setViewportSize({ width: 1366, height: 830 });
+      await chat.waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+
+  it("returns from a full-screen DM to the same Task and its unsent text on a narrow screen", async ({ web }) => {
+    const { agent } = web.workspace;
+    const { task } = await web.api<TaskResponse>("POST", "/api/tasks", { title: "Review on a tablet" });
+    await web.api("POST", messagesPath("@" + agent.handle), { content: "Check the narrow layout." });
     const context = await web.browser.newContext({
-      serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true,
+      serviceWorkers: "block", viewport: { width: 700, height: 1000 }, isMobile: true, hasTouch: true,
     });
     try {
       const page = await context.newPage();

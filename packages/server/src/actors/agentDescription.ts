@@ -14,6 +14,7 @@ import type { DbTx } from "../db/client.ts";
 import { actors } from "../db/schema.ts";
 import { AgentNotFoundError, ForbiddenError } from "../errors.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
+import { actorNamed } from "./handles.ts";
 
 const bare = (handle: string): string => handle.trim().replace(/^@/, "").toLowerCase();
 
@@ -31,7 +32,7 @@ export async function setAgentDescription(
   const [agent] = await tx
     .select({ id: actors.id, handle: actors.handle })
     .from(actors)
-    .where(and(eq(actors.handle, bare(handle)), eq(actors.kind, "agent")));
+    .where(and(actorNamed(bare(handle)), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(`@${bare(handle)}`);
   if (!isOwner(caller) && caller.id !== agent.id && !isAdminAgent(caller)) {
     throw new ForbiddenError(

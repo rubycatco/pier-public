@@ -1,5 +1,6 @@
 /**
- * Making a Task, often from a message (`--from-msg`, which sets `origin_message_id`; docs/DESIGN.md §4.2 item 1).
+ * Making a Task, often from a message (`--from-msg`, which sets `origin_message_id`; docs/DESIGN.md §4.2 item 1), or
+ * from a Doc (`--from-doc`, fromDoc.ts), which may get its number appended to the line it came from.
  *
  * A Task made from a message has that message's conversation as its Home, with one exception: a message in a
  * direct conversation may give its Task a Home everyone sees (a public channel, or none), so that someone who is not
@@ -10,7 +11,7 @@
  */
 import { and, eq } from "drizzle-orm";
 
-import { taskRef, type CreateTaskBody } from "@pier/shared/protocol";
+import { OUTCOME_LABEL, taskRef, type CreateTaskBody } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { actorsWhoSee, findConversation, findHome, homeOfRun, parseTarget } from "../conversations/access.ts";
@@ -28,6 +29,8 @@ import { addDependencies, lockDependencyGraph } from "./dependencies.ts";
 import { findOrigin, postProjection } from "./projection.ts";
 import { sayInWorkroom } from "./sayInWorkroom.ts";
 import { actorByHandle, tasksNamed } from "./taskActors.ts";
+import { appendTaskLink, docLinkFor, docSourceOf, homeFromDoc, labelsFromDoc } from "./fromDoc.ts";
+import { outcomeToInherit } from "./inheritOutcome.ts";
 import { getTask } from "./taskView.ts";
 import type { TaskChange } from "./updateTask.ts";
 
@@ -47,6 +50,7 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
   const run = creator.run === undefined ? undefined : await holdRunLive(tx, creator.run.id);
 
   const origin = body.from_message === undefined ? undefined : await originOf(tx, creator.id, body.from_message);
+  const source = body.from_doc === undefined ? undefined : await docSourceOf(tx, creator.id, body.from_doc.doc);
   const named = typeof body.home === "string" ? await findHome(tx, creator.id, body.home, "Task") : undefined;
   // A Task made from a message in a direct conversation may have a Home everyone sees, a public channel or none, so that
   // it can be given to whoever is not one of the two. What it reports back there (projection.ts) is then nothing the
@@ -60,8 +64,12 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
     );
   }
   // Where the session that makes it is, when nothing else says: its Home is then not one anybody named.
-  const sessions = origin === undefined && body.home === undefined && creator.run !== undefined ? await homeOfRun(tx, creator.id, creator.run.id, "Task") : undefined;
-  const homeId = origin === undefined || elsewhere ? (named?.id ?? sessions?.id ?? null) : origin.homeId;
+  const sessions =
+    origin === undefined && source === undefined && body.home === undefined && creator.run !== undefined
+      ? await homeOfRun(tx, creator.id, creator.run.id, "Task")
+      : undefined;
+  const homeId =
+    source !== undefined ? homeFromDoc(source, body.home, named?.id) : origin === undefined || elsewhere ? (named?.id ?? sessions?.id ?? null) : origin.homeId;
 
   const assignee = body.assignee === undefined ? undefined : await actorByHandle(tx, body.assignee);
   if (assignee !== undefined && homeId !== null && !(await actorsWhoSee(tx, homeId, [assignee.id])).has(assignee.id)) {
@@ -74,6 +82,13 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
   // After the caller's Run, as everywhere: an archived agent is given no Task (actors/agentArchive.ts).
   await refuseArchivedAgents(tx, [assignee?.id], () => "nobody can give it a Task");
   const dependsOn = await tasksNamed(tx, creator.id, body.depends_on ?? []);
+  // From a Doc: under its work. Else, made in a Task's session: under the same work, as far as that tells nobody what
+  // they could not see (inheritOutcome.ts).
+  const asked = source === undefined ? body.labels : labelsFromDoc(source, body.labels);
+  const inherited = await outcomeToInherit(tx, creator.id, run?.taskId, homeId, asked);
+  const labels = Object.fromEntries(Object.entries(asked ?? {}).filter((entry): entry is [string, string] => entry[1] !== null));
+  // The Doc's row after the Run's, as any change to a Doc takes it, and before anything else this locks.
+  const link = source === undefined || body.from_doc?.quote === undefined ? undefined : await docLinkFor(tx, creator, source, body.from_doc.quote);
 
   const [workroom] = await tx
     .insert(conversations)
@@ -85,7 +100,7 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
   // whoever makes it too until commit), then conversations, all of them in one call.
   if (dependsOn.length > 0) await lockDependencyGraph(tx);
   const reportTo = origin === undefined ? undefined : await findOrigin(tx, origin.messageId);
-  await lockConversationsInOrder(tx, [workroom.id, ...(reportTo?.lockIds ?? [])]);
+  await lockConversationsInOrder(tx, [workroom.id, ...(reportTo?.lockIds ?? []), ...(link === undefined ? [] : [link.doc.conversationId])]);
   if (homeId !== null) {
     // Share-lock the Home row so archiving it concurrently serializes with creating a Task there: archiving that
     // came first is seen here and undoes the whole creation.
@@ -108,13 +123,14 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
       title: body.title,
       status: body.backlog === true ? "backlog" : "todo",
       assigneeId: assignee?.id ?? null,
-      labels: { ...body.labels },
+      labels: inherited === undefined ? labels : { ...labels, [OUTCOME_LABEL]: inherited.value },
       createdBy: creator.id,
     })
     .returning({ id: tasks.id, number: tasks.taskNumber });
   if (task === undefined) throw new Error("INSERT ... RETURNING produced no row");
 
   await addDependencies(tx, task, dependsOn);
+  const appended = link === undefined ? undefined : await appendTaskLink(tx, creator, link, taskRef(task.number));
   const wakeDepth = wakeDepthOf(creator, run);
   const mentioned = body.brief === undefined ? [] : await mentionedActorIds(tx, homeId ?? workroom.id, body.brief);
   // News from the workroom reaches whoever made the Task, whoever has it, whoever asked for it, and whom its brief names.
@@ -124,7 +140,9 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
     conversationId: workroom.id,
     senderId: creator.id,
     kind: "event",
-    content: `Created this Task${assignee === undefined ? "" : ` for @${assignee.handle}`}: ${body.title}`,
+    content: `Created this Task${assignee === undefined ? "" : ` for @${assignee.handle}`}: ${body.title}${
+      inherited === undefined ? "" : `\n${OUTCOME_LABEL}=${inherited.value} comes from ${inherited.from}, the Task of the session that made it.`
+    }${source === undefined ? "" : `\n${fromDocLine(source.ref, labels[OUTCOME_LABEL] === source.ref, appended?.doc.version)}`}`,
     // Being given a Task is what its assignee has to hear of first.
     metadata: WAKES_ASSIGNEE,
     wakeDepth,
@@ -154,8 +172,13 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
     said: brief,
     unblockedWorkroomIds: [],
     wakingEventIds: [created.id, ...(brief === undefined ? [] : [brief.id])],
+    ...(appended === undefined ? {} : { docChange: appended }),
   };
 }
+
+/** What the creation event says of the Doc a Task comes from. */
+const fromDocLine = (ref: string, labelled: boolean, version: number | undefined): string =>
+  `Made from ${ref}${labelled ? `, so ${OUTCOME_LABEL}=${ref}` : ""}${version === undefined ? "" : `; its number was appended to the quoted line in version ${version}`}.`;
 
 /** The message a Task comes from, and the conversation that becomes the Task's Home with it. */
 async function originOf(

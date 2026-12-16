@@ -21,6 +21,11 @@ export interface Handoff {
   readonly request?: HandoffEnd | undefined;
   /** On a request: who answered, approved or declined it. */
   readonly reply?: HandoffEnd | undefined;
+  /**
+   * The reply is the very next message after the request, so the two read as one exchange: neither row needs to
+   * quote or point to the other.
+   */
+  readonly adjacent?: true | undefined;
 }
 
 interface Row {
@@ -76,8 +81,9 @@ export function pairHandoffs(rows: readonly Row[]): Map<number, Handoff> {
       if (open !== undefined) {
         const request = { seq: open.seq, handle: open.handle, at: open.at, kind: open.wait!.kind, excerpt: handoffExcerpt(open.wait?.text ?? "") };
         const reply = { seq: row.seq, handle: row.handle, at: row.at, kind, excerpt: "" };
-        pairs.set(open.seq, { reply });
-        pairs.set(row.seq, { request });
+        const adjacent = row.seq === open.seq + 1 ? { adjacent: true as const } : {};
+        pairs.set(open.seq, { reply, ...adjacent });
+        pairs.set(row.seq, { request, ...adjacent });
       }
       open = undefined;
     } else {

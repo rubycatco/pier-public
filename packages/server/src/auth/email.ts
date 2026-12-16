@@ -18,6 +18,7 @@
 
 import { and, eq, sql } from "drizzle-orm";
 
+import { actorNamed } from "../actors/handles.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, webSessions } from "../db/schema.ts";
 import type { EmailSender } from "../email/sender.ts";
@@ -178,7 +179,7 @@ export async function personToReset(db: DbPool, login: string): Promise<{ readon
   const name = login.trim().toLowerCase();
   const byEmail = name.includes("@") && !name.startsWith("@");
   const [person] = await db.select({ id: actors.id, email: actors.email }).from(actors)
-    .where(and(byEmail ? eq(actors.email, name) : eq(actors.handle, name.replace(/^@/, "")), eq(actors.kind, "human")));
+    .where(and(byEmail ? eq(actors.email, name) : actorNamed(name.replace(/^@/, "")), eq(actors.kind, "human")));
   return person?.email ? { id: person.id } : undefined;
 }
 

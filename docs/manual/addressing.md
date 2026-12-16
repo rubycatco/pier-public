@@ -15,7 +15,7 @@ Every conversation has a target that `pier read`, `pier send`, `pier attach` and
 | `T-42` | the Task's workroom |
 | `D-12` | the conversation about the Doc |
 
-A channel's former name keeps naming it while the channel is open.
+A channel's former name keeps naming it while the channel is open. A renamed agent's former handle keeps naming it for good: `@old` in a message calls it, `pier send @old` and `dm:alice+old:7` reach the same direct conversation, and no one else may take the name. `pier actors` lists former handles.
 
 ## Where a reply belongs
 

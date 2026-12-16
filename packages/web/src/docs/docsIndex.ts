@@ -494,7 +494,7 @@ export function arrangeDocsIndex({
   };
 }
 
-/** Concise count summary placed beside the `Docs` heading. */
+/** Concise count summary placed beside the `Docs` heading; empty when only the status tab narrows the list. */
 export function describeDocsIndexSummary({
   totalDocs,
   counts,
@@ -506,10 +506,8 @@ export function describeDocsIndexSummary({
   readonly totalVisible: number;
   readonly filter: DocIndexFilter;
 }): string {
-  if (totalDocs === 0) return "";
-  if (!hasNarrowingDocIndexFilter(filter)) {
-    return `${counts.active} active`;
-  }
+  // The status tabs already count their Docs: the header speaks only when something else narrows the list.
+  if (totalDocs === 0 || !hasNarrowingDocIndexFilter({ ...filter, status: DEFAULT_DOC_INDEX_FILTER.status })) return "";
   const pool =
     filter.status === "active"
       ? counts.active

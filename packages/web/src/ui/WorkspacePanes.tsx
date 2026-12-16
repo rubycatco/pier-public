@@ -8,11 +8,13 @@ import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHas
 import { LINK } from "./bits.tsx";
 import { KeptChatHost } from "./KeptChatHost.tsx";
 import { KeepDetailOpen } from "./KeepOpen.tsx";
+import type { MenuAction } from "./kit.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { PaneContext, subscribePaneLayout, widePaneLayout } from "./PaneContext.ts";
+import { useCompactViewport } from "./session.ts";
 import { SidePane, sidePaneMainClass } from "./SidePane.tsx";
 import { useKeepScroll } from "./useKeepScroll.ts";
 
@@ -157,24 +159,16 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
           />
         )}
         {detail && (isThread ? conversation : (
-          <SidePane
-            key={title} ariaLabel={`Details of ${title}`} title={title}
-            backHref={base} backLabel={backLabel} hidden={Boolean(trace)}
-            maximizeLabel={`Maximize ${title}`} restoreLabel={`Restore ${title} width`} closeLabel={`Close ${title}`}
-            headerExtra={
-              <>
-                {detail.kind === "conversation" && <KeepDetailOpen target={detail.target} />}
-                <a href={href} className={`mr-1 text-xs ${LINK}`}>Open</a>
-              </>
-            }
-            {...shell}
+          <DetailPane
+            key={title} title={title} href={href} chat={detail.kind === "conversation" ? detail.target : undefined}
+            backHref={base} backLabel={backLabel} hidden={Boolean(trace)} {...shell}
           >
             {detail.kind === "doc" ? (
               <LazySlot resetKey={detail.ref} label="this Doc">
                 <Doc docRef={detail.ref} section={detail.section} heading={detail.heading} />
               </LazySlot>
             ) : conversation}
-          </SidePane>
+          </DetailPane>
         ))}
         {trace && (
           <LazyMessageTracePaneSlot
@@ -186,4 +180,41 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     </PaneContext>
   ) : children;
   return <KeptChatHost hash={hash} pane={context}>{workspace}</KeptChatHost>;
+}
+
+/**
+ * A Doc or conversation opened beside the page. Rendered inside `KeptChatHost`, whose context the keep-open button
+ * reads. A phone's header keeps back, the title, More and close (T-853), and offers no keep-open (T-870).
+ */
+function DetailPane({ title, href, chat, children, ...pane }: {
+  readonly title: string;
+  readonly href: string;
+  /** The conversation shown, which may be kept open; undefined for a Doc. */
+  readonly chat: string | undefined;
+  readonly backHref: string;
+  readonly backLabel: string;
+  readonly hidden: boolean;
+  readonly maximized: boolean;
+  onToggleMaximize(): void;
+  onClose(): void;
+  readonly children: ReactNode;
+}) {
+  const phone = useCompactViewport();
+  const more: MenuAction[] = [{ label: `Open ${title} as a full page`, onSelect: () => navigateHash(href) }];
+  return (
+    <SidePane
+      ariaLabel={`Details of ${title}`} title={title}
+      maximizeLabel={`Maximize ${title}`} restoreLabel={`Restore ${title} width`} closeLabel={`Close ${title}`}
+      headerExtra={
+        <>
+          {!phone && chat !== undefined && <KeepDetailOpen target={chat} />}
+          {!phone && <a href={href} className={`mr-1 text-xs ${LINK}`}>Open</a>}
+        </>
+      }
+      more={phone ? more : undefined}
+      {...pane}
+    >
+      {children}
+    </SidePane>
+  );
 }

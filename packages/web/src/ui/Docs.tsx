@@ -151,6 +151,8 @@ export function Docs({
   const [localFilter, setFilter] = useState<DocIndexFilter>(visit?.filter ?? DEFAULT_DOC_INDEX_FILTER);
   const filter = useMemo<DocIndexFilter>(() => ({ ...localFilter, status, folder }), [folder, localFilter, status]);
   const [foldersHidden, setFoldersHidden] = useState(readFoldersHidden);
+  /** On a phone the Home, folder and sort pickers fold behind a Filter button. */
+  const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
 
   const goTo = useCallback(
     (next: { readonly folder?: DocFolderSelection; readonly status?: DocsStatusTab }, mode: "push" | "replace") => {
@@ -393,6 +395,9 @@ export function Docs({
     setFoldersHidden(hidden);
   };
   const folderPickerValue = folder === undefined ? "all" : folder === null ? "unfiled" : `folder:${folder}`;
+  /** How many of the folded pickers are away from their default: the phone's Filter button counts them. */
+  const pickedFilters =
+    (effectiveHomeFilter === "all" ? 0 : 1) + (folder === undefined ? 0 : 1) + (filter.sort === DEFAULT_DOC_INDEX_FILTER.sort ? 0 : 1);
   const folderPickerOptions = useMemo<readonly SelectOption<string>[]>(() => {
     const options: SelectOption<string>[] = [{ value: "all", label: `All folders (${folderTree.total})` }];
     for (const option of flattenDocFolderTree(folderTree)) {
@@ -471,9 +476,11 @@ export function Docs({
               type="button"
               className={QUIET_BUTTON}
               disabled={markingAllRead}
+              title="Mark all read"
               onClick={() => void markAllDocsRead()}
             >
-              {markingAllRead ? "Marking…" : "Mark all read"}
+              <Icon name="check" className="size-4 sm:hidden" />
+              <span className="max-sm:sr-only">{markingAllRead ? "Marking…" : "Mark all read"}</span>
             </button>
           )}
           {!isEmptyWorkspace && (
@@ -618,8 +625,24 @@ export function Docs({
                       )}
                     </div>
                     {showUnreadPill && <div className="flex shrink-0 @min-[44rem]/filters:hidden">{unreadPill}</div>}
+                    {/* On a phone the pickers fold behind this button and open on the line below it. */}
+                    <button
+                      type="button"
+                      title="Filter by channel or folder, or sort"
+                      aria-expanded={phoneFiltersOpen}
+                      aria-controls="docs-pickers"
+                      onClick={() => setPhoneFiltersOpen((open) => !open)}
+                      className={`${phoneFiltersOpen || pickedFilters > 0 ? PRESSED_BUTTON : OUTLINE_BUTTON} relative h-6 shrink-0 px-1.5 py-0 after:absolute after:inset-x-0 after:-inset-y-[11px] sm:hidden`}
+                    >
+                      <Icon name="manage" className="size-3.5" />
+                      <span className="sr-only">Filter</span>
+                      {pickedFilters > 0 && <span className="font-mono text-[11px] tabular-nums">{pickedFilters}</span>}
+                    </button>
                   </div>
-                  <div className="flex min-w-0 basis-full items-center gap-2 @min-[44rem]/filters:contents @max-[44rem]/filters:*:flex-1">
+                  <div
+                    id="docs-pickers"
+                    className={`flex min-w-0 basis-full items-center gap-2 @min-[44rem]/filters:contents @max-[44rem]/filters:*:flex-1 ${phoneFiltersOpen ? "" : "max-sm:hidden"}`}
+                  >
                     {arranged.homeOptions.length > 0 && (
                       <Select
                         label="Filter Docs by Home channel"
@@ -680,7 +703,7 @@ export function Docs({
                         >
                           <span>{tab.label}</span>
                           <span
-                            className="text-[11px] tabular-nums text-ink-500 dark:text-ink-400"
+                            className={`text-[11px] tabular-nums text-ink-500 dark:text-ink-400 ${active ? "" : "max-sm:hidden"}`}
                           >
                             {tab.count}
                           </span>
@@ -735,7 +758,7 @@ export function Docs({
                       </h2>
                       <ul className={LIST_PANEL}>
                         {arranged.pinnedRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} onOpen={openDoc} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} listStatus={filter.status} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
                       </ul>
                     </section>
@@ -756,7 +779,7 @@ export function Docs({
                       )}
                       <ul className={LIST_PANEL}>
                         {arranged.mainRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} onRegisterRow={registerRow} onOpen={openDoc} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} listStatus={filter.status} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
                       </ul>
                     </section>

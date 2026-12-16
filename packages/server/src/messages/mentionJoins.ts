@@ -26,6 +26,7 @@ import { isOwner } from "../auth/permissions.ts";
 import type { DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations } from "../db/schema.ts";
 import { appendMessage, type Message } from "./appendMessage.ts";
+import { actorsNamed } from "../actors/handles.ts";
 
 /** What a channel's members are put there by. */
 export interface ChannelToJoin {
@@ -85,7 +86,7 @@ export async function joinMentioned(
     .from(actors)
     .where(
       and(
-        inArray(actors.handle, [...handles]),
+        actorsNamed([...handles]),
         ne(actors.id, sender.id),
         // A mention puts no archived agent anywhere: it is told it is archived instead (runs/notWoken.ts).
         isNull(actors.archivedAt),

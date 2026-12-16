@@ -1,6 +1,6 @@
 import { memo, useMemo, useRef, useState } from "react";
 
-import { COLLAB_KINDS, type CollabEdgeDto, type CollabItemDto, type CollabKind, type CollabResponse } from "@pier/shared/protocol";
+import { COLLAB_KINDS, type CollabEdgeDto, type CollabKind, type CollabResponse } from "@pier/shared/protocol";
 
 import { exactCount } from "../agents/agentDetails.ts";
 import {
@@ -15,13 +15,13 @@ import {
   type Partner,
 } from "../collab/graph.ts";
 import { ageOf, direction, duration, network, sameEdge, type Network, type Selected } from "../collab/network.ts";
-import { withMessage } from "../routeHash.ts";
-import { BOARD_HASH, hashForCollab, hashForTarget, hashForTaskView, navigateHash } from "../routes.ts";
+import { BOARD_HASH, hashForCollab, hashForTarget, navigateHash } from "../routes.ts";
 import { formatSpan } from "../tasks/flow.ts";
-import { ALERT, Avatar, BackLink, Icon, CHIP, formatTime, HEADER, LINK, QUIET_BUTTON, TONE, PAGE_TITLE } from "./bits.tsx";
+import { ALERT, Avatar, BackLink, Icon, formatTime, HEADER, LINK, QUIET_BUTTON, PAGE_TITLE } from "./bits.tsx";
+import { CollabItemList } from "./CollabItems.tsx";
 import { CollabMap, RED, TEAL, type Participant } from "./CollabMap.tsx";
 import { Segmented } from "./Segmented.tsx";
-import { messageOf, useActors, useCollab, useCollabItems, useDisplayTimeZone, useSession } from "./session.ts";
+import { messageOf, useActors, useCollab, useDisplayTimeZone, useSession } from "./session.ts";
 
 // The same avatars may occur on hundreds of lines. Moving across arrows only changes the highlight.
 const Portrait = memo(Avatar);
@@ -29,8 +29,6 @@ const Portrait = memo(Avatar);
 const PANEL = "min-w-0 rounded-xl border border-ink-200 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-950";
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 const KIND_NAME: Record<CollabKind, string> = { mention: "mentions", dm: "DMs", task: "Tasks", ask: "asks" };
-const KIND_LABEL: Record<CollabKind, string> = { mention: "@", dm: "DM", task: "Task", ask: "Ask" };
-const KIND_TONE: Record<CollabKind, string> = { mention: TONE.neutral, dm: TONE.neutral, task: TONE.sea, ask: TONE.amber };
 const SECTION_TITLE = "text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400";
 const ROW_BUTTON =
   "flex w-full min-w-0 items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm pointer-coarse:min-h-11 hover:bg-ink-50 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
@@ -293,8 +291,6 @@ function EdgeDetail({
   readonly onSelect: (selected: Selected) => void;
 }) {
   const edge = data.edges.find((each) => each.from === from && each.to === to);
-  // The span the map was read for, so the list says the same as the line, however long the page stays open.
-  const items = useCollabItems({ since: data.since, until: data.until, from, to });
   const back = data.edges.find((each) => each.from === to && each.to === from);
   return (
     <section className="p-4" aria-label={`@${from} → @${to}`}>
@@ -324,55 +320,8 @@ function EdgeDetail({
           </button>
         )}
       </p>
-      {items.data === undefined ? (
-        items.error === null ? (
-          <p className="mt-2 text-sm text-ink-500">Loading…</p>
-        ) : (
-          <p role="alert" className={`mt-2 ${ALERT}`}>
-            {messageOf(items.error)}
-          </p>
-        )
-      ) : (
-        <>
-          {items.data.total > items.data.items.length && (
-            <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">
-              Showing the latest {items.data.items.length} of {items.data.total}.
-            </p>
-          )}
-          <ol className="mt-3 divide-y divide-ink-100 dark:divide-ink-800">
-            {items.data.items.map((item) => (
-              <CollabItem key={`${item.target} ${item.seq} ${item.kind}`} item={item} until={data.until} />
-            ))}
-          </ol>
-        </>
-      )}
+      <CollabItemList since={data.since} until={data.until} from={from} to={to} />
     </section>
-  );
-}
-
-function CollabItem({ item, until }: { readonly item: CollabItemDto; readonly until: string }) {
-  const { effective: timeZone } = useDisplayTimeZone();
-  return (
-    <li className="py-3 text-xs wrap-anywhere">
-      <p className="flex flex-wrap items-baseline gap-x-1.5 gap-y-0.5">
-        <span className={`${CHIP} ${KIND_TONE[item.kind]}`}>{KIND_LABEL[item.kind]}</span>
-        <a href={withMessage(hashForTarget(item.target), item.seq)} className={`font-mono ${LINK}`}>
-          {item.ref}
-        </a>
-        <span className="text-ink-500 tabular-nums dark:text-ink-400">{formatTime(item.at, new Date(until), timeZone)}</span>
-        {item.waited_ms !== null && (
-          <span className={item.open ? `${CHIP} ${TONE.amber}` : "text-ink-500 dark:text-ink-400"}>
-            {item.open ? `still waiting · ${formatSpan(item.waited_ms)}` : `waited ${formatSpan(item.waited_ms)}`}
-          </span>
-        )}
-        {item.kind === "ask" && item.task !== null && (
-          <a href={hashForTaskView(item.task, "links")} className={LINK}>
-            Flow
-          </a>
-        )}
-      </p>
-      <p className="mt-1.5 line-clamp-2 text-sm leading-5 wrap-anywhere text-ink-700 dark:text-ink-200">{item.excerpt}</p>
-    </li>
   );
 }
 

@@ -3,8 +3,9 @@ import { z } from "zod";
 
 import {
   AGENT_DESCRIPTION_MAX_LENGTH,
+  AGENT_PORTRAITS,
   AGENT_RUNTIMES,
-  CAT_PORTRAITS,
+  HANDLE_PATTERN,
   RUNTIME_CATALOG_LIMITS,
   type SetAgentDescriptionBody,
   type UpdateAgentBody,
@@ -29,11 +30,18 @@ export const setAgentDescriptionBodySchema: z.ZodType<SetAgentDescriptionBody, u
 });
 
 export const updateAgentBodySchema: z.ZodType<UpdateAgentBody, unknown> = z.strictObject({
+  // A new handle (T-752), with or without its `@`.
+  handle: z
+    .string()
+    .trim()
+    .transform((name) => name.replace(/^@/, ""))
+    .pipe(z.string().regex(HANDLE_PATTERN, 'Use 1 to 32 lower-case letters, digits, "-" or "_", starting with a letter or digit.'))
+    .optional(),
   runtime: z.enum(AGENT_RUNTIMES).optional(),
   model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).nullable().optional(),
   effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).nullable().optional(),
   runner: z.string().min(1).max(100).optional(),
   role: z.enum(["admin", "member"]).optional(),
   description: agentDescriptionSchema.optional(),
-  avatar_seed: z.enum(CAT_PORTRAITS).nullable().optional(),
+  avatar_seed: z.enum(AGENT_PORTRAITS).nullable().optional(),
 });

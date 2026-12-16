@@ -46,6 +46,7 @@ import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestErr
 import { isUuid } from "../ids.ts";
 import { mentionAllOf } from "../messages/mentionAll.ts";
 import { follow } from "./readState.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 /**
  * The conversation that decides visibility: a thread's parent, the Home of a
@@ -583,6 +584,6 @@ export function dmKey(actorId: string, otherId: string): string {
 }
 
 async function findActorId(db: DbPool, handle: string): Promise<string | undefined> {
-  const [actor] = await db.select({ id: actors.id }).from(actors).where(eq(actors.handle, handle));
+  const [actor] = await db.select({ id: actors.id }).from(actors).where(actorNamed(handle));
   return actor?.id;
 }

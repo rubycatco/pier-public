@@ -189,6 +189,62 @@ describe("a connection that is lost", () => {
     expect(await framesOf(4, 1)).toEqual([ready()]);
   });
 
+  it("is opened again at once, and without an error, when the server restarts or hands over (T-849)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    // A wait after a failure longer than the test: only a reconnection that waits for no failure comes in time.
+    const { server } = await linked({ reconnectBaseMs: 60_000, reconnectMaxMs: 60_000 });
+    await server.until(() => server.connections.length === 1 && server.frames().length === 1);
+    server.connections[0]!.socket.close(1012, "The server is restarting");
+    await server.until(() => server.frames().length === 2);
+    expect(error).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/is restarting; reconnecting\.$/));
+  });
+
+  it("is tried again without an error while a server handing over refuses it with 503 (T-849)", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    let refusing = true;
+    const { server } = await linked({}, { refuseWith: () => (refusing ? 503 : undefined) });
+    await sleep(150);
+    refusing = false;
+    await server.until(() => server.frames().length === 1);
+    expect(error).not.toHaveBeenCalled();
+  });
+
+  it("keeps a frame kept until a time that no server has answered yet, past its time, until one does (T-849)", async () => {
+    const { server, link } = await linked();
+    await server.until(() => server.frames().length === 1);
+    server.drop();
+    const answer = { type: "run:side_answer", request_id: RUN_ID, outcome: "failed", reason: "late", usage: USAGE } as const;
+    // Sent while the link is down, and its time is over before it is back.
+    link.send(answer, { keep: true, repeatAs: `side_answer ${RUN_ID}`, keepUntil: Date.now() - 1 });
+    await server.until(() => (server.connections[1]?.frames.length ?? 0) >= 2);
+    expect(server.connections[1]?.frames).toEqual([answer, ready()]);
+  });
+
+  it("sends a frame kept until a time on every new connection until then, answered or not (T-849)", async () => {
+    const { server, link } = await linked();
+    await server.until(() => server.frames().length === 1);
+    const answer = { type: "run:side_answer", request_id: RUN_ID, outcome: "answered", answer: "Hello.", truncated: false } as const;
+    link.send(answer, { keep: true, repeatAs: `side_answer ${RUN_ID}`, keepUntil: Date.now() + 400 });
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await sleep(30);
+    server.drop();
+    await server.until(() => (server.connections[1]?.frames.length ?? 0) >= 2);
+    expect(server.connections[1]?.frames).toEqual([answer, ready()]);
+    server.send({ type: "runner:welcome", live_run_ids: [] });
+    await sleep(30);
+    server.drop();
+    await server.until(() => (server.connections[2]?.frames.length ?? 0) >= 2);
+    expect(server.connections[2]?.frames).toEqual([answer, ready()]);
+    // Past its time it is sent no more.
+    await sleep(400);
+    server.drop();
+    await server.until(() => (server.connections[3]?.frames.length ?? 0) >= 1);
+    await sleep(30);
+    expect(server.connections[3]?.frames).toEqual([ready()]);
+  });
+
   it("is noticed by silence: three heartbeats without a word from the server", async () => {
     const { server } = await linked({ heartbeatMs: 30 }, { answerPings: false });
 

@@ -12,7 +12,7 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 1. **A request the server carries out.** Ask in a Task you have; the Task waits for the owner, who sees every value, and once approved the server does it and wakes you there.
    - `pier doc publish D-n --task T-n`: publish Docs' saved public preview drafts (`pier manual docs`).
    - `pier mcp request <connection> --task T-n`: a grant to call a remote MCP server (`pier manual mcp`).
-   - Admin agents only: `pier agents create|set … --task T-n` (make an agent; change its model, effort or machine) and `pier runners pause|resume <name> --task T-n`.
+   - Admin agents only: `pier agents create|set … --task T-n` (make an agent; change its model, effort, machine or handle) and `pier runners pause|resume <name> --task T-n`.
 2. **A yes before you act.** What you do yourself, but only after the owner agrees, such as merging, deploying, deleting what cannot be brought back, or spending money: `pier task block T-n --on approval --reason "May I …? Approve and I …"` (`pier manual task-waiting`).
 3. **Ask the owner to do it.** Everything else below: `pier task block T-n --on answer --reason "Please <what>, on <which page or command>; answer 'done' once it is"`. Name exactly what and where, so they need not look it up. Outside a Task's session, make a Task for it, or ask in a message that names the owner.
 

@@ -149,6 +149,19 @@ describe("a computer's Claude accounts (T-649)", () => {
     expect(switched).toHaveLength(1);
   });
 
+  it("says a switch in flight when the server stops has an unknown outcome, and sends nothing again (T-849)", async () => {
+    const { accounts, owner, nextFrame, sent, switched } = accountsWith({ waitMs: 60_000 });
+    const switching = accounts.switchTo(owner, workspace.runnerId, "claude", { account: "bob@example.com · Keel" });
+    await nextFrame();
+    const listing = accounts.list(owner, workspace.runnerId, "claude");
+    await nextFrame();
+    accounts.close();
+    expect((await switching).outcome).toBe("unknown");
+    expect((await listing).outcome).toBe("unavailable");
+    expect(sent).toEqual([]);
+    expect(switched).toEqual([]);
+  });
+
   it("does the same for Codex, in Codex's name, and ends only Codex's waits (T-749)", async () => {
     const { accounts, owner, reply, nextFrame, switched, finish } = accountsWith();
     const listing = accounts.list(owner, workspace.runnerId, "codex");

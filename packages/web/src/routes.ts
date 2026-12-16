@@ -53,7 +53,7 @@ export const COLLAB_HASH = "#/collab";
 export const TODAY_HASH = "#/today";
 export const SETTINGS_HASH = "#/settings";
 export const MANAGE_HASH = "#/manage";
-const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes"] as const;
+const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes", "github"] as const;
 export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
 /** Where the retired Agent review page was (T-499, removed in T-690); old links open Manage at its Agents. */

@@ -57,6 +57,7 @@ import {
   withNotWoken,
 } from "./format.ts";
 import { formatDocs } from "./docList.ts";
+import { formatOutcomeProgress, readOutcomeTasks } from "./outcomeProgress.ts";
 import { formatTaskViews, readTaskViews } from "./taskViews.ts";
 
 export const DOC_HELP = `Usage: pier doc <command> [options]
@@ -71,10 +72,11 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
                                    (with a folder: only that folder and the folders under it)
       --home <target>              only those whose Home is this channel or direct conversation
       --archived                   only archived ones
-  show <D-n>                     A Doc's text as it is now, its open comments, and the Tasks each
-                                 pier-view block in it selects (pier manual task-views)
+  show <D-n>                     A Doc's text as it is now, its open comments, the Tasks each
+                                 pier-view block in it selects (pier manual task-views), and how far
+                                 the Tasks labelled outcome=<the Doc> have got
       --blame                      who last changed each block, and in which version
-      --outline                    only its opening and its numbered sections
+      --outline                    only its opening, its numbered sections and its Tasks' progress
       --section <n|heading>        only that section, its subsections included, as written
   edit <D-n>                     Change a Doc by quoting the text to replace
       --old <text> --new <text>    one Quote-Replace; repeat both for more, applied in order
@@ -119,6 +121,8 @@ interface DocContext {
   readonly client: Client;
   readonly env: NodeJS.ProcessEnv;
   readonly show: <T>(response: T, asText: (response: T) => string) => void;
+  /** True when the response is printed as JSON: what only the text adds need not be fetched. */
+  readonly json?: boolean;
 }
 
 const EXIT = { done: 0, failed: 1 } as const;
@@ -232,7 +236,7 @@ function setArchived(archived: boolean) {
   };
 }
 
-async function showOne({ client, show }: DocContext, args: string[]): Promise<number> {
+async function showOne({ client, show, json = false }: DocContext, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -243,11 +247,18 @@ async function showOne({ client, show }: DocContext, args: string[]): Promise<nu
   if (values.outline && values.blame) throw new UsageError("--blame shows text: use it with --section or on the whole Doc.");
   const path = docPath(positionals[0]);
   const doc = await client.get<DocContentResponse>(path);
+  // The whole Doc and its outline end with how far its Tasks have got; JSON stays the Doc's own, so it is not read then.
+  const progress = async (): Promise<string> =>
+    json || values.section !== undefined ? "" : formatOutcomeProgress(doc.doc.ref, await readOutcomeTasks(client, doc.doc.ref));
   if (!values.outline && values.section === undefined) {
-    const [{ comments }, views] = await Promise.all([client.get<DocCommentsResponse>(`${path}/comments`), readTaskViews(client, doc.content)]);
+    const [{ comments }, views, outcome] = await Promise.all([
+      client.get<DocCommentsResponse>(`${path}/comments`),
+      readTaskViews(client, doc.content),
+      progress(),
+    ]);
     show({ ...doc, comments, ...(views.length === 0 ? {} : { views }) }, (response) => {
       const open = formatComments(response.comments, { openOnly: true });
-      return [formatDoc(response, values.blame), open, formatTaskViews(views)].filter((part) => part !== "").join("\n\n");
+      return [formatDoc(response, values.blame), open, formatTaskViews(views), outcome].filter((part) => part !== "").join("\n\n");
     });
     return EXIT.done;
   }
@@ -256,7 +267,10 @@ async function showOne({ client, show }: DocContext, args: string[]): Promise<nu
   const threads = doc.doc.open_comments;
   const structure = docStructure(doc.content);
   if (values.outline) {
-    show({ ...doc, outline: structure, open_comment_threads: threads }, (response) => formatDocOutline(response, threads));
+    const outcome = await progress();
+    show({ ...doc, outline: structure, open_comment_threads: threads }, (response) =>
+      [formatDocOutline(response, threads), outcome].filter((part) => part !== "").join("\n\n"),
+    );
     return EXIT.done;
   }
   const name = values.section ?? "";

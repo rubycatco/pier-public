@@ -18,6 +18,15 @@ describe("Pier's system prompt", () => {
     expect(builder.slice(shared.length)).toBe("Your handle in Pier is @builder.\n");
   });
 
+  it("tells a renamed agent its first handle still names it, in the last line", () => {
+    const scout = pierSystemPrompt({ handle: "scout" });
+    const renamed = pierSystemPrompt({ handle: "ranger", firstHandle: "scout" });
+    const shared = scout.slice(0, scout.lastIndexOf("\n", scout.length - 2) + 1);
+
+    expect(renamed.slice(shared.length)).toBe("Your handle in Pier is @ranger. You were @scout before, and @scout still names you: what you or others wrote with it is about you.\n");
+    expect(pierSystemPrompt({ handle: "scout", firstHandle: "scout" })).toBe(scout);
+  });
+
   it("asks for a source and a date at the end of new memory entries", () => {
     expect(pierSystemPrompt({ handle: "scout" })).toContain(
       "End new memory entries with [source: <Pier reference>; YYYY-MM-DD] when the reference and date are known.",

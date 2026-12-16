@@ -817,7 +817,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.keyboard.press("ArrowRight");
       expect(await desktopDetailsPane.getByRole("tab", { name: "Runs" }).getAttribute("aria-selected")).toBe("true");
       await page.keyboard.press("End");
-      expect(await desktopDetailsPane.getByRole("tab", { name: "Memory" }).getAttribute("aria-selected")).toBe("true");
+      expect(await desktopDetailsPane.getByRole("tab", { name: "Collab" }).getAttribute("aria-selected")).toBe("true");
     } finally {
       await context.close();
     }
@@ -1785,8 +1785,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await row3.locator('a[data-pier-ref="#123"]').count()).toBe(0);
       expect(await row3.locator('a[data-pier-ref="#e5ecf0"]').count()).toBe(0);
 
-      // Clicking `#dense-stream:1` opens Thread #1 in place beside the channel, and Escape restores focus to the chip.
-      await threadRefChip.click();
+      // Opening `#dense-stream:1` shows Thread #1 in place beside the channel, and Escape restores focus to the chip.
+      // Opened from the keyboard: Pixel Pier's Inter can still move the rows above under a pointer while it loads.
+      await threadRefChip.focus();
+      await page.keyboard.press("Enter");
       const thread1Pane = page.locator(`section[aria-label="Thread under message ${msg1.message.conv_seq} of ${denseChannel}"]`);
       await thread1Pane.waitFor();
 
@@ -1935,14 +1937,17 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect((await mobileThread4Pane.locator("[data-thread-empty-note]").textContent())?.trim()).toBe(
         "No replies yet — start the discussion below.",
       );
-      const locateBtnBox = await mobileThread4Pane
-        .getByRole("button", { name: `Show #${msg4.message.conv_seq} in ${denseChannel}` })
-        .first()
-        .boundingBox();
-      expect(locateBtnBox?.width).toBeGreaterThanOrEqual(24);
-      expect(locateBtnBox?.width).toBeLessThanOrEqual(32);
-      expect(locateBtnBox?.height).toBeGreaterThanOrEqual(24);
-      expect(locateBtnBox?.height).toBeLessThanOrEqual(32);
+      // A phone's thread header keeps back, where the thread is, More and close; "Show #n in" is in More (T-853).
+      const threadMore = mobileThread4Pane.locator("header").getByRole("button", { name: "More for Thread" });
+      const moreBtnBox = await threadMore.boundingBox();
+      expect(moreBtnBox?.width).toBeGreaterThanOrEqual(24);
+      expect(moreBtnBox?.width).toBeLessThanOrEqual(32);
+      expect(moreBtnBox?.height).toBeGreaterThanOrEqual(24);
+      expect(moreBtnBox?.height).toBeLessThanOrEqual(32);
+      expect(await mobileThread4Pane.getByRole("button", { name: `Show #${msg4.message.conv_seq} in ${denseChannel}` }).count()).toBe(0);
+      await threadMore.click();
+      await mPage.getByRole("menuitem", { name: `Show #${msg4.message.conv_seq} in ${denseChannel}` }).waitFor();
+      await mPage.keyboard.press("Escape");
       const threadOverlayCheck = (await mPage.evaluate(INSPECT_VIEWPORT_SCRIPT)) as ViewportCheckResult;
       expect(threadOverlayCheck.docScrollWidth).toBeLessThanOrEqual(375);
       expect(threadOverlayCheck.overflowingContainers).toEqual([]);
@@ -2461,15 +2466,15 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await mainHeader.innerHTML()).toContain("M8 11V7a4 4 0 0 1 8 0v4");
       expect(await mainHeader.getByText("private", { exact: true }).count()).toBe(0);
 
-      // 2. Direct messages: 24px (size-6) pixel avatars (square agent, round human), no visible `agent` tag, sr-only `(agent)`.
+      // 2. Direct messages: 24px (size-6) Pixel Pier portraits (square agent, round human), no visible `agent` tag, sr-only `(agent)`.
       await nav.locator("button[data-dm-fold]").click(); // Read direct messages wait behind the fold row (T-693).
       const agentDmLink = nav.locator(`a[href="#/dm/${workspace.agent.handle}"]`);
       const humanDmLink = nav.locator(`a[href="#/dm/${teammate.handle}"]`);
-      expect(await agentDmLink.locator("[data-avatar-species]").count()).toBe(1);
-      expect((await agentDmLink.locator("[data-avatar-species]").boundingBox())?.width).toBe(24);
+      expect(await agentDmLink.locator("[data-portrait]").count()).toBe(1);
+      expect((await agentDmLink.locator("[data-portrait]").boundingBox())?.width).toBe(24);
       expect(await agentDmLink.textContent()).toBe(`${workspace.agent.handle} (agent)`);
-      expect(await humanDmLink.locator("[data-human-avatar-palette]").count()).toBe(1);
-      expect((await humanDmLink.locator("[data-human-avatar-palette]").boundingBox())?.width).toBe(24);
+      expect(await humanDmLink.locator("[data-portrait]").count()).toBe(1);
+      expect((await humanDmLink.locator("[data-portrait]").boundingBox())?.width).toBe(24);
       expect(await humanDmLink.textContent()).toBe(teammate.handle);
 
       // 3. Sibling pin control & keyboard pinning of the currently open channel: URL stays put and focus lands on moved row.

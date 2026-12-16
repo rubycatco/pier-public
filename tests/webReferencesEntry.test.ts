@@ -1,7 +1,8 @@
 /**
  * End-to-end WebKit check of where the page shows what refers to a Task, a Doc or a message (T-236): without
  * scrolling, even when a long Task workroom or thread opens at its latest message on a phone, a button says in
- * how many places it is mentioned, and one click lists them: for a Task or a Doc in its Links view (T-627), for a
+ * how many places it is mentioned (in a side pane on a phone, an item of the header's More, T-853), and one click
+ * lists them: for a Task or a Doc in its Links view (T-627), for a
  * thread's message in a dialog. Nothing is shown where nothing refers to it, and the Docs index fills a wide screen.
  */
 
@@ -86,23 +87,31 @@ describeWeb("References entries in WebKit", () => {
       await page.waitForURL(`**/#/t/${task.ref}?v=links`);
       expect((await page.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
-      // The Task in a channel's side pane: one entry, in the pane's fixed header, beside the Task's number.
+      // The Task in a channel's side pane: on a phone the header keeps the Task's number, its status, More and Close,
+      // and the count is the first item of More (T-853).
       await page.goto(`${server.url}/#/c/${workspace.channelName}?task=${task.ref}`, { waitUntil: "networkidle" });
-      const paneEntry = `section[aria-label="Task ${task.ref}"] header ${taskEntry}`;
-      await page.locator(paneEntry).waitFor();
-      expect(await page.locator(`section[aria-label="Task ${task.ref}"] ${taskEntry}`).count()).toBe(1);
-      expect(await page.locator(paneEntry).getAttribute("aria-label")).toBe("Mentioned in 2 places");
-      expect(await inViewport(page, paneEntry)).toBe(true);
-      expect(await listedInLinks(page, paneEntry, task.ref)).toHaveLength(2);
+      const paneMore = `section[aria-label="Task ${task.ref}"] header button[aria-label="More for ${task.ref}"]`;
+      await page.locator(paneMore).waitFor();
+      expect(await inViewport(page, paneMore)).toBe(true);
+      expect(await page.locator(`section[aria-label="Task ${task.ref}"] ${taskEntry}`).count()).toBe(0);
+      await page.locator(paneMore).tap();
+      expect(await listedInLinks(page, 'role=menuitem[name="Mentioned in 2 places"]', task.ref)).toHaveLength(2);
 
-      // A thread opened at its latest reply: the root message's entry is in the pane's fixed header.
+      // On a wide screen the entry stays in the pane's fixed header, beside the Task's number.
+      await desk.goto(`${server.url}/#/c/${workspace.channelName}?task=${task.ref}`, { waitUntil: "networkidle" });
+      const paneEntry = `section[aria-label="Task ${task.ref}"] header ${taskEntry}`;
+      await desk.locator(paneEntry).waitFor();
+      expect(await desk.locator(paneEntry).getAttribute("aria-label")).toBe("Mentioned in 2 places");
+      expect(await desk.locator(`section[aria-label="Task ${task.ref}"] header button[aria-label^="More for"]`).count()).toBe(0);
+
+      // A thread opened at its latest reply on a phone: the root message's count is in More, and opens its list.
       await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${root}`)}`, { waitUntil: "networkidle" });
-      const threadEntry = `section[aria-label^="Thread under message ${root}"] header [data-references-entry="${thread}"]`;
-      await page.locator(threadEntry).waitFor();
-      expect(await page.locator(`[data-references-entry="${thread}"]`).count()).toBe(1);
-      expect(await page.locator(threadEntry).getAttribute("aria-label")).toBe("Mentioned in 1 place");
-      expect(await inViewport(page, threadEntry)).toBe(true);
-      expect(await listedFrom(page, threadEntry)).toEqual([`${channel}:${citing}`]);
+      const threadMore = `section[aria-label^="Thread under message ${root}"] header button[aria-label="More for Thread"]`;
+      await page.locator(threadMore).waitFor();
+      expect(await inViewport(page, threadMore)).toBe(true);
+      expect(await page.locator(`[data-references-entry="${thread}"]`).count()).toBe(0);
+      await page.locator(threadMore).tap();
+      expect(await listedFrom(page, 'role=menuitem[name="Mentioned in 1 place"]')).toEqual([`${channel}:${citing}`]);
 
       // Nothing refers to the other Task: no entry, no empty list.
       await page.goto(`${server.url}/#/t/${quiet.ref}`, { waitUntil: "networkidle" });

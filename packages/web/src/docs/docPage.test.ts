@@ -81,6 +81,10 @@ describe("the Doc pages", () => {
     expect(checkQuote("Ship on Monday", content).ok).toBe(false);
     expect(checkQuote("Ship", content).ok).toBe(false);
     expect(checkQuote(" ", content).ok).toBe(false);
+    // A selection that repeats keeps its own place, for a Task to quote it (T-897).
+    const later = content.lastIndexOf("Ship");
+    expect(checkQuote(" Ship", content, later - 1)).toMatchObject({ ok: false, passage: { quote: "Ship", start: later } });
+    expect(checkQuote("Ship", content)).not.toHaveProperty("passage");
   });
 
   it("send back a choice only for the conflicts given one, naming each by its text and the server's count", () => {

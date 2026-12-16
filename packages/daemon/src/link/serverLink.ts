@@ -11,7 +11,13 @@
  * nothing says so. Frames sent with `repeatAs` are therefore sent again at the
  * start of each later connection, until the server has answered one of those
  * connections' announcements: it reads frames in order, so its `runner:welcome`
- * means it has read everything sent before the announcement.
+ * means it has read everything sent before the announcement. Those sent with `keepUntil` are also sent again on
+ * every later connection until then, once a server did answer: the server that took them may have stopped since,
+ * and the next one has them only so (a side question's answer, T-849). One no server has answered yet is kept
+ * until one does, whatever its time: what it carries, such as the usage it reports, must not be lost.
+ *
+ * A server that is restarting, or handing over to another of several, closes the connection with 1012 (Service
+ * Restart), or refuses a new one with 503 while it hands over: the link reconnects at once and says nothing alarming.
  */
 
 import WebSocket from "ws";
@@ -44,10 +50,11 @@ export interface ServerLink {
   /**
    * Sends a frame. With `keep`, a frame that cannot be sent now is sent once the link is back.
    * With `repeatAs`, it is also sent again at the start of each later connection until the server has
-   * answered an announcement that followed it; a later frame of the same name takes its place. The server
-   * must take such a frame twice as it takes it once.
+   * answered an announcement that followed it; a later frame of the same name takes its place. With `keepUntil`
+   * as well (milliseconds since the epoch), until then, answered or not. The server must take such a frame twice
+   * as it takes it once.
    */
-  send(frame: DaemonFrame, options?: { readonly keep: boolean; readonly repeatAs?: string }): void;
+  send(frame: DaemonFrame, options?: { readonly keep: boolean; readonly repeatAs?: string; readonly keepUntil?: number }): void;
   /** Closes the link for good, after trying to send `last`. */
   close(last?: DaemonFrame): Promise<void>;
 }
@@ -58,7 +65,19 @@ const MAX_KEPT_FRAMES = 1_000;
 interface KeptFrame {
   readonly frame: DaemonFrame;
   readonly repeatAs: string | undefined;
+  readonly keepUntil?: number | undefined;
+  /** A server answered an announcement that followed it: from then on it is kept only until `keepUntil`. */
+  arrived?: boolean;
 }
+
+/** Whether a kept frame is still to be sent on a new connection. */
+const stillKept = (each: KeptFrame, now: number): boolean => !each.arrived || (each.keepUntil !== undefined && each.keepUntil > now);
+
+/** Service Restart's wait: short, and spread so that daemons do not all come back at once. */
+const restartWaitMs = (): number => 50 + 200 * Math.random();
+
+/** Service Restart: the server goes away and another, or this one restarted, takes the daemon at once. */
+const CLOSE_RESTARTING = 1012;
 
 export function connectToServer(options: ServerLinkOptions): ServerLink {
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
@@ -88,6 +107,8 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
     socket = current;
     let reason = "";
     let wasOpen = false;
+    /** The server refused the connection while it hands over: tried again quietly. */
+    let restarting = false;
 
     current.on("open", () => {
       if (!everConnected) console.log(`Connected to ${options.serverUrl}.`);
@@ -99,6 +120,7 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
       failures = 0;
       lastHeardAt = Date.now();
       // What happened while the link was down first, so the announcement that follows is read in its light.
+      kept = kept.filter((each) => stillKept(each, Date.now()));
       for (const { frame } of kept) transmit(frame);
       kept = kept.filter((each) => each.repeatAs !== undefined);
       announcedAfter = new Set(kept);
@@ -112,31 +134,44 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
         return;
       }
       if (parsed.value.type === "runner:welcome" && socket === current) {
-        const arrived = announcedAfter;
-        kept = kept.filter((each) => !arrived.has(each));
+        for (const each of announcedAfter) each.arrived = true;
+        kept = kept.filter((each) => stillKept(each, Date.now()));
         announcedAfter = new Set();
       }
       if (parsed.value.type === "ping") transmit({ type: "pong" });
       else if (parsed.value.type !== "pong") options.onFrame(parsed.value);
     });
     current.on("unexpected-response", (_request, response) => {
-      console.error(
-        response.statusCode === 401
-          ? "The server refused this daemon's runner token. Check PIER_RUNNER_TOKEN."
-          : `The server answered the daemon's connection with HTTP ${response.statusCode}.`,
-      );
-      failureReported = true;
+      if (response.statusCode === 503) {
+        // A server handing over to another: the next attempt reaches the one that took over.
+        restarting = true;
+      } else {
+        console.error(
+          response.statusCode === 401
+            ? "The server refused this daemon's runner token. Check PIER_RUNNER_TOKEN."
+            : `The server answered the daemon's connection with HTTP ${response.statusCode}.`,
+        );
+        failureReported = true;
+      }
       current.terminate();
     });
     // Reported by `close`, which always follows.
     current.on("error", (error) => {
       reason = error.message;
     });
-    current.on("close", () => {
+    current.on("close", (code) => {
       if (socket !== current) return;
       open = false;
       socket = undefined;
       if (closed) return;
+      if (code === CLOSE_RESTARTING && wasOpen) {
+        console.log(`${options.serverUrl} is restarting; reconnecting.`);
+        // Not a failure: no growing wait.
+        reconnectTimer = setTimeout(connect, restartWaitMs());
+        return;
+      }
+      // Refused while a server hands over: tried again as any failure is, but nothing is said of it.
+      if (restarting) failureReported = true;
       // Once per run of failures: a daemon that cannot reach its server must not look like one that is connected.
       if (!failureReported) {
         const why = reason === "" ? "" : ` (${reason})`;
@@ -168,11 +203,11 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
       return open;
     },
 
-    send(frame, { keep, repeatAs } = { keep: false }) {
+    send(frame, { keep, repeatAs, keepUntil } = { keep: false }) {
       if (open) transmit(frame);
       if (closed || (repeatAs === undefined && (open || !keep))) return;
       if (repeatAs !== undefined) kept = kept.filter((each) => each.repeatAs !== repeatAs);
-      kept.push({ frame, repeatAs });
+      kept.push({ frame, repeatAs, keepUntil });
       if (kept.length > MAX_KEPT_FRAMES) kept.shift();
     },
 

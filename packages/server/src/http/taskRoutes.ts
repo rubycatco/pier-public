@@ -53,6 +53,7 @@ export function serveTasks(
     onMessageSent,
     onDocChanged,
     onRunEnded,
+    onActorsChanged,
     notWokenBy,
   }: {
     readonly db: DbPool;
@@ -68,6 +69,7 @@ export function serveTasks(
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onDocChanged: AppDependencies["onDocChanged"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
+    readonly onActorsChanged: AppDependencies["onActorsChanged"];
     /** `not_woken` for an answer: see `createApp`. */
     readonly notWokenBy: DocsRoutesOptions["notWokenBy"];
   },
@@ -88,7 +90,17 @@ export function serveTasks(
     if (change.said !== undefined) onMessageSent?.(change.said);
     // So is what it said where it came from.
     if (change.projection !== undefined) onMessageSent?.(change.projection);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    // The Doc its number was appended to changed as by `pier doc edit`.
+    const doc = change.docChange?.doc;
+    if (change.docChange !== undefined && doc !== undefined) {
+      onMessageSent?.(change.docChange.event);
+      onDocChanged?.(undefined, { ref: doc.ref, conversationId: doc.conversation_id });
+    }
+    const response: TaskResponse = {
+      task: withTaskRelease(change.task, release),
+      ...(doc === undefined ? {} : { appended_to: { doc: doc.ref, version: doc.version } }),
+      ...notWoken,
+    };
     return c.json(response, 201);
   });
 
@@ -142,6 +154,7 @@ export function serveTasks(
         : await decide();
       for (const run of change.carriedOut?.done === true ? change.carriedOut.endedRuns : []) onRunEnded?.(run);
       for (const event of change.carriedOut?.done === true ? (change.carriedOut.events ?? []) : []) void [onMessageSent?.(event), onDocChanged?.()];
+      if (change.carriedOut?.done === true && change.carriedOut.actorsChanged === true) onActorsChanged?.();
       onTaskChanged?.(change);
       const response: TaskResponse = { task: withTaskRelease(change.task, release) };
       return c.json(response);

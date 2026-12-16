@@ -8,12 +8,10 @@ import {
   useRef,
   useState,
   useSyncExternalStore,
-  type FormEvent,
   type RefObject,
 } from "react";
 
 import {
-  MAX_DOC_COMMENT_LENGTH,
   type ActorDto,
   type DocBlockDto,
   type DocCommentDto,
@@ -26,7 +24,6 @@ import { ApiError } from "../api/client.ts";
 import { knownDocFolders } from "../docs/docsIndex.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import {
-  checkQuote,
   describeDocCommentsToggle,
   docCommentsPaneStore,
   docContributors,
@@ -58,6 +55,7 @@ import {
 } from "../docs/toc.ts";
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
+import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
 import { richBlockFor } from "../messages/richBlocks.tsx";
@@ -80,7 +78,6 @@ import {
   HEADER,
   Icon,
   ICON_BUTTON,
-  ICON_BUTTON_SM,
   OUTLINE_BUTTON,
   PinIcon,
   PRESSED_BUTTON,
@@ -91,6 +88,10 @@ import {
   PAGE_NOTICE,
 } from "./bits.tsx";
 import { DocCommentChange } from "./DocCommentChange.tsx";
+import { DocCommentComposer } from "./DocCommentComposer.tsx";
+import { DocSelectionComments } from "./DocSelectionComments.tsx";
+import { useDocNewTask } from "./DocNewTask.tsx";
+import { useDocCommentDraft, type DocCommentDraftState } from "./useDocCommentDraft.ts";
 import { DocFolderBreadcrumb, MoveDocDialog } from "./DocFolder.tsx";
 import { DocPublicPreview } from "./DocPublicPreview.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
@@ -285,8 +286,6 @@ export function DocPage({
   ]);
 
   const [selection, setSelection] = useState<QuoteCheck>();
-  const [attachedQuote, setAttachedQuote] = useState<string | undefined>(undefined);
-  const [selectionHintDismissed, setSelectionHintDismissed] = useState(false);
   const [activeSlug, setActiveSlug] = useState<string | undefined>(undefined);
   const [topTocOpen, setTopTocOpen] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState<string | undefined>(undefined);
@@ -362,7 +361,7 @@ export function DocPage({
     pendingFocusNewCommentRef.current = false;
     box.scrollIntoView({ block: "nearest" });
     box.focus({ preventScroll: true });
-  }, [commentsCollapsed, attachedQuote]);
+  }, [commentsCollapsed]);
 
   useLayoutEffect(() => {
     const targetNumber = pendingCommentScrollRef.current;
@@ -400,7 +399,6 @@ export function DocPage({
   const syncProseSelection = useCallback(() => {
     const prose = proseRef.current;
     setSelection(prose === null ? undefined : selectedQuote(prose, window.getSelection(), readingScope, content));
-    setSelectionHintDismissed(false);
   }, [readingScope, content]);
 
   useEffect(() => {
@@ -613,24 +611,27 @@ export function DocPage({
     [flashHighlight, readingScope, scrollTargetIntoReadingView, phone, setCommentsCollapsed],
   );
 
-  const onQuoteAndComment = useCallback(
-    (quoteText: string) => {
-      setAttachedQuote(quoteText);
-      setSelection(undefined);
-      if (typeof window !== "undefined") {
-        window.getSelection()?.removeAllRanges();
-      }
-      pendingFocusNewCommentRef.current = true;
-      if (commentsCollapsed) {
-        setTopTocOpen(false);
-        setCommentsCollapsed(false);
-      } else if (commentBoxRef.current !== null) {
-        commentBoxRef.current.scrollIntoView({ block: "nearest" });
-        commentBoxRef.current.focus({ preventScroll: true });
-        pendingFocusNewCommentRef.current = false;
-      }
+  /** Opens the comments pane at its new comment, as `Continue` does for a comment on the whole Doc. */
+  const openNewComment = useCallback(() => {
+    pendingFocusNewCommentRef.current = true;
+    if (commentsCollapsed) {
+      setTopTocOpen(false);
+      setCommentsCollapsed(false);
+    } else if (commentBoxRef.current !== null) {
+      commentBoxRef.current.scrollIntoView({ block: "nearest" });
+      commentBoxRef.current.focus({ preventScroll: true });
+      pendingFocusNewCommentRef.current = false;
+    }
+  }, [commentsCollapsed, setCommentsCollapsed]);
+
+  const revealBlock = useCallback(
+    (blockId: string) => {
+      const target = articleRef.current?.querySelector<HTMLElement>(`[data-doc-block="${blockId}"]`);
+      if (target === null || target === undefined) return;
+      scrollTargetIntoReadingView(target, "center");
+      flashHighlight({ blockId });
     },
-    [commentsCollapsed, setCommentsCollapsed],
+    [flashHighlight, scrollTargetIntoReadingView],
   );
 
   const docReading = useMemo<DocReadingOptions>(
@@ -656,6 +657,8 @@ export function DocPage({
   );
 
   const refresh = useCallback((): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] }), [queries]);
+  const newComment = useDocCommentDraft(docRef, content, refresh);
+  const newTask = useDocNewTask(doc.data?.doc, content);
   const closeEditor = useCallback(() => setEditing(undefined), []);
 
   if (doc.data === undefined) {
@@ -785,14 +788,11 @@ export function DocPage({
   );
 
   const activeTocItem = outline.toc.find((item) => item.slug === activeSlug);
-  const liveQuoteCheck = editing === undefined && !previewOpen && !(selection?.ok && selection.quote === attachedQuote)
-    ? selection
-    : undefined;
-  const showSelectionBar =
-    liveQuoteCheck !== undefined && (liveQuoteCheck.ok || !selectionHintDismissed);
+  const liveQuoteCheck = editing === undefined && !previewOpen ? selection : undefined;
 
   return (
     <>
+      {newTask.view}
       <header data-doc-toolbar className={HEADER}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {(!inside || fromActivity) && <BackLink
@@ -936,42 +936,20 @@ export function DocPage({
                     <ReferencedIn refText={info.ref} className="mx-auto mt-8 max-w-[51rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
                   </article>
                 </div>
-                {showSelectionBar && liveQuoteCheck !== undefined && (
-                  <div
-                    role="region"
-                    aria-label="Selection actions"
-                    className="pointer-events-none sticky bottom-3 z-20 flex justify-center px-3 pb-2 md:absolute md:inset-x-0 md:bottom-3 md:pb-0"
-                  >
-                    {liveQuoteCheck.ok ? (
-                      <div className="pointer-events-auto flex max-w-full items-center gap-2 rounded-lg border border-ink-200 bg-white/95 py-1 pr-1 pl-2.5 shadow-md backdrop-blur-xs dark:border-ink-700 dark:bg-ink-900/95">
-                        <span className="max-w-52 truncate text-xs text-ink-600 sm:max-w-72 dark:text-ink-300">
-                          “{outline.text.excerpt(liveQuoteCheck.start, liveQuoteCheck.quote)}”
-                        </span>
-                        <button
-                          type="button"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => onQuoteAndComment(liveQuoteCheck.quote)}
-                          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md bg-ink-900 px-2.5 text-xs font-medium text-white transition-colors hover:bg-ink-700 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white"
-                        >
-                          Quote & comment
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="pointer-events-auto flex max-w-md items-center gap-1.5 rounded-lg border border-amber-300/80 bg-amber-50/95 px-2.5 py-1.5 text-xs text-amber-950 shadow-sm backdrop-blur-xs dark:border-amber-500/40 dark:bg-amber-950/95 dark:text-amber-100">
-                        <span className="min-w-0 flex-1 break-words">{liveQuoteCheck.reason}</span>
-                        <button
-                          type="button"
-                          aria-label="Dismiss selection notice"
-                          onMouseDown={(event) => event.preventDefault()}
-                          onClick={() => setSelectionHintDismissed(true)}
-                          className={`${ICON_BUTTON_SM} -my-0.5 -mr-1`}
-                        >
-                          <Icon name="close" className="size-3.5" />
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                )}
+                <DocSelectionComments
+                  docRef={info.ref}
+                  content={content}
+                  outline={outline}
+                  state={newComment}
+                  selection={liveQuoteCheck}
+                  phone={phone}
+                  paneVisible={commentsVisible}
+                  articleRef={articleRef}
+                  blockOf={readingScope.findBlockId}
+                  revealBlock={revealBlock}
+                  openPane={openNewComment}
+                  onTask={newTask.start}
+                />
               </>
             ) : (
               <Editing
@@ -989,7 +967,6 @@ export function DocPage({
           </div>
           <Comments
             docRef={info.ref}
-            content={content}
             outline={outline}
             comments={all}
             actorsByHandle={actorsByHandle}
@@ -1000,13 +977,7 @@ export function DocPage({
             onCollapse={collapseCommentsFromPane}
             commentBoxRef={commentBoxRef}
             liveQuote={liveQuoteCheck}
-            attachedQuote={attachedQuote}
-            onAttachQuote={(quoteText) => {
-              setAttachedQuote(quoteText);
-              setSelection(undefined);
-              if (typeof window !== "undefined") window.getSelection()?.removeAllRanges();
-            }}
-            onClearQuote={() => setAttachedQuote(undefined)}
+            newComment={newComment}
             editing={editing !== undefined}
             highlightedCommentNumber={highlight?.commentNumber}
             landingComment={landingComment}
@@ -1411,7 +1382,6 @@ function Conflicts({ details, choices, onChoose }: ConflictsProps) {
 
 interface CommentsProps {
   readonly docRef: string;
-  readonly content: string;
   readonly outline: DocOutline;
   readonly comments: readonly DocCommentDto[];
   readonly actorsByHandle: ReadonlyMap<string, ActorDto>;
@@ -1425,10 +1395,8 @@ interface CommentsProps {
   readonly commentBoxRef: RefObject<HTMLTextAreaElement | null>;
   /** Live text selected inside `.doc-prose`. */
   readonly liveQuote: QuoteCheck | undefined;
-  /** Quote explicitly attached to the comment composer, if any. */
-  readonly attachedQuote: string | undefined;
-  onAttachQuote(quote: string): void;
-  onClearQuote(): void;
+  /** The Doc's unsent new comment, shared with the popup beside a selection. */
+  readonly newComment: DocCommentDraftState;
   /** While the text is being edited, drafts are published by saving it. */
   readonly editing: boolean;
   readonly highlightedCommentNumber?: number | undefined;
@@ -1438,7 +1406,6 @@ interface CommentsProps {
 
 function Comments({
   docRef,
-  content,
   outline,
   comments,
   actorsByHandle,
@@ -1449,9 +1416,7 @@ function Comments({
   onCollapse,
   commentBoxRef,
   liveQuote,
-  attachedQuote,
-  onAttachQuote,
-  onClearQuote,
+  newComment,
   editing,
   highlightedCommentNumber,
   landingComment,
@@ -1460,10 +1425,7 @@ function Comments({
 }: CommentsProps) {
   const { api } = useSession();
   const queries = useQueryClient();
-  const [body, setBody] = useState("");
-  const [draft, setDraft] = useState(false);
   const [busy, setBusy] = useState(false);
-  const mentions = useMentions(docRef, commentBoxRef, body, setBody, busy);
   const [error, setError] = useState<string | undefined>();
   const [resolvedChoice, setShowResolved] = useState<boolean>();
   const refresh = (): Promise<void> => queries.invalidateQueries({ queryKey: ["docs"] });
@@ -1475,8 +1437,6 @@ function Comments({
   const showResolved = resolvedChoice ?? (landingComment !== undefined && resolved.some((thread) => holdsComment(thread, landingComment)));
   const draftThreads = threads.filter((thread) => thread.root.state === "draft");
   const drafts = draftsOf(comments).length;
-
-  const activeQuote = attachedQuote !== undefined ? checkQuote(attachedQuote, content) : undefined;
 
   const act = (work: Promise<unknown>, after?: () => void): void => {
     setBusy(true);
@@ -1490,27 +1450,8 @@ function Comments({
       .finally(() => setBusy(false));
   };
 
-  const canSubmit = !busy && body.trim() !== "" && (activeQuote === undefined || activeQuote.ok);
-
-  const submitComment = (): void => {
-    if (!canSubmit) return;
-    act(
-      api.comment(docRef, {
-        body: body.trim(),
-        ...(activeQuote?.ok === true ? { quote: activeQuote.quote } : {}),
-        ...(draft ? { draft: true } : {}),
-      }),
-      () => {
-        setBody("");
-        onClearQuote();
-      },
-    );
-  };
-
-  const onSubmit = (event: FormEvent): void => {
-    event.preventDefault();
-    submitComment();
-  };
+  const offer = liveQuote === undefined ? undefined : docSelectionOffer(liveQuote, newComment.draft);
+  const kept = newComment.draft;
 
   const displayedOpenCount = loading ? fallbackOpenCount : open.length;
 
@@ -1594,120 +1535,42 @@ function Comments({
             />
           ))}
       </div>
-      <form onSubmit={onSubmit} className="flex min-h-0 flex-col gap-2 border-t border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-900">
-        <div className="flex flex-wrap items-center gap-1.5 text-xs">
-          {attachedQuote === undefined && liveQuote !== undefined ? (
-            liveQuote.ok ? (
-              <button
-                type="button"
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => {
-                  onAttachQuote(liveQuote.quote);
-                  commentBoxRef.current?.focus({ preventScroll: true });
-                }}
-                className="inline-flex h-5 items-center gap-1 rounded-md border border-signal-300 bg-signal-50 px-2 text-[11px] font-medium text-signal-800 transition-colors hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700 dark:bg-signal-950/70 dark:text-signal-200"
-              >
-                Quote selection
-              </button>
-            ) : (
-              <span className="min-w-0 flex-1 truncate text-amber-800 dark:text-amber-300" title={liveQuote.reason}>
-                {liveQuote.reason}
-              </span>
-            )
-          ) : attachedQuote !== undefined ? (
+      {error !== undefined && (
+        <p role="alert" className={`${ALERT} mx-3 mb-2 text-xs`}>
+          {error}
+        </p>
+      )}
+      <DocCommentComposer
+        docRef={docRef}
+        outline={outline}
+        state={newComment}
+        variant="pane"
+        fieldRef={commentBoxRef}
+        header={
+          offer?.kind === "invalid" ? (
+            <span className="min-w-0 flex-1 truncate text-amber-800 dark:text-amber-300" title={offer.reason}>
+              {offer.reason}
+            </span>
+          ) : offer !== undefined && offer.quote !== kept?.quote ? (
+            <button
+              type="button"
+              onMouseDown={(event) => event.preventDefault()}
+              onClick={() => {
+                newComment.update({ quote: offer.quote });
+                window.getSelection()?.removeAllRanges();
+                commentBoxRef.current?.focus({ preventScroll: true });
+              }}
+              className="inline-flex h-5 items-center gap-1 rounded-md border border-signal-300 bg-signal-50 px-2 text-[11px] font-medium text-signal-800 transition-colors hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700 dark:bg-signal-950/70 dark:text-signal-200"
+            >
+              {offer.kind === "move" ? "Move comment here" : "Quote selection"}
+            </button>
+          ) : kept?.quote !== undefined ? (
             <span className="font-medium text-ink-700 dark:text-ink-200">Quoting selection</span>
           ) : (
             <span className="text-ink-400 dark:text-ink-500">Whole Doc · select text to quote</span>
-          )}
-          <button
-            type="button"
-            aria-pressed={draft}
-            onClick={() => setDraft((now) => !now)}
-            className={`ml-auto inline-flex h-5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
-              draft
-                ? "border-amber-500/60 bg-amber-50 text-amber-950 dark:border-amber-400/50 dark:bg-amber-950/60 dark:text-amber-100"
-                : "border-ink-200 bg-white text-ink-600 hover:bg-ink-100 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-300 dark:hover:bg-ink-800"
-            }`}
-          >
-            {draft && <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />}
-            <span>Draft</span>
-          </button>
-        </div>
-
-        {activeQuote !== undefined &&
-          (activeQuote.ok ? (
-            <div
-              data-doc-attached-quote
-              className="flex min-h-9 items-start gap-1.5 rounded-md border border-ink-200/80 bg-white px-2.5 py-1.5 text-xs text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300"
-            >
-              <p className="max-h-28 min-w-0 flex-1 self-stretch overflow-y-auto break-words whitespace-pre-wrap">
-                {outline.text.excerpt(activeQuote.start, activeQuote.quote)}
-              </p>
-              <button
-                type="button"
-                aria-label="Remove quoted text"
-                title="Remove quoted text"
-                onClick={onClearQuote}
-                className={`${ICON_BUTTON_SM} -my-0.5 -mr-1`}
-              >
-                <Icon name="close" className="size-3.5" />
-              </button>
-            </div>
-          ) : (
-            <div className="flex items-start gap-1.5 rounded-md border border-amber-300/80 bg-amber-50/80 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200">
-              <p className="min-w-0 flex-1 break-words">{activeQuote.reason}</p>
-              <button
-                type="button"
-                aria-label="Remove quoted text"
-                title="Remove quoted text"
-                onClick={onClearQuote}
-                className={`${ICON_BUTTON_SM} -my-0.5 -mr-1`}
-              >
-                <Icon name="close" className="size-3.5" />
-              </button>
-            </div>
-          ))}
-
-        <div className="relative">
-          {mentions.list}
-          <textarea
-            {...mentions.fieldProps}
-            ref={commentBoxRef}
-            aria-label="New comment"
-            placeholder={attachedQuote !== undefined ? "Comment on the quoted text…" : "Comment on the whole Doc…"}
-            rows={2}
-            maxLength={MAX_DOC_COMMENT_LENGTH}
-            className={`${FIELD} w-full resize-y`}
-            value={body}
-            // Clearing it once posted must not take what was typed meanwhile.
-            readOnly={busy}
-            onChange={(event) => {
-              setBody(event.target.value);
-              mentions.onChange(event);
-            }}
-            onKeyDown={(event) => {
-              if (mentions.onKeyDown(event)) return;
-              if (isCommentSubmitChord(event, mentions.isComposingKey(event))) {
-                event.preventDefault();
-                if (!event.repeat) submitComment();
-              }
-            }}
-          />
-        </div>
-        {error !== undefined && (
-          <p role="alert" className={`${ALERT} text-xs`}>
-            {error}
-          </p>
-        )}
-        <div className="flex items-center justify-between gap-2">
-          <button type="submit" className={PRIMARY_BUTTON} disabled={!canSubmit}>
-            {draft ? "Save draft" : "Comment"}
-          </button>
-          <span aria-hidden="true" className="font-mono text-[11px] text-ink-400 max-sm:hidden dark:text-ink-500">
-            ⌘↵
-          </span>
-        </div>
-      </form>
+          )
+        }
+      />
     </aside>
   );
 }

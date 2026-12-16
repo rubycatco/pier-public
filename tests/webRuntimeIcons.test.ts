@@ -98,6 +98,22 @@ async function assertSingleBrandLoaded(scope: Locator, runtime: "claude" | "anti
   expect(info.complete && info.naturalWidth > 0, `${label}: ${runtime} loaded`).toBe(true);
 }
 
+/**
+ * Opens a `Select` and returns its own popup, found through the trigger's `aria-controls`. A page-wide
+ * `getByRole("listbox")` is not unique here: a popup that has just closed stays visible while it fades out, so
+ * for a moment the page holds that one and the next one opened (T-858).
+ */
+async function openSelect(page: Page, trigger: Locator): Promise<Locator> {
+  await trigger.click();
+  let popupId: string | null = null;
+  await expect
+    .poll(async () => (popupId = await trigger.getAttribute("aria-controls")), { message: "the trigger names its open popup" })
+    .not.toBeNull();
+  const popup = page.locator(`[role="listbox"][id="${popupId}"]`);
+  await popup.waitFor();
+  return popup;
+}
+
 async function installRuntimeUsageMocks(page: Page): Promise<void> {
   await page.route((url) => url.pathname === "/api/runners", async (route) => {
     const resp = await route.fetch();
@@ -380,10 +396,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         const runtimeFilterTrigger = agentsSection.locator('button[aria-label="Filter agents by runtime"]');
         await runtimeFilterTrigger.waitFor();
         expect(await runtimeFilterTrigger.locator("[data-runtime-icon]").count()).toBe(0);
-        await runtimeFilterTrigger.click();
-
-        const popup = page.getByRole("listbox");
-        await popup.waitFor();
+        const popup = await openSelect(page, runtimeFilterTrigger);
         await assertSingleBrandLoaded(popup.getByRole("option", { name: /^Claude Code/ }), "claude", `Filter option (${scheme})`);
         await assertCodexThemeVariant(popup.getByRole("option", { name: /^Codex/ }), scheme, `Filter option (${scheme})`);
         await assertSingleBrandLoaded(popup.getByRole("option", { name: /^Antigravity/ }), "antigravity", `Filter option (${scheme})`);
@@ -395,6 +408,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         expect(await popup.getByRole("option", { name: /^No runtime/ }).locator("[data-runtime-icon]").count()).toBe(0);
 
         await popup.getByRole("option", { name: /^Codex/ }).click();
+        await popup.waitFor({ state: "hidden" });
         await assertCodexThemeVariant(runtimeFilterTrigger, scheme, `Filter trigger Codex (${scheme})`);
         expect((await runtimeFilterTrigger.textContent()) ?? "").toContain("Codex");
 
@@ -403,20 +417,19 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         const addAgentForm = page.getByRole("form", { name: "Add an agent" });
         const createRuntimeTrigger = addAgentForm.locator('button[aria-label="Runtime"]');
         await assertSingleBrandLoaded(createRuntimeTrigger, "claude", `Create-agent trigger default (${scheme})`);
-        await createRuntimeTrigger.click();
-        const createPopup = page.getByRole("listbox");
-        await createPopup.waitFor();
+        const createPopup = await openSelect(page, createRuntimeTrigger);
         await assertSingleBrandLoaded(createPopup.getByRole("option", { name: "Claude Code", exact: true }), "claude", `Create option (${scheme})`);
         await assertCodexThemeVariant(createPopup.getByRole("option", { name: "Codex", exact: true }), scheme, `Create option (${scheme})`);
         await assertSingleBrandLoaded(createPopup.getByRole("option", { name: "Antigravity", exact: true }), "antigravity", `Create option (${scheme})`);
         // Keyboard selection preserves plain-text typeahead / arrow navigation
         await page.keyboard.type("ant");
         await page.keyboard.press("Enter");
+        await createPopup.waitFor({ state: "hidden" });
         await assertSingleBrandLoaded(createRuntimeTrigger, "antigravity", `Create-agent keyboard typeahead (${scheme})`);
         expect((await createRuntimeTrigger.textContent()) ?? "").toBe("Antigravity");
-        await createRuntimeTrigger.click();
-        await createPopup.waitFor();
-        await createPopup.getByRole("option", { name: "Codex", exact: true }).click();
+        const reopenedCreatePopup = await openSelect(page, createRuntimeTrigger);
+        await reopenedCreatePopup.getByRole("option", { name: "Codex", exact: true }).click();
+        await reopenedCreatePopup.waitFor({ state: "hidden" });
         await assertCodexThemeVariant(createRuntimeTrigger, scheme, `Create-agent trigger Codex (${scheme})`);
         expect((await createRuntimeTrigger.textContent()) ?? "").toBe("Codex");
 
@@ -537,9 +550,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       await page.getByRole("button", { name: "Add an agent" }).click();
       const addAgentForm = page.getByRole("form", { name: "Add an agent" });
       const runtimeTrigger = addAgentForm.locator('button[aria-label="Runtime"]');
-      await runtimeTrigger.click();
-      const popup = page.getByRole("listbox");
-      await popup.waitFor();
+      const popup = await openSelect(page, runtimeTrigger);
       await assertCodexThemeVariant(popup.getByRole("option", { name: "Codex", exact: true }), "dark", "Phone Add-agent picker");
       const popupBox = await popup.boundingBox();
       expect(popupBox).not.toBeNull();
@@ -548,6 +559,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       await assertPhoneFit("Phone Add-agent runtime picker open");
 
       await popup.getByRole("option", { name: "Codex", exact: true }).click();
+      await popup.waitFor({ state: "hidden" });
       await assertCodexThemeVariant(runtimeTrigger, "dark", "Phone Add-agent trigger after selecting Codex");
       await assertPhoneFit("Phone Add-agent with Codex selected");
       await addAgentForm.getByRole("button", { name: "Cancel" }).click();
@@ -556,14 +568,13 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
       const agentsSection = page.locator("section#manage-agents");
       await agentsSection.getByRole("button", { name: "Filter agents" }).click();
       const filterTrigger = agentsSection.locator('button[aria-label="Filter agents by runtime"]');
-      await filterTrigger.click();
-      const filterPopup = page.getByRole("listbox");
-      await filterPopup.waitFor();
+      const filterPopup = await openSelect(page, filterTrigger);
       const filterPopupBox = await filterPopup.boundingBox();
       expect(filterPopupBox).not.toBeNull();
       expect(filterPopupBox!.x).toBeGreaterThanOrEqual(0);
       expect(filterPopupBox!.x + filterPopupBox!.width).toBeLessThanOrEqual(375);
       await filterPopup.getByRole("option", { name: /^Codex \(/ }).click();
+      await filterPopup.waitFor({ state: "hidden" });
       await assertCodexThemeVariant(filterTrigger, "dark", "Phone Filter trigger Codex");
       await assertPhoneFit("Phone Manage runtime filter applied");
 

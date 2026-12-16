@@ -8,6 +8,8 @@
  *   are confirmed empty; never flags `Asking @agent` (`waiting`), human-assigned
  *   Tasks, older-server payloads omitting queue state, or stale cached empty arrays after a query failure.
  * - Puts a Task nobody works on until its wake in Waiting, including when the wake is due.
+ * - Puts a question to an agent under Running while that agent has a Run in the workroom, and folds a Task that only
+ *   waits for a repeating wake under Waiting's Back later (D-166).
  */
 
 import { expect } from "vitest";
@@ -392,6 +394,88 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
     } finally {
       // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }, 35_000);
+
+  it("puts a question to an agent under Running while that agent works on it, and folds routine work under Back later (D-166)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const helper = "helper891";
+    await api("POST", "/api/agents", { handle: helper, runtime: "claude" });
+    const { task: handed } = await api<TaskResponse>("POST", "/api/tasks", { title: "T-891 handed to another agent", assignee: workspace.agent.handle });
+    await api("PATCH", `/api/tasks/${handed.ref}`, { status: "in_progress" });
+    await api("PATCH", `/api/tasks/${handed.ref}`, { status: "waiting", waiting_on: "answer", waiting_for: helper, waiting_note: "Can you check the numbers?" });
+    const { task: routine } = await api<TaskResponse>("POST", "/api/tasks", { title: "T-891 routine with a daily wake", assignee: workspace.agent.handle });
+    await api("PATCH", `/api/tasks/${routine.ref}`, { status: "in_progress" });
+
+    const nowMs = Date.now();
+    const isoOffset = (ms: number): string => new Date(nowMs + ms).toISOString();
+    const wakes: WakesResponse = {
+      wakes: [{
+        number: 891,
+        agent_handle: workspace.agent.handle,
+        conversation: { id: routine.workroom_conversation_id, kind: "task", name: null, target: routine.ref },
+        due_at: isoOffset(3 * 60 * 60_000),
+        reason: "Daily merge list",
+        created_at: isoOffset(-60_000),
+        every: "1d",
+      }],
+    };
+    const helperRun: RunsResponse["runs"][number] = {
+      id: "00000000-0000-4000-8000-000000000891",
+      agent_handle: helper,
+      runner_id: workspace.runnerId,
+      runner_name: "mini",
+      runtime: "claude",
+      for_task: true,
+      status: "running",
+      conversation: { id: handed.workroom_conversation_id, kind: "task", name: null, target: handed.ref },
+      started_at: isoOffset(-60_000),
+      side_question: { available: true },
+      activity: "Reading the numbers",
+      last_activity_at: isoOffset(-1_000),
+    };
+    let runs: RunsResponse = { runs: [], limits: [], queued: [] };
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+    const page = await context.newPage();
+    try {
+      await page.route("**/api/wakes*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(wakes) }));
+      await page.route("**/api/runs", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(runs) }));
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      const cardIn = (column: string, ref: string) => page.locator(`section[aria-labelledby="board-column-${column}"] [data-task-card="${ref}"]`);
+      const card = (ref: string) => page.locator("li").filter({ has: page.locator(`[data-task-card="${ref}"]`) });
+
+      // Nobody works on the question: it waits, handed to the agent it asks.
+      await expect.poll(() => cardIn("waiting", handed.ref).count()).toBe(1);
+      expect(await card(handed.ref).textContent()).toContain(`Handed to @${helper} · not working on it now`);
+
+      // The routine Task folds under Waiting, out of its cards, and says when it comes back.
+      const fold = page.locator('section[aria-labelledby="board-column-waiting"] details[data-later-fold]');
+      await expect.poll(() => fold.locator("summary").textContent()).toContain("Back later1");
+      expect(await cardIn("waiting", routine.ref).count()).toBe(0);
+      await fold.locator("summary").click();
+      const row = fold.locator(`[data-back-later-target="${routine.ref}"]`);
+      expect(await row.textContent()).toContain("Back ");
+      expect(await row.textContent()).toContain("every day");
+
+      // The agent it asks starts work in the workroom: the card moves to Running, still saying whose it is and for how long.
+      runs = { ...runs, runs: [helperRun] };
+      await page.reload({ waitUntil: "networkidle" });
+      await expect.poll(() => cardIn("running", handed.ref).count()).toBe(1);
+      const text = (await card(handed.ref).textContent()) ?? "";
+      expect(text).toContain(`Handed to @${helper} · working on it`);
+      expect(text).toContain(`@${helper}: Reading the numbers`);
+      expect(text).toContain(`@${workspace.agent.handle}`);
+
+      // Its Run ends: back in Waiting.
+      runs = { ...runs, runs: [{ ...helperRun, status: "idle" }] };
+      await page.reload({ waitUntil: "networkidle" });
+      await expect.poll(() => cardIn("waiting", handed.ref).count()).toBe(1);
+    } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }

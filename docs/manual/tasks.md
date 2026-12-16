@@ -1,6 +1,6 @@
 ---
 title: Tasks
-description: A Task's statuses and which moves are refused, what its own session is given, briefs, dependencies, reports back to the message it came from, reopening, and who can see it.
+description: A Task's statuses and which moves are refused, what its own session is given, briefs, the outcome label it inherits, dependencies, reports back to the message it came from, reopening, and who can see it.
 ---
 
 # Tasks
@@ -50,9 +50,30 @@ A person may put off what a Task waits on them for (**Later**): the Task stays w
 
 A Task asked for in a direct conversation but done by someone not in it: `--from-msg @x:12 --home '#ch'` (a public channel) or `--from-msg @x:12 --everyone`. It still reports back in the direct conversation, which the two can read anyway; whoever sees only the Task is not shown the message. Any other Home than the message's is refused, since what the Task reports there would reach whoever joins that conversation later.
 
+## The work it is part of (`outcome` label)
+
+Tasks for one piece of work carry the label `outcome=D-n`, the Doc that says what the work is for. A Task you create in the session of a Task labelled `outcome=D-n` gets that label too, so you need not repeat it:
+
+- `--label outcome=D-9` gives it another one instead; `--no-label outcome` leaves it out, as for a fix you happened on that is not part of the work. Later: `pier task update T-n --no-label outcome`.
+- Your output and the new workroom's first event say where the label came from.
+- Nothing is inherited from a Task without such a label, outside a Task's session, from the message named by `--from-msg`, or when the new Task's Home would show it to someone who cannot see the Task it comes from (a Task of a private channel or direct conversation made with another Home). Other labels are never inherited.
+
+## From a Doc (`--from-doc`)
+
+`pier task create "<title>" --from-doc D-12 --quote "<text of the line>" --brief <file>`:
+
+- Home: the Doc's. Another only when everyone sees the Doc. Label: `outcome=D-12`, over a session's (`--label`/`--no-label outcome` as above).
+- The brief starts with a `>` quote of where it comes from; a name there calls nobody.
+- `--quote` appends ` (T-n)` to that line as the Doc's next version, in the same step. The text must occur once, on one line, outside code, in a working Doc, or no Task is made. Your output gives the version.
+- Not with `--from-msg`. On the web: select a line, then **Task**; or `c` on a Doc.
+
 ## Dependencies
 
 `--depends-on T-10` keeps the new Task in todo, and claiming it is refused with `TASK_BLOCKED` until T-10 is **done** (a canceled dependency holds it up for good). When the last one is done, its workroom says "Nothing holds this up now", which wakes its assignee. Cycles are refused with `DEPENDENCY_CYCLE`. To split work off a Task that is still in progress, do not make it depend on that Task: cross-reference the two in their text.
+
+## The Doc it is part of
+
+The label `outcome=D-12` puts a Task under the Doc of the work it is part of. The Doc's page and `pier doc show D-12` (also `--outline`) then count it in the Doc's progress. Set or remove it with `pier task update T-n --label outcome=D-12` or `--no-label outcome`; a person can also change it on the Task's page.
 
 ## Reopening
 

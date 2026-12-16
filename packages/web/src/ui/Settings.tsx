@@ -299,6 +299,7 @@ const MANAGE_LINKS = [
   ["computers", "Computers", "Task slots, pairing and account limits"],
   ["channels", "Channels", "Members, watching and guides"],
   ["repeating-wakes", "Repeating wakes", "Schedules and cancellations"],
+  ["github", "GitHub", "Pull request results within seconds"],
 ] as const;
 
 function ManageLinks() {

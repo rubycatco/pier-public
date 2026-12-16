@@ -12,7 +12,7 @@
 import { WebSocketServer, type WebSocket } from "ws";
 
 import { daemonFrameSchema, parseFrame } from "@pier/shared/core";
-import { HEARTBEAT_INTERVAL_MS, type DaemonFrame, type ServerFrame } from "@pier/shared/protocol";
+import { DAEMON_FRAME_MAX_BYTES, HEARTBEAT_INTERVAL_MS, type DaemonFrame, type ServerFrame } from "@pier/shared/protocol";
 
 import { timeTick } from "../slowOperations.ts";
 import { authenticateRunner } from "../auth/tokens.ts";
@@ -23,9 +23,15 @@ export interface DaemonHubOptions {
   readonly db: DbPool;
   /** A frame from the runner's current connection. Heartbeats are answered here and not passed on. */
   readonly onFrame: (runnerId: string, frame: Exclude<DaemonFrame, { type: "ping" | "pong" }>) => void;
-  /** The runner's connection is gone, or was replaced by a new one that has yet to say `runner:ready`. */
-  readonly onDisconnect: (runnerId: string) => void;
+  /**
+   * The runner's connection is gone, or was replaced by a new one that has yet to say `runner:ready`. `restarting`
+   * when it went because a server is restarting: this one closing, or a server it came through (ha/forward.ts)
+   * closing it with 1012. The daemon then reconnects at once and sends again what it had not had answered.
+   */
+  readonly onDisconnect: (runnerId: string, how: { readonly restarting: boolean }) => void;
   readonly heartbeatMs?: number;
+  /** Whether frames may be sent now (ha/, T-849): a primary of several that is past its deadline sends none. */
+  readonly canSend?: () => boolean;
 }
 
 export interface DaemonHub {
@@ -44,16 +50,17 @@ interface Connection {
   lastHeardAt: number;
 }
 
-const MAX_FRAME_BYTES = 1_000_000;
 const CLOSE_REPLACED = 4001;
-const CLOSE_SHUTTING_DOWN = 1001;
+/** Service Restart: this server is going away and another, or this one restarted, takes the daemon at once. */
+export const CLOSE_RESTARTING = 1012;
 
 const transmit = (socket: WebSocket, frame: ServerFrame): void => socket.send(JSON.stringify(frame));
 
 export function createDaemonHub(options: DaemonHubOptions): DaemonHub {
   const heartbeatMs = options.heartbeatMs ?? HEARTBEAT_INTERVAL_MS;
-  const sockets = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
+  const sockets = new WebSocketServer({ noServer: true, maxPayload: DAEMON_FRAME_MAX_BYTES });
   const connections = new Map<string, Connection>();
+  let closing = false;
 
   const accept = (runnerId: string, socket: WebSocket): void => {
     const connection: Connection = { socket, lastHeardAt: Date.now() };
@@ -62,7 +69,7 @@ export function createDaemonHub(options: DaemonHubOptions): DaemonHub {
     const previous = connections.get(runnerId);
     connections.set(runnerId, connection);
     if (previous !== undefined) {
-      options.onDisconnect(runnerId);
+      options.onDisconnect(runnerId, { restarting: false });
       previous.socket.close(CLOSE_REPLACED, "Replaced by a newer connection of the same runner");
     }
 
@@ -78,10 +85,10 @@ export function createDaemonHub(options: DaemonHubOptions): DaemonHub {
       else if (parsed.value.type !== "pong") options.onFrame(runnerId, parsed.value);
     });
     socket.on("error", (error) => console.warn(`Runner ${runnerId}'s connection failed: ${error.message}`));
-    socket.on("close", () => {
+    socket.on("close", (code) => {
       if (!isCurrent()) return;
       connections.delete(runnerId);
-      options.onDisconnect(runnerId);
+      options.onDisconnect(runnerId, { restarting: closing || code === CLOSE_RESTARTING });
     });
   };
 
@@ -114,6 +121,7 @@ export function createDaemonHub(options: DaemonHubOptions): DaemonHub {
 
     isConnected: (runnerId) => connections.has(runnerId),
     send(runnerId, frame) {
+      if (options.canSend?.() === false) return false;
       const connection = connections.get(runnerId);
       if (connection === undefined || connection.socket.readyState !== connection.socket.OPEN) return false;
       transmit(connection.socket, frame);
@@ -121,8 +129,9 @@ export function createDaemonHub(options: DaemonHubOptions): DaemonHub {
     },
 
     async close() {
+      closing = true;
       clearInterval(heartbeat);
-      for (const { socket } of connections.values()) socket.close(CLOSE_SHUTTING_DOWN, "The server is shutting down");
+      for (const { socket } of connections.values()) socket.close(CLOSE_RESTARTING, "The server is restarting");
       await new Promise<void>((resolve) => sockets.close(() => resolve()));
     },
   };

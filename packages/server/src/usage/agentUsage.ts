@@ -33,6 +33,7 @@ import { actors, conversations, runTurnUsage, runners, runs, tasks, type ModelTo
 import { AgentNotFoundError, InvalidRequestError } from "../errors.ts";
 import { costOf, countsOfRun, less, lessByModel, NO_COUNTS, spentNothing, sumCosts, sumTokens, tokensOf, type Counts, type Spending } from "./cost.ts";
 import { CURRENT_PRICE_VERSION } from "./prices.ts";
+import { actorNamed } from "../actors/handles.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1_000;
 const PERIOD_MS: Readonly<Record<UsagePeriod, number | null>> = { "24h": DAY_MS, "7d": 7 * DAY_MS, all: null };
@@ -155,7 +156,7 @@ async function readAgentUsage(
   const [agent] = await db
     .select({ id: actors.id })
     .from(actors)
-    .where(and(eq(actors.handle, wanted), eq(actors.kind, "agent")));
+    .where(and(actorNamed(wanted), eq(actors.kind, "agent")));
   if (agent === undefined) throw new AgentNotFoundError(handle);
 
   const span = PERIOD_MS[period];

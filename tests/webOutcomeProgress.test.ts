@@ -49,4 +49,49 @@ describeWeb("A Doc's progress (T-593)", () => {
       await context.close();
     }
   });
+
+  it("shows a Task's Doc on its page as a link, and takes the Task out of the Doc's progress when it is removed there (T-898)", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The label route", content: "# The label route\n" });
+    const { doc: other } = await api<DocResponse>("POST", "/api/docs", { title: "Another route", content: "# Another route\n" });
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Wrongly filed", assignee: agent.handle, labels: { outcome: doc.ref, topic: "ios" } });
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${task.ref}`, { waitUntil: "networkidle" });
+      const labels = page.locator(`[data-task-labels="${task.ref}"]`);
+      const link = labels.getByRole("link", { name: doc.ref, exact: true });
+      await link.waitFor();
+      expect(await link.getAttribute("href")).toBe(`#/d/${doc.ref}`);
+      await expect.poll(() => link.getAttribute("title")).toBe(`${doc.ref} The label route`);
+      expect(await labels.innerText()).toContain("topic=ios");
+
+      // Moved to another Doc by its number, then taken out of any.
+      await labels.getByRole("button", { name: "Labels", exact: true }).click();
+      const field = page.getByRole("combobox", { name: "Another Doc this Task is part of" });
+      await field.fill(other.ref);
+      await page.getByRole("option", { name: `${other.ref} Another route` }).click();
+      expect(await field.inputValue()).toBe(`${other.ref} Another route`);
+      await page.getByRole("button", { name: "Move", exact: true }).click();
+      await labels.getByRole("link", { name: other.ref, exact: true }).waitFor();
+      await page.getByRole("button", { name: "Remove", exact: true }).click();
+      await expect.poll(() => labels.getByRole("link").count()).toBe(0);
+
+      await page.reload({ waitUntil: "networkidle" });
+      await labels.waitFor();
+      expect(await labels.getByRole("link").count()).toBe(0);
+      expect(await labels.innerText()).toContain("topic=ios");
+      expect((await api<TaskResponse>("GET", `/api/tasks/${task.ref}`)).task.labels).toEqual({ topic: "ios" });
+
+      await page.goto(`${server.url}/#/d/${other.ref}`, { waitUntil: "networkidle" });
+      await page.getByRole("heading", { name: "Another route" }).first().waitFor();
+      expect(await page.locator(`[data-outcome-progress="${other.ref}"]`).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
 });

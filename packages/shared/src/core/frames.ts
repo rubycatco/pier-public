@@ -22,11 +22,15 @@ import {
   type WebClientFrame,
   MAX_TASK_LABEL_VALUE_LENGTH,
   TASK_REF_PATTERN,
+  PR_FEEDBACK_PER_PR,
+  PR_FEEDBACK_SAID_MAX,
+  PR_FEEDBACK_SIGNERS_MAX,
 } from "../protocol/index.ts";
 
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { idleStopMinutes, absolutePath } from "./fields.ts";
+import { prFeedbackId, prFeedbackSchema } from "./prFeedback.ts";
 
 // --- Daemon protocol (docs/SUBSTRATE_AND_STACK.md §2.1) ---
 // Unknown fields are dropped, not refused, so that either side can be upgraded first.
@@ -275,6 +279,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
                   .array(z.object({ kind: z.enum(["code", "security"]), status: z.string().min(1).max(50), findings: z.boolean().nullable() }))
                   .max(2)
                   .optional(),
+                feedback: z.array(prFeedbackSchema).max(PR_FEEDBACK_PER_PR).optional(),
               }),
             )
             .max(100),
@@ -389,6 +394,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     idle_stop_minutes: idleStopMinutes.optional(),
     run_id: runId,
     agent_handle: z.string().min(1),
+    current_handle: z.string().min(1).optional(),
     runtime: z.string().min(1),
     model: z.string().min(1).optional(),
     effort: z.string().min(1).optional(),
@@ -443,9 +449,11 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
           task_ref: taskRefText,
           workspaces: z.array(z.object({ repo_path: absolutePath, branch: z.string().min(1).max(500) })).max(100),
           since: z.iso.datetime({ offset: true }),
+          said_feedback: z.array(prFeedbackId).max(PR_FEEDBACK_SAID_MAX).optional(),
         }),
       )
       .max(500),
+    signers: z.array(z.string().min(1).max(32)).max(PR_FEEDBACK_SIGNERS_MAX).optional(),
   }),
   z.object({ type: z.literal("bg:stop"), id: z.string().min(1).max(100) }),
   pingSchema,

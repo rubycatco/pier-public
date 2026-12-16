@@ -15,7 +15,7 @@ import {
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
-import { prLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
+import { handoffLabel, prLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
@@ -35,6 +35,7 @@ import {
 import { BoardIcon } from "./BoardIcon.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
+import { OutcomeDocLink } from "./TaskLabels.tsx";
 import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
@@ -80,6 +81,7 @@ export function Card({
   const { task, inbox, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
   const merged = inView?.pr === false ? null : mergedPrsChip(task.merged_prs, task.status);
   const closed = task.status === "done" || task.status === "canceled";
+  const outcome = outcomeOf(task.labels);
   const liveActivity = card.working ? describeTaskActivity(task, runs, now) : null;
   const scheduledWake = useMemo(
     () =>
@@ -109,7 +111,9 @@ export function Card({
     () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole }) : { headline: null, full: null, hasMore: false }),
     [isWaiting, task.waiting_note, whole],
   );
-  const heading = isWaiting ? (asking ? waitLabel(task, false) : waitingHeading(task)) : "";
+  // A question to an agent reads as handed to it, in Running and in Waiting alike (D-166 ①).
+  const handoff = asking ? handoffLabel(task.waiting_for, card.handedOffAtWork) : null;
+  const heading = isWaiting ? (handoff ?? waitingHeading(task)) : "";
   const age = waitAge(task, now);
   const prs = inView?.pr === false ? null : prLabel(task.watched_prs, now);
   const shownPrompt = expanded ? prompt.full : prompt.headline;
@@ -167,8 +171,8 @@ export function Card({
       >
         {isWaiting && (
           <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"}`}>
-            <span className="min-w-0 break-words">{showWaitingBox ? heading : waitLabel(task, waitsOnMe)}</span>
-            {age && <span className="shrink-0 tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
+            <span className="min-w-0 break-words">{handoff ?? (showWaitingBox ? heading : waitLabel(task, waitsOnMe))}</span>
+            {age && <span className="shrink-0 tabular-nums"><span className="sr-only">{handoff === null ? "Waiting for " : "Handed over for "}</span>{age}</span>}
           </p>
         )}
         {urgent !== null && (
@@ -345,10 +349,8 @@ export function Card({
               {task.home.kind === "private" && <span className="sr-only"> (private channel)</span>}
             </span>
           )}
-          {outcomeOf(task.labels) !== undefined && (
-            <span className="shrink-0 font-mono text-[11px]" title={`Part of the work of ${outcomeOf(task.labels)}`}>
-              {outcomeOf(task.labels)}
-            </span>
+          {outcome !== undefined && (
+            <OutcomeDocLink doc={outcome} className="relative z-10 shrink-0 font-mono text-[11px] underline decoration-ink-300 underline-offset-2 hover:text-ink-900 hover:decoration-ink-500 dark:decoration-ink-600 dark:hover:text-ink-100" />
           )}
           {inView?.labels.map((name) =>
             !Object.hasOwn(task.labels, name) ? null : (

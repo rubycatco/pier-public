@@ -184,7 +184,7 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
   const cardQuestions = [
     { text: "Merge PR #312 now?", options: [{ text: "Merge now" }, { text: "After I add screenshots", detail: "About 20 minutes more" }] },
     { text: "Which docs should change with it?", multi: true, options: [{ text: "pier manual" }, { text: "D-2" }, { text: "README" }] },
-    { text: "Deploy to prod after merging?", options: [{ text: "Deploy now", detail: "v50 deploys right after the merge" }, { text: "Not yet" }] },
+    { text: "Deploy to prod after merging?", options: [{ text: "Deploy now", detail: "v50 deploys right after the merge" }, { text: "Not yet: hold it for the next release with the other web fixes" }] },
   ];
   const askCard = async (ref: string) => {
     await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, keel.token);
@@ -208,7 +208,7 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     answer: [
       '1. Merge PR #312 now? → "Merge now"',
       '2. Which docs should change with it? → "pier manual", "D-2"; other: "the API doc"',
-      '3. Deploy to prod after merging? → "Not yet"',
+      '3. Deploy to prod after merging? → "Not yet: hold it for the next release with the other web fixes"',
     ].join("\n"),
     waiting_event_id: await askCard(answeredQuestions),
   });

@@ -1,11 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
-import {
-  formatWakeWait,
-  type ActorDto,
-  type AgentDetailsResponse,
-} from "@pier/shared/protocol";
+import { formatWakeWait, type ActorDto, type AgentDetailsResponse } from "@pier/shared/protocol";
 
 import {
   AGENT_DETAIL_TAB_LABEL,
@@ -14,18 +10,19 @@ import {
   describeAgentHealth,
   exactCount,
   inputTokens,
-  runtimeName,
   stepAgentDetailTab,
   usageInFull,
   type AgentDetailTab,
-  type AgentRunnerState,
 } from "../agents/agentDetails.ts";
-import { hashForConversation, hashForDebug, hashForTarget, MANAGE_HASH, RUNS_HASH } from "../routes.ts";
+import { hashForConversation, hashForTarget, MANAGE_HASH, RUNS_HASH } from "../routes.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
+import { AgentCollab } from "./AgentCollab.tsx";
+import { AgentConfiguration, SECTION_HEADING, useCanEditAgent } from "./AgentConfiguration.tsx";
 import { AgentMcp } from "./AgentMcp.tsx";
 import { AgentMcpGrants } from "./AgentMcpGrants.tsx";
 import { AgentMemory } from "./AgentMemory.tsx";
+import { AgentAvatarButton } from "./AgentSettingsForm.tsx";
 import { AgentRunsSection, AgentUsageSection, useAgentUsageController } from "./AgentUsage.tsx";
 import {
   AgentTag,
@@ -44,28 +41,11 @@ import {
 } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AGENT_DETAILS_ID } from "./LazySlot.tsx";
+import { AgentArchiveSection } from "./ManageAgentArchive.tsx";
 import { LimitNotice, Transcript } from "./Runs.tsx";
 import { SidePane } from "./SidePane.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
-import {
-  messageOf,
-  useAgent,
-  useNow,
-  useRefreshWhenLimitsEnd,
-  useRunners,
-  useRuns,
-} from "./session.ts";
-
-const UNSET = "text-ink-500 dark:text-ink-400";
-const SECTION_HEADING = "text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400";
-
-const RUNNER_DOT: Readonly<Record<AgentRunnerState, { readonly dot: string; readonly label: string }>> = {
-  online: { dot: "bg-emerald-500", label: "online" },
-  paused: { dot: "bg-amber-500", label: "paused" },
-  draining: { dot: "bg-amber-500", label: "draining" },
-  incompatible: { dot: "bg-amber-500", label: "upgrade needed" },
-  offline: { dot: "bg-ink-300 dark:bg-ink-600", label: "offline" },
-};
+import { messageOf, useAgent, useNow, useRefreshWhenLimitsEnd, useRunners, useRuns } from "./session.ts";
 
 function useRefreshWhenWakePauseEnds(wakePausedUntil: string | null): void {
   const queries = useQueryClient();
@@ -183,10 +163,19 @@ function DetailsBody({
   const [usageLoaded, setUsageLoaded] = useState(false);
 
   const scrollRef = useRef<HTMLDivElement>(null);
+  const configurationRef = useRef<HTMLElement>(null);
+  // The owner's edit of its settings, closed by leaving the Overview: nothing half-typed is kept or sent.
+  const [editing, setEditing] = useState(false);
+  const canEdit = useCanEditAgent(agent);
+  const editHere = (): void => {
+    setEditing(true);
+    configurationRef.current?.scrollIntoView({ block: "start", behavior: "smooth" });
+  };
   const tabButtonRefs = useRef(new Map<AgentDetailTab, HTMLButtonElement>());
 
   const switchTab = (next: AgentDetailTab): void => {
     if (next === "runs" || next === "usage") setUsageLoaded(true);
+    setEditing(false);
     setTab(next);
     if (scrollRef.current !== null) scrollRef.current.scrollTop = 0;
   };
@@ -289,7 +278,11 @@ function DetailsBody({
               {/* 1. Identity & Status Alerts */}
               <section className="px-4 py-4">
                 <div className="flex items-start gap-3">
-                  <Avatar handle={agent.handle} agent size="medium" seed={agent.avatar_seed} />
+                  {canEdit ? (
+                    <AgentAvatarButton handle={agent.handle} seed={agent.avatar_seed} size="medium" />
+                  ) : (
+                    <Avatar handle={agent.handle} agent size="medium" seed={agent.avatar_seed} />
+                  )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">
                       <p className="min-w-0 text-base leading-snug font-semibold break-words">{agent.display_name}</p>
@@ -299,6 +292,7 @@ function DetailsBody({
                       <span className="truncate">@{agent.handle}</span>
                       <AgentTag />
                       {effectiveRole === "admin" && <span className={`${CHIP} ${TONE.neutral}`}>admin</span>}
+                      {agent.archived_at != null && <span className={`${CHIP} ${TONE.neutral}`}>archived</span>}
                     </p>
                   </div>
                 </div>
@@ -314,11 +308,16 @@ function DetailsBody({
                     role="status"
                     className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-400/20"
                   >
-                    {health.setupNotice}{" "}
-                    <a className={LINK} href={MANAGE_HASH}>
-                      Set it up in Manage
-                    </a>
-                    .
+                    {health.setupNotice}
+                    {canEdit && (
+                      <>
+                        {" "}
+                        <button type="button" className={LINK} onClick={editHere}>
+                          Set it up below
+                        </button>
+                        .
+                      </>
+                    )}
                   </p>
                 )}
 
@@ -355,86 +354,26 @@ function DetailsBody({
                 error={runsQuery.error}
                 hidden={hidden}
                 onOpenRunsTab={() => switchTab("runs")}
+                onSetUp={canEdit ? editHere : undefined}
               />
 
-              {/* 3. Runtime & Machine Configuration */}
-              <section aria-label="Configuration" className="px-4 py-4">
-                <div className="flex flex-wrap items-baseline justify-between gap-2">
-                  <h2 className={SECTION_HEADING}>Configuration</h2>
-                  <div className="flex flex-wrap items-center gap-3 text-xs">
-                    <a className={LINK} href={hashForDebug({ agent: agent.handle })}>
-                      Wake traces
-                    </a>
-                    <a className={LINK} href={MANAGE_HASH}>
-                      Edit in Manage
-                    </a>
-                  </div>
-                </div>
-
-                <dl className="mt-3 divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200 bg-white text-sm dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/60">
-                  <ConfigRow name="Runtime">
-                    {agent.runtime === null ? (
-                      <span className={UNSET}>None set</span>
-                    ) : (
-                      <span className="inline-flex flex-wrap items-center gap-1.5">
-                        <RuntimeIcon runtime={agent.runtime} className="size-4" />
-                        <span className="font-medium">{runtimeName(agent.runtime)}</span>
-                        {runtimeName(agent.runtime) !== agent.runtime && (
-                          <code className="rounded bg-ink-100 px-1.5 py-px font-mono text-[11px] text-ink-600 dark:bg-ink-800 dark:text-ink-300">
-                            {agent.runtime}
-                          </code>
-                        )}
-                      </span>
-                    )}
-                  </ConfigRow>
-                  <ConfigRow name="Model">
-                    {agent.model === null ? (
-                      <span className={UNSET}>The runtime&rsquo;s default</span>
-                    ) : (
-                      <code className="font-mono text-xs break-all text-ink-900 dark:text-ink-100">{agent.model}</code>
-                    )}
-                  </ConfigRow>
-                  <ConfigRow name="Effort">
-                    {agent.effort === null ? (
-                      <span className={UNSET}>The runtime&rsquo;s default</span>
-                    ) : (
-                      <span className="font-medium">{agent.effort}</span>
-                    )}
-                  </ConfigRow>
-                  <ConfigRow name="Runs on">
-                    {agent.runner_name === null ? (
-                      <span className={UNSET}>No computer set</span>
-                    ) : (
-                      <span className="inline-flex flex-wrap items-center gap-1.5">
-                        <span className="font-medium break-all">{agent.runner_name}</span>
-                        {health.runnerState !== null && (
-                          <span className="inline-flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">
-                            <span
-                              aria-hidden="true"
-                              className={`size-1.5 shrink-0 rounded-full ${RUNNER_DOT[health.runnerState].dot}`}
-                            />
-                            {RUNNER_DOT[health.runnerState].label}
-                          </span>
-                        )}
-                      </span>
-                    )}
-                  </ConfigRow>
-                  {effectiveRole === "admin" && (
-                    <ConfigRow name="Role">
-                      <span>Admin (manages channels it can see)</span>
-                    </ConfigRow>
-                  )}
-                  <ConfigRow name="Here since">{formatTime(agent.created_at)}</ConfigRow>
-                </dl>
-              </section>
+              {/* 3. Runtime & Machine Configuration, edited here by the owner (T-840) */}
+              <AgentConfiguration
+                ref={configurationRef}
+                agent={agent}
+                role={effectiveRole}
+                runnerState={health.runnerState}
+                runners={runnersQuery.data?.runners}
+                editing={editing}
+                hidden={hidden}
+                onEditingChange={setEditing}
+              />
 
               <AgentMcpGrants handle={agent.handle} />
               <AgentMcp handle={agent.handle} />
               {/* 4. Quick 7-day Activity Glance & Section Shortcuts */}
-              <AgentActivityGlance
-                usage={quickUsage}
-                onSelectTab={switchTab}
-              />
+              <AgentActivityGlance usage={quickUsage} onSelectTab={switchTab} />
+              <AgentArchiveSection handle={agent.handle} archivedAt={agent.archived_at ?? null} />
             </div>
           ) : tab === "runs" ? (
             <AgentRunsSection
@@ -449,21 +388,14 @@ function DetailsBody({
               controller={usageController}
               onInspectGroupRuns={() => switchTab("runs")}
             />
-          ) : (
+          ) : tab === "memory" ? (
             <AgentMemory handle={agent.handle} />
+          ) : (
+            <AgentCollab handle={agent.handle} />
           )}
         </div>
       </div>
     </>
-  );
-}
-
-function ConfigRow({ name, children }: { readonly name: string; readonly children: ReactNode }) {
-  return (
-    <div className="grid grid-cols-[6rem_1fr] items-baseline gap-3 px-3 py-2">
-      <dt className="text-xs text-ink-500 dark:text-ink-400">{name}</dt>
-      <dd className="min-w-0 break-words">{children}</dd>
-    </div>
   );
 }
 
@@ -473,12 +405,15 @@ function AgentCurrentWork({
   error,
   hidden,
   onOpenRunsTab,
+  onSetUp,
 }: {
   readonly agent: AgentDetailsResponse["agent"];
   readonly snapshot: AgentWorkSnapshot | undefined;
   readonly error: Error | null;
   readonly hidden: boolean;
   onOpenRunsTab(): void;
+  /** Opens its settings on this page, for the owner; absent for anyone else. */
+  readonly onSetUp?: (() => void) | undefined;
 }) {
   return (
     <section aria-label="Current work" className="px-4 py-4">
@@ -535,9 +470,24 @@ function AgentCurrentWork({
         <p className="mt-2.5 text-sm text-ink-500">{error === null ? "Loading…" : messageOf(error)}</p>
       ) : snapshot.atWork.length === 0 && snapshot.queued.length === 0 && snapshot.idle.length === 0 ? (
         <p className="mt-2.5 text-sm text-ink-500 dark:text-ink-400">
-          {agent.runtime === null || agent.runner_name === null
-            ? "No active Runs. Set a runtime and computer in Manage before waking it."
-            : "No active Runs or waiting messages right now."}
+          {agent.runtime === null || agent.runner_name === null ? (
+            <>
+              No active Runs. It needs a runtime and a computer before it can be woken
+              {onSetUp === undefined ? (
+                "."
+              ) : (
+                <>
+                  :{" "}
+                  <button type="button" className={LINK} onClick={onSetUp}>
+                    set them up
+                  </button>
+                  .
+                </>
+              )}
+            </>
+          ) : (
+            "No active Runs or waiting messages right now."
+          )}
         </p>
       ) : (
         <ul className="mt-2.5 space-y-2">

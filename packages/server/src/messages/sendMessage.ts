@@ -19,7 +19,7 @@
  * for the author to resend as written (`--force`) or drop.
  */
 
-import { and, asc, eq, gt, inArray, ne, notInArray } from "drizzle-orm";
+import { and, asc, eq, gt, ne, notInArray } from "drizzle-orm";
 
 import { missingTldr, tldrRefusal, type MessageDto, type SendMessageBody, type SendMessageResponse } from "@pier/shared/protocol";
 
@@ -48,6 +48,7 @@ import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoin
 import { mentionedHandles } from "./mentions.ts";
 import { selectMessages, toMessageDto } from "./queries.ts";
 import { recordRecipients, withReceipts } from "./receipts.ts";
+import { actorsNamed } from "../actors/handles.ts";
 
 /**
  * What a sender has seen of a conversation (docs/DESIGN.md §4.1): everything up
@@ -247,7 +248,7 @@ async function actorIdsNamed(tx: DbTx, rootConversationId: string, handles: read
     .select({ id: actors.id })
     .from(actors)
     .innerJoin(root, eq(root.id, rootConversationId))
-    .where(and(inArray(actors.handle, [...handles]), visibleTo(actors.id)))
+    .where(and(actorsNamed([...handles]), visibleTo(actors.id)))
     .orderBy(asc(actors.id));
   return mentioned.map((actor) => actor.id);
 }

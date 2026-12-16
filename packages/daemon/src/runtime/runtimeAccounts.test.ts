@@ -57,19 +57,57 @@ describe("magpie's accounts (T-649)", () => {
   it("reads magpie's rows: the organization after the email, a lapsed sign-in, a name of the owner's", () => {
     expect(accountsOf(LISTED)).toEqual([
       { id: "ada@example.com · Keel", email: "ada@example.com", organization: "Keel", plan: "team", active: false },
-      { id: "bob@example.com", email: "bob@example.com", plan: "ultra", active: true },
+      { id: "bob@example.com", email: "bob@example.com", plan: "ultra", active: true, windows: [{ name: "7 days", used: 27 }] },
       { id: "cy@example.com", email: "cy@example.com", plan: "max", alias: "Spare", active: false, lapsed: true },
     ]);
     expect(accountsOf("not json")).toBeUndefined();
     expect(accountsOf(JSON.stringify([{ agent: "codex", user: "x@example.com" }]))).toEqual([]);
     expect(accountsOf(CODEX_LISTED, "codex")).toEqual([
-      { id: "ada@example.com", email: "ada@example.com", plan: "pro", active: true },
+      { id: "ada@example.com", email: "ada@example.com", plan: "pro", active: true, windows: [{ name: "7 days", used: 100, remaining: 0 }], balance: "12.50 credits" },
       { id: "bob@example.com", email: "bob@example.com", plan: "plus", active: false },
     ]);
     expect(accountsOf(LISTED, "codex")).toEqual([]);
     expect(signedInAs(STATUS("ada@example.com", "Keel"))).toEqual({ email: "ada@example.com", organization: "Keel" });
     expect(signedInAs(JSON.stringify({ loggedIn: false }))).toEqual({});
     expect(signedInAs("")).toBeUndefined();
+  });
+
+  it("reads what magpie last read of each account's usage, leaving out a window it wrote oddly (T-828)", () => {
+    const rows = JSON.stringify([
+      {
+        agent: "claude",
+        user: "dee@example.com · Keel",
+        active: false,
+        windows: [
+          { name: "5 hours", used: 0, remaining: 100 },
+          { name: "7 days", used: 60, remaining: 40, resetsAt: "2026-12-15T15:00:00-08:00" },
+          { name: "Usage credits", used: 65.7408, remaining: 34.2592, unit: "USD" },
+          { name: "Odd", used: "a lot" },
+          { name: "", used: 3 },
+          { name: "Bad time", used: 5, resetsAt: "soon" },
+          "nonsense",
+        ],
+        asOf: "2026-12-15T00:18:45.667081-08:00",
+        readAt: "2026-12-14T01:08:18.358264-08:00",
+      },
+      { agent: "claude", user: "eve@example.com", active: true, windows: "none", readAt: "yesterday", balance: "  " },
+    ]);
+    expect(accountsOf(rows)).toEqual([
+      {
+        id: "dee@example.com · Keel",
+        email: "dee@example.com",
+        organization: "Keel",
+        active: false,
+        windows: [
+          { name: "5 hours", used: 0, remaining: 100 },
+          { name: "7 days", used: 60, remaining: 40, resets_at: "2026-12-15T23:00:00.000Z" },
+          { name: "Usage credits", used: 65.7408, remaining: 34.2592, unit: "USD" },
+          { name: "Bad time", used: 5 },
+        ],
+        read_at: "2026-12-14T09:08:18.358Z",
+      },
+      { id: "eve@example.com", email: "eve@example.com", active: true },
+    ]);
   });
 
   it("lists them, and says so when magpie is missing or fails", async () => {
