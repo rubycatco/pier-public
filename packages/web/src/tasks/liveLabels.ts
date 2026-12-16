@@ -21,7 +21,8 @@ export function waitAge(task: Pick<TaskDto, "waiting_since">, now: number): stri
   return elapsed(task.waiting_since, now);
 }
 
-function elapsed(since: string | null | undefined, now: number): string | undefined {
+/** How long ago `since` was, briefly: `<1m`, `12m`, `3h`, `2d`. */
+export function elapsed(since: string | null | undefined, now: number): string | undefined {
   if (!since) return undefined;
   const minutes = Math.floor((now - Date.parse(since)) / 60_000);
   if (!Number.isFinite(minutes)) return undefined;

@@ -8,6 +8,7 @@ import {
 } from "@pier/shared/protocol";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEventHandler } from "react";
 
+import { Pin, SquareTerminal } from "lucide-react";
 import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
@@ -21,6 +22,7 @@ import {
 import { getTheme, subscribeTheme } from "../theme.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
+import { ICONS, type IconName } from "./icons.ts";
 
 const HUMAN_AVATAR_SLOT_FILL: Readonly<Record<HumanAvatarSlot, string>> = {
   skin: "var(--human-avatar-skin)",
@@ -445,58 +447,10 @@ export function ReturningBackLink(props: Parameters<typeof BackLink>[0]) {
   );
 }
 
-const ICONS = {
-  back: "M15 18l-6-6 6-6",
-  next: "M9 6l6 6-6 6",
-  activity: "M4 13h4.5l1.5 2.5h4L15.5 13H20M5.5 5h13a1.5 1.5 0 0 1 1.45 1.12L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5l1.05-6.88A1.5 1.5 0 0 1 5.5 5z",
-  thread: "M5 5h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H9l-4.5 3.5V17H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM8 9.5h8M8 13h5",
-  task: "M9 12.5l2 2 4.5-4.5M6 4h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z",
-  board: "M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v6h-4z",
-  docs: "M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8zM14 3v5h5M9 13h6M9 17h4",
-  runs: "M4 17l5-5-5-5M12 19h8",
-  settings: "M10 3h4l.6 2.3 1.6.9 2.3-.6 2 3.5-1.7 1.7v2.4l1.7 1.7-2 3.5-2.3-.6-1.6.9L14 21h-4l-.6-2.3-1.6-.9-2.3.6-2-3.5 1.7-1.7v-2.4L3.5 9.1l2-3.5 2.3.6 1.6-.9zM15 12a3 3 0 1 1-6 0 3 3 0 0 1 6 0",
-  /** Three sliders. */
-  manage: "M4 7h9M17 7h3M15 5v4M4 12h3M11 12h9M9 10v4M4 17h11M19 17h1M17 15v4",
-  /** A pulse trace across a line. */
-  debug: "M3 12h4l2.5-7 5 14 2.5-7H21",
-  hash: "M5 9h14M5 15h14M10 4L8 20M16 4l-2 16",
-  lock: "M6 11h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-6a2 2 0 0 1 2-2zM8 11V7a4 4 0 0 1 8 0v4",
-  at: "M16 12a4 4 0 1 1-8 0 4 4 0 0 1 8 0zM16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1",
-  attach: "M21 11.5l-8.6 8.6a5 5 0 0 1-7-7l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8",
-  download: "M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14",
-  send: "M12 19V5M5 12l7-7 7 7",
-  updown: "M8 9l4-4 4 4M8 15l4 4 4-4",
-  /** Two bars: a handle to drag a row by. */
-  grip: "M5 9.5h14M5 14.5h14",
-  check: "M5 12.5l4.5 4.5L19 7.5",
-  /** Two sheets, one over the other: copy. */
-  copy: "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V10a1 1 0 0 1 1-1zM16 9V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3",
-  more: "M5 12h.01M12 12h.01M19 12h.01",
-  expand: "M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7",
-  collapse: "M4 14h6v6M20 10h-6V4M14 10l7-7M3 21l7-7",
-  chevronDown: "M6 9l6 6 6-6",
-  folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z",
-  toc: "M4 7h16M4 12h10M4 17h13",
-  saved: "M7 4h10a1 1 0 0 1 1 1v15l-6-4-6 4V5a1 1 0 0 1 1-1z",
-  search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-4.35-4.35",
-  retry: "M3 4v6h6M3 10a9 9 0 1 1 .4 6",
-  minus: "M5 12h14",
-  plus: "M12 5v14M5 12h14",
-  close: "M6 6l12 12M18 6L6 18",
-  shuffle: "M16 3h5v5M4 20L21 3M21 16v5h-5M15 15l6 6M4 4l5 5",
-  clock: "M12 6v6l4 2M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
-  alert: "M12 7.5v5M12 16h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0z",
-  /** An arrow turning back: what refers here. */
-  backlink: "M9 14L4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11",
-} as const;
-
-/** A line icon, as tall as the text around it unless sized. */
-export function Icon({ name, className = "size-4" }: { readonly name: keyof typeof ICONS; readonly className?: string }) {
-  return (
-    <svg aria-hidden="true" data-pier-icon={name} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={name === "more" ? 3 : 1.75} strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 ${className}`}>
-      <path d={ICONS[name]} />
-    </svg>
-  );
+/** A Lucide icon by name (`icons.ts`), as tall as the text around it unless sized. */
+export function Icon({ name, className = "size-4" }: { readonly name: IconName; readonly className?: string }) {
+  const Glyph = ICONS[name];
+  return <Glyph aria-hidden="true" data-pier-icon={name} className={`shrink-0 ${className}`} />;
 }
 
 export type ChannelVisibilityKind = "channel" | "private";
@@ -533,22 +487,14 @@ export function RuntimeIcon({
   const icons = runtimeBrandIcons(runtime);
   if (icons === null) {
     return (
-      <svg
+      <SquareTerminal
         aria-hidden="true"
         data-runtime-icon={runtime}
         data-runtime-icon-kind="fallback"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth={1.75}
-        strokeLinecap="round"
-        strokeLinejoin="round"
         className={`inline-block shrink-0 text-ink-400 dark:text-ink-500 ${className}`}
       >
         {title !== undefined && <title>{title}</title>}
-        <rect x={3} y={4} width={18} height={16} rx={3} />
-        <path d="M8 9.5l3 2.5-3 2.5M13 14.5h3" />
-      </svg>
+      </SquareTerminal>
     );
   }
   if (icons.light !== icons.dark) {
@@ -591,7 +537,7 @@ export function RuntimeIcon({
   );
 }
 
-/** Upright thumbtack: outline when unpinned, filled bell when pinned. */
+/** A push pin: outlined when unpinned, filled when pinned. */
 export function PinIcon({
   pinned = false,
   className = "size-3.5",
@@ -599,19 +545,5 @@ export function PinIcon({
   readonly pinned?: boolean;
   readonly className?: string;
 }) {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={`shrink-0 ${className}`}
-    >
-      <path d="M9 4h6l-1 6 3 3v2H7v-2l3-3-1-6z" fill={pinned ? "currentColor" : "none"} />
-      <path d="M8 4h8M12 15v6" />
-    </svg>
-  );
+  return <Pin aria-hidden="true" fill={pinned ? "currentColor" : "none"} className={`shrink-0 ${className}`} />;
 }

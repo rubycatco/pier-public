@@ -7,6 +7,7 @@ import { ALERT, BackLink, CHIP, formatTime, HEADER, Icon, ICON_BUTTON_SM, OUTLIN
 import { LIST } from "./ManageShared.tsx";
 import { useSavedToggle } from "./savedActions.ts";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
+import { Who } from "./Who.tsx";
 
 const ROW_LINK =
   "block min-w-0 flex-1 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
@@ -31,7 +32,7 @@ function SavedRow({ item, onRemove }: { readonly item: SavedItem; readonly onRem
               <span className={`${CHIP} ${TONE.neutral}`}>archived</span>
             )}
             <span className="font-medium text-ink-600 dark:text-ink-300">
-              {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
+              {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
             </span>
             <time dateTime={message.created_at} className="ml-auto text-xs text-ink-500 tabular-nums dark:text-ink-400">
               {formatTime(message.created_at, undefined, displayTimeZone)}

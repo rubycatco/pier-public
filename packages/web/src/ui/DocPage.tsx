@@ -114,6 +114,7 @@ import {
   usePageVisible,
   useSession,
 } from "./session.ts";
+import { Who } from "./Who.tsx";
 
 // CodeMirror is most of the page's code: fetched the first time someone edits.
 const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
@@ -1685,7 +1686,7 @@ function ThreadView({
                 size="tiny"
                 seed={actor?.avatar_seed}
               />
-              <span className="min-w-0 font-medium break-words text-ink-900 dark:text-ink-100">@{comment.author}</span>
+              <Who handle={comment.author} className="min-w-0 font-medium break-words text-ink-900 dark:text-ink-100" />
               {actor?.kind === "agent" && <AgentTag />}
               <span>{formatTime(comment.created_at)}</span>
               {comment.state === "draft" && <span className={`${CHIP} ${TONE.amber}`}>draft</span>}

@@ -7,6 +7,7 @@ import { summarizeWakes, thenEvery } from "../runs/wakesSummary.ts";
 import { formatTime } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { useDisplayTimeZone, useSession, useWakes } from "./session.ts";
+import { Who } from "./Who.tsx";
 
 /**
  * The agents that said they come back to this conversation (`pier wake`), above the box to write in:
@@ -79,7 +80,7 @@ function WakeRow({ wake }: { readonly wake: WakeDto }) {
         stop={() => api.cancelWake(wake.number).then(() => queries.invalidateQueries({ queryKey: ["wakes"] }))}
       >
         <p className="text-sm break-words text-ink-600 dark:text-ink-400">
-          <span className="font-medium text-ink-900 dark:text-ink-100">@{wake.agent_handle}</span> comes back here at{" "}
+          <Who handle={wake.agent_handle} className="font-medium text-ink-900 dark:text-ink-100" /> comes back here at{" "}
           <time dateTime={wake.due_at}>{formatTime(wake.due_at)}</time>
           {thenEvery(wake)}
         </p>

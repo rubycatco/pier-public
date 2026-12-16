@@ -677,6 +677,8 @@ export type MobileNavTabId = "activity" | "channels" | "board" | "docs" | "more"
 /** Maps the open `Place` (or `undefined` on `#/`) to its highlighted mobile bottom navigation tab. */
 export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
   if (place === undefined) return "channels";
+  // A channel's Board or Docs (T-913) is one of the channel's views.
+  if ((place.kind === "board" || place.kind === "docs") && place.home !== undefined) return "channels";
   switch (place.kind) {
     case "activity":
     case "push":

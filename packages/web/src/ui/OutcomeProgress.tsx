@@ -12,6 +12,7 @@ import { formatFullDateTime } from "../time.ts";
 import { useDisplayTimeZone, useOutcomeTasks, useSession } from "./session.ts";
 import { TASK_STATUS_TONE } from "./TaskPanel.tsx";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
+import { Who } from "./Who.tsx";
 
 const MUTED = "text-ink-500 dark:text-ink-400";
 
@@ -33,7 +34,7 @@ function Row({ row, me, timeZone }: { readonly row: OutcomeRow; readonly me: str
         </span>
       </div>
       <div className={`flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs ${MUTED}`}>
-        {task.assignee !== null && <span>@{task.assignee}</span>}
+        {task.assignee !== null && <Who handle={task.assignee} />}
         {row.waits !== undefined && (
           <span className={row.group === "you" ? "font-medium text-amber-700 dark:text-amber-300" : undefined} title={row.waits.note ?? undefined}>
             {waitsLabel(row.waits, me)}

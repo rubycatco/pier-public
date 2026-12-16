@@ -13,6 +13,7 @@ import { AttachmentImage, AttachmentLink, isAttachmentPath, MarkdownAttachmentCo
 import { MemberFingerPopover } from "../ui/MemberFingerCard.tsx";
 import { RefPreviewLink } from "../ui/RefPreviewCard.tsx";
 import { PlaceLink } from "../ui/TaskLink.tsx";
+import { Avatar } from "../ui/bits.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";
@@ -402,7 +403,18 @@ function MarkdownLink({
               className: isSelf ? INLINE_MENTION_SELF : INLINE_MENTION_LINK,
             }}
           >
-            {children}
+            {/* The avatar stands where the `@` was; the `@` stays in the text for copying and screen readers (T-928). */}
+            {label?.startsWith("@") === true ? (
+              <>
+                <span aria-hidden="true" data-mention-face className="mr-[0.2em] self-center">
+                  <Avatar handle={actor.handle} agent={actor.agent === true} size="icon-sm" seed={actor.avatar_seed} />
+                </span>
+                <span className="text-[0px]">@</span>
+                {label.slice(1)}
+              </>
+            ) : (
+              children
+            )}
           </MemberFingerPopover>
         );
       }

@@ -2,10 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import { discussLine } from "@pier/shared/protocol";
 
-import { handoffExcerpt, pairHandoffs } from "./handoff.ts";
+import { handoffExcerpt, pairHandoffs, roughSpan } from "./handoff.ts";
 import { parseTaskWait } from "./taskWait.ts";
 
-const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: `2026-12-14T10:${String(seq).padStart(2, "0")}:00Z`, wait: parseTaskWait(content) });
+const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: `2026-12-14T10:${String(seq).padStart(2, "0")}:00Z`, wait: parseTaskWait(content), content });
 
 describe("pairHandoffs", () => {
   it("pairs a reply with the request it answers across messages between them", () => {
@@ -14,7 +14,9 @@ describe("pairHandoffs", () => {
       { seq: 7, handle: "pick", at: "2026-12-14T10:07:00Z", wait: undefined },
       row(8, "tibo", "answered: TL;DR: agreed.; waiting → in progress"),
     ]);
-    expect(pairs.get(6)).toEqual({ reply: { seq: 8, handle: "tibo", at: "2026-12-14T10:08:00Z", kind: "answered", excerpt: "" } });
+    expect(pairs.get(6)).toEqual({
+      reply: { seq: 8, handle: "tibo", at: "2026-12-14T10:08:00Z", kind: "answered", excerpt: "", wait: parseTaskWait("answered: TL;DR: agreed.; waiting → in progress") },
+    });
     expect(pairs.get(8)).toEqual({ request: { seq: 6, handle: "pick", at: "2026-12-14T10:06:00Z", kind: "answer", excerpt: "Please review the plan in T-676:5." } });
     expect(pairs.has(7)).toBe(false);
   });
@@ -42,7 +44,8 @@ describe("pairHandoffs", () => {
       row(4, "ada", "approved; waiting → in progress"),
       row(5, "ada", "answered: late; waiting → in progress"),
     ]);
-    expect(pairs.has(2)).toBe(false);
+    // The replaced request says what replaced it; the late answer answers nothing.
+    expect(pairs.get(2)).toEqual({ ended: { seq: 3, at: "2026-12-14T10:03:00Z", why: "replaced" } });
     expect(pairs.get(3)?.reply?.seq).toBe(4);
     expect(pairs.get(4)?.request?.excerpt).toBe("May I merge PR #81?");
     expect(pairs.has(5)).toBe(false);
@@ -68,7 +71,7 @@ describe("pairHandoffs", () => {
       row(4, "keel", "waits for an answer from @ada: Second version?"),
       row(5, "ada", "answered: the second; waiting → in progress"),
     ]);
-    expect(pairs.has(2)).toBe(false);
+    expect(pairs.get(2)?.ended).toMatchObject({ seq: 4, why: "replaced" });
     expect(pairs.get(4)?.reply?.seq).toBe(5);
     expect(pairs.get(5)?.request?.excerpt).toBe("Second version?");
   });
@@ -80,7 +83,7 @@ describe("pairHandoffs", () => {
       { seq: 3, handle: "keel", at: "2026-12-14T10:03:00Z", wait: parseTaskWait(content), content },
       row(4, "ada", "approved; waiting → in progress"),
     ]);
-    expect(pairs.size).toBe(0);
+    expect([...pairs]).toEqual([[2, { ended: { seq: 3, at: "2026-12-14T10:03:00Z", why: "replaced" } }]]);
     // Plain notes between a request and its reply do not replace it.
     expect(pairHandoffs([
       row(2, "keel", "in progress → waiting; waits for an answer from @ada: Which?"),
@@ -95,7 +98,42 @@ describe("pairHandoffs", () => {
       row(3, "keel", "waits for something outside Pier: CI"),
       row(4, "ada", "answered: this; waiting → in progress"),
     ]);
-    expect(pairs.size).toBe(0);
+    expect([...pairs]).toEqual([[2, { ended: { seq: 3, at: "2026-12-14T10:03:00Z", why: "replaced" } }]]);
+  });
+
+  it("gives an approval's reply only what it adds to the request it repeats (T-914)", () => {
+    const pairs = pairHandoffs([
+      row(3, "keel", "in progress → waiting; waits for a person's approval from @ada: May I merge PR #81?"),
+      row(4, "ada", "approved: May I merge PR #81? (note: after lunch); waiting → in progress"),
+    ]);
+    expect(pairs.get(3)?.reply?.wait).toMatchObject({ kind: "approved", text: "after lunch" });
+  });
+
+  it("says a request still waits when nothing after it answered or ended it, and when the Task stopped waiting instead (T-914)", () => {
+    const open = pairHandoffs([
+      row(2, "keel", "in progress → waiting; waits for an answer from @ada: Which one?"),
+      { seq: 3, handle: "keel", at: "2026-12-14T10:03:00Z", wait: undefined, content: "renamed to: Which one" },
+    ]);
+    expect(open.get(2)).toEqual({ open: true });
+    const left = pairHandoffs([
+      row(2, "keel", "in progress → waiting; waits for an answer from @ada: Which one?"),
+      { seq: 3, handle: "ada", at: "2026-12-14T10:03:00Z", wait: undefined, content: "waiting → canceled; result: not needed" },
+      row(4, "ada", "answered: late; waiting → in progress"),
+    ]);
+    expect([...left]).toEqual([[2, { ended: { seq: 3, at: "2026-12-14T10:03:00Z", why: "moved_on" } }]]);
+  });
+});
+
+const minutesIn = (minutes: number) => new Date(Date.parse("2026-12-14T10:00:00Z") + minutes * 60_000).toISOString();
+
+describe("roughSpan", () => {
+  it("rounds to minutes, hours or days", () => {
+    const at = minutesIn;
+    expect(roughSpan(at(0), at(0.4))).toBe("under a minute");
+    expect(roughSpan(at(0), at(2))).toBe("2 min");
+    expect(roughSpan(at(0), at(150))).toBe("3 h");
+    expect(roughSpan(at(0), at(60 * 50))).toBe("2 d");
+    expect(roughSpan(at(5), at(0))).toBe("under a minute");
   });
 });
 

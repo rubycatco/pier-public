@@ -22,6 +22,8 @@ describe("Workspace pane links", () => {
   it("keeps the Board on one Doc's work while a Task is open beside it, and after it closes (T-593)", () => {
     expect(paneHref("#/board?outcome=D-82", "#/t/T-8")).toBe("#/board?outcome=D-82&task=T-8");
     expect(paneRoute("#/board?outcome=D-82&task=T-8")).toMatchObject({ base: "#/board?outcome=D-82", open: true, task: "T-8" });
+    expect(paneHref("#/board?by=work", "#/t/T-8")).toBe("#/board?by=work&task=T-8");
+    expect(paneRoute("#/board?by=work&task=T-8")).toMatchObject({ base: "#/board?by=work", open: true, task: "T-8" });
   });
 
   it("recovers the source, the destination section or reply and the trace after a reload", () => {
@@ -70,5 +72,12 @@ describe("Workspace pane links", () => {
       expect(paneRoute(hash).open).toBe(false);
     }
     expect(paneHref("#/board", "https://example.org")).toBeUndefined();
+  });
+});
+
+describe("a channel's Board (T-913)", () => {
+  it("keeps the channel when a Task opens beside it and when it closes", () => {
+    expect(paneHref("#/board?home=heymoney", "#/t/T-8")).toBe("#/board?home=heymoney&task=T-8");
+    expect(paneRoute("#/board?home=heymoney&task=T-8")).toMatchObject({ base: "#/board?home=heymoney", task: "T-8", open: true });
   });
 });

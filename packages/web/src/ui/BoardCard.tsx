@@ -15,7 +15,7 @@ import {
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
-import { handoffLabel, prLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
+import { handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
@@ -37,6 +37,9 @@ import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { OutcomeDocLink } from "./TaskLabels.tsx";
 import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
+import { boardStageStep, taskStage } from "../tasks/stage.ts";
+import { BoardStageStep } from "./TaskStage.tsx";
+import { Who, WhoText } from "./Who.tsx";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
 const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-sky-800 dark:text-sky-300";
@@ -79,8 +82,9 @@ export function Card({
   readonly inView?: TaskView["show"] | undefined;
 }) {
   const { task, inbox, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
-  const merged = inView?.pr === false ? null : mergedPrsChip(task.merged_prs, task.status);
   const closed = task.status === "done" || task.status === "canceled";
+  // An open Task's pull requests are said as its step (T-918); a closed one keeps its merged chip.
+  const merged = inView?.pr === false || !closed ? null : mergedPrsChip(task.merged_prs, task.status);
   const outcome = outcomeOf(task.labels);
   const liveActivity = card.working ? describeTaskActivity(task, runs, now) : null;
   const scheduledWake = useMemo(
@@ -115,7 +119,10 @@ export function Card({
   const handoff = asking ? handoffLabel(task.waiting_for, card.handedOffAtWork) : null;
   const heading = isWaiting ? (handoff ?? waitingHeading(task)) : "";
   const age = waitAge(task, now);
-  const prs = inView?.pr === false ? null : prLabel(task.watched_prs, now);
+  const stageStep = useMemo(
+    () => (inView?.pr === false ? undefined : boardStageStep(taskStage(task, { now, me: me.handle }), task.status)),
+    [inView?.pr, task, now, me.handle],
+  );
   const shownPrompt = expanded ? prompt.full : prompt.headline;
   // A request the server carries out on approval is always shown whole where it can be approved (DESIGN.md §4.5).
   const clamp = !expanded && !whole;
@@ -171,7 +178,7 @@ export function Card({
       >
         {isWaiting && (
           <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"}`}>
-            <span className="min-w-0 break-words">{handoff ?? (showWaitingBox ? heading : waitLabel(task, waitsOnMe))}</span>
+            <WhoText text={handoff ?? (showWaitingBox ? heading : waitLabel(task, waitsOnMe))} className="min-w-0 break-words" />
             {age && <span className="shrink-0 tabular-nums"><span className="sr-only">{handoff === null ? "Waiting for " : "Handed over for "}</span>{age}</span>}
           </p>
         )}
@@ -308,7 +315,7 @@ export function Card({
         {queued !== undefined && (
           <p data-task-live-state="queued" className="mt-1.5 text-xs font-medium break-words text-amber-800 dark:text-amber-300" title={nonBusyTitle}>
             {queued.reason === "busy" ? (
-              <>@{queued.agent_handle}: <BusyWaitNote target={queued.busyTarget} linkClassName={`relative z-10 ${LINK}`} /></>
+              <><Who handle={queued.agent_handle} />: <BusyWaitNote target={queued.busyTarget} linkClassName={`relative z-10 ${LINK}`} /></>
             ) : WAKE_WAIT_LABEL[queued.reason]}
           </p>
         )}
@@ -325,13 +332,10 @@ export function Card({
           </p>
         )}
         {unattended && <span data-task-live-state="unattended" className="sr-only">No follow-up scheduled</span>}
-        {prs && (
-          <p className={`${FOLLOW_UP} items-baseline`} title={prs.title}>
+        {stageStep !== undefined && (
+          <p data-task-stage={stageStep.key} className={`${FOLLOW_UP} items-baseline`} title={stageStep.links?.map((link) => link.url).join("\n")}>
             <BoardIcon name="pr" className="size-3.5 self-center" />
-            <span className="min-w-0 break-words">
-              {prs.name}
-              <span className="font-normal text-ink-500 dark:text-ink-300">{prs.detail}</span>
-            </span>
+            <BoardStageStep step={stageStep} />
           </p>
         )}
         {heldUpBy.length > 0 && <p className={`${SECONDARY} font-medium break-words`}>Needs {heldUpBy.join(", ")} first</p>}
@@ -362,8 +366,8 @@ export function Card({
           {inView?.assignee === false ? null : task.assignee === null ? (
             <span className="truncate">Nobody's</span>
           ) : (
-            <span className="min-w-0 truncate" title={`@${task.assignee}${agents.has(task.assignee) ? " (agent)" : ""}`}>
-              @{task.assignee}
+            <span data-card-assignee className="min-w-0 truncate" title={`@${task.assignee}${agents.has(task.assignee) ? " (agent)" : ""}`}>
+              <Who handle={task.assignee} />
             </span>
           )}
           {task.status === "canceled" && <span className="shrink-0">{statusLabel(task)}</span>}

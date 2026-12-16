@@ -145,8 +145,8 @@ describe("ChannelIcon rendering", () => {
     expect(pub).toContain('aria-hidden="true"');
     expect(priv).toContain('aria-hidden="true"');
     expect(pub).not.toEqual(priv);
-    expect(pub).toContain("M5 9h14");
-    expect(priv).toContain("M8 11V7a4 4 0 0 1 8 0v4");
+    expect(pub).toContain('data-pier-icon="hash"');
+    expect(priv).toContain('data-pier-icon="lock"');
   });
 });
 

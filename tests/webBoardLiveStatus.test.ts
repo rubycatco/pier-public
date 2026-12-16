@@ -230,7 +230,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       hasPr = true;
       await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh PR evidence." });
       await expect.poll(() => cardIn("waiting", taskB.ref).count()).toBe(1);
-      expect(await card(taskB.ref).textContent()).toContain("PR #274 · Last event 2h ago");
+      expect(await card(taskB.ref).textContent()).toContain("PR #274 · CI/review · last event 2h ago");
       hasPr = false;
       await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh after closing." });
       await expect.poll(() => cardIn("unattended", taskB.ref).count()).toBe(1);

@@ -29,6 +29,7 @@ import { RuntimeUsage } from "./RuntimeUsage.tsx";
 import { COMPUTERS_QUERY, messageOf, useActors, useRunners, useServerVersion, useSession } from "./session.ts";
 import { usePane } from "./PaneContext.ts";
 import { SidePane } from "./SidePane.tsx";
+import { Who } from "./Who.tsx";
 
 export function useAgentChanges(runner: RunnerDto) {
   const { api } = useSession();
@@ -356,7 +357,7 @@ function ComputerDetails({
             handle={handle}
             className={`${CHIP} bg-white text-ink-700 ring-ink-200/80 transition-colors hover:bg-ink-100 hover:text-ink-950 dark:bg-ink-900 dark:text-ink-300 dark:ring-ink-800 dark:hover:bg-ink-800 dark:hover:text-white`}
           >
-            @{handle}
+            <Who handle={handle} />
           </ComputerAgent>
         ))}
         {hiddenAgentsCount > 0 && (
@@ -611,7 +612,7 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 {entry.status === "running" && <Working label={`@${entry.run.agent_handle} is working`} />}
                 <ComputerAgent className="font-medium hover:underline" handle={entry.run.agent_handle}>
-                  @{entry.run.agent_handle}
+                  <Who handle={entry.run.agent_handle} />
                 </ComputerAgent>
                 <span className={`${CHIP} ${entry.status === "running" ? TONE.sea : TONE.amber}`}>
                   {entry.status === "running" ? "working" : "starting"}
@@ -656,7 +657,7 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
             >
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
                 <ComputerAgent className="font-medium hover:underline" handle={entry.wake.agent_handle}>
-                  @{entry.wake.agent_handle}
+                  <Who handle={entry.wake.agent_handle} />
                 </ComputerAgent>
                 <span className={`${CHIP} ${TONE.amber}`}>{entry.label}</span>
                 <span className={`${CHIP} ${TONE.neutral}`}>{entry.wake.for_task ? "Task" : "Conversation"}</span>
@@ -694,7 +695,7 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
                     className="font-medium text-ink-700 hover:underline dark:text-ink-300"
                     handle={entry.run.agent_handle}
                   >
-                    @{entry.run.agent_handle}
+                    <Who handle={entry.run.agent_handle} />
                   </ComputerAgent>{" "}
                   {entry.run.conversation === null ? (
                     <span>in a conversation you cannot see</span>

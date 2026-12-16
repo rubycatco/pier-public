@@ -7,12 +7,14 @@
  * `?m=<seq>` on a conversation (`#/t/T-42?m=5`, `#/c/general:12?m=3`) for it with that message brought into view,
  * `#/dm/keel` (or `#/dm/keel?details=1` with `@keel`'s agent details open beside it),
  * `#/t/<conversation id>`, `#/t/T-42` for a Task's standalone
- * conversation (`#/t/T-42?v=flow` for its Flow), `#/board` (or `#/board?task=T-42`) for the board of Tasks,
+ * conversation (`#/t/T-42?v=flow` for its Flow), `#/board` (or `#/board?task=T-42`) for the board of Tasks
+ * (`#/board?home=general` for the Tasks whose Home is #general, T-913),
  * `#/collab` (or `#/collab?period=today`, `?period=30d`) for who reached whom,
  * `#/today` (or `#/today?day=2026-12-11` for an earlier day) for what a day did to the Tasks,
  * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
- * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active), `#/d/D-12` for a Doc, `#/runs` for the agents
+ * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
+ * those whose Home is #general), `#/d/D-12` for a Doc, `#/runs` for the agents
  * at work, `#/debug` for an owner's wake traces, `#/manage` for an owner's
  * computers, agents and channels (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
@@ -67,12 +69,32 @@ export const isImplicitRootHash = (hash: string): boolean => hash === "" || hash
 export const DOCS_STATUS_TABS = ["active", "working", "settled", "archived"] as const;
 export type DocsStatusTab = (typeof DOCS_STATUS_TABS)[number];
 
-/** `#/docs`, for a folder (`null`: Docs with no folder) and a status tab when they are given. */
+/**
+ * A channel a Board or Docs page is narrowed to (T-913), as `#name`, from its `home=name` parameter: the Board and the
+ * Docs of one channel, reached from its `Chat | Board | Docs` switch.
+ */
+function channelHomeFromSearch(params: URLSearchParams): `#${string}` | undefined {
+  const raw = params.get("home")?.trim().replace(/^#/, "");
+  return raw !== undefined && /^[^\s:#/?&]+$/.test(raw) ? `#${raw}` : undefined;
+}
+
+/** Adds `home=name` for a channel `#name`; any other Home (a direct conversation) is not a channel's page. */
+function setChannelHome(params: URLSearchParams, home: string | undefined): void {
+  if (home !== undefined && /^#[^\s:#/?&]+$/.test(home)) params.set("home", home.slice(1));
+}
+
+/** `#/docs`, for a folder (`null`: Docs with no folder), a status tab and a channel when they are given. */
 export function hashForDocs({
   folder,
   status,
-}: { readonly folder?: string | null | undefined; readonly status?: DocsStatusTab | undefined } = {}): string {
+  home,
+}: {
+  readonly folder?: string | null | undefined;
+  readonly status?: DocsStatusTab | undefined;
+  readonly home?: string | undefined;
+} = {}): string {
   const params = new URLSearchParams();
+  setChannelHome(params, home);
   if (folder === null) params.set("unfiled", "1");
   else if (folder !== undefined && folder !== "") params.set("folder", folder);
   if (status !== undefined && status !== "active") params.set("status", status);
@@ -94,10 +116,12 @@ function docsPlaceFromSearch(query: string): Place {
       : normalized !== undefined && "folder" in normalized && normalized.folder !== null
         ? normalized.folder
         : undefined;
+  const home = channelHomeFromSearch(params);
   return {
     kind: "docs",
     ...(folder === undefined ? {} : { folder }),
     ...(status === undefined ? {} : { status }),
+    ...(home === undefined ? {} : { home }),
   };
 }
 
@@ -148,6 +172,10 @@ export type Place =
       readonly taskRef?: string;
       /** Only the Tasks labelled `outcome=<this Doc>` (`#/board?outcome=D-12`, T-593). */
       readonly outcome?: string;
+      /** One row per piece of work instead of the columns (`#/board?by=work`, D-166 ③). */
+      readonly byWork?: true;
+      /** Only the Tasks whose Home is this channel, `#name` (`#/board?home=name`, T-913). */
+      readonly home?: `#${string}`;
     }
   | { readonly kind: "runs" }
   | { readonly kind: "debug"; readonly filters: DebugFilters }
@@ -167,7 +195,7 @@ export type Place =
    * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
    * other than Active, which is the default.
    */
-  | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab }
+  | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab; readonly home?: `#${string}` }
   | {
       readonly kind: "doc";
       readonly ref: string;
@@ -295,14 +323,34 @@ export function hashForToday(day?: string): string {
   return day === undefined || !DAY_KEY.test(day) ? TODAY_HASH : `${TODAY_HASH}?day=${day}`;
 }
 
-/** The fragment for the Task board, optionally with a Task open in its right sidebar and only one Doc's work (T-593). */
-export function hashForBoard(taskRef?: string, outcome?: string): string {
+/** What the Board shows in place of all work: one Doc's work (T-593), or a row per piece of work (D-166 ③). */
+export const BY_WORK = "work";
+
+/** The `scope` of `hashForBoard` a Board place has. */
+export const boardScope = (place: { readonly outcome?: string; readonly byWork?: true }): string | undefined => (place.byWork ? BY_WORK : place.outcome);
+
+/**
+ * The fragment for the Task board, optionally with a Task open in its right sidebar, with only one Doc's work
+ * (T-593) or one row per piece of work when `scope` is that Doc or `BY_WORK`, and with only the Tasks whose Home is
+ * the channel `home` (T-913).
+ */
+export function hashForBoard(taskRef?: string, scope?: string, home?: string): string {
   const clean = taskRef?.trim();
   const params = new URLSearchParams();
-  if (outcome !== undefined && DOC_REF_PATTERN.test(outcome.trim())) params.set("outcome", outcome.trim().toUpperCase());
+  setChannelHome(params, home);
+  if (scope === BY_WORK) params.set("by", BY_WORK);
+  else if (scope !== undefined && DOC_REF_PATTERN.test(scope.trim())) params.set("outcome", scope.trim().toUpperCase());
   if (clean !== undefined && TASK_REF_PATTERN.test(clean)) params.set("task", clean.toUpperCase());
   const query = params.toString();
   return query === "" ? BOARD_HASH : `${BOARD_HASH}?${query}`;
+}
+
+/** The three views of one channel (T-913): its messages, its Tasks on the Board, and its Docs. */
+export type ChannelView = "chat" | "board" | "docs";
+
+/** Where a channel's `Chat | Board | Docs` switch leads. */
+export function hashForChannelView(channel: `#${string}`, view: ChannelView): string {
+  return view === "chat" ? hashForTarget(channel) : view === "board" ? hashForBoard(undefined, undefined, channel) : hashForDocs({ home: channel });
 }
 
 function outcomeFromSearch(query: string): string | undefined {
@@ -376,7 +424,16 @@ export function placeFromHash(hash: string): Place | undefined {
   if (path === BOARD_HASH) {
     const taskRef = taskFromSearch(query);
     const outcome = outcomeFromSearch(query);
-    return { kind: "board", ...(taskRef === undefined ? {} : { taskRef }), ...(outcome === undefined ? {} : { outcome }) };
+    const params = new URLSearchParams(query);
+    const byWork = outcome === undefined && params.get("by") === BY_WORK;
+    const home = channelHomeFromSearch(params);
+    return {
+      kind: "board",
+      ...(taskRef === undefined ? {} : { taskRef }),
+      ...(outcome === undefined ? {} : { outcome }),
+      ...(byWork ? { byWork: true as const } : {}),
+      ...(home === undefined ? {} : { home }),
+    };
   }
   if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };

@@ -64,6 +64,8 @@ import {
 import { useDocReturn } from "./useDocReturn.ts";
 import { usePageIntent } from "./pageIntents.ts";
 import { DocIndexRow } from "./DocsRow.tsx";
+import { DocsUnreadPill } from "./DocsUnreadPill.tsx";
+import { ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
   messageOf,
@@ -100,10 +102,13 @@ function homeOfFilter(home: string, homesSeen: ReadonlyMap<string, ConversationD
 export function Docs({
   folder,
   status = "active",
+  home,
 }: {
   /** The folder `#/docs?folder=` names (`null`: `?unfiled=1`); all Docs when absent. */
   readonly folder?: string | null | undefined;
   readonly status?: DocsStatusTab | undefined;
+  /** The channel `#/docs?home=` names (T-913): only the Docs whose Home it is. */
+  readonly home?: `#${string}` | undefined;
 } = {}) {
   const { api, docDrafts } = useSession();
   const queries = useQueryClient();
@@ -149,7 +154,13 @@ export function Docs({
   // The URL holds the folder and status. A return visit restores the other filters for this tab.
   const [visit] = useState(() => returningList(api));
   const [localFilter, setFilter] = useState<DocIndexFilter>(visit?.filter ?? DEFAULT_DOC_INDEX_FILTER);
-  const filter = useMemo<DocIndexFilter>(() => ({ ...localFilter, status, folder }), [folder, localFilter, status]);
+  // A channel's Docs (T-913) keep to it whatever Home the picker last chose; one not found shows no Docs.
+  const homeChannel = home === undefined ? undefined : channels.find((channel) => channel.target === home);
+  const channelHome: DocIndexFilter["home"] | undefined = homeChannel === undefined ? undefined : `home:${homeChannel.id}`;
+  const filter = useMemo<DocIndexFilter>(
+    () => ({ ...localFilter, status, folder, ...(channelHome === undefined ? {} : { home: channelHome }) }),
+    [channelHome, folder, localFilter, status],
+  );
   const [foldersHidden, setFoldersHidden] = useState(readFoldersHidden);
   /** On a phone the Home, folder and sort pickers fold behind a Filter button. */
   const [phoneFiltersOpen, setPhoneFiltersOpen] = useState(false);
@@ -160,11 +171,12 @@ export function Docs({
         hashForDocs({
           folder: "folder" in next ? next.folder : folder,
           status: "status" in next ? next.status : status,
+          home,
         }),
         mode,
       );
     },
-    [folder, status],
+    [folder, home, status],
   );
   const setStatus = useCallback((next: DocsStatusTab) => goTo({ status: next }, "replace"), [goTo]);
 
@@ -180,6 +192,11 @@ export function Docs({
   );
   const { docs: folderDocs, pending: folderPending, error: folderError } = useFolderDocs(folderQuery);
   const effectiveDocs = useMemo(() => mergeDocLists(workspaceDocs, folderDocs), [folderDocs, workspaceDocs]);
+  // A channel's Docs are only its own, even when it has none or is not found: nothing falls back to every channel's.
+  const shownDocs = useMemo(
+    () => (home === undefined ? effectiveDocs : effectiveDocs.filter((doc) => doc.home?.target === home)),
+    [effectiveDocs, home],
+  );
   // Every Home seen while the page is open, so a Home chosen while a folder query brought its only Docs in stays
   // chosen (with its target, for New Doc) after leaving that folder.
   const homesSeenRef = useRef(new Map<string, ConversationDto>());
@@ -259,13 +276,13 @@ export function Docs({
   const arranged = useMemo(
     () =>
       arrangeDocsIndex({
-        docs: effectiveDocs,
+        docs: shownDocs,
         inboxByRef,
         draftRefs,
         filter,
-        keptHome: homeId === undefined ? undefined : homesSeen.get(homeId),
+        keptHome: homeChannel ?? (homeId === undefined ? undefined : homesSeen.get(homeId)),
       }),
-    [draftRefs, effectiveDocs, filter, homeId, homesSeen, inboxByRef],
+    [draftRefs, shownDocs, filter, homeChannel, homeId, homesSeen, inboxByRef],
   );
 
   // Both inboxes can still contain the Doc just read. Pick the next unread row after their refresh.
@@ -327,9 +344,9 @@ export function Docs({
 
   /** Opens the form in the place the list shows: its Home and its folder. */
   const openCreateCard = (): void => {
-    const home = homeOfFilter(filter.home, homesSeen) ?? null;
-    setNewDocHome(home === null ? null : home.target);
-    setNewDocExtraHome(home !== null && !channels.some((channel) => channel.target === home.target) ? home : undefined);
+    const shown = homeChannel ?? homeOfFilter(filter.home, homesSeen) ?? null;
+    setNewDocHome(shown === null ? null : shown.target);
+    setNewDocExtraHome(shown !== null && !channels.some((channel) => channel.target === shown.target) ? shown : undefined);
     setNewDocFolder(typeof folder === "string" ? folder : "");
     setError(undefined);
     pendingFocusTitleInputRef.current = true;
@@ -382,11 +399,11 @@ export function Docs({
   ];
 
   const effectiveHomeFilter =
-    filter.home === "all" || arranged.homeOptions.some((option) => option.value === filter.home) ? filter.home : "all";
+    channelHome !== undefined || filter.home === "all" || arranged.homeOptions.some((option) => option.value === filter.home) ? filter.home : "all";
 
   const folderTree = useMemo(
-    () => buildDocFolderTree(effectiveDocs, { home: effectiveHomeFilter, status }),
-    [effectiveDocs, effectiveHomeFilter, status],
+    () => buildDocFolderTree(shownDocs, { home: effectiveHomeFilter, status }),
+    [shownDocs, effectiveHomeFilter, status],
   );
   const hasFolders = folders.length > 0 || folder !== undefined;
   const showTree = isLoaded && !isEmptyWorkspace && hasFolders && !foldersHidden;
@@ -397,7 +414,7 @@ export function Docs({
   const folderPickerValue = folder === undefined ? "all" : folder === null ? "unfiled" : `folder:${folder}`;
   /** How many of the folded pickers are away from their default: the phone's Filter button counts them. */
   const pickedFilters =
-    (effectiveHomeFilter === "all" ? 0 : 1) + (folder === undefined ? 0 : 1) + (filter.sort === DEFAULT_DOC_INDEX_FILTER.sort ? 0 : 1);
+    (channelHome !== undefined || effectiveHomeFilter === "all" ? 0 : 1) + (folder === undefined ? 0 : 1) + (filter.sort === DEFAULT_DOC_INDEX_FILTER.sort ? 0 : 1);
   const folderPickerOptions = useMemo<readonly SelectOption<string>[]>(() => {
     const options: SelectOption<string>[] = [{ value: "all", label: `All folders (${folderTree.total})` }];
     for (const option of flattenDocFolderTree(folderTree)) {
@@ -437,38 +454,19 @@ export function Docs({
     (filter.home === "all" && filter.query.trim() === "" && serverHasUnreadDocs);
   const waitingForDocInbox = filter.unreadOnly && docInboxResponse === undefined;
 
-  // On a phone it sits beside the search field; the after: box stretches its touch target to 44px.
   const unreadPill = (
-    <button
-      type="button"
-      aria-pressed={filter.unreadOnly}
-      onClick={() => setFilter((current) => ({ ...current, unreadOnly: !current.unreadOnly }))}
-      className={`relative inline-flex h-6 items-center justify-center gap-1.5 rounded-md border px-2 sm:px-2.5 text-xs font-medium transition-colors max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-[11px] ${
-        filter.unreadOnly
-          ? "border-amber-500/60 bg-amber-50 text-amber-950 shadow-2xs dark:border-amber-400/50 dark:bg-amber-950/50 dark:text-amber-100"
-          : "border-ink-200 bg-white text-ink-700 shadow-2xs hover:bg-ink-50 hover:text-ink-950 dark:border-ink-700 dark:bg-ink-800/70 dark:text-ink-200 dark:hover:bg-ink-800"
-      }`}
-    >
-      <span>Unread</span>
-      {arranged.counts.unreadInStatus > 0 && (
-        <span
-          className={`inline-flex min-w-4 items-center justify-center rounded px-1 text-center font-mono text-[11px] leading-4 font-semibold tabular-nums ${
-            filter.unreadOnly
-              ? "bg-amber-500 text-white"
-              : "bg-ink-200/90 text-ink-700 dark:bg-ink-700 dark:text-ink-100"
-          }`}
-        >
-          {arranged.counts.unreadInStatus}
-        </span>
-      )}
-    </button>
+    <DocsUnreadPill
+      on={filter.unreadOnly}
+      count={arranged.counts.unreadInStatus}
+      onToggle={() => setFilter((current) => ({ ...current, unreadOnly: !current.unreadOnly }))}
+    />
   );
 
   return (
     <>
       <header className={HEADER}>
         <BackLink />
-        <h1 className={PAGE_TITLE}>Docs</h1>
+        {home === undefined ? <h1 className={PAGE_TITLE}>Docs</h1> : <ChannelViewHeading channel={home} current="docs" allHref={hashForDocs({ folder, status })} />}
         {summary !== "" && <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
         <div className="ml-auto flex items-center gap-1.5">
           {hasUnreadDocs && (
@@ -503,12 +501,13 @@ export function Docs({
           )}
         </div>
       </header>
+      {home !== undefined && <ChannelViewPhoneLine channel={home} current="docs" allHref={hashForDocs({ folder, status })} />}
 
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto">
         <div className="flex w-full gap-6 px-3 py-3 sm:px-5 sm:py-4">
           {showTree && (
             <aside className="sticky top-0 hidden max-h-[calc(100dvh-7rem)] w-56 shrink-0 self-start overflow-y-auto min-[72rem]:block">
-              <DocFolderTreeNav tree={folderTree} selection={folder} status={status} onHide={() => hideFolders(true)} />
+              <DocFolderTreeNav tree={folderTree} selection={folder} status={status} home={home} onHide={() => hideFolders(true)} />
             </aside>
           )}
           <div className="min-w-0 flex-1 space-y-3.5">
@@ -585,7 +584,7 @@ export function Docs({
           ) : (
             <>
               <div className="@container/filters space-y-2.5">
-                {folder !== undefined && <DocFolderBreadcrumb folder={folder} status={status} current />}
+                {folder !== undefined && <DocFolderBreadcrumb folder={folder} status={status} home={home} current />}
                 {/* Keep search and Unread together until all three pickers fit beside the field. */}
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex min-w-0 basis-full items-center gap-2 @min-[44rem]/filters:contents">
@@ -643,13 +642,13 @@ export function Docs({
                     id="docs-pickers"
                     className={`flex min-w-0 basis-full items-center gap-2 @min-[44rem]/filters:contents @max-[44rem]/filters:*:flex-1 ${phoneFiltersOpen ? "" : "max-sm:hidden"}`}
                   >
-                    {arranged.homeOptions.length > 0 && (
+                    {home === undefined && arranged.homeOptions.length > 0 && (
                       <Select
                         label="Filter Docs by Home channel"
                         compactLabel={effectiveHomeFilter === "all" ? "Channels" : undefined}
                         value={effectiveHomeFilter}
                         options={arranged.homeOptions}
-                        onChange={(home) => setFilter((current) => ({ ...current, home }))}
+                        onChange={(choice) => setFilter((current) => ({ ...current, home: choice }))}
                         className={`${FILTER_SELECT} sm:min-w-36`}
                       />
                     )}
@@ -740,7 +739,7 @@ export function Docs({
                           goTo({ folder: undefined }, "push");
                         } else {
                           setFilter((current) => ({ ...DEFAULT_DOC_INDEX_FILTER, sort: current.sort }));
-                          navigateHash(hashForDocs(), "replace");
+                          navigateHash(hashForDocs({ home }), "replace");
                         }
                       }}
                     >

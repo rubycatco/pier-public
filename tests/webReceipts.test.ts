@@ -2,24 +2,26 @@
  * End-to-end WebKit verification for message receipts on desktop (1280x800, mouse + keyboard)
  * and phone (375x812, coarse-pointer touch, zero horizontal overflow) (T-160):
  *
- * 1. Persistent inline receipt renders only on the signed-in person's latest loaded chat message
- *    that has recipients, stays blank when all recipients are `pending`, omits checkmarks and
- *    partial counts (`"Seen by <read> · Received by <received>"`), and is not displaced by a
- *    plain broadcast without recipients or another person's message.
+ * 1. A row of small avatars renders only under the signed-in person's latest loaded chat message
+ *    that has recipients, one per recipient (dimmed while `pending`), and is not displaced by a
+ *    plain broadcast without recipients or another person's message (T-929).
  * 2. Scenario A: two consecutive own messages mentioning the same actor where the first remains
  *    `pending` and the second is `read` — inline receipt appears only on the second message, and
  *    opening `"⋯ → Receipts"` on each message (including via keyboard) reports that message's own
  *    stored receipt state (`Not received yet` on the first, `Seen` on the second).
  * 3. Scenario B: three recipients on one message in `read`, `received`, and `pending` states —
- *    on `375x812` mobile touch, inline shows `"Seen by <read> · Received by <received>"`, and
+ *    on `375x812` mobile touch, the avatars carry all three states, and
  *    tapping `"⋯ → Receipts"` clearly distinguishes all three recipients without horizontal
- *    overflow; sending a newer all-pending continued message clears the inline caption while
+ *    overflow; sending a newer all-pending continued message moves the avatars to it while
  *    keeping `"⋯ → Receipts"` accessible on tap for both messages.
+ * 4. Scenario C (T-929): an agent whose Run at work was given the message in a turn that has not ended pulses, and
+ *    hovering it opens its live transcript; one whose turn given the message ended stays still, though its Run is
+ *    at work again.
  */
 
 import { expect } from "vitest";
 
-import type { SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
+import type { RunLogsResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, createConversation, type TestActor } from "../packages/server/src/db/testing.ts";
 import { markReadMessages, markReceived } from "../packages/server/src/messages/receipts.ts";
@@ -120,11 +122,12 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         const focusedLabel = async () =>
           (await page.evaluate('document.activeElement?.getAttribute("aria-label") ?? ""')) as string;
 
-        // Exactly one persistent inline receipt in the timeline, on secondOwn, with plain words and no checkmarks.
+        // Exactly one persistent row of receipt avatars in the timeline, on secondOwn, and no checkmarks.
         const inlineReceipts = page.locator('[data-message-receipts="inline"]');
         expect(await inlineReceipts.count()).toBe(1);
         const secondRowInline = page.locator(`li[data-conv-seq="${secondOwn.conv_seq}"] [data-message-receipts="inline"]`);
-        expect(await secondRowInline.textContent()).toBe(`Seen by ${agentAlpha.handle}`);
+        expect(await secondRowInline.getAttribute("aria-label")).toBe(`Receipts: @${agentAlpha.handle} has read it`);
+        expect(await secondRowInline.locator(`[data-receipt-avatar="${agentAlpha.handle}"]`).getAttribute("data-receipt-state")).toBe("read");
         expect(await page.locator("ol").textContent()).not.toContain("✓");
 
         // Plain broadcast and other human's message do NOT offer "Receipts" in their ⋯ menus.
@@ -209,8 +212,15 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         await threeWayRow.waitFor();
 
         const inline = threeWayRow.locator('[data-message-receipts="inline"]');
-        expect(await inline.textContent()).toBe(`Seen by ${agentAlpha.handle} · Received by ${agentBravo.handle}`);
-        expect(await inline.textContent()).not.toContain("of 3");
+        const avatarStates = async (row: typeof inline) =>
+          row.locator("[data-receipt-avatar]").evaluateAll((nodes) =>
+            Object.fromEntries(nodes.map((node) => [node.getAttribute("data-receipt-avatar"), node.getAttribute("data-receipt-state")])),
+          );
+        expect(await avatarStates(inline)).toEqual({
+          [agentAlpha.handle]: "read",
+          [agentBravo.handle]: "received",
+          [agentCharlie.handle]: "pending",
+        });
 
         const streamScrollWidth = (await page.evaluate("document.documentElement.scrollWidth")) as number;
         expect(streamScrollWidth).toBeLessThanOrEqual(375);
@@ -246,7 +256,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         await dialog.getByRole("button", { name: "Close" }).tap();
         await expect.poll(async () => dialog.isVisible(), { timeout: 5_000 }).toBe(false);
 
-        // Sending a newer continued own message whose recipient is still pending hides inline receipts completely,
+        // Sending a newer continued own message whose recipient is still pending moves the avatars to it, dimmed,
         // while tapping that continued row on 375px reveals its touchBar ⋯ -> Receipts entry.
         const latestPending = (
           await api<SendMessageResponse>("POST", `/api/conversations/${encodedB}/messages`, {
@@ -256,7 +266,10 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
 
         const latestRow = page.locator(`li[data-conv-seq="${latestPending.conv_seq}"]`);
         await latestRow.waitFor();
-        await expect.poll(async () => page.locator('[data-message-receipts="inline"]').count(), { timeout: 5_000 }).toBe(0);
+        await expect
+          .poll(async () => avatarStates(latestRow.locator('[data-message-receipts="inline"]')), { timeout: 5_000 })
+          .toEqual({ [agentCharlie.handle]: "pending" });
+        expect(await page.locator('[data-message-receipts="inline"]').count()).toBe(1);
 
         // Tap the row outside the clickable @mention link (T-152) to reveal the continued row's touch action bar.
         await latestRow.tap({ position: { x: 24, y: 10 } });
@@ -268,6 +281,89 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
           "Not received yet",
         );
         await dialog.getByRole("button", { name: "Close" }).tap();
+      } finally {
+        await context.close();
+      }
+    },
+    45_000,
+  );
+
+  it(
+    "scenario C (desktop, T-929): pulses only the agent whose turn given the message is still at work, and hovering it opens its live transcript",
+    async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+      const conversation = await database.db.transaction((tx) =>
+        createConversation(tx, { kind: "channel", name: "receipts-c" }, [workspace.ownerId, agentBravo.id, agentCharlie.id]),
+      );
+      const asked = (
+        await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent("#receipts-c")}/messages`, {
+          content: `@${agentBravo.handle} @${agentCharlie.handle} what do you think?`,
+        })
+      ).message;
+
+      const runIds = await database.db.transaction(async (tx) => {
+        await markReceived(tx, agentBravo.id, [asked.id], new Set());
+        await markReceived(tx, agentCharlie.id, [asked.id], new Set());
+        const live = (agentId: string) => ({
+          agentId,
+          targetConversationId: conversation.id,
+          runnerId: workspace.runnerId,
+          runtime: "claude",
+          status: "running" as const,
+          startedAt: new Date(Date.now() - 60_000),
+          leaseExpiresAt: new Date(Date.now() + 10 * 60_000),
+        });
+        const runs = await tx
+          .insert(schema.runs)
+          .values([live(agentBravo.id), live(agentCharlie.id)])
+          .returning({ id: schema.runs.id, agentId: schema.runs.agentId });
+        const bravoRun = runs.find((run) => run.agentId === agentBravo.id)!.id;
+        const charlieRun = runs.find((run) => run.agentId === agentCharlie.id)!.id;
+        const delivered = (agentId: string, runId: string) => ({
+          at: new Date(Date.now() - 50_000),
+          step: "delivered",
+          reason: "mention",
+          agentId,
+          conversationId: conversation.id,
+          runId,
+          deliverySeq: 1,
+        });
+        const traces = await tx
+          .insert(schema.wakeTraces)
+          .values([
+            delivered(agentBravo.id, bravoRun),
+            delivered(agentCharlie.id, charlieRun),
+            // Charlie's turn given the message ended; its Run is at work again on something else.
+            { at: new Date(Date.now() - 40_000), step: "turn_end", reason: "ok", agentId: agentCharlie.id, conversationId: conversation.id, runId: charlieRun, deliverySeq: 1 },
+          ])
+          .returning({ id: schema.wakeTraces.id, step: schema.wakeTraces.step });
+        await tx
+          .insert(schema.wakeTraceSources)
+          .values(traces.filter((trace) => trace.step === "delivered").map((trace) => ({ traceId: trace.id, messageId: asked.id })));
+        return { bravoRun };
+      });
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+      const page = await context.newPage();
+      const logs: RunLogsResponse = {
+        run_id: runIds.bravoRun,
+        first: 0,
+        total: 1,
+        entries: [{ at: new Date().toISOString(), kind: "text", text: "Reading the thread before I answer." }],
+      };
+      await page.route(`**/api/runs/${runIds.bravoRun}/logs*`, (route) => route.fulfill({ json: logs }));
+
+      try {
+        await signIn(page, workspace.owner.token);
+        await page.goto(`${server.url}/#/c/${encodeURIComponent("receipts-c")}`, { waitUntil: "networkidle" });
+        const row = page.locator(`li[data-conv-seq="${asked.conv_seq}"] [data-message-receipts="inline"]`);
+        const bravo = row.locator(`[data-receipt-avatar="${agentBravo.handle}"]`);
+        await expect.poll(async () => bravo.getAttribute("data-receipt-state"), { timeout: 10_000 }).toBe("thinking");
+        expect(await row.locator(`[data-receipt-avatar="${agentCharlie.handle}"]`).getAttribute("data-receipt-state")).toBe("received");
+
+        await bravo.hover();
+        const card = page.getByRole("dialog", { name: `Live transcript of @${agentBravo.handle}` });
+        await card.getByText("Reading the thread before I answer.").waitFor({ timeout: 10_000 });
+        expect(await card.textContent()).toContain(`@${agentBravo.handle} is thinking`);
       } finally {
         await context.close();
       }

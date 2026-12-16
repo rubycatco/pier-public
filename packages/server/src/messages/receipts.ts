@@ -21,13 +21,16 @@ import { findConversation, parseTarget } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messageReceipts, messages, readStates, tasks } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
+import { agentsWokenBy } from "../runs/notWoken.ts";
 
 /** The conversations whose receipts a transaction changed, to tell the pages that show them once it commits. */
 export type ReceiptChanges = Set<string>;
 
 /**
  * Records who a message a person just sent is meant for: the actors it mentions, the other person in a direct
- * conversation or in a thread under one of its messages, and whoever has the Task whose conversation it is. Never the sender.
+ * conversation or in a thread under one of its messages, whoever has the Task whose conversation it is, and every
+ * agent it wakes, such as one that watches the channel or follows the thread (T-929). Never the sender. For a message
+ * already stored in `tx`.
  */
 export async function recordRecipients(
   tx: DbTx,
@@ -51,6 +54,8 @@ export async function recordRecipients(
       .where(eq(tasks.workroomConversationId, conversation.id));
     if (task?.assigneeId != null) recipients.add(task.assigneeId);
   }
+  // The same test as waking: a person's message is no hops from a person's, so whoever it would wake, it wakes.
+  for (const agent of await agentsWokenBy(tx, message.id)) recipients.add(agent.id);
   recipients.delete(message.senderId);
   if (recipients.size === 0) return;
   await tx

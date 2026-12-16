@@ -18,6 +18,7 @@ import { formatFullDateTime } from "../time.ts";
 import { AgentTag, ALERT, Avatar, CHIP, formatTime, LINK, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
 import { messageOf, useActors, useChannels, useDisplayTimeZone, useDocs, useInbox, useRuns, useSession, useTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
+import { Who } from "./Who.tsx";
 
 export interface MessageTraceTarget {
   readonly messageId: string;
@@ -192,7 +193,7 @@ function EventSummary({
       {preview !== undefined ? (
         <>
           <p className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-ink-500">
-            <span className="font-medium text-ink-800 dark:text-ink-200">@{preview.sender_handle}</span>
+            <Who handle={preview.sender_handle} className="font-medium text-ink-800 dark:text-ink-200" />
             {preview.kind !== "chat" && <span className={`${CHIP} ${TONE.neutral}`}>{preview.kind}</span>}
             <time dateTime={preview.created_at}>{formatTime(preview.created_at)}</time>
             <span className="font-mono text-ink-400">[{preview.conv_seq}]</span>

@@ -31,7 +31,7 @@ export interface SnapWorld {
      * follow-up whose brief names one: the Links view's chain (T-591).
      */
     readonly plan: string;
-    /** An agent asks another to review a plan and gets a long answer, then the owner approves the merge (T-677). */
+    /** An agent asks another to review a plan and gets a long answer after a note, then the owner approves the merge (T-677). */
     readonly handoff: string;
     /** A pull request's checks and Codex reviews through three pushes, folded by the page (T-706). */
     readonly watched: string;
@@ -321,6 +321,8 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     waiting_note: `Please review the plan in ${handoff}:${planSeq}: two read-only fields on each Run of the usage API (\`deliveries\`, \`turns_at\`) to draw who woke whom. Reply 'ok' if it holds; otherwise say what to cut.`,
   }, keel.token);
   const readHandoff = (token?: string) => api("GET", `/api/conversations/${encodeURIComponent(handoff)}/messages?limit=50`, undefined, token);
+  // Something said between the ask and its answer (T-914): the answer is a line at its own time pointing back up.
+  await post(handoff, "While marlow reads: the Run detail page stays as it is.", keel.token);
   await readHandoff(secondAgent.token);
   await api("POST", `/api/tasks/${handoff}/answer`, {
     answer: [

@@ -43,9 +43,9 @@ export function LazyPlaceView({
       {place.kind === "push" ? (
         <LazyNotificationTarget key={`${place.actorId}/${pushTargetPath(place.target)}`} actorId={place.actorId} target={place.target} />
       ) : place.kind === "board" ? (
-        <LazyBoard taskRef={place.taskRef} outcome={place.outcome} />
+        <LazyBoard taskRef={place.taskRef} outcome={place.outcome} byWork={place.byWork} home={place.home} />
       ) : place.kind === "docs" ? (
-        <LazyDocs folder={place.folder} status={place.status} />
+        <LazyDocs folder={place.folder} status={place.status} home={place.home} />
       ) : place.kind === "runs" ? (
         <LazyRuns />
       ) : place.kind === "debug" ? (

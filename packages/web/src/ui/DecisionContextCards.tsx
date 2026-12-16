@@ -20,6 +20,7 @@ import { CHIP, Icon, LINK, TONE } from "./bits.tsx";
 import { HandleAvatar, ToneDot, TONE_OF_STATUS } from "./mapBits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useDoc, useSession, useTask } from "./session.ts";
+import { Who, WhoText } from "./Who.tsx";
 
 export const MUTED = "text-ink-500 dark:text-ink-400";
 export const SECTION_TITLE = "text-[11px] font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300";
@@ -138,9 +139,9 @@ export function CitedTaskCard({ item }: { readonly item: Extract<CitedItem, { ki
       <CardHead label={item.label} href={hashForTarget(task.ref)}>
         <span className="inline-flex items-center gap-1 text-ink-600 dark:text-ink-300">
           <ToneDot tone={TONE_OF_STATUS[task.status]} />
-          {statusLabel(task)}
+          <WhoText text={statusLabel(task)} />
         </span>
-        {task.assignee !== null && <span className={MUTED}>@{task.assignee}</span>}
+        {task.assignee !== null && <Who handle={task.assignee} className={MUTED} />}
       </CardHead>
       <p className="mt-1 text-sm font-semibold break-words">{task.title}</p>
       {result !== undefined && result !== "" && (

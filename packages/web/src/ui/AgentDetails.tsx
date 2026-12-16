@@ -42,7 +42,8 @@ import {
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AGENT_DETAILS_ID } from "./LazySlot.tsx";
 import { AgentArchiveSection } from "./ManageAgentArchive.tsx";
-import { LimitNotice, Transcript } from "./Runs.tsx";
+import { LimitNotice } from "./Runs.tsx";
+import { Transcript } from "./RunTranscript.tsx";
 import { SidePane } from "./SidePane.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { messageOf, useAgent, useNow, useRefreshWhenLimitsEnd, useRunners, useRuns } from "./session.ts";

@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 
+import { TextSearch } from "lucide-react";
 import { ApiError } from "../api/client.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { resolveThreadAddresses } from "../channels/channelAddress.ts";
@@ -68,20 +69,7 @@ const ROOT_CODE_FOLD: CodeFold = {};
 const report = (error: unknown): void => console.error("Updating the thread failed:", error);
 
 function LocateInChannelIcon() {
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.75}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className="size-4 shrink-0"
-    >
-      <path d="M4 6h16M4 18h16M10 12h10M7 9l-3 3 3 3" />
-    </svg>
-  );
+  return <TextSearch aria-hidden="true" className="size-4 shrink-0" />;
 }
 
 function ThreadParentSubtitle({

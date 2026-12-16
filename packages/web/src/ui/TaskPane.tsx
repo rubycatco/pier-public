@@ -23,6 +23,7 @@ import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { Wakes } from "./Wakes.tsx";
+import { WhoText } from "./Who.tsx";
 
 const report = (error: unknown): void => console.error("Updating the Task conversation failed:", error);
 
@@ -185,8 +186,8 @@ export function TaskPane({
       subtitle={
         task !== undefined ? (
           <>
-            <span className={`${CHIP} min-w-0 truncate ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
-              {statusLabel(task)}
+            <span className={`${CHIP} min-w-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
+              <WhoText text={statusLabel(task)} className="min-w-0 truncate" />
             </span>
             <ReferencesChip refText={task.ref} compact enabled={!phone} onOpen={showMentions} />
             <ConversationUsageBadge conversationId={phone ? undefined : conversationId} />

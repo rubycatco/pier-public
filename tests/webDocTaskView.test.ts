@@ -62,7 +62,8 @@ describeWeb("A pier-view block in a Doc", () => {
       expect(await cards.allTextContents()).toEqual(["Choose the API version", "Draw the login page", "Write the release notes"]);
       // The label the view names is on the card, the assignee it leaves out is not, and nothing is answered here.
       await byHome.getByText("phase=b", { exact: true }).waitFor();
-      expect(await byHome.getByText(`@${agent.handle}`, { exact: true }).count()).toBe(0);
+      // A waiting card's heading still names who asks; the assignee line is what the view leaves out.
+      expect(await byHome.locator("[data-card-assignee]").count()).toBe(0);
       expect(await byHome.getByRole("button", { name: /Approve|Decline|Answer|Discuss/ }).count()).toBe(0);
 
       // What is wrong is said under the source, and nothing is guessed.

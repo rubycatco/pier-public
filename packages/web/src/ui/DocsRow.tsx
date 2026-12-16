@@ -12,6 +12,7 @@ import {
   TONE,
   UnreadBadge,
 } from "./bits.tsx";
+import { Who } from "./Who.tsx";
 
 const STATUS_TONE = {
   working: TONE.sea,
@@ -158,7 +159,7 @@ export function DocIndexRow({
               </span>
               <span className="inline-flex min-w-0 items-center gap-1.5">
                 <Dot />
-                <span className="max-w-36 truncate">@{doc.created_by}</span>
+                <span className="max-w-36 truncate"><Who handle={doc.created_by} /></span>
               </span>
               {doc.open_comments > 0 && (
                 <span className="inline-flex items-center gap-1.5">

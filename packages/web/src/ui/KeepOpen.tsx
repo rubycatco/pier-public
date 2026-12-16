@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createContext, useContext, useEffect } from "react";
 
+import { Check, PictureInPicture2 } from "lucide-react";
 import { sameChat, streamAddress, type ChatAddress, type KeptChat } from "../messages/keptChat.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { openTimeline, timelineKey } from "../messages/timelineStore.ts";
@@ -37,12 +38,7 @@ export function KeepOpenButton({ address, compact = false }: { address: ChatAddr
       onClick={() => control.change(kept ? undefined : { ...address, minimized: false })}
       className={`${kept ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 ${compact ? "px-1.5" : ""}`}
     >
-      <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round">
-        {kept ? <path d="M4 12.5 9 17l11-11" /> : <>
-          <path d="M7 19H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v3" />
-          <rect x="10" y="11" width="12" height="10" rx="2" fill="currentColor" fillOpacity=".12" />
-        </>}
-      </svg>
+      {kept ? <Check aria-hidden="true" className="size-4 shrink-0" /> : <PictureInPicture2 aria-hidden="true" className="size-4 shrink-0" />}
       {!compact && <span>{kept ? "Kept open" : "Keep open"}</span>}
     </button>
   );

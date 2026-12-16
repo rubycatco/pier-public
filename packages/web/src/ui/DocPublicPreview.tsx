@@ -29,6 +29,7 @@ import { ALERT, CHIP, DANGER_BUTTON, FIELD, formatTime, OUTLINE_BUTTON, PRIMARY_
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { PublicDocRefs, PublicLinkedFrom } from "./PublicDocRefs.tsx";
 import { messageOf, useDocPublication, useSession } from "./session.ts";
+import { Who } from "./Who.tsx";
 
 const RULE_LABEL = PREFLIGHT_RULE_LABEL;
 
@@ -406,7 +407,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
           <div className="space-y-2.5">
             <div className="flex flex-wrap items-center gap-2 text-sm">
               <span className="font-medium">
-                Edition #{state.published.publication_number} approved by @{state.published.approved_by}
+                Edition #{state.published.publication_number} approved by <Who handle={state.published.approved_by} />
               </span>
               <span className="text-xs text-ink-500">
                 from {doc.ref} v{state.published.source_version} · {formatTime(state.published.approved_at)}
@@ -559,7 +560,7 @@ export function DocPublicPreview({ doc, sourceContent, onClose }: DocPublicPrevi
               <h3 className="text-sm font-semibold">Edit external draft</h3>
               {draft !== null && (
                 <span className="font-mono text-[11px] text-ink-500">
-                  rev #{draft.revision} · {draft.content_sha256.slice(0, 10)} · by @{draft.updated_by}
+                  rev #{draft.revision} · {draft.content_sha256.slice(0, 10)} · by <Who handle={draft.updated_by} />
                 </span>
               )}
             </div>

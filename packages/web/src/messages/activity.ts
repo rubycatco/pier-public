@@ -23,7 +23,7 @@ import {
 import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
 import { parseProjection, type ParsedProjection } from "./taskCard.ts";
 import { pairHandoffs, type Handoff } from "./handoff.ts";
-import { describePrStates, parsePrEvent, prStates, type PrEvent, type PrState } from "./prEvents.ts";
+import { describePrStates, parsePrEvent, prEventText, prRepos, prStates, type PrEvent, type PrState } from "./prEvents.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** Messages of one sender this close together are shown under one name. */
@@ -69,6 +69,8 @@ export interface EventEntry {
   readonly failure?: "retrying" | "stopped" | undefined;
   /** What Pier server said of one of the Task's pull requests. */
   readonly pr?: PrEvent | undefined;
+  /** The event said shorter, for a person, where its text is written for agents (`shortEventText`). */
+  readonly said?: string | undefined;
 }
 
 export type ActivityEntry = ProjectionEntry | EventEntry;
@@ -92,7 +94,7 @@ export type TimelineItem =
       readonly id: string;
       readonly entries: readonly ActivityEntry[];
       readonly summary: string;
-      /** A run of pull request events: where each pull request stands after them. */
+      /** A run of pull request events, even a lone one: where each pull request stands after them, or what changed. */
       readonly prs?: readonly PrState[] | undefined;
       readonly latestAt: string;
       readonly startsNew: boolean;
@@ -373,8 +375,36 @@ export function describeActivityGroup(entries: readonly ActivityEntry[]): string
 const STATUS = "(?:backlog|todo|in progress|waiting|done|canceled)";
 const STATUS_CHANGE = new RegExp(`^(${STATUS} → ${STATUS})(?:;|$)`);
 
+const WORKS_IN = /^works in .+, on branch (\S+) of .+$/;
+const WORKTREE_REMOVED = /^the worktree at .+ was removed; its branch (\S+) stays in .+$/;
+const WORKTREE_KEPT = /^the worktree at .+ was left in place because ([\s\S]+)$/;
+const NOT_WOKEN = /^did not wake ((?:@[\w-]+)(?:, @[\w-]+)*) with \[\d+\]: (?:it is hop (\d+) since a person's message|(?:it is|they are) (archived))/;
+
+/**
+ * An event that says something only its agent needs, said short for a person: the worktree path becomes the branch,
+ * a merge loses its instruction to the agent. Undefined for an event read as it is.
+ */
+export function shortEventText(content: string): string | undefined {
+  let match: RegExpExecArray | null;
+  if ((match = WORKS_IN.exec(content))) return `started coding · branch ${match[1]}`;
+  if ((match = WORKTREE_REMOVED.exec(content))) return `removed the worktree · branch ${match[1]} stays`;
+  if ((match = WORKTREE_KEPT.exec(content))) return `left the worktree in place: ${match[1]}`;
+  if ((match = NOT_WOKEN.exec(content))) return `did not wake ${match[1]} (${match[3] ?? `hop ${match[2]}`})`;
+  return undefined;
+}
+
+/**
+ * Housekeeping after something else (a closed Task's worktree, whom a message did not wake): it rides along with the
+ * activity next to it rather than taking a row, and the folded row does not name it.
+ */
+export function isRider(content: string): boolean {
+  return WORKTREE_REMOVED.test(content) || WORKTREE_KEPT.test(content) || NOT_WOKEN.test(content);
+}
+
 /** What kind of event this is, said short, or undefined for one not known here. */
 function eventKind(content: string): string | undefined {
+  if (WORKS_IN.test(content)) return "started coding";
+  if (NOT_WOKEN.test(content)) return "did not wake";
   if (content.startsWith("will come back here ")) return "wake set";
   if (content.startsWith("is back, as it ")) return "came back";
   const status = STATUS_CHANGE.exec(content);
@@ -385,15 +415,17 @@ function eventKind(content: string): string | undefined {
 }
 
 /** Folded events of other kinds: what kinds they are, in order, so the reader knows what is behind the fold. */
-function describeEvents(entries: readonly ActivityEntry[]): string {
+function describeEvents(all: readonly ActivityEntry[]): string {
   const kinds = new Map<string, number>();
   let others = 0;
+  const main = all.filter((entry) => !(entry.kind === "event" && isRider(entry.message.content)));
+  const entries = main.length > 0 ? main : all;
   for (const entry of entries) {
     const kind = entry.kind === "event" ? eventKind(entry.message.content) : undefined;
     if (kind === undefined) others += 1;
     else kinds.set(kind, (kinds.get(kind) ?? 0) + 1);
   }
-  if (kinds.size === 0) return `${entries.length} events`;
+  if (kinds.size === 0) return `${all.length} events`;
   const said = [...kinds].map(([kind, n]) => (n === 1 ? kind : `${kind} ×${n}`));
   if (others > 0) said.push(`${others} more ${others === 1 ? "event" : "events"}`);
   const line = said.join(" · ");
@@ -426,6 +458,11 @@ function projectionMatchesLiveWait(
   return liveTask.waiting_event_id === null || parsed.detail === undefined;
 }
 
+const prEventsOf = (entries: readonly ActivityEntry[]): PrEvent[] =>
+  entries.flatMap((entry) => (entry.kind === "event" && entry.pr !== undefined ? [entry.pr] : []));
+const ridersOnly = (entries: readonly ActivityEntry[]): boolean =>
+  entries.every((entry) => entry.kind === "event" && entry.pr === undefined && isRider(entry.message.content));
+
 function continuesChat(message: MessageDto, previous: MessageDto | undefined): boolean {
   return (
     previous !== undefined &&
@@ -433,6 +470,22 @@ function continuesChat(message: MessageDto, previous: MessageDto | undefined): b
     previous.sender_id === message.sender_id &&
     Date.parse(message.created_at) - Date.parse(previous.created_at) < SAME_BREATH_MS
   );
+}
+
+/**
+ * A reply that directly follows its request is shown only inside it, unless it starts what is new or a new day: the
+ * divider above it must still have a row to stand on.
+ */
+function absorbReplies(pairs: Map<number, Handoff>, newFrom: number | undefined, timeZone: string | undefined): Map<number, Handoff> {
+  for (const [seq, handoff] of pairs) {
+    const { request } = handoff;
+    if (request === undefined || handoff.adjacent !== true || seq === newFrom) continue;
+    const reply = pairs.get(request.seq);
+    if (reply?.reply === undefined || !sameLocalDay(new Date(request.at), new Date(reply.reply.at), timeZone)) continue;
+    pairs.set(seq, { ...handoff, absorbed: true });
+    pairs.set(request.seq, { ...reply, absorbed: true });
+  }
+  return pairs;
 }
 
 /**
@@ -466,45 +519,101 @@ export function buildTimelineItems(
     }
   }
 
-  const handoffs = pairHandoffs(
-    messages
-      .filter((message) => message.kind === "event" && message.by_server !== true)
-      .map((message) => ({ seq: message.conv_seq, handle: message.sender_handle, at: message.created_at, wait: parseTaskWait(message.content), content: message.content })),
+  const handoffs = absorbReplies(
+    pairHandoffs(
+      messages
+        .filter((message) => message.kind === "event" && message.by_server !== true)
+        .map((message) => ({ seq: message.conv_seq, handle: message.sender_handle, at: message.created_at, wait: parseTaskWait(message.content), content: message.content })),
+    ),
+    options.newFrom,
+    timeZone,
   );
 
   const items: TimelineItem[] = [];
   // Pull request events fold among themselves only, so their row can say where the pull requests stand.
-  let pendingGroup: { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined; prs: boolean } | undefined;
+  type Pending = { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined; prs: boolean };
+  let pendingGroup: Pending | undefined;
+  // Riders with no activity before them, waiting for the activity after them, if it comes before anything else.
+  let heldRiders: Pending | undefined;
+  // Every pull request event already in a row, so a later row of the same pull request says only what changed.
+  const prsShown: PrEvent[] = [];
+  const repos = prRepos(messages.flatMap((message) => {
+    const pr = message.kind === "event" && message.by_server === true ? parsePrEvent(message.content) : undefined;
+    return pr === undefined ? [] : [pr];
+  }));
 
-  const flushGroup = (): void => {
-    if (pendingGroup === undefined) return;
-    const { entries, startsNew, dayDivider, prs } = pendingGroup;
-    pendingGroup = undefined;
+  const push = ({ entries, startsNew, dayDivider, prs }: Pending): void => {
     const first = entries[0];
     const last = entries.at(-1);
     if (first === undefined || last === undefined) return;
     const dayProp = dayDivider === undefined ? {} : { dayDivider };
-    if (entries.length === 1) {
+    if (entries.length === 1 && !prs) {
       items.push({ kind: "activity", entry: first, startsNew, ...dayProp });
-    } else {
-      const states = prs ? prStates(entries.flatMap((entry) => (entry.kind === "event" && entry.pr !== undefined ? [entry.pr] : []))) : undefined;
-      items.push({
-        kind: "activity_group",
-        id: first.message.id,
-        entries,
-        summary: states === undefined ? describeActivityGroup(entries) : `${describePrStates(states)} · ${entries.length} updates`,
-        ...(states === undefined ? {} : { prs: states }),
-        latestAt: last.message.created_at,
-        startsNew,
-        ...dayProp,
-      });
+      return;
     }
+    // A pull request's row says where it stands even for one event of it, never the event's raw text.
+    const events = prs ? prEventsOf(entries) : [];
+    const states = prs ? prStates(events, { before: prsShown, repos }) : undefined;
+    prsShown.push(...events);
+    items.push({
+      kind: "activity_group",
+      id: first.message.id,
+      entries,
+      summary: states === undefined ? describeActivityGroup(entries) : `${describePrStates(states)} · ${entries.length} ${entries.length === 1 ? "update" : "updates"}`,
+      ...(states === undefined ? {} : { prs: states }),
+      latestAt: last.message.created_at,
+      startsNew,
+      ...dayProp,
+    });
+  };
+
+  /** Riders join the activity right before them; with none there, they wait for the activity after them. */
+  const flushGroup = (): void => {
+    if (pendingGroup === undefined) return;
+    const pending = pendingGroup;
+    pendingGroup = undefined;
+    if (pending.prs || !ridersOnly(pending.entries)) return push(pending);
+    const before = items.at(-1);
+    if (before?.kind === "activity_group" && !pending.startsNew && pending.dayDivider === undefined) {
+      const entries = [...before.entries, ...pending.entries];
+      items[items.length - 1] = {
+        ...before,
+        entries,
+        summary: before.prs === undefined ? describeActivityGroup(entries) : before.summary,
+        latestAt: entries.at(-1)!.message.created_at,
+      };
+      return;
+    }
+    heldRiders = pending;
+  };
+
+  /** Held riders take a row of their own, said short, when what follows them is not activity they can join. */
+  const releaseRiders = (): void => {
+    if (heldRiders === undefined) return;
+    const held = heldRiders;
+    heldRiders = undefined;
+    push(held);
   };
 
   const fold = (entry: ActivityEntry, prs: boolean, startsNew: boolean, dayDivider: string | undefined): void => {
     if (pendingGroup !== undefined && pendingGroup.prs !== prs) flushGroup();
-    if (pendingGroup === undefined) pendingGroup = { entries: [entry], startsNew, dayDivider, prs };
-    else pendingGroup.entries.push(entry);
+    if (pendingGroup !== undefined) {
+      pendingGroup.entries.push(entry);
+      return;
+    }
+    if (heldRiders !== undefined && !startsNew && dayDivider === undefined) {
+      pendingGroup = { ...heldRiders, entries: [...heldRiders.entries, entry], prs };
+      heldRiders = undefined;
+      return;
+    }
+    releaseRiders();
+    pendingGroup = { entries: [entry], startsNew, dayDivider, prs };
+  };
+
+  /** Ends any run before a row that does not fold. */
+  const breakRun = (): void => {
+    flushGroup();
+    releaseRiders();
   };
 
   messages.forEach((message, index) => {
@@ -521,10 +630,10 @@ export function buildTimelineItems(
       previous.conv_seq <= options.readSeqAtOpen &&
       message.conv_seq > options.readSeqAtOpen;
     // Never fold across a calendar day, the unread divider, or the read cursor.
-    if (startsNew || crossesReadCursor || crossesDay) flushGroup();
+    if (startsNew || crossesReadCursor || crossesDay) breakRun();
 
     if (message.kind === "chat") {
-      flushGroup();
+      breakRun();
       items.push({
         kind: "chat",
         message,
@@ -557,7 +666,7 @@ export function buildTimelineItems(
         settled,
       };
       if (!settled) {
-        flushGroup();
+        breakRun();
         items.push({ kind: "activity", entry, startsNew, ...dayProp });
         return;
       }
@@ -573,8 +682,14 @@ export function buildTimelineItems(
     const wait = message.by_server ? undefined : parseTaskWait(message.content, adjacent);
     const release = parseReleaseAnnouncement(message, options.tasksByRef);
     const handoff = wait === undefined ? undefined : handoffs.get(message.conv_seq);
+    // Its request shows it in full, right above: it needs no row of its own.
+    if (handoff?.absorbed === true && handoff.request !== undefined) return;
     const pr = message.by_server === true ? parsePrEvent(message.content) : undefined;
-    const entry: EventEntry = { kind: "event", message, failure: runFailure(message.content), wait, handoff, release, pr };
+    const said = pr === undefined ? shortEventText(message.content) : prEventText(message.content);
+    const entry: EventEntry = {
+      kind: "event", message, failure: runFailure(message.content), wait, handoff, release, pr,
+      ...(said === undefined || said === message.content ? {} : { said }),
+    };
     if (pr !== undefined) {
       fold(entry, true, startsNew, dayDivider);
       return;
@@ -589,13 +704,13 @@ export function buildTimelineItems(
       wait !== undefined ||
       message.content.startsWith("answered: ")
     ) {
-      flushGroup();
+      breakRun();
       items.push({ kind: "activity", entry, startsNew, ...dayProp });
       return;
     }
     fold(entry, false, startsNew, dayDivider);
   });
 
-  flushGroup();
+  breakRun();
   return items;
 }

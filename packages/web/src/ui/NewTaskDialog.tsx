@@ -16,6 +16,7 @@ import { buildDocTaskBody, type DocTaskSource } from "../tasks/docTaskBody.ts";
 import { ALERT, CHIP, FIELD, FIELD_HELP, FIELD_LABEL, Icon, PRIMARY_BUTTON, TONE } from "./bits.tsx";
 import { ModalDialog, Select } from "./kit.tsx";
 import { messageOf, useActors, useChannels, useSession } from "./session.ts";
+import { WhoFace } from "./Who.tsx";
 
 /**
  * A Task is made with a title and, if wanted, someone to have it and a Home channel that scopes who sees it. Opened
@@ -137,7 +138,7 @@ export function NewTaskDialog({
             <Select
               label="Who the new Task is for"
               value={effectiveAssignee}
-              options={assigneeChoices}
+              options={assigneeChoices.map((choice) => (choice.value === null ? choice : { ...choice, icon: <WhoFace handle={choice.value} /> }))}
               onChange={setAssignee}
               disabled={adding}
               className={`${FIELD} w-full`}

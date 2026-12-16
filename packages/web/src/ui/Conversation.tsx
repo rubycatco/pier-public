@@ -71,6 +71,7 @@ import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
+import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
 import { Thread, threadsKey } from "./Thread.tsx";
 import { useThreadPreviews } from "./useThreadPreviews.ts";
 import { Wakes } from "./Wakes.tsx";
@@ -228,6 +229,7 @@ function Stream({
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
   const channelAttention = canOpenChannelDetails ? formatChannelAttentionCounts(channelInfo) : null;
+  const channelViews = canOpenChannelDetails && openChannel?.startsWith("#") ? (openChannel as `#${string}`) : undefined;
   const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
 
@@ -509,6 +511,7 @@ function Stream({
                 displayName
               )}
             </h1>
+            {channelViews !== undefined && <ChannelViewSwitch channel={channelViews} current="chat" className="max-sm:hidden" />}
             {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
             {between !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
             {direct !== undefined && <span className="min-w-0 truncate text-sm text-ink-500 max-sm:hidden">@{direct.handle}</span>}
@@ -651,6 +654,7 @@ function Stream({
               )}
             </div>
           </header>}
+          {!asDetail && channelViews !== undefined && <ChannelViewPhoneRow channel={channelViews} current="chat" />}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
           {isTask && taskView === "links" && <LazyTaskLinksSlot center={target.toUpperCase()} />}
           {/* Kept while the Map is shown, hidden: back on the conversation, it is where it was. */}

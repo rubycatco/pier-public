@@ -64,7 +64,7 @@ describeWeb("The Map of a Task, a Doc or a thread (T-591, T-679)", () => {
       await expect.poll(() => map.locator("[data-map-wire]").count()).toBe(2);
       expect(await map.getByText("started it", { exact: true }).count()).toBe(1);
       // Where it is now, above the map.
-      await view.locator(`[data-task-now="${plan.ref}"]`).getByRole("heading", { name: new RegExp(`With @${agent.handle}, not started`) }).waitFor();
+      await view.locator(`[data-task-now="${plan.ref}"]`).getByRole("heading", { name: new RegExp(`Not claimed: @${agent.handle} hasn't started`) }).waitFor();
       // The follow-up only names the piece: not in the plan's map, counted in its outline.
       expect(await view.locator(`[data-link-mention="${followUp.ref}"]`).count()).toBe(0);
       expect(await view.locator('[data-map-fold="outline"] summary').innerText()).toContain("1 further out than the map shows");

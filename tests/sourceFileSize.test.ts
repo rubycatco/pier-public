@@ -89,12 +89,12 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-627: its "Mentioned in N places" opens its Map at that list.
   // T-721: the new comment moved to DocCommentComposer.tsx and DocSelectionComments.tsx, so the cap came down.
   // T-897: a New Task from the Doc (DocNewTask.tsx) is wired in with four lines.
-  "packages/web/src/ui/DocPage.tsx": 1792,
+  // T-928: the import of the avatar shown with a comment's author.
+  "packages/web/src/ui/DocPage.tsx": 1793,
   "packages/web/src/ui/DocPublicPreview.tsx": 850,
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.
   "packages/web/src/ui/MessageList.tsx": 1979,
-  "packages/web/src/ui/Runs.tsx": 956,
 };
 
 interface MeasuredSourceFile {

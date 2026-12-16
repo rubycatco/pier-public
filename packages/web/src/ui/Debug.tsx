@@ -36,7 +36,7 @@ import {
   PAGE_TITLE,
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
-import { Transcript } from "./Runs.tsx";
+import { Transcript } from "./RunTranscript.tsx";
 import { StopButton } from "./StopButton.tsx";
 import {
   messageOf,

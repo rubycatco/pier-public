@@ -1,5 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
+import { MoveHorizontal } from "lucide-react";
 import { loadSidebarWidth, MIN_SIDEBAR_WIDTH, saveSidebarWidth, sidebarSize } from "../sidebarWidth.ts";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 
@@ -100,9 +101,7 @@ export function DesktopSidebar({ navRef, children }: {
           aria-hidden="true"
           className={`pointer-events-none absolute inset-y-0 right-px flex w-0.5 items-center justify-center bg-signal-500 text-signal-700 transition-opacity group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100 dark:text-signal-300 ${preview === undefined ? "opacity-0" : "opacity-100"}`}
         >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" className="h-5.5 w-6 shrink-0 rounded-md border border-signal-500 bg-white p-0.5 dark:bg-ink-900">
-            <path d="M3 12H21M7 8l-4 4 4 4M17 8l4 4-4 4M12 3v18" />
-          </svg>
+          <MoveHorizontal aria-hidden="true" className="h-5.5 shrink-0 w-6 rounded-md border border-signal-500 bg-white p-0.5 dark:bg-ink-900" />
         </span>
       </div>
     </nav>

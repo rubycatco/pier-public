@@ -406,7 +406,9 @@ export function Sidebar({
   onOpenShortcuts,
 }: SidebarProps) {
   const openTarget = place?.kind === "conversation" ? place.target : undefined;
-  const openStream = openTarget === undefined ? undefined : streamOf(openTarget);
+  // A channel's Board or Docs (T-913) is one of its views: its row stays open, not the sidebar's Board or Docs.
+  const channelView = (place?.kind === "board" || place?.kind === "docs") && place.home !== undefined ? place.home : undefined;
+  const openStream = channelView ?? (openTarget === undefined ? undefined : streamOf(openTarget));
   const openSideTask =
     place?.kind === "activity" || place?.kind === "board" || place?.kind === "conversation" ? place.taskRef : undefined;
   const { me } = useSession();
@@ -442,8 +444,8 @@ export function Sidebar({
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const threadsOpen = place?.kind === "activity" && place.threads === true;
   const activityOpen = place?.kind === "activity" && !threadsOpen;
-  const boardOpen = place?.kind === "board" || place?.kind === "today";
-  const docsOpen = place?.kind === "docs" || (place?.kind === "doc" && !openPinnedDoc);
+  const boardOpen = (place?.kind === "board" && channelView === undefined) || place?.kind === "today";
+  const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
   const activityAction = sidebarActivityIndicator(inboxResponse);
   const boardAction = sidebarActionIndicator(inboxResponse?.board, { open: boardOpen });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });

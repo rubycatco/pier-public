@@ -2456,14 +2456,14 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const vaultLink = nav.locator('a[href="#/c/vault-t97"]');
       const loungeLink = nav.locator('a[href="#/c/lounge-t97"]');
       await vaultLink.waitFor();
-      expect(await vaultLink.innerHTML()).toContain("M8 11V7a4 4 0 0 1 8 0v4");
+      expect(await vaultLink.innerHTML()).toContain('data-pier-icon="lock"');
       expect(await vaultLink.textContent()).toContain("(private channel)");
-      expect(await loungeLink.innerHTML()).toContain("M5 9h14");
+      expect(await loungeLink.innerHTML()).toContain('data-pier-icon="hash"');
       expect(await loungeLink.textContent()).not.toContain("(private channel)");
 
       const mainHeader = page.locator("main header").first();
       expect(await mainHeader.locator("h1").textContent()).toBe("vault-t97 (private channel)");
-      expect(await mainHeader.innerHTML()).toContain("M8 11V7a4 4 0 0 1 8 0v4");
+      expect(await mainHeader.innerHTML()).toContain('data-pier-icon="lock"');
       expect(await mainHeader.getByText("private", { exact: true }).count()).toBe(0);
 
       // 2. Direct messages: 24px (size-6) Pixel Pier portraits (square agent, round human), no visible `agent` tag, sr-only `(agent)`.
@@ -3040,10 +3040,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const taskOverview = page.locator(`section[aria-label="Task ${partialRef}"]`);
       await taskOverview.waitFor();
       const overviewText = (await taskOverview.textContent()) ?? "";
-      expect(overviewText).toContain("PR rubycatco/pier#70 (on this server)");
-      expect(overviewText).toContain("PR rubycatco/pier#119 (not listed in this build)");
-      expect(overviewText).toContain("PR rubycatco/web-fly#12");
-      expect(overviewText).not.toContain("web-fly#12 (");
+      // Its line of steps (T-918) names the one not listed; the others are listed or of a repository whose release is unknown.
+      expect(overviewText).toContain("Merged rubycatco/pier#70 rubycatco/pier#119 rubycatco/web-fly#12");
+      expect(overviewText).toContain("rubycatco/pier#119 not listed in this build");
+      expect(overviewText).not.toContain("web-fly#12 not listed");
 
       // Apply non-default Board Assignee + Home filters so only `sharedRefA` matches right now.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });

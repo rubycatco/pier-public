@@ -7,6 +7,7 @@ import type {
   RunDto,
   RunnerDto,
 } from "@pier/shared/protocol";
+import { Clock as ClockIcon } from "lucide-react";
 import { buildComputerMap, cardMarks, cardRuntimes, placeAttention, type MapAgent, type MapRuntime } from "../manage/computerMap.ts";
 import { describeComputerMachine, type ComputerMachineView } from "../manage/computerMachine.ts";
 import { comparisonRows, computerAttention, type ComputerAttention } from "../manage/computerSummary.ts";
@@ -234,11 +235,7 @@ function Meter({ ratio, tone }: { readonly ratio: number; readonly tone: string 
 }
 
 function Clock() {
-  return (
-    <svg aria-hidden="true" className="size-3 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth={1.5} strokeLinecap="round">
-      <circle cx="8" cy="8" r="6.25" /><path d="M8 4.75V8l2.25 1.5" />
-    </svg>
-  );
+  return <ClockIcon aria-hidden="true" className="size-3 shrink-0" />;
 }
 
 /** A runtime: Task slots on its first line, its weekly quota under it, then its agents. */

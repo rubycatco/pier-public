@@ -25,7 +25,6 @@ import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, WAKE
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
 import { asksAnAgent, mayAnswer, mayDecideApproval, movesFrom, statusLabel, stillNeededBy, type TaskMove } from "../tasks/board.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { describeTaskMergedPrs } from "../tasks/mergedPrs.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
@@ -38,7 +37,9 @@ import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { TaskLabels } from "./TaskLabels.tsx";
 import { TaskLink } from "./TaskLink.tsx";
+import { TaskStageLine, useTaskStage } from "./TaskStage.tsx";
 import { isArchived } from "../agents/archived.ts";
+import { Who, WhoFace, WhoText } from "./Who.tsx";
 
 export const TASK_STATUS_TONE = {
   backlog: TONE.neutral,
@@ -254,6 +255,7 @@ export function TaskOverview({
     close,
   } = actions;
 
+  const stage = useTaskStage(task);
   const moveButtonRefs = useRef(new Map<string, HTMLButtonElement>());
   const moreMovesButtonRef = useRef<HTMLButtonElement>(null);
   const pendingFocusMoveRef = useRef<TaskMove | undefined>(undefined);
@@ -279,7 +281,6 @@ export function TaskOverview({
   if (task === undefined) return null;
 
   const heldUpBy = stillNeededBy(task);
-  const mergedPrs = describeTaskMergedPrs(task.merged_prs, task.status);
   const writtenClass = inSidebar ? "" : WRITTEN_PINNED;
   // In the sidebar, a Task waiting for a person or external work pins its prompt banner above MessageList so long conversations never scroll it off screen.
   const showWaitingHere =
@@ -330,8 +331,9 @@ export function TaskOverview({
           {!inSidebar && moves}
         </div>
       )}
+      {stage !== undefined && <TaskStageLine stage={stage} className="not-first:mt-1.5" />}
       <p className={`not-first:mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${META}`}>
-        {!inSidebar && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>{statusLabel(task)}</span>}
+        {!inSidebar && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}><WhoText text={statusLabel(task)} /></span>}
         {liveActivity !== null && (
           <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
             <Working label={`@${liveActivity.agentHandle} is working on ${task.ref}`} />
@@ -353,7 +355,7 @@ export function TaskOverview({
           <span role="status" className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
             <span className={`${CHIP} ${TONE.amber}`}>{WAKE_WAIT_LABEL[queued.reason]}</span>
             <span className="min-w-0 break-words">
-              @{queued.agent_handle} waits since {formatTime(queued.since)}:{" "}
+              <Who handle={queued.agent_handle} /> waits since {formatTime(queued.since)}:{" "}
               {queued.reason === "busy" ? (
                 <BusyWaitNote target={queued.busyTarget} />
               ) : (
@@ -384,7 +386,7 @@ export function TaskOverview({
               // An archived agent can be given no Task; one that had this Task still shows as having it.
               ...actors
                 .filter((actor) => !isArchived(actor) || actor.handle === task.assignee)
-                .map((actor) => ({ value: actor.handle, label: `@${actor.handle}${actor.kind === "agent" ? " (agent)" : ""}` })),
+                .map((actor) => ({ value: actor.handle, label: actor.handle, icon: <WhoFace handle={actor.handle} /> })),
             ]}
             onChange={(assignee) => void change({ assignee })}
             className="max-w-full border-transparent px-1.5 py-0.5 text-xs font-medium text-ink-700 hover:border-ink-200 dark:text-ink-200 dark:hover:border-ink-700"
@@ -444,21 +446,6 @@ export function TaskOverview({
           <Markdown text={task.result.summary} />
         </div>
       )}
-      {mergedPrs !== null && (
-        <p className={`mt-2 break-words ${META}`}>
-          Merged:{" "}
-          {mergedPrs.items.map((pr, index) => (
-            <span key={pr.key}>
-              {index > 0 && ", "}
-              <a href={pr.url} target="_blank" rel="noopener noreferrer" className={LINK} title={pr.title}>
-                PR {pr.name}
-              </a>
-              {pr.note}
-            </span>
-          ))}
-          {mergedPrs.sharedStatus !== null && ` · ${mergedPrs.sharedStatus}`}
-        </p>
-      )}
       {task.decisions.length > 0 && (
         <ul aria-label="Decisions" className={`mt-2 space-y-0.5 ${META}`}>
           {task.decisions.map((each) => (
@@ -468,7 +455,7 @@ export function TaskOverview({
               ) : (
                 <span className="text-red-700 dark:text-red-400">✗</span>
               )}{" "}
-              @{each.decided_by} {each.decision}
+              <Who handle={each.decided_by} /> {each.decision}
               {each.request === null ? "" : ` “${each.request}”`}, {formatTime(each.decided_at)}
               {each.note === null ? "" : ` · ${each.note}`}
             </li>

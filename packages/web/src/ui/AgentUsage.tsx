@@ -46,7 +46,7 @@ import {
 } from "./bits.tsx";
 import { Segmented } from "./Segmented.tsx";
 import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
-import { Transcript } from "./Runs.tsx";
+import { Transcript } from "./RunTranscript.tsx";
 import { AskButton, AskPanel, useAsked } from "./SideQuestion.tsx";
 import { messageOf, useAgentUsage, useNow } from "./session.ts";
 

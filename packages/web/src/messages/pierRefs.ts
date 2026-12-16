@@ -35,6 +35,9 @@ export interface MdastNode {
 export interface MentionedActor {
   readonly handle: string;
   readonly display_name: string;
+  /** For the small avatar drawn in place of the `@` (T-928); unknown counts as a person. */
+  readonly agent?: boolean | undefined;
+  readonly avatar_seed?: string | null | undefined;
 }
 
 export interface PierRefsOptions {
@@ -76,7 +79,7 @@ const MENTION_GROUP = REF_PATTERN_GROUPS + 1;
  */
 export function mentionedActorsForMessage(
   mentionIds: readonly string[],
-  actors: ReadonlyMap<string, Pick<ActorDto, "handle" | "display_name" | "former_handles">>,
+  actors: ReadonlyMap<string, Pick<ActorDto, "handle" | "display_name" | "former_handles"> & Partial<Pick<ActorDto, "kind" | "avatar_seed">>>,
   fallbackMe?: Pick<ActorDto, "id" | "handle"> & { readonly display_name?: string | undefined },
 ): ReadonlyMap<string, MentionedActor> | undefined {
   if (mentionIds.length === 0) return undefined;
@@ -84,7 +87,12 @@ export function mentionedActorsForMessage(
   for (const id of mentionIds) {
     const actor = actors.get(id) ?? (fallbackMe !== undefined && fallbackMe.id === id ? fallbackMe : undefined);
     if (actor === undefined) continue;
-    const mentioned = { handle: actor.handle, display_name: actor.display_name ?? actor.handle };
+    const mentioned: MentionedActor = {
+      handle: actor.handle,
+      display_name: actor.display_name ?? actor.handle,
+      agent: "kind" in actor ? actor.kind === "agent" : undefined,
+      avatar_seed: "avatar_seed" in actor ? actor.avatar_seed : undefined,
+    };
     for (const name of [...("former_handles" in actor ? (actor.former_handles ?? []) : []), actor.handle]) byHandle.set(name.toLowerCase(), mentioned);
   }
   return byHandle.size > 0 ? byHandle : undefined;

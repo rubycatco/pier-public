@@ -3466,6 +3466,8 @@ async function receiptsOf(target: string, seq: number): Promise<string[]> {
 }
 const lastSeqIn = async (conversationId: string) => (await messagesOf(database.db, conversationId)).at(-1)?.seq ?? 0;
 
+const receiptHandles = (message: { receipts?: readonly { handle: string }[] | undefined }) => message.receipts?.map((receipt) => receipt.handle);
+
 describe("receipts on what people write", () => {
   beforeEach(() => ready());
 
@@ -3497,6 +3499,23 @@ describe("receipts on what people write", () => {
     await orchestrator.reconcile();
     const [run] = await allRuns();
     expect((await api.send(asRunOf(run?.id ?? ""), channel, { content: `@${workspace.owner.handle} done`, force: true })).body.message.receipts).toBeUndefined();
+  });
+
+  it("are also for the agents the message wakes: one that watches the channel, one that follows the thread, once with a mention (T-929)", async () => {
+    const other = await anotherAgent();
+    await watch(true);
+
+    // A new topic wakes the agent that watches the channel, not the one that is only in it.
+    const topic = (await api.send(workspace.owner, channel, "a new topic")).body.message;
+    expect(receiptHandles(topic)).toEqual([agentHandle()]);
+    expect(receiptHandles((await api.send(workspace.owner, channel, `${mention} and you`)).body.message)).toEqual([agentHandle()]);
+
+    await watch(false);
+    const thread = `${channel}:${topic.conv_seq}`;
+    expect((await watch(true, other, thread)).status).toBe(200);
+    expect((await watch(false, workspace.agent, thread)).status).toBe(200);
+    expect(receiptHandles((await api.send(workspace.owner, thread, "a reply")).body.message)).toEqual([other.handle]);
+    expect((await api.send(workspace.owner, channel, "said to nobody")).body.message.receipts).toBeUndefined();
   });
 
   it("go from pending to received when the runtime takes the message, and to read when the turn ends well", async () => {

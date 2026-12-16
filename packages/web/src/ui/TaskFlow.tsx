@@ -7,6 +7,7 @@ import { ApiError } from "../api/client.ts";
 import { hashForRef, hashForTarget, withMessage } from "../routeHash.ts";
 import { activeRunForTask, queuedWakeForTask, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { describeNode, describeNow, flowDuration, timeByHolder } from "../tasks/flow.ts";
+import { taskStage } from "../tasks/stage.ts";
 import { flowTime, LANE_LABELS, type Lane, type Period } from "../tasks/flowTime.ts";
 import { readTurns, TURN_HISTORY_MS } from "../tasks/flowTurns.ts";
 import { formatMessageTime, formatTraceTime } from "../time.ts";
@@ -226,7 +227,10 @@ export function useFlowModel(taskRef: string, inSidebar = false) {
   const now = Date.parse(data.now) + Math.max(0, clock - flow.dataUpdatedAt);
   const at: Clock = (ms, relativeTo = now, seconds = false) =>
     (seconds ? formatTraceTime : formatMessageTime)(new Date(ms).toISOString(), new Date(relativeTo), timeZone);
-  const summary = describeNow(data, now, me.handle);
+  // The headline is the step the Task is at, as its page and Board card say it (T-918); who holds it is the avatar beside it.
+  const said = describeNow(data, now, me.handle);
+  const step = task === undefined ? undefined : taskStage(task, { now, me: me.handle }).at;
+  const summary = step === undefined ? said : { ...said, headline: step.key === "claimed" && step.detail !== undefined ? `${step.label}: ${step.detail}` : step.label };
   const timeline = flowTime(data, { now, viewer: me.handle, actors: actors ?? [], history: turns.isError ? undefined : turns.data, liveRun });
   const queued = task && queuedWakeForTask(task, runs?.runs, runs?.queued);
   const since = data.current.since;

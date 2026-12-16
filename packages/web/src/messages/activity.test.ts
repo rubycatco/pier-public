@@ -14,7 +14,9 @@ import {
   releaseLabel,
   timelineTaskRefBatches,
   visibleOriginTasks,
+  type TimelineItem,
 } from "./activity.ts";
+import { describePrStates } from "./prEvents.ts";
 import { firstNewSeq, type Timeline } from "./timeline.ts";
 
 function makeTask(overrides: Partial<TaskDto> & { readonly ref: string }): TaskDto {
@@ -151,15 +153,19 @@ describe("release labels", () => {
   });
 });
 
+const seqs = (items: ReturnType<typeof buildTimelineItems>) => items.map((item) => (item.kind === "activity" ? item.entry.message.conv_seq : item.kind));
+
 describe("buildTimelineItems", () => {
   it("keeps a request and decision in view and never takes the request out of a detached decision", () => {
     const ask = makeMessage(2, "event", "in progress → waiting; waits for a person's approval from @ada: Ship it?");
     const decision = makeMessage(3, "event", "approved: Ship it? (note: today); waiting → in progress");
     const options = { myHandle: "ada", tasksByRef: new Map(), newFrom: undefined };
     const rows = buildTimelineItems([makeMessage(1, "event", "todo → in progress"), ask, decision], options);
-    expect(rows.map((item) => item.kind)).toEqual(["activity", "activity", "activity"]);
-    expect(rows[1]).toMatchObject({ entry: { wait: { kind: "approval", text: "Ship it?" } } });
-    expect(rows[2]).toMatchObject({ entry: { wait: { kind: "approved", text: "today" } } });
+    // The decision right under its request shows only inside it (T-914), read without the repeated request.
+    expect(rows.map((item) => item.kind)).toEqual(["activity", "activity"]);
+    expect(rows[1]).toMatchObject({
+      entry: { wait: { kind: "approval", text: "Ship it?" }, handoff: { absorbed: true, reply: { seq: 3, wait: { kind: "approved", text: "today" } } } },
+    });
     for (const messages of [[decision], [ask, { ...decision, conv_seq: 4 }], [{ ...ask, kind: "chat" as const }, decision]]) {
       expect(buildTimelineItems(messages, options).at(-1))
         .toMatchObject({ entry: { wait: { kind: "approved", text: "Ship it? (note: today)" } } });
@@ -560,15 +566,39 @@ describe("buildTimelineItems", () => {
     const answer = 'answered: 1. Merge now? → "Yes"\n2. Which docs? → "README"; waiting → in progress';
     const messages = [
       makeMessage(1, "event", "in progress → waiting; waits for a person's answer from @ada: Two questions"),
-      makeMessage(2, "event", answer),
-      makeMessage(3, "event", "Changed D-2 to version 5"),
+      // Something between them keeps the answer's own row (T-914).
+      makeMessage(2, "event", "renamed to: Two questions"),
+      makeMessage(3, "event", answer),
+      makeMessage(4, "event", "Changed D-2 to version 5"),
     ];
     const items = buildTimelineItems(messages, { newFrom: undefined, myHandle: "ada", tasksByRef: new Map() });
     expect(
       items.map((item) =>
         item.kind === "activity_group" ? `group of ${item.entries.length}` : item.kind === "activity" ? item.entry.message.content : "chat",
       ),
-    ).toEqual(["in progress → waiting; waits for a person's answer from @ada: Two questions", answer, "Changed D-2 to version 5"]);
+    ).toEqual(["in progress → waiting; waits for a person's answer from @ada: Two questions", "renamed to: Two questions", answer, "Changed D-2 to version 5"]);
+  });
+
+  it("shows a reply only inside the request it directly follows, but keeps its row after anything else, a new day or the unread line (T-914)", () => {
+    const ask = makeMessage(1, "event", "in progress → waiting; waits for an answer from @ada: Which order?", { created_at: "2026-12-07T09:00:00.000Z" });
+    const answer = (seq: number, at = "2026-12-07T09:03:00.000Z") => makeMessage(seq, "event", "answered: by date; waiting → in progress", { sender_handle: "ada", created_at: at });
+    const options = { newFrom: undefined, myHandle: "ada", tasksByRef: new Map(), timeZone: "UTC" };
+
+    const together = buildTimelineItems([ask, answer(2)], options);
+    expect(seqs(together)).toEqual([1]);
+    expect(together[0]).toMatchObject({ entry: { handoff: { absorbed: true, adjacent: true, reply: { seq: 2, handle: "ada", wait: { text: "by date" } } } } });
+
+    const apart = buildTimelineItems([ask, makeMessage(2, "chat", "Reading it now"), answer(3)], options);
+    expect(seqs(apart)).toEqual([1, "chat", 3]);
+    expect(apart[0]).toMatchObject({ entry: { handoff: { reply: { seq: 3 } } } });
+    expect(apart[2]).toMatchObject({ entry: { handoff: { request: { seq: 1, excerpt: "Which order?" } } } });
+    expect(apart[0]?.kind === "activity" && apart[0].entry.kind === "event" && apart[0].entry.handoff?.absorbed).toBeFalsy();
+
+    // The unread line and a day divider need the reply's own row; the request still shows the answer.
+    expect(seqs(buildTimelineItems([ask, answer(2)], { ...options, newFrom: 2 }))).toEqual([1, 2]);
+    const nextDay = buildTimelineItems([ask, answer(2, "2026-12-08T01:00:00.000Z")], options);
+    expect(seqs(nextDay)).toEqual([1, 2]);
+    expect(nextDay[1]).toMatchObject({ dayDivider: expect.any(String), entry: { handoff: { request: { seq: 1 } } } });
   });
 
   it("inserts cross-day dividers (Today / Yesterday / date), breaks continued chat and activity groups across midnight, and formats HH:mm", () => {
@@ -655,8 +685,10 @@ describe("a fold of other events (T-706)", () => {
     expect(summaryOf([
       "in progress → done; merged: o/r#425 (3dfaefb); result: shipped",
       "the worktree at /w/T-693/pier was removed; its branch pier/T-693 stays in /r/pier",
-    ])).toEqual(["In progress → done · worktree removed"]);
-    expect(summaryOf(["something new", "the worktree at /w/T-1/r was left in place because it has changes"])).toEqual(["Worktree kept · 1 more event"]);
+    ])).toEqual(["In progress → done"]);
+    expect(summaryOf(["something new", "the worktree at /w/T-1/r was left in place because it has changes"])).toEqual(["2 events"]);
+    expect(summaryOf(["todo → in progress", "works in /Users/me/.pier/worktrees/T-9/pier, on branch pier/T-9 of /Users/me/space/pier"]))
+      .toEqual(["Todo → in progress · started coding"]);
     expect(summaryOf(["something new", "something else"])).toEqual(["2 events"]);
   });
 });
@@ -685,13 +717,103 @@ const prEvent = (seq: number, content: string): MessageDto =>
 describe("a run of pull request events in the timeline (T-706)", () => {
   it("folds into a row that says where the pull request stands, apart from other events", () => {
     expect(timeline(T693.map((content, index) => prEvent(index + 1, content))).map((item) => (item.kind === "activity_group" ? item.summary : item.kind))).toEqual([
-      "PR #425 @2a719a0 · checks fail: check · 6 updates",
+      "PR #425 · checks failed: check · 6 updates",
       "Wake set · came back",
-      "PR #425 @28beb42 · checks 4/4 pass · Codex: code found nothing, security done · 6 updates",
+      // Said again only where it changed since the row above.
+      "PR #425 · checks 4/4 ✓ · Codex ✓ · 6 updates",
+    ]);
+  });
+});
+
+/** T-909's two pull requests as they were said, with what the agent said between their events. */
+const T909 = [
+  "watches rubycatco/pier#502 for T-909 (https://github.com/rubycatco/pier/pull/502): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.",
+  "rubycatco/pier#502: Codex code review at 1b9af0f found nothing.",
+  "chat: 已提交",
+  "rubycatco/pier#502: Codex security review at 1b9af0f is done.",
+  "rubycatco/pier#502: checks pass at 1b9af0f (4/4).",
+  "chat: CI 绿了",
+  "@will come back here at 2026-12-15 21:13 UTC, in 15 min (wake 879): 核对上线",
+  "rubycatco/pier#502 merged as 676b54e. If that was all of T-909's work: pier task done T-909 \"…\"",
+  "@is back, as it said at 2026-12-15 20:58 UTC (wake 879): 核对上线",
+  "watches rubycatco/pier#505 for T-909 (https://github.com/rubycatco/pier/pull/505): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.",
+  "rubycatco/pier#505: checks fail at 046cb66. Failed: check, e2e (timed out).",
+  "chat: 修一下",
+  "rubycatco/pier#505: checks pass at 046cb66 (4/4).",
+  "rubycatco/pier#505 merged as 590af15. If that was all of T-909's work: pier task done T-909 \"…\"",
+  "chat: 等发布",
+  "is live at v161 (590af15), with PRs #502, #505 of this Task.",
+];
+const t909 = (contents: readonly string[]) =>
+  timeline(contents.map((content, index) => (content.startsWith("chat: ") ? makeMessage(index + 1, "chat", content.slice(6)) : prEvent(index + 1, content))));
+const rows = (items: readonly TimelineItem[]) =>
+  items.map((item) => (item.kind === "activity_group" ? (item.prs === undefined ? item.summary : describePrStates(item.prs)) : item.kind === "chat" ? "chat" : item.entry.kind === "event" ? item.entry.said ?? item.entry.message.content : item.entry.message.content));
+
+describe("one short row per pull request (T-919)", () => {
+  it("says a pull request's state even for one event of it, and after chat only what changed", () => {
+    expect(rows(t909(T909))).toEqual([
+      "PR #502 · Codex code ✓",
+      "chat",
+      "PR #502 · checks 4/4 ✓ · Codex ✓",
+      "chat",
+      "will come back here at 2026-12-15 21:13 UTC, in 15 min (wake 879): 核对上线",
+      "PR #502 · merged 676b54e",
+      "is back, as it said at 2026-12-15 20:58 UTC (wake 879): 核对上线",
+      "PR #505 · checks failed: check, e2e (timed out)",
+      "chat",
+      "PR #505 · checks 4/4 ✓ · merged 590af15",
+      "chat",
+      "PR #502 · live 590af15; PR #505 · live 590af15",
     ]);
   });
 
-  it("shows one alone as it is", () => {
-    expect(timeline([prEvent(1, T693[1]!), makeMessage(2, "chat", "hi"), prEvent(3, T693[2]!)]).map((item) => item.kind)).toEqual(["activity", "chat", "activity"]);
+  it("says the whole state of a lone event of a pull request it has not shown yet", () => {
+    const [row] = t909([T909[7]!]);
+    expect(row).toMatchObject({ kind: "activity_group", entries: [{ said: "rubycatco/pier#502 merged as 676b54e." }] });
+    expect(rows([row!])).toEqual(["PR #502 · merged 676b54e"]);
+    expect(rows(t909([T909[15]!]))).toEqual(["PR #502 · live 590af15; PR #505 · live 590af15"]);
+    expect(rows(t909([0, 1, 3, 4, 7, 15].map((index) => T909[index]!))))
+      .toEqual(["PR #502 · checks 4/4 ✓ · Codex ✓ · merged 676b54e · live 590af15; PR #505 · live 590af15"]);
+  });
+
+  it("names the repository only when the timeline has more than one", () => {
+    const other = "acme/lib#9: checks pass at 1234567 (2/2).";
+    expect(rows(t909([T909[4]!, "chat: hi", other]))).toEqual(["rubycatco/pier#502 · checks 4/4 ✓", "chat", "acme/lib#9 · checks 2/2 ✓"]);
+  });
+
+  it("reads the wording said before T-706 the same way", () => {
+    expect(rows(t909([
+      "sees the checks on acme/app#425 fail at 5d7c009: check (failure).",
+      "chat: 修一下",
+      "sees the checks on acme/app#425 pass at 269f8cc: all 4 checks GitHub listed at the time. Checks not created by then are not counted.",
+      "sees acme/app#425 merged as 3dfaefb. If that was all of T-7's work, close it: pier task done T-7 \"…\"",
+    ]))).toEqual(["PR #425 · checks failed: check", "chat", "PR #425 · checks 4/4 ✓ · merged 3dfaefb"]);
+  });
+});
+
+const event = (seq: number, content: string) => makeMessage(seq, "event", content);
+
+describe("housekeeping events (T-919)", () => {
+  const removed = "the worktree at /Users/me/.pier/worktrees/T-9/pier was removed; its branch pier/T-9 stays in /Users/me/space/pier";
+  const notWoken = "did not wake @tibo, @linus with [12]: it is hop 4 since a person's message, and Tasks stop at 4. A person's message starts the count over.";
+
+  it("says where a Task started coding by its branch, not its worktree's path", () => {
+    expect(rows(timeline([event(1, "works in /Users/me/.pier/worktrees/T-9/pier, on branch pier/T-9 of /Users/me/space/pier")])))
+      .toEqual(["started coding · branch pier/T-9"]);
+  });
+
+  it("rides along with the activity before it, or else the activity after it", () => {
+    const items = timeline([event(1, "todo → in progress"), event(2, "waiting → in progress"), makeMessage(3, "chat", "hi"), event(4, "in progress → done; result: ok"), event(5, removed)]);
+    expect(rows(items)).toEqual(["Todo → in progress · waiting → in progress", "chat", "In progress → done"]);
+    const after = timeline([makeMessage(1, "chat", "hi"), event(2, notWoken), event(3, "will come back here at 2026-12-15 21:13 UTC, in 15 min (wake 1): x")]);
+    expect(rows(after)).toEqual(["chat", "Wake set"]);
+    expect(after[1]).toMatchObject({ kind: "activity_group", entries: [{ said: "did not wake @tibo, @linus (hop 4)" }, {}] });
+    const lead = timeline([prEvent(1, "@" + notWoken), prEvent(2, T909[4]!)]);
+    expect(rows(lead)).toEqual(["PR #502 · checks 4/4 ✓"]);
+  });
+
+  it("keeps a row of its own, said short, with no activity next to it", () => {
+    expect(rows(timeline([makeMessage(1, "chat", "hi"), event(2, notWoken), makeMessage(3, "chat", "yo")]))).toEqual(["chat", "did not wake @tibo, @linus (hop 4)", "chat"]);
+    expect(rows(timeline([event(1, "did not wake @x with [3]: it is archived.")]))).toEqual(["did not wake @x (archived)"]);
   });
 });

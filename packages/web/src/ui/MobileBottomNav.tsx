@@ -236,7 +236,7 @@ export function MobileBottomNav({
           ariaLabel={boardDetail === undefined ? "Board" : `Board, ${boardDetail}`}
           sigil="board"
           open={activeTab === "board"}
-          current={place?.kind === "board"}
+          current={place?.kind === "board" && activeTab === "board"}
           hasAttention={boardAction.kind === "count"}
           badge={<CompactActionPill indicator={boardAction} />}
         />
@@ -247,7 +247,7 @@ export function MobileBottomNav({
           ariaLabel={docsDetail === undefined ? "Docs" : `Docs, ${docsDetail}`}
           sigil="docs"
           open={activeTab === "docs"}
-          current={place?.kind === "docs"}
+          current={place?.kind === "docs" && activeTab === "docs"}
           hasAttention={docsAction.kind === "count"}
           badge={<CompactActionPill indicator={docsAction} />}
         />

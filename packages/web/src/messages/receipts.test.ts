@@ -1,14 +1,16 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageDto, ReceiptDto } from "@pier/shared/protocol";
+import type { MessageDto, MessageTraceResponse, ReceiptDto, RunDto, WakeTraceDto } from "@pier/shared/protocol";
 
 import {
   buildReceiptDetails,
+  candidateRuns,
+  describeReceiptAvatars,
   formatInlineReceiptTitle,
-  formatReceiptHandles,
   latestOwnReceiptMessageId,
   ownMessageReceipts,
-  summarizeInlineReceipts,
+  receiptAvatars,
+  runsThinkingOn,
 } from "./receipts.ts";
 
 const ME = "actor-marlow";
@@ -85,60 +87,102 @@ describe("latestOwnReceiptMessageId", () => {
       chatMessage(2, { id: "m2", receipts: [receipt("v50", "pending")] }),
     ];
     expect(latestOwnReceiptMessageId(timeline, ME)).toBe("m2");
-    // And on m2 itself, inline summary is null so the stream stays quiet while all pending.
-    expect(summarizeInlineReceipts(timeline[1]!.receipts!)).toBeNull();
+    // And on m2 itself, its one recipient shows dimmed: not received yet.
+    expect(receiptAvatars(timeline[1]!.receipts!).map((avatar) => avatar.state)).toEqual(["pending"]);
   });
 });
 
-describe("summarizeInlineReceipts", () => {
-  it("returns null when every recipient is still pending", () => {
-    expect(
-      summarizeInlineReceipts([
-        receipt("v50", "pending"),
-        receipt("alice", "pending", { kind: "human" }),
-      ]),
-    ).toBeNull();
+function run(id: string, handle: string, status: RunDto["status"], conversationId = "conv-1"): Pick<RunDto, "id" | "agent_handle" | "status" | "conversation"> {
+  return {
+    id,
+    agent_handle: handle,
+    status,
+    conversation: { id: conversationId, kind: "channel", target: "#dev", name: "dev" },
+  };
+}
+
+function delivery(
+  runId: string,
+  handle: string,
+  options: { readonly step?: WakeTraceDto["step"]; readonly sources?: readonly string[]; readonly turnEnd?: string | null } = {},
+): WakeTraceDto {
+  return {
+    id: `trace-${runId}-${options.step ?? "delivered"}-${options.turnEnd ?? "open"}`,
+    at: "2026-12-16T02:00:00.000Z",
+    step: options.step ?? "delivered",
+    reason: null,
+    agent_handle: handle,
+    conversation_id: "conv-1",
+    conversation_target: "#dev",
+    run_id: runId,
+    delivery_seq: 1,
+    turn_seq: null,
+    source_message_ids: options.sources ?? ["msg-7"],
+    ...(options.turnEnd === undefined ? { given_to_turn_end_id: null } : { given_to_turn_end_id: options.turnEnd }),
+    detail: {},
+  };
+}
+
+const traceOf = (...traces: WakeTraceDto[]): MessageTraceResponse => ({
+  message: { id: "msg-7", conversation_id: "conv-1", conv_seq: 7 },
+  traces,
+});
+
+describe("candidateRuns", () => {
+  it("names the Runs at work in the message's conversation of agents that received it, nothing else", () => {
+    const receipts = [receipt("tibo", "received"), receipt("max", "pending"), receipt("pick", "read"), receipt("alice", "read", { kind: "human" })];
+    const runs = [
+      run("run-tibo", "tibo", "running"),
+      run("run-max", "max", "running"),
+      run("run-pick", "pick", "idle"),
+      run("run-tibo-elsewhere", "tibo", "running", "conv-2"),
+      run("run-qi", "qi", "running"),
+    ];
+    expect(candidateRuns(receipts, runs, "conv-1")).toEqual(["run-tibo"]);
+    expect(candidateRuns(receipts, [run("run-pick", "pick", "starting")], "conv-1")).toEqual(["run-pick"]);
+  });
+});
+
+describe("runsThinkingOn (T-929)", () => {
+  it("lights an agent whose Run at work was given the message in a turn that has not ended", () => {
+    expect(runsThinkingOn(traceOf(delivery("run-tibo", "tibo", { step: "run_started" })), ["run-tibo"])).toEqual(new Map([["tibo", "run-tibo"]]));
   });
 
-  it("formats seen and received clauses without counts or ticks", () => {
-    expect(summarizeInlineReceipts([receipt("pick", "read")])).toEqual({
-      text: "Seen by pick",
-      seenHandles: ["pick"],
-      receivedHandles: [],
-    });
-
-    expect(summarizeInlineReceipts([receipt("max", "received")])).toEqual({
-      text: "Received by max",
-      seenHandles: [],
-      receivedHandles: ["max"],
-    });
-
-    // Three recipients in read / received / pending: omits pending and drops ambiguous "2 of 3".
-    expect(
-      summarizeInlineReceipts([
-        receipt("tibo", "read"),
-        receipt("max", "received"),
-        receipt("v50", "pending"),
-      ]),
-    ).toEqual({
-      text: "Seen by tibo · Received by max",
-      seenHandles: ["tibo"],
-      receivedHandles: ["max"],
-    });
+  it("does not light it again for the next turn of the same Run, once the turn given the message ended", () => {
+    // The turn given msg-7 ended; another agent spoke and the same Run is at work on that.
+    const trace = traceOf(delivery("run-tibo", "tibo", { turnEnd: "trace-turn-end-1" }));
+    expect(runsThinkingOn(trace, ["run-tibo"])).toEqual(new Map());
   });
 
-  it("folds clauses with more than 3 handles into +N", () => {
-    expect(formatReceiptHandles(["a", "b", "c"])).toBe("a, b, c");
-    expect(formatReceiptHandles(["a", "b", "c", "d", "e"])).toBe("a, b, c +2");
-    expect(
-      summarizeInlineReceipts([
-        receipt("max", "read"),
-        receipt("pick", "read"),
-        receipt("qi", "read"),
-        receipt("sam", "read"),
-        receipt("tibo", "read"),
-      ])?.text,
-    ).toBe("Seen by max, pick, qi +2");
+  it("opens only the new Run after a failed one is retried", () => {
+    const trace = traceOf(delivery("run-old", "tibo", { step: "run_started" }), delivery("run-new", "tibo", { step: "run_started" }));
+    expect(runsThinkingOn(trace, ["run-new"])).toEqual(new Map([["tibo", "run-new"]]));
+  });
+
+  it("keeps the static receipt without evidence: no trace, a delivery of other messages, or an older server that does not say", () => {
+    expect(runsThinkingOn(undefined, ["run-tibo"])).toEqual(new Map());
+    expect(runsThinkingOn(traceOf(delivery("run-tibo", "tibo", { sources: ["msg-8"] })), ["run-tibo"])).toEqual(new Map());
+    const { given_to_turn_end_id: _unsaid, ...older } = delivery("run-tibo", "tibo");
+    expect(runsThinkingOn(traceOf(older), ["run-tibo"])).toEqual(new Map());
+    expect(runsThinkingOn(traceOf(delivery("run-tibo", "tibo", { step: "waiting" })), ["run-tibo"])).toEqual(new Map());
+  });
+});
+
+describe("receiptAvatars", () => {
+  it("gives every recipient an avatar in the server's order, thinking only where a Run holds the message", () => {
+    const receipts = [receipt("max", "pending"), receipt("pick", "read"), receipt("tibo", "received"), receipt("alice", "read", { kind: "human" })];
+    const avatars = receiptAvatars(receipts, new Map([["tibo", "run-tibo"], ["max", "run-max"]]));
+    expect(avatars.map((avatar) => [avatar.handle, avatar.state, avatar.runId])).toEqual([
+      // Not received yet: no evidence its runtime has the message, whatever the trace says.
+      ["max", "pending", undefined],
+      ["pick", "read", undefined],
+      ["tibo", "thinking", "run-tibo"],
+      ["alice", "read", undefined],
+    ]);
+    expect(describeReceiptAvatars(avatars)).toBe(
+      "Receipts: @max has not received it yet, @pick has read it, @tibo is thinking, @alice has read it",
+    );
+    expect(receiptAvatars([receipt("tibo", "read")]).map((avatar) => avatar.state)).toEqual(["read"]);
   });
 });
 
@@ -154,7 +198,7 @@ describe("per-message buildReceiptDetails (scenarios A and B)", () => {
     });
 
     expect(latestOwnReceiptMessageId([first, second], ME)).toBe("m11");
-    expect(summarizeInlineReceipts(second.receipts!)?.text).toBe("Seen by pick");
+    expect(receiptAvatars(second.receipts!).map((avatar) => avatar.label)).toEqual(["@pick has read it"]);
 
     const firstDetails = buildReceiptDetails(first.receipts!, () => "09:41");
     const secondDetails = buildReceiptDetails(second.receipts!, () => "09:42");

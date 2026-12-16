@@ -267,11 +267,7 @@ export function SidePane({
               aria-pressed={docked}
               onClick={() => setDocked((was) => !was)}
             >
-              <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" fill="none" stroke="currentColor" strokeWidth={1.75}>
-                <rect x="3" y="4" width="18" height="16" rx="2.5" />
-                <path d="M13.5 4v16" />
-                <path fill="currentColor" opacity=".2" stroke="none" d="M14 5h5a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-5z" />
-              </svg>
+              <Icon name="sidebar" />
             </button>
           )}
           <button

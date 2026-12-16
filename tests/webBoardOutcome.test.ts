@@ -82,4 +82,40 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
       await context.close();
     }
   });
+
+  it("shows one row per piece of work, where the ball is, and opens that work (D-166 ③)", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn, workspace } }) => {
+    const { agent } = workspace;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The tablet route", content: "# The tablet route\n\n状态：S1 merged. Next: S2\n" });
+    const { task: first } = await api<TaskResponse>("POST", "/api/tasks", { title: "S1", assignee: agent.handle, labels: { outcome: doc.ref } });
+    await api("PATCH", `/api/tasks/${first.ref}`, { status: "in_progress" }, agent.token);
+    await api("PATCH", `/api/tasks/${first.ref}`, { status: "done", result: "done" }, agent.token);
+    const { task: next } = await api<TaskResponse>("POST", "/api/tasks", { title: "S2", labels: { outcome: doc.ref } });
+    await api("PATCH", `/api/tasks/${next.ref}`, { status: "backlog" });
+    await api("POST", "/api/tasks", { title: "Not part of any work" });
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      await page.getByRole("combobox", { name: "Show one Doc's work" }).click();
+      await page.getByRole("option", { name: "By work" }).click();
+      await page.waitForURL("**/#/board?by=work");
+      // Nothing runs, waits or is planned in it: no next step.
+      const row = page.locator(`[data-work-row="${doc.ref}"]`);
+      await expect.poll(() => row.getAttribute("data-ball")).toBe("none");
+      await expect.poll(() => row.innerText()).toContain(`No next step: ${next.ref} in Backlog`);
+      expect(await row.innerText()).toContain("S1 merged. Next: S2");
+      await expect.poll(() => row.innerText()).toContain("1/2 done");
+      await expect.poll(() => page.locator("[data-board-by-work-footer]").innerText()).toContain("Standalone 1");
+      expect(await page.locator("[data-task-card]").count()).toBe(0);
+      await row.getByRole("link").click();
+      await page.waitForURL(`**/#/board?outcome=${doc.ref}`);
+      await page.locator(`[data-task-card="${next.ref}"]`).waitFor();
+      await page.goBack();
+      await row.waitFor();
+    } finally {
+      await context.close();
+    }
+  });
 });

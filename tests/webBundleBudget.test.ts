@@ -43,8 +43,28 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // Main measured 1,347,896 and 362,398 on 2026-12-15 (after #502), over the caps above; a Task from a Doc's line
   // (T-897) added 149 and 157, the fence step that Doc headings and the passage code share: 1,348,045 and 362,555
   // measured. The rest stays in lazy chunks.
-  maxInitialJsTotalBytes: 1_348_500,
-  maxInitialJsBrotliBytes: 362_900,
+  // The Board's By work route (`#/board?by=work`, kept when a Task opens beside it; T-892, D-166) added about 224
+  // and 190; the view itself is lazy.
+  // A channel's `Chat | Board | Docs` switch in its header and the `home=` of `#/board` and `#/docs` (T-913) added
+  // about 970 and 450 (a line of its own on a phone): 1,349,240 and 363,003 measured; the Board and Docs headings
+  // stay in lazy chunks.
+  // One short row per pull request in a Task's timeline, with its merge and live build, and short housekeeping events
+  // (T-919, D-173 ②④) added about 2,570 and 590: 1,351,813 and 363,589 measured; the timeline is on the first page.
+  // A Task's ask showing its answer, both times and how it ended, with a one-line pointer from a later answer (T-914),
+  // added 5,012 and 1,012: 1,356,825 and 364,601 measured. It draws rows of the message list itself, which cannot wait
+  // for a lazy chunk without the list jumping.
+  // Main measured 1,356,434 and 364,594 on 2026-12-16; Lucide icons in place of the hand-drawn ones (T-923) added
+  // 8,923 and 2,648: 1,365,357 and 367,242 measured. Each icon is a small module with its shapes as data, drawn by
+  // lucide-react's shared component, and the sidebar, headers and composer show them on the first screen.
+  // Main measured 1,365,436 and 367,269 after T-926. Avatars under one's latest message saying which agents have it,
+  // and which are thinking about it (T-929), added 2,795 and 788: 1,368,231 and 368,057 measured. They are part of a
+  // message row, which cannot wait for a lazy chunk without the list jumping; the transcript they open is lazy.
+  // A small avatar in place of the `@` wherever the message list, its Task rows and mentions name someone (T-928)
+  // added 2,048 and 1,145: 1,370,279 and 369,202 measured. The list draws those rows itself, so it cannot be lazy.
+  // Its module stays out of the shared-ui chunk: listing it and `messages/mention.ts` there left every mention
+  // in a message unhighlighted (`tests/webMentions.test.ts`).
+  maxInitialJsTotalBytes: 1_370_700,
+  maxInitialJsBrotliBytes: 369_600,
   expectedPrecachedFontCount: 5,
   maxPrecachedFontBytes: 200_000,
 };

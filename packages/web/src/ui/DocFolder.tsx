@@ -37,12 +37,15 @@ const CRUMB_LINK =
 export function DocFolderBreadcrumb({
   folder,
   status,
+  home,
   rootLabel = "All Docs",
   current = false,
   className = "",
 }: {
   readonly folder: string | null;
   readonly status?: DocsStatusTab | undefined;
+  /** The channel the list is narrowed to (T-913), kept by every link. */
+  readonly home?: string | undefined;
   readonly rootLabel?: string;
   /** The last part is the place shown, not a link away from it. */
   readonly current?: boolean;
@@ -60,7 +63,7 @@ export function DocFolderBreadcrumb({
             name="folder"
             className="size-3.5 text-ink-400 dark:text-ink-500"
           />
-          <a href={hashForDocs({ status })} className={CRUMB_LINK}>
+          <a href={hashForDocs({ status, home })} className={CRUMB_LINK}>
             {rootLabel}
           </a>
         </li>
@@ -86,7 +89,7 @@ export function DocFolderBreadcrumb({
                 </span>
               ) : (
                 <a
-                  href={hashForDocs({ folder: crumb.path, status })}
+                  href={hashForDocs({ folder: crumb.path, status, home })}
                   className={`${CRUMB_LINK} ${last ? "font-medium text-ink-800 dark:text-ink-200" : ""}`}
                 >
                   {crumb.name}
@@ -275,6 +278,7 @@ function DocFolderTreeNode({
   depth,
   selection,
   status,
+  home,
   expanded,
   onToggle,
 }: {
@@ -282,6 +286,7 @@ function DocFolderTreeNode({
   readonly depth: number;
   readonly selection: DocFolderSelection;
   readonly status: DocsStatusTab;
+  readonly home: string | undefined;
   readonly expanded: ReadonlySet<string>;
   onToggle(path: string): void;
 }) {
@@ -311,7 +316,7 @@ function DocFolderTreeNode({
           <span aria-hidden="true" className="size-5 shrink-0" />
         )}
         <a
-          href={hashForDocs({ folder: node.path, status })}
+          href={hashForDocs({ folder: node.path, status, home })}
           aria-current={selected ? "page" : undefined}
           className="flex min-w-0 flex-1 items-center gap-1.5 py-1"
         >
@@ -332,6 +337,7 @@ function DocFolderTreeNode({
               depth={depth + 1}
               selection={selection}
               status={status}
+              home={home}
               expanded={expanded}
               onToggle={onToggle}
             />
@@ -347,11 +353,14 @@ export function DocFolderTreeNav({
   tree,
   selection,
   status,
+  home,
   onHide,
 }: {
   readonly tree: DocFolderTree;
   readonly selection: DocFolderSelection;
   readonly status: DocsStatusTab;
+  /** The channel the list is narrowed to (T-913), kept by every link. */
+  readonly home?: string | undefined;
   onHide(): void;
 }) {
   // Folders the reader opened (true) or closed (false); the rest follow the selection.
@@ -386,7 +395,7 @@ export function DocFolderTreeNav({
       <ul className="space-y-px">
         <li>
           <a
-            href={hashForDocs({ status })}
+            href={hashForDocs({ status, home })}
             aria-current={selection === undefined ? "page" : undefined}
             className={`${TREE_ROW} gap-1.5 py-1 pl-1.5 ${treeRowTone(selection === undefined)}`}
           >
@@ -405,6 +414,7 @@ export function DocFolderTreeNav({
             depth={0}
             selection={selection}
             status={status}
+            home={home}
             expanded={effectiveExpanded}
             onToggle={toggle}
           />
@@ -412,7 +422,7 @@ export function DocFolderTreeNav({
         {(tree.unfiled > 0 || selection === null) && (
           <li>
             <a
-              href={hashForDocs({ folder: null, status })}
+              href={hashForDocs({ folder: null, status, home })}
               aria-current={selection === null ? "page" : undefined}
               className={`${TREE_ROW} gap-1.5 py-1 pl-1.5 italic ${treeRowTone(selection === null)}`}
             >

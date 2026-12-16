@@ -14,6 +14,7 @@ Facts about the web client and its browser tests that CI or real devices enforce
 ## Bundle and assets
 
 - `tests/webBundleBudget.test.ts` holds the first-screen budget: lazily loaded pages and panels must not be imported synchronously from the entry, no chunk may import the entry chunk back (shared code goes in a shared module; see `isSharedAppUiModule` in `src/pwa/webBundle.ts`), and it caps entry and first-screen bytes and the fonts the service worker precaches. Read it before adding imports to the entry or new fonts.
+- Run `tests/webMentions.test.ts` after changing `SHARED_APP_UI_MODULES`: adding `messages/mention.ts` and the modules that import it there moved them into another chunk and left every mention in a message unhighlighted, with no error (T-928).
 - A new lazily loaded page or panel uses `createLazyComponent` with `<LazySlot resetKey={...}>` from `src/ui/LazySlot.tsx` (see `src/ui/LazyRoutes.tsx`, `src/ui/LazyPanels.tsx`), not bare `React.lazy`: a failed load would stay rejected, and the service worker relies on the slot to avoid reloading the page on `vite:preloadError`.
 - Runtime brand icons in `src/agents/brands/` are copies of the runtime library's assets; `tests/runtimeBrands.test.ts` compares them byte for byte and checks every runtime has one. Update them together when a runtime is added or that library is upgraded.
 

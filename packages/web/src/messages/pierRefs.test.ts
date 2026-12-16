@@ -266,7 +266,7 @@ describe("pierRefs remark plugin", () => {
     );
     const html = renderToStaticMarkup(createElement(Markdown, { text: "ask @keel", mentions: { actors: mapped ?? new Map(), myHandle: "rook" } }));
     expect(html).toContain('data-pier-mention="self" data-finger-trigger="rook"');
-    expect(html).toContain(">@keel</button>");
+    expect(withoutFaces(html)).toContain(">@keel</button>");
   });
 
   it("highlights counted @mentions as finger card buttons for others and self while preserving written casing", () => {
@@ -275,12 +275,15 @@ describe("pierRefs remark plugin", () => {
       ["v50", { handle: "v50", display_name: "v50" }],
       ["marlow", { handle: "marlow", display_name: "Ann Tam" }],
     ]);
-    const html = renderToStaticMarkup(
+    let html = renderToStaticMarkup(
       createElement(Markdown, {
         text: "请@tibo 和 (@V50) 看看，也提醒 @Marlow。不亮 @pick、@typo、a@tibo.com、@@tibo、@_tibo。",
         mentions: { actors: mentioned, myHandle: "marlow" },
       }),
     );
+    // Each highlighted mention shows its avatar where the `@` was, and keeps the `@` as text (T-928).
+    expect(html.match(/data-mention-face="true"/g)).toHaveLength(3);
+    html = withoutFaces(html);
 
     const otherMentions = [
       ...html.matchAll(
@@ -547,3 +550,6 @@ describe("@all in a message (T-402)", () => {
     expect(everyoneMentionOf({ mentions: ["you"] }, "me")).toBeUndefined();
   });
 });
+
+/** Rendered HTML with each mention's avatar folded back into its `@` (T-928), to compare the text people read. */
+const withoutFaces = (html: string) => html.replace(/<span aria-hidden="true" data-mention-face="true"[^>]*>[\s\S]*?<span class="text-\[0px\]">@<\/span>/g, "@");

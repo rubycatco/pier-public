@@ -14,6 +14,7 @@ import { expect } from "vitest";
 
 import type { BackgroundProcessesResponse, RunsResponse } from "../packages/shared/src/protocol/index.ts";
 
+import { explainPage } from "./web/explain.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const INSPECT_HORIZONTAL_OVERFLOW = `(() => {
@@ -276,6 +277,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         colorScheme: scheme,
       });
       const page = await context.newPage();
+      const explained = explainPage(page);
 
       await page.route("**/api/runs", async (route) => {
         await route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(mixedRunsPayload) });
@@ -299,7 +301,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
       try {
         await signIn(page);
         await page.goto(`${server.url}/#/runs`, { waitUntil: "networkidle" });
-        await page.waitForSelector('h1:has-text("Runs")');
+        await explained.waitFor('h1:has-text("Runs")');
 
         // Header shows exact `14 at work` (12 healthy + sam + bighead), never counting the 3 idle Runs.
         const headerText = (await page.locator("main header").textContent()) ?? "";

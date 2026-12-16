@@ -22,6 +22,7 @@ import { LINK } from "./bits.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { SessionContext, useDoc, useSession, useTask } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
+import { Who } from "./Who.tsx";
 
 const DOC_STATUS = { working: "Working", settled: "Settled", archived: "Archived" } as const;
 
@@ -108,7 +109,7 @@ function MessagePreview({ message }: { readonly message: PreviewMessage }) {
   return (
     <p data-ref-preview-message="" className="mt-1.5 text-sm break-words text-ink-700 dark:text-ink-200">
       <span className="text-ink-500 dark:text-ink-400">
-        {message.reply ? `Reply ${message.seq}` : `Message ${message.seq}`} · @{found.sender_handle}:
+        {message.reply ? `Reply ${message.seq}` : `Message ${message.seq}`} · <Who handle={found.sender_handle} />:
       </span>{" "}
       {previewLine(found.content)}
     </p>

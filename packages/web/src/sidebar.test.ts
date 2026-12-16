@@ -620,6 +620,8 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
 
   it("maps every workspace Place to its active mobile bottom tab", () => {
     expect(mobileNavActiveTab(undefined)).toBe("channels");
+    expect(mobileNavActiveTab({ kind: "board", home: "#heymoney" })).toBe("channels");
+    expect(mobileNavActiveTab({ kind: "docs", home: "#heymoney" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "conversation", target: "#general" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "conversation", target: "@pick" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "search", q: "fly", sort: "relevance" })).toBe("channels");

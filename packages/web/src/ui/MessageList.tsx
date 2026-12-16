@@ -44,11 +44,8 @@ import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRe
 import { formatFullDateTime } from "../time.ts";
 import {
   buildReceiptDetails,
-  formatInlineReceiptTitle,
   latestOwnReceiptMessageId,
   ownMessageReceipts,
-  summarizeInlineReceipts,
-  type InlineReceiptSummary,
 } from "../messages/receipts.ts";
 import {
   describeThreadLink,
@@ -82,6 +79,7 @@ import {
   TONE,
   Working,
 } from "./bits.tsx";
+import { Who, WhoText } from "./Who.tsx";
 import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "./kit.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
 import { MessageRefsProvider, useReferenceActions } from "./References.tsx";
@@ -97,9 +95,10 @@ import {
 } from "./session.ts";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
-import { ActivitySummary, ReleaseRow, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import { ActivitySummary, flashRow, ReleaseRow, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
+import { ReceiptAvatars } from "./ReceiptAvatars.tsx";
 import { ReplyBar, type ThreadSummary } from "./ReplyBar.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
@@ -409,6 +408,8 @@ function EventRow({
     <li
       ref={anchor}
       data-conv-seq={message.conv_seq}
+      // The reply this request shows in place of its own row, so a link to the reply finds it here.
+      data-reply-seq={entry.handoff?.absorbed === true ? entry.handoff.reply?.seq : undefined}
       onClick={
         coarsePointer && onDebug !== undefined && onTouchSelect !== undefined
           ? (event) => {
@@ -441,7 +442,7 @@ function EventRow({
           <p className="min-w-0 flex-1 break-words whitespace-pre-line">
             {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
             <span className="font-medium text-ink-500 dark:text-ink-400">
-              {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
+              {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
             </span>{" "}
             {failure !== undefined ? (
               <>
@@ -449,14 +450,14 @@ function EventRow({
                 {message.content.slice("Run failed".length)}
               </>
             ) : join === undefined ? (
-              message.content
+              <WhoText text={entry.said ?? message.content} />
             ) : (
               <>
                 added{" "}
                 {join.handles.map((handle, index) => (
                   <Fragment key={handle}>
                     {index > 0 && ", "}
-                    <span className="font-medium text-ink-600 dark:text-ink-300">@{handle}</span>
+                    <Who handle={handle} className="font-medium text-ink-600 dark:text-ink-300" />
                   </Fragment>
                 ))}{" "}
                 to <span className="font-medium text-ink-500 dark:text-ink-400">#{join.channel}</span>
@@ -550,7 +551,7 @@ function ProjectionRow({
           <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs sm:flex-nowrap">
             <span className="min-w-0 flex-1 break-words sm:max-w-[55%] sm:flex-none">
               <span className={`mr-1.5 font-semibold ${actionable ? "text-signal-800 dark:text-signal-200" : "text-ink-800 dark:text-ink-200"}`}>
-                {heading}
+                <WhoText text={heading} />
               </span>
               <MessageTime at={message.created_at} />
             </span>
@@ -852,10 +853,7 @@ function ChatRow({
   const threadOpen = threads?.open === message.conv_seq;
   const menuSelected = debugOpen || receiptsOpen;
   const ownReceipts = useMemo(() => ownMessageReceipts(message, myId), [message, myId]);
-  const inlineReceipt = useMemo(
-    () => (isLatestOwnReceiptMessage && ownReceipts !== undefined ? summarizeInlineReceipts(ownReceipts) : null),
-    [isLatestOwnReceiptMessage, ownReceipts],
-  );
+  const inlineReceipts = isLatestOwnReceiptMessage ? ownReceipts : undefined;
   const rowOnReceipts = ownReceipts !== undefined ? onReceipts : undefined;
   const highlight = located
     ? "bg-signal-100/80 ring-1 ring-signal-400/50 ring-inset dark:bg-signal-900/45 dark:ring-signal-500/45"
@@ -884,7 +882,7 @@ function ChatRow({
     threads !== undefined && threadHref !== undefined && threadPresentation !== undefined && threadPresentation.tone !== "starter";
   const hasPersistentChips =
     hasPersistentThreadLink || (threads !== undefined && threadWorking !== undefined) || hasOriginTasks;
-  const hasPersistentFooter = hasPersistentChips || inlineReceipt !== null;
+  const hasPersistentFooter = hasPersistentChips || inlineReceipts !== undefined;
   const threadCopyHref = threads?.copyHref !== undefined ? threads.copyHref(message.conv_seq) : threadHref;
   const copyLink =
     threadCopyHref !== undefined
@@ -907,7 +905,7 @@ function ChatRow({
           else onTouchSelect?.(message.conv_seq);
         }
       : undefined;
-  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || inlineReceipt !== null;
+  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || inlineReceipts !== undefined;
 
   return (
     <li
@@ -1032,9 +1030,7 @@ function ChatRow({
               <ThreadWorkingIndicator working={threadWorking} threads={threads} />
             )}
             {hasOriginTasks && <OriginTaskChips tasks={originTasks} myHandle={me.handle} />}
-            {inlineReceipt !== null && ownReceipts !== undefined && (
-              <InlineReceipts summary={inlineReceipt} receipts={ownReceipts} />
-            )}
+            {inlineReceipts !== undefined && <ReceiptAvatars message={message} receipts={inlineReceipts} />}
           </div>
         )}
         {showTouchActionRow && (
@@ -1106,31 +1102,6 @@ function ChatRow({
         </div>
       )}
     </li>
-  );
-}
-
-/** Quiet persistent receipt caption on the latest own message with recipients ("Seen by tibo · Received by max"). */
-function InlineReceipts({
-  summary,
-  receipts,
-}: {
-  readonly summary: InlineReceiptSummary;
-  readonly receipts: readonly ReceiptDto[];
-}) {
-  const { effective: displayTimeZone } = useDisplayTimeZone();
-  const title = useMemo(
-    () => formatInlineReceiptTitle(receipts, (iso) => formatTime(iso, undefined, displayTimeZone)),
-    [receipts, displayTimeZone],
-  );
-  return (
-    <span
-      data-message-receipts="inline"
-      aria-label="Receipts"
-      title={title}
-      className="min-w-0 text-[11px] leading-4 break-words text-ink-500 max-sm:basis-full dark:text-ink-400"
-    >
-      {summary.text}
-    </span>
   );
 }
 
@@ -1297,13 +1268,20 @@ export function MessageList({
   threads,
   enclosingThreadHash,
   welcome,
-  locateRequest,
+  locateRequest: askedLocate,
   head,
   top,
   onDebug,
   debugMessageId,
 }: MessageListProps) {
   const { me } = useSession();
+  // A row's own jump to another message (a Task's ask to how it ended) that may sit folded in a group of updates: it
+  // counts until the conversation asks to locate something else. Its nonces are negative, apart from the caller's.
+  const [ownLocate, setOwnLocate] = useState<{ readonly request: LocateMessageRequest; readonly over: LocateMessageRequest | undefined }>();
+  const locateRequest = ownLocate !== undefined && ownLocate.over === askedLocate ? ownLocate.request : askedLocate;
+  const revealSeq = useCallback((seq: number): void => {
+    setOwnLocate((current) => ({ request: { seq, nonce: Math.min(0, current?.request.nonce ?? 0) - 1 }, over: askedLocate }));
+  }, [askedLocate]);
   const coarsePointer = useCoarsePointer();
   const [touchActiveSeq, setTouchActiveSeq] = useState<number | undefined>();
   const toggleTouchActiveSeq = useCallback((seq: number): void => {
@@ -1576,7 +1554,7 @@ export function MessageList({
     if (locateRequest === undefined || locateRequest.nonce === handledLocateNonceRef.current) return;
     const scroller = box.current;
     if (scroller === null || !isShown(scroller)) return;
-    const row = list.current?.querySelector<HTMLElement>(`li[data-conv-seq="${locateRequest.seq}"]`);
+    const row = list.current?.querySelector<HTMLElement>(`li[data-conv-seq="${locateRequest.seq}"], li[data-reply-seq="${locateRequest.seq}"]`);
     if (row === null || row === undefined) return;
     handledLocateNonceRef.current = locateRequest.nonce;
 
@@ -1590,6 +1568,7 @@ export function MessageList({
     syncStayAtEnd();
     captureAnchor();
 
+    if (locateRequest.nonce < 0) flashRow(row);
     setLocatedSeq(locateRequest.seq);
     clearTimeout(locateTimerRef.current);
     locateTimerRef.current = setTimeout(() => {
@@ -1701,6 +1680,7 @@ export function MessageList({
 
   return (
     <MessageRefsProvider target={timeline.conversation?.target}>
+    <RevealSeqContext.Provider value={revealSeq}>
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {earlierUnread && (
         <div
@@ -1872,6 +1852,7 @@ export function MessageList({
         onClose={closeReceiptsDialog}
       />
     </div>
+    </RevealSeqContext.Provider>
     </MessageRefsProvider>
   );
 }

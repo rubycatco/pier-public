@@ -337,8 +337,8 @@ export interface Api {
   tasksByRefs(refs: readonly string[]): Promise<TasksResponse>;
   /** The Tasks that wait for the caller's answer or approval, however old. */
   tasksWaitingOnMe(): Promise<TasksResponse>;
-  /** Every Task the caller may see labelled `outcome=<doc>` (T-593), open or closed, read page by page. */
-  tasksOfOutcome(doc: string): Promise<TasksResponse>;
+  /** Every Task the caller may see labelled `outcome=<doc>` (T-593), open or closed or only `done`, read page by page. */
+  tasksOfOutcome(doc: string, status?: "all" | "done"): Promise<TasksResponse>;
   /** Visible `done` Tasks with at least one merged pull request not listed in this server build, however old. */
   tasksUndeployed(): Promise<TasksResponse>;
   /** The Tasks a Doc's `pier-view` block selects: `query` is the block's (`parseTaskView`), one page of them. */
@@ -670,7 +670,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
         ? Promise.resolve({ tasks: [], truncated: false })
         : call("GET", `/api/tasks?${new URLSearchParams({ status: "all", ref: refs.join(","), limit: "200" }).toString()}`),
     tasksWaitingOnMe: () => taskPages(new URLSearchParams({ waiting_for: "me", limit: "200" })),
-    tasksOfOutcome: (doc) => taskPages(outcomeTasksQuery(doc)),
+    tasksOfOutcome(doc, status = "all") {
+      const query = outcomeTasksQuery(doc);
+      query.set("status", status);
+      return taskPages(query);
+    },
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     taskView: (query) => call("GET", `/api/tasks?${query}`),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),

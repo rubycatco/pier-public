@@ -1,27 +1,25 @@
 /**
  * Pure presentation logic for message receipts on a person's sent chat messages:
  *
- * 1. Persistent inline receipt appears only on the latest loaded chat message sent by
- *    the signed-in person (`sender_id === myId`, `by_server !== true`) that has one or
- *    more recipients (`receipts.length > 0`). When every recipient is still `pending`,
- *    nothing is shown inline; once anyone has `read` or `received` it, plain words name
- *    them (`"Seen by tibo · Received by max"`).
+ * 1. A row of small avatars appears only under the latest loaded chat message sent by the signed-in person
+ *    (`sender_id === myId`, `by_server !== true`) that has one or more recipients (`receipts.length > 0`): one per
+ *    recipient, dimmed until its runtime received the message (T-929). An agent whose Run at work was given this
+ *    message in a turn that has not ended is `thinking`; that is read from the message's wake trace, never guessed
+ *    from a Run being busy in the conversation, so a later turn of the same Run does not light it again.
  * 2. Every own chat message with recipients exposes its full per-recipient breakdown
  *    through the message's `"⋯"` menu (`"Receipts"`), reading directly from that
  *    message's own `receipts` without cross-message watermark inference.
  */
 
-import type { ActorKind, MessageDto, ReceiptDto, ReceiptState } from "@pier/shared/protocol";
-
-/** Maximum handles named per inline state clause before folding the rest into `+N`. */
-export const MAX_INLINE_RECEIPT_HANDLES = 3;
-
-export interface InlineReceiptSummary {
-  /** Compact inline caption, such as `"Seen by tibo · Received by max"`. */
-  readonly text: string;
-  readonly seenHandles: readonly string[];
-  readonly receivedHandles: readonly string[];
-}
+import {
+  isRunAtWork,
+  type ActorKind,
+  type MessageDto,
+  type MessageTraceResponse,
+  type ReceiptDto,
+  type ReceiptState,
+  type RunDto,
+} from "@pier/shared/protocol";
 
 export interface ReceiptDetailEntry {
   readonly actorId: string;
@@ -71,48 +69,6 @@ export function latestOwnReceiptMessageId(
     }
   }
   return undefined;
-}
-
-/** Formats a non-empty list of handles, folding past `maxVisible` into `+N`. */
-export function formatReceiptHandles(
-  handles: readonly string[],
-  maxVisible: number = MAX_INLINE_RECEIPT_HANDLES,
-): string {
-  const limit = Math.max(1, maxVisible);
-  if (handles.length <= limit) return handles.join(", ");
-  const shown = handles.slice(0, limit).join(", ");
-  return `${shown} +${handles.length - limit}`;
-}
-
-/**
- * Builds the persistent inline receipt summary for a message's own `receipts`,
- * or `null` when every recipient is still `pending`.
- */
-export function summarizeInlineReceipts(
-  receipts: readonly ReceiptDto[],
-  maxVisibleHandles: number = MAX_INLINE_RECEIPT_HANDLES,
-): InlineReceiptSummary | null {
-  const seenHandles: string[] = [];
-  const receivedHandles: string[] = [];
-  for (const receipt of receipts) {
-    if (receipt.state === "read") seenHandles.push(receipt.handle);
-    else if (receipt.state === "received") receivedHandles.push(receipt.handle);
-  }
-  if (seenHandles.length === 0 && receivedHandles.length === 0) {
-    return null;
-  }
-  const clauses: string[] = [];
-  if (seenHandles.length > 0) {
-    clauses.push(`Seen by ${formatReceiptHandles(seenHandles, maxVisibleHandles)}`);
-  }
-  if (receivedHandles.length > 0) {
-    clauses.push(`Received by ${formatReceiptHandles(receivedHandles, maxVisibleHandles)}`);
-  }
-  return {
-    text: clauses.join(" · "),
-    seenHandles,
-    receivedHandles,
-  };
 }
 
 const STATE_DISPLAY_ORDER: Readonly<Record<ReceiptState, number>> = {
@@ -172,4 +128,89 @@ export function formatInlineReceiptTitle(
   return buildReceiptDetails(receipts, formatAt)
     .map((entry) => entry.description)
     .join(" · ");
+}
+
+/** What an avatar under the latest own message shows: a receipt's state, or `thinking` while a turn holds the message. */
+export type ReceiptAvatarState = ReceiptState | "thinking";
+
+export interface ReceiptAvatar {
+  readonly actorId: string;
+  readonly handle: string;
+  readonly kind: ActorKind;
+  readonly state: ReceiptAvatarState;
+  /** For `thinking`: the Run whose turn in flight was given the message. */
+  readonly runId: string | undefined;
+  /** One line for its tooltip and accessible name, such as `@tibo is thinking`. */
+  readonly label: string;
+}
+
+/**
+ * The Runs that may be at work on the message: Runs at work in its conversation, of agents whose runtime has
+ * received it. Only when there is one is the message's wake trace worth reading.
+ */
+export function candidateRuns(
+  receipts: readonly Pick<ReceiptDto, "handle" | "kind" | "state">[],
+  runs: readonly Pick<RunDto, "id" | "agent_handle" | "status" | "conversation">[],
+  conversationId: string,
+): string[] {
+  const received = new Set(
+    receipts.filter((receipt) => receipt.kind === "agent" && receipt.state !== "pending").map((receipt) => receipt.handle),
+  );
+  return runs
+    .filter((run) => isRunAtWork(run.status) && run.conversation?.id === conversationId && received.has(run.agent_handle))
+    .map((run) => run.id);
+}
+
+/**
+ * By agent handle, the Run whose turn in flight holds the message: a `run_started` or `delivered` record of the
+ * message's own trace, to one of `candidates`, that no ended turn has taken yet (`given_to_turn_end_id === null`).
+ * A delivery from an older server, which does not say, counts as taken.
+ */
+export function runsThinkingOn(
+  trace: Pick<MessageTraceResponse, "message" | "traces"> | undefined,
+  candidates: readonly string[],
+): ReadonlyMap<string, string> {
+  const thinking = new Map<string, string>();
+  if (trace === undefined || candidates.length === 0) return thinking;
+  for (const record of trace.traces) {
+    if (record.step !== "run_started" && record.step !== "delivered") continue;
+    if (record.run_id === null || record.agent_handle === null || !candidates.includes(record.run_id)) continue;
+    if (record.given_to_turn_end_id !== null || !record.source_message_ids.includes(trace.message.id)) continue;
+    thinking.set(record.agent_handle, record.run_id);
+  }
+  return thinking;
+}
+
+const AVATAR_WORDS: Readonly<Record<ReceiptAvatarState, string>> = {
+  thinking: "is thinking",
+  read: "has read it",
+  received: "received it",
+  pending: "has not received it yet",
+};
+
+/**
+ * One avatar per recipient, in the order the server gives them (by handle), so they do not move as states change.
+ * Only an agent with a Run in `thinking` (from `runsThinkingOn`) and a receipt past `pending` is `thinking`.
+ */
+export function receiptAvatars(
+  receipts: readonly ReceiptDto[],
+  thinking: ReadonlyMap<string, string> = new Map(),
+): ReceiptAvatar[] {
+  return receipts.map((receipt): ReceiptAvatar => {
+    const runId = receipt.kind === "agent" && receipt.state !== "pending" ? thinking.get(receipt.handle) : undefined;
+    const state: ReceiptAvatarState = runId === undefined ? receipt.state : "thinking";
+    return {
+      actorId: receipt.actor_id,
+      handle: receipt.handle,
+      kind: receipt.kind,
+      state,
+      runId,
+      label: `@${receipt.handle} ${AVATAR_WORDS[state]}`,
+    };
+  });
+}
+
+/** The accessible name of the whole row, such as `Receipts: @tibo is thinking, @max has read it`. */
+export function describeReceiptAvatars(avatars: readonly Pick<ReceiptAvatar, "label">[]): string {
+  return `Receipts: ${avatars.map((avatar) => avatar.label).join(", ")}`;
 }

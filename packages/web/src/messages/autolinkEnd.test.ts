@@ -109,7 +109,8 @@ describe("autolinkEnd", () => {
       }),
     );
     expect(html).toContain('href="https://x.com/a"');
-    expect(html).toMatch(/<button[^>]*>@tibo<\/button>|<a[^>]*href="#\/dm\/tibo"[^>]*>@tibo<\/a>/);
+    expect(html).toContain('data-mention-face="true"');
+    expect(withoutFaces(html)).toMatch(/<button[^>]*>@tibo<\/button>|<a[^>]*href="#\/dm\/tibo"[^>]*>@tibo<\/a>/);
     expect(html).not.toContain('data-pier-ref="T-5"');
     expect(html).toContain('data-pier-ref="T-6"');
   });
@@ -143,3 +144,6 @@ describe("autolinkEnd", () => {
     }
   });
 });
+
+/** Rendered HTML with each mention's avatar folded back into its `@` (T-928), to compare the text people read. */
+const withoutFaces = (html: string) => html.replace(/<span aria-hidden="true" data-mention-face="true"[^>]*>[\s\S]*?<span class="text-\[0px\]">@<\/span>/g, "@");

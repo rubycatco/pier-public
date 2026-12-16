@@ -12,9 +12,8 @@ import {
 } from "../channels/channelDetails.ts";
 import type { ThreadWorkingSummary } from "../messages/threadSignals.ts";
 import {
-  BOARD_HASH,
-  DOCS_HASH,
   hashForChannelTask,
+  hashForChannelView,
   hashForDoc,
   hashForTarget,
   isPlainLeftClick,
@@ -48,6 +47,7 @@ import {
 } from "./session.ts";
 import { CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { SidePane } from "./SidePane.tsx";
+import { Who } from "./Who.tsx";
 
 const DOC_STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 const INITIAL_VISIBLE_CHANNEL_THREADS = 6;
@@ -98,6 +98,7 @@ export function ChannelDetailsPane({
   const { me, boardView } = useSession();
   const { isPinned, togglePin } = useChannelPins();
   const channelName = channel.replace(/^#/, "");
+  const channelTarget: `#${string}` = `#${channelName}`;
   const channelId = conversationId ?? channelInfo?.id;
   const pinned = isPinned(channelId);
   const effectiveKind = channelInfo?.kind === "private" || kind === "private" ? "private" : "channel";
@@ -363,12 +364,12 @@ export function ChannelDetailsPane({
               )}
             </h3>
             <a
-              href={BOARD_HASH}
+              href={hashForChannelView(channelTarget, "board")}
               onClick={(event) => {
                 if (!isPlainLeftClick(event)) return;
                 event.preventDefault();
                 boardView.update(boardViewForChannel(channel));
-                navigateHash(BOARD_HASH, "push");
+                navigateHash(hashForChannelView(channelTarget, "board"), "push");
               }}
               className={`text-xs ${LINK}`}
             >
@@ -404,7 +405,7 @@ export function ChannelDetailsPane({
                           {item.working && <Working label={`An agent is working on ${item.task.ref}`} />}
                           <span className={`${CHIP} ${TONE[item.tone]}`}>{item.statusText}</span>
                           {item.task.assignee !== null && (
-                            <span className="ml-auto truncate text-xs text-ink-500">@{item.task.assignee}</span>
+                            <span className="ml-auto truncate text-xs text-ink-500"><Who handle={item.task.assignee} /></span>
                           )}
                         </div>
                         <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>
@@ -429,7 +430,7 @@ export function ChannelDetailsPane({
                 <span className="font-normal tabular-nums">({activeDocs.items.length})</span>
               )}
             </h3>
-            <a href={DOCS_HASH} className={`text-xs ${LINK}`}>
+            <a href={hashForChannelView(channelTarget, "docs")} className={`text-xs ${LINK}`}>
               All Docs
             </a>
           </div>

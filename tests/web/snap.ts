@@ -23,6 +23,15 @@ const SIZES = {
   desktop: { viewport: { width: 1280, height: 800 } },
   mobile: { viewport: { width: 375, height: 812 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true },
 } as const satisfies Record<string, BrowserContextOptions>;
+
+/** The sizes with a taller window (to fit a whole conversation) or another phone width, as asked. */
+function sizesFor(height: number | undefined, phoneWidth: number | undefined): Record<string, BrowserContextOptions> {
+  const sized = (options: BrowserContextOptions, width?: number): BrowserContextOptions => ({
+    ...options,
+    viewport: { width: width ?? options.viewport!.width, height: height ?? options.viewport!.height },
+  });
+  return { desktop: sized(SIZES.desktop), mobile: sized(SIZES.mobile, phoneWidth) };
+}
 const THEMES = ["light", "dark"] as const;
 /** The looks people can pick in Settings (`packages/web/src/theme.ts`). */
 const LOOKS = ["pixel-pier", "letterpress"] as const;
@@ -105,11 +114,11 @@ interface Shot {
 }
 
 /** Shoots each route at each size and theme, one signed-in browser context per size and theme. */
-async function snapRoutes(stack: WebStack, routes: readonly string[], out: string, look: Look): Promise<Shot[]> {
+async function snapRoutes(stack: WebStack, routes: readonly string[], out: string, look: Look, sizes: Record<string, BrowserContextOptions>): Promise<Shot[]> {
   const viewer = stack.workspace.owner.handle;
   const hashes = routes.map((route) => ({ route, hash: hashForRoute(route, viewer) }));
   const shots: Shot[] = [];
-  for (const [size, sizeOptions] of Object.entries(SIZES)) {
+  for (const [size, sizeOptions] of Object.entries(sizes)) {
     for (const theme of THEMES) {
       const context = await stack.browser.newContext({ ...sizeOptions, colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block" });
       try {
@@ -152,7 +161,7 @@ function describeWorld(world: SnapWorld): string {
   ].join("\n");
 }
 
-const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--look letterpress]
+const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--look letterpress] [--height <px>] [--phone-width <px>]
 
 Screenshots of the first screen of each route against an in-memory Pier with example data: desktop
 (1280×800) and phone (375×812 at 2×), light and dark. It builds the page from this checkout first.
@@ -165,13 +174,23 @@ pier-view blocks, a Task whose pull request was watched through three pushes, Ru
 
   --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<theme>.png.
   --look <look> The look chosen in Settings: pixel-pier (default) or letterpress.
+  --height <px> A taller (or shorter) window at both sizes, to fit a whole conversation in one picture.
+  --phone-width <px>  The phone's width instead of 375, such as 430 for a large phone.
 `;
+
+function pixels(value: string | undefined, name: string): number | undefined {
+  if (value === undefined) return undefined;
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 200 || number > 10_000) throw new Error(`--${name} must be a whole number of pixels from 200 to 10000.`);
+  return number;
+}
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { out: { type: "string" }, look: { type: "string" }, help: { type: "boolean" } },
+    options: { out: { type: "string" }, look: { type: "string" }, height: { type: "string" }, "phone-width": { type: "string" }, help: { type: "boolean" } },
   });
+  const sizes = sizesFor(pixels(values.height, "height"), pixels(values["phone-width"], "phone-width"));
   const look = values.look ?? "pixel-pier";
   if (!(LOOKS as readonly string[]).includes(look)) {
     process.stderr.write(`--look must be one of ${LOOKS.join(", ")}.\n`);
@@ -198,7 +217,7 @@ async function main(): Promise<number> {
   const stack = cleanup.use(await startWebStack({ webBuild: buildDir, names: SNAP_NAMES }));
   const world = await seedSnapWorld(stack);
   process.stderr.write(`${describeWorld(world)}\n`);
-  const shots = await snapRoutes(stack, positionals, out, look as Look);
+  const shots = await snapRoutes(stack, positionals, out, look as Look, sizes);
   let failed = false;
   for (const shot of shots) {
     process.stdout.write(`${shot.path}\n`);

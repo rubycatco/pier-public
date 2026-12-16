@@ -18,6 +18,7 @@ import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts"
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { PublishDocsReview } from "./PublishDocsReview.tsx";
 import { reviewedOnTaskPage } from "../tasks/publishReview.ts";
+import { WhoText } from "./Who.tsx";
 
 const QUESTION_BOX = {
   person: "bg-signal-50/45 ring-signal-600/20 dark:bg-signal-950/30 dark:ring-signal-400/25",
@@ -235,7 +236,7 @@ export function TaskWaitingBox({
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
         <p className={`min-w-0 text-[13px] break-words font-semibold ${asking ? "text-ink-700 dark:text-ink-200" : "text-signal-900 dark:text-signal-200"}`}>
           <Icon name="thread" className="mr-1 inline size-3.5 align-[-2px]" />
-          {heading}
+          <WhoText text={heading} />
           {task.waiting_since !== null && (
             <span className="text-xs font-normal text-ink-500 dark:text-ink-400">
               {" · "}

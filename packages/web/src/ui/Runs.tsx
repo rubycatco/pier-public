@@ -1,11 +1,9 @@
-import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
 import type {
   ConversationDto,
   CredentialLimitDto,
   QueuedWakeDto,
-  RunLogEntry,
 } from "@pier/shared/protocol";
 
 import { limitNote, runtimeName } from "../agents/agentDetails.ts";
@@ -28,7 +26,6 @@ import {
   type WakeSlotHolder,
 } from "../runs/runsView.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
-import { formatClockSeconds } from "../time.ts";
 import {
   ALERT,
   BackLink,
@@ -53,13 +50,14 @@ import {
   useBackground,
   useDisplayTimeZone,
   useNow,
-  usePageVisible,
   useRefreshWhenLimitsEnd,
   useRuns,
   useSession,
   useTasks,
 } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
+import { Transcript } from "./RunTranscript.tsx";
+import { Who } from "./Who.tsx";
 
 const LIST = `mt-2 ${LIST_PANEL}`;
 
@@ -438,7 +436,7 @@ function SlotWaitNote({
           {holders.map((holder, index) => (
             <span key={`${holder.agentHandle}-${holder.conversation?.id ?? index}`}>
               {index > 0 && ", "}
-              @{holder.agentHandle} in{" "}
+              <Who handle={holder.agentHandle} /> in{" "}
               {holder.conversation === null ? (
                 "a conversation you cannot see"
               ) : (
@@ -469,7 +467,7 @@ function QueuedRow({ item }: { readonly item: RunsQueuedItemView }) {
           {wake.runtime !== null && (
             <RuntimeIcon runtime={wake.runtime} className="size-3.5" title={runtimeName(wake.runtime)} />
           )}
-          <span className="font-semibold text-ink-900 dark:text-ink-100">@{wake.agent_handle}</span>
+          <Who handle={wake.agent_handle} className="font-semibold text-ink-900 dark:text-ink-100" />
           <span className={`${CHIP} ${TONE[item.chipTone]}`}>{item.chipLabel}</span>
           <TargetWhere conversation={wake.conversation} taskTitle={item.taskTitle} />
         </div>
@@ -592,7 +590,7 @@ function BackgroundRow({ entry }: { readonly entry: BackgroundProcessItem }) {
       >
         <p className="text-sm break-words">
           <span className="font-semibold text-ink-900 dark:text-ink-100">{entry.name}</span>{" "}
-          <span className="text-ink-500 dark:text-ink-400">of @{entry.agent_handle}</span>
+          <span className="text-ink-500 dark:text-ink-400">of <Who handle={entry.agent_handle} /></span>
         </p>
         <p className="mt-0.5 truncate font-mono text-xs text-ink-600 dark:text-ink-400" title={entry.command.join(" ")}>
           {entry.command.join(" ")}
@@ -678,7 +676,7 @@ function RunRow({
             {run.runtime !== null && (
               <RuntimeIcon runtime={run.runtime} className="size-3.5" title={item.runtimeLabel ?? undefined} />
             )}
-            <span className="font-semibold text-ink-900 dark:text-ink-100">@{run.agent_handle}</span>
+            <Who handle={run.agent_handle} className="font-semibold text-ink-900 dark:text-ink-100" />
             {run.status === "running" && <Working label={`@${run.agent_handle} is working`} />}
             <span className={`${CHIP} ${TONE[item.statusTone]}`}>{item.statusLabel}</span>
             <TargetWhere conversation={run.conversation} taskTitle={item.taskTitle} />
@@ -781,107 +779,5 @@ function RunRow({
         </div>
       )}
     </li>
-  );
-}
-
-const ENTRY_LABEL = {
-  input: "given",
-  text: "said",
-  reasoning: "thought",
-  turn_ended: "turn ended",
-  compacted: "context compacted",
-  exited: "runtime exited",
-} as const;
-
-/** One entry as `pier runs logs` prints it: when, what, and its text in a box below. */
-function TranscriptEntry({ entry }: { readonly entry: RunLogEntry }) {
-  const time = formatClockSeconds(entry.at);
-  const by = entry.sub_agent === undefined ? "" : ` [${entry.sub_agent}]`;
-  let head: string;
-  let body: string[] = [];
-  switch (entry.kind) {
-    case "tool":
-      head = `ran ${entry.tool}${entry.ok === undefined ? "" : entry.ok ? " · ok" : " · failed"}${entry.exit_code === undefined ? "" : ` · exit ${entry.exit_code ?? "unknown"}`}`;
-      body = [entry.input, entry.output === undefined ? undefined : `→ ${entry.output}`].filter(
-        (part) => part !== undefined,
-      );
-      break;
-    case "turn_ended":
-      head = `turn ended: ${entry.outcome}`;
-      body = entry.reason === undefined ? [] : [entry.reason];
-      break;
-    case "exited":
-      head = `runtime exited (code ${entry.code ?? "none"})`;
-      break;
-    case "compacted":
-      head = ENTRY_LABEL.compacted;
-      break;
-    default:
-      head = ENTRY_LABEL[entry.kind];
-      body = [entry.text];
-  }
-  const failed = entry.kind === "tool" && entry.ok === false;
-  return (
-    <li className="py-1.5">
-      <p className={`text-xs break-words ${failed ? "text-red-700 dark:text-red-400" : "text-ink-500"}`}>
-        <span className="font-mono">{time}</span>
-        {by} <span className={`font-medium ${failed ? "" : "text-ink-700 dark:text-ink-300"}`}>{head}</span>
-      </p>
-      {body.map((part, index) => (
-        <pre
-          key={index}
-          className={`mt-1 max-h-60 overflow-auto rounded bg-ink-100 px-2 py-1 font-mono text-xs whitespace-pre-wrap break-words dark:bg-ink-900 ${entry.kind === "reasoning" ? "italic text-ink-600 dark:text-ink-400" : ""}`}
-        >
-          {part}
-        </pre>
-      ))}
-    </li>
-  );
-}
-
-/**
- * The newest entries of a Run's transcript, read from its machine, and read again every two seconds while the
- * page is in view; an ended Run's, which no longer grows, is read once.
- */
-export function Transcript({ runId, live = true }: { readonly runId: string; readonly live?: boolean }) {
-  const { api } = useSession();
-  const visible = usePageVisible();
-  const logs = useQuery({
-    queryKey: ["runs", "logs", runId],
-    queryFn: () => api.runLogs(runId),
-    refetchInterval: live && visible ? 2_000 : false,
-  });
-  const data = logs.data;
-  return (
-    <div className="min-w-0 basis-full border-l-2 border-ink-200 pl-3 dark:border-ink-800">
-      {data === undefined ? (
-        <p className="text-sm break-words text-ink-500">
-          {logs.error === null ? "Asking its machine…" : messageOf(logs.error)}
-        </p>
-      ) : data.total === 0 ? (
-        <p className="text-sm text-ink-500">
-          {live ? "Nothing in its transcript yet." : "Its machine has no transcript of this Run."}
-        </p>
-      ) : (
-        <>
-          {data.first > 0 && (
-            <p className="text-xs break-words text-ink-500">
-              The newest {data.entries.length} of {data.total} entries;{" "}
-              <code className="font-mono break-all">pier runs logs {runId}</code> shows them all.
-            </p>
-          )}
-          <ol className="divide-y divide-ink-100 dark:divide-ink-900">
-            {data.entries.map((entry, index) => (
-              <TranscriptEntry key={data.first + index} entry={entry} />
-            ))}
-          </ol>
-          {logs.error !== null && (
-            <p role="alert" className="text-xs text-red-700 dark:text-red-400">
-              {messageOf(logs.error)}
-            </p>
-          )}
-        </>
-      )}
-    </div>
   );
 }

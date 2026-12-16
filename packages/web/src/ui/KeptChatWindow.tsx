@@ -2,6 +2,7 @@ import { Dialog } from "@base-ui/react/dialog";
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 
+import { Minus, SquareArrowOutUpRight } from "lucide-react";
 import { chatPlacement, chatUnread, chatView, type KeptChat } from "../messages/keptChat.ts";
 import { paneHref, traceHash } from "../paneRoute.ts";
 import { hashForTarget, isPlainLeftClick, navigateHash, placeFromHash } from "../routes.ts";
@@ -219,12 +220,10 @@ export function KeptChatWindow({ chat, change, setCover, children }: {
           {picture}<h2 className={`truncate ${PAGE_TITLE}`}>{title}</h2>
         </div>
         <a href={hashForTarget(target)} data-open-chat aria-label="Open full conversation" title="Open full conversation" className={ICON_BUTTON}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" stroke="currentColor" fill="none" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M13 4h7v7m-9 2 9-9M9 5H5a1.5 1.5 0 0 0-1.5 1.5V19A1.5 1.5 0 0 0 5 20.5h12.5A1.5 1.5 0 0 0 19 19v-4" />
-          </svg>
+          <SquareArrowOutUpRight aria-hidden="true" className="size-4 shrink-0" />
         </a>
         {!full && <button type="button" className={ICON_BUTTON} aria-label="Minimize chat" title="Minimize chat" onClick={minimize}>
-          <svg aria-hidden="true" viewBox="0 0 24 24" className="size-4" stroke="currentColor" strokeWidth={1.75}><path d="M5 12h14" /></svg>
+          <Minus aria-hidden="true" className="size-4 shrink-0" />
         </button>}
         <button type="button" aria-label="Stop keeping this chat open" title="Stop keeping this chat open" className={ICON_BUTTON}
           onClick={() => { if (full && history.state?.pierChat) history.back(); change(); }}>

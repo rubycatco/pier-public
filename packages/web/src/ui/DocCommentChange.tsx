@@ -4,6 +4,7 @@ import { useState } from "react";
 import { passageDiff } from "../docs/passageDiff.ts";
 import { Icon } from "./bits.tsx";
 import { useSession } from "./session.ts";
+import { Who } from "./Who.tsx";
 
 interface ChangeProps {
   readonly docRef: string;
@@ -69,7 +70,7 @@ function Comparison({ docRef, number, version }: ChangeProps) {
         </p>
       </div>
       <div>
-        <div className="mb-0.5 font-medium text-ink-500 dark:text-ink-400">After · v{version} · @{author}</div>
+        <div className="mb-0.5 font-medium text-ink-500 dark:text-ink-400">After · v{version} · <Who handle={author} /></div>
         <p className="whitespace-pre-wrap">
           {removed ? "This passage was removed." : parts.map((part, i) => part.removed ? null : part.added ? (
             <ins key={i} className="rounded-sm bg-emerald-100 text-emerald-900 underline-offset-2 dark:bg-emerald-900/60 dark:text-emerald-100">{part.value}</ins>

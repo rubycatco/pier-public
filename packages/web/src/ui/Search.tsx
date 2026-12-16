@@ -10,6 +10,7 @@ import { searchExcerpt, searchHighlights, searchWords } from "../search.ts";
 import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST } from "./bits.tsx";
 import { LIST, NOTE } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
+import { Who } from "./Who.tsx";
 
 /** How long typing rests before the search runs. */
 const TYPING_PAUSE_MS = 300;
@@ -91,7 +92,7 @@ function MessageRow({ found, words }: { readonly found: SearchResult; readonly w
             <span className={`${CHIP} ${TONE.neutral}`}>archived</span>
           )}
           <span className="font-medium text-ink-600 dark:text-ink-300">
-            {message.by_server === true ? "Pier server" : `@${message.sender_handle}`}
+            {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
           </span>
           <time dateTime={message.created_at} className="ml-auto text-xs text-ink-500 tabular-nums dark:text-ink-400">
             {formatTime(message.created_at, undefined, displayTimeZone)}

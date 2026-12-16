@@ -19,6 +19,8 @@ export interface TaskWait {
   readonly kind: "answer" | "approval" | "external" | "answered" | "discussed" | "approved" | "declined";
   /** Follows the sender's handle. */
   readonly action: string;
+  /** On a request: the handle (without `@`) of whom it asks, when the event names them. */
+  readonly whom?: string | undefined;
   readonly transition: { readonly from: string; readonly to: string } | undefined;
   /** The request, plain answer or decision text. */
   readonly text: string;
@@ -146,10 +148,11 @@ export function parseTaskWait(content: string, previous?: TaskWait): TaskWait | 
   const text = content.slice(request[0].length).replace(/^: /, "");
   if (what === "something outside Pier") return { kind: "external", action: "waited on something outside Pier", transition, text };
   const asked = whom ? `asked ${whom}` : "asked";
-  if (what === "a person's approval") return { kind: "approval", action: `${asked} for approval`, transition, text };
+  const named = whom ? { whom: whom.slice(1) } : {};
+  if (what === "a person's approval") return { kind: "approval", action: `${asked} for approval`, ...named, transition, text };
   const marker = text.lastIndexOf(CARD);
   const questions = marker < 0 ? undefined : readQuestions(text.slice(marker + CARD.length));
-  if (!questions) return { kind: "answer", action: `${asked} for an answer`, transition, text };
+  if (!questions) return { kind: "answer", action: `${asked} for an answer`, ...named, transition, text };
   const count = questions.length === 1 ? "1 question" : `${questions.length} questions`;
-  return { kind: "answer", action: `${asked} ${count}`, transition, text: text.slice(0, marker), questions };
+  return { kind: "answer", action: `${asked} ${count}`, ...named, transition, text: text.slice(0, marker), questions };
 }

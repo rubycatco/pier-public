@@ -471,8 +471,8 @@ describe("New Task dialog options and request payload (T-155)", () => {
     ]);
     expect(assignees).toEqual([
       { value: null, label: "For nobody yet" },
-      { value: "tao", label: "For @tao" },
-      { value: "max", label: "For @max (agent)" },
+      { value: "tao", label: "For tao" },
+      { value: "max", label: "For max" },
     ]);
 
     const homes = newTaskHomeOptions([{ target: "#general" }, { target: "#pier-dogfooding" }]);

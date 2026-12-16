@@ -681,7 +681,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.keyboard.press("Enter");
       await dialog.waitFor();
       await dialog.getByRole("combobox", { name: "Who the new Task is for" }).click();
-      await page.getByRole("option", { name: `For @${workspace.agent.handle} (agent)` }).click();
+      await page.getByRole("option", { name: `For ${workspace.agent.handle}` }).click();
       await dialog.getByRole("combobox", { name: "Home channel of the new Task" }).click();
       await page.getByRole("option", { name: `In ${channel}` }).click();
 
@@ -721,7 +721,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await dialog.waitFor();
       expect(await titleInput.inputValue()).toBe("");
       expect((await dialog.getByRole("combobox", { name: "Who the new Task is for" }).textContent()) ?? "").toContain(
-        `For @${workspace.agent.handle} (agent)`,
+        `For ${workspace.agent.handle}`,
       );
       expect((await dialog.getByRole("combobox", { name: "Home channel of the new Task" }).textContent()) ?? "").toContain(
         `In ${channel}`,

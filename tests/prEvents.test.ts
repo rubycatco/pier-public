@@ -51,17 +51,45 @@ describe("what the server says of a pull request", () => {
   });
 });
 
-const states = (contents: string[]) => describePrStates(prStates(contents.map((each) => parsePrEvent(each)!)));
+const states = (contents: string[], shown: string[] = []) =>
+  describePrStates(prStates(contents.map((each) => parsePrEvent(each)!), { before: shown.map((each) => parsePrEvent(each)!) }));
 
 describe("a run of pull request events in the timeline", () => {
+  const pass = "acme/app#425: checks pass at 269f8cc (4/4).";
+  const merged = "acme/app#425 merged as 3dfaefb. If that was all of T-7's work: pier task done T-7 \"…\"";
+
   it("says the checks of an older head with it, Codex finding something, and the end", () => {
-    const pass = "acme/app#425: checks pass at 269f8cc (4/4).";
     expect(states([pass, "acme/app#425: Codex code review at 28beb42 found something, read it with gh pr view 425 --comments."])).toBe(
-      "PR #425 @28beb42 · checks 4/4 pass @269f8cc · Codex: code found something",
+      "PR #425 · checks 4/4 ✓ @269f8cc · Codex: code found something",
     );
     expect(prStates([parsePrEvent("acme/app#425: Codex code review at 28beb42 found something, read it.")!])[0]?.parts[0]?.tone).toBe("bad");
-    expect(states([pass, "acme/app#425 merged as 3dfaefb. If that was all of T-7's work: pier task done T-7 \"…\""])).toBe("PR #425 · merged as 3dfaefb");
-    expect(states([pass, "acme/app#425 closed without merging, at 269f8cc.", "watches acme/app#425 for T-7 (https://example.com): …"])).toBe("PR #425 @269f8cc · checks 4/4 pass");
-    expect(states([pass, "acme/lib#9: checks pass at 1234567 (2/2)."])).toBe("acme/app#425 @269f8cc · checks 4/4 pass; acme/lib#9 @1234567 · checks 2/2 pass");
+    expect(states([pass, merged])).toBe("PR #425 · checks 4/4 ✓ · merged 3dfaefb");
+    expect(states([pass, "acme/app#425 closed without merging, at 269f8cc.", "watches acme/app#425 for T-7 (https://example.com): …"])).toBe("PR #425 · checks 4/4 ✓");
+    expect(states([pass, "acme/app#425 closed without merging, at 269f8cc."])).toBe("PR #425 · checks 4/4 ✓ · closed without merging");
+    expect(states([pass, "acme/lib#9: checks pass at 1234567 (2/2)."])).toBe("acme/app#425 · checks 4/4 ✓; acme/lib#9 · checks 2/2 ✓");
+  });
+
+  it("keeps the names of failed checks in the row", () => {
+    expect(states(["acme/app#425: checks fail at 269f8cc. Failed: Rails tests, lint."])).toBe("PR #425 · checks failed: Rails tests, lint");
+    expect(prStates([parsePrEvent("acme/app#425: checks fail at 269f8cc. Failed: lint.")!])[0]?.parts[0]?.tone).toBe("bad");
+  });
+
+  it("adds the build it went live with to the pull request of that number", () => {
+    const live = "is live at v161 (590af15), with PR #425 of this Task.";
+    expect(parsePrEvent(live)).toEqual({ kind: "live", numbers: [425], build: "590af15" });
+    expect(parsePrEvent("is live at 45ba7a1, with PRs #1, #2 of this Task.")).toEqual({ kind: "live", numbers: [1, 2], build: "45ba7a1" });
+    expect(states([pass, merged, live])).toBe("PR #425 · checks 4/4 ✓ · merged 3dfaefb · live 590af15");
+    expect(states([live])).toBe("PR #425 · live 590af15");
+    // The announcement names no repository: with a `#425` in each of two, it stays apart from both.
+    expect(states(["acme/lib#425: checks pass at 1234567 (2/2).", pass, "is live at 3333333, with PR #425 of this Task."]))
+      .toBe("acme/lib#425 · checks 2/2 ✓; acme/app#425 · checks 4/4 ✓; PR #425 · live 3333333");
+    expect(states(["is live at 3333333, with PR #425 of this Task."], ["acme/lib#425: checks pass at 1234567 (2/2).", pass])).toBe("PR #425 · live 3333333");
+  });
+
+  it("says only what changed since the rows above, or all of it when nothing did", () => {
+    expect(states([merged], [pass])).toBe("PR #425 · merged 3dfaefb");
+    expect(states([pass], [pass])).toBe("PR #425 · checks 4/4 ✓");
+    expect(states(["is live at 590af15, with PR #425 of this Task."], [pass, merged])).toBe("PR #425 · live 590af15");
+    expect(states(["acme/app#425: Codex security review at 269f8cc is done."], [pass, "acme/app#425: Codex code review at 269f8cc found nothing."])).toBe("PR #425 · Codex ✓");
   });
 });

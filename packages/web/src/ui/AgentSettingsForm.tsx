@@ -15,6 +15,7 @@ import {
   type RunnerDto,
 } from "@pier/shared/protocol";
 
+import { Pencil } from "lucide-react";
 import { runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
 import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
 import { descriptionChange, descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
@@ -327,9 +328,7 @@ export function AgentAvatarButton({
       >
         <Avatar handle={handle} agent size={size} seed={seed} />
         <span className="absolute -right-1 -bottom-1 rounded-full bg-white p-0.5 text-ink-700 shadow-xs ring-1 ring-ink-200">
-          <svg aria-hidden="true" viewBox="0 0 16 16" fill="currentColor" className="size-2.5">
-            <path d="m2 11 8-8 3 3-8 8-4 1zm9-9 1-1q1-1 2 0l1 1q1 1 0 2l-1 1z" />
-          </svg>
+          <Pencil aria-hidden="true" strokeWidth={2.5} className="size-2.5 shrink-0" />
         </span>
       </button>
       {choosing && (

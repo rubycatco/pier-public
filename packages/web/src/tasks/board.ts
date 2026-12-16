@@ -628,7 +628,7 @@ export function newTaskAssigneeOptions(
     // An archived agent can be given no Task (T-239).
     ...actors.filter((actor) => !isArchived(actor)).map((actor) => ({
       value: actor.handle,
-      label: `For @${actor.handle}${actor.kind === "agent" ? " (agent)" : ""}`,
+      label: `For ${actor.handle}`,
     })),
   ];
 }

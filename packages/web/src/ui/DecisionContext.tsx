@@ -24,13 +24,13 @@ import { ICON_BUTTON, Icon, OUTLINE_BUTTON } from "./bits.tsx";
 import { CitedMessageCard, CitedOtherCard, messageQuery, MUTED, SECTION_TITLE } from "./DecisionContextCards.tsx";
 import { SURFACE } from "./kit.tsx";
 import { StoryMap, StoryMentions, type Produced } from "./LinkStoryMap.tsx";
-import { HandleAvatar } from "./mapBits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useSession, useTask } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { useTaskActions } from "./TaskPanel.tsx";
 import { TaskNow } from "./TaskNow.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
+import { WhoText } from "./Who.tsx";
 
 type MessageItem = Extract<CitedItem, { kind: "message" }>;
 type OtherItem = Exclude<CitedItem, { kind: "message" }>;
@@ -49,15 +49,13 @@ function Section({ title, count, children }: { readonly title: string; readonly 
 
 /** The request itself, whole: who asks, since when, and its text. */
 function RequestCard({ task }: { readonly task: TaskDto }) {
-  const asker = task.waiting_by ?? null;
   return (
     <div
       data-decision-request={task.ref}
       className="min-w-0 rounded-xl bg-signal-50/60 px-4 py-3 ring-1 ring-signal-600/25 ring-inset dark:bg-signal-950/35 dark:ring-signal-400/30"
     >
       <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        {asker !== null && <HandleAvatar handle={asker} />}
-        <span className="font-semibold text-signal-800 dark:text-signal-200">{waitingHeading(task)}</span>
+        <WhoText text={waitingHeading(task)} className="font-semibold text-signal-800 dark:text-signal-200" />
         {task.waiting_since !== null && <MessageTime at={task.waiting_since} />}
       </p>
       {task.waiting_note !== null && (

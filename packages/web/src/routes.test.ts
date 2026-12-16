@@ -9,9 +9,12 @@ import {
   dmParentOfThread,
   hashForActivity,
   hashForAgentDetails,
+  BY_WORK,
+  boardScope,
   hashForBoard,
   hashForChannelDetails,
   hashForChannelTask,
+  hashForChannelView,
   hashForDebug,
   hashForDoc,
   hashForDocLinks,
@@ -108,6 +111,13 @@ describe("the place in the URL", () => {
     expect(hashForBoard(undefined, "outcome")).toBe("#/board");
     expect(placeFromHash("#/board?outcome=d-82&task=T-12")).toEqual({ kind: "board", taskRef: "T-12", outcome: "D-82" });
     expect(placeFromHash("#/board?outcome=82")).toEqual({ kind: "board" });
+    // One row per piece of work (D-166 ③); one Doc's work wins over it.
+    expect(hashForBoard(undefined, BY_WORK)).toBe("#/board?by=work");
+    expect(hashForBoard("T-12", BY_WORK)).toBe("#/board?by=work&task=T-12");
+    expect(placeFromHash("#/board?by=work&task=T-12")).toEqual({ kind: "board", taskRef: "T-12", byWork: true });
+    expect(placeFromHash("#/board?by=work&outcome=D-82")).toEqual({ kind: "board", outcome: "D-82" });
+    expect(boardScope({ byWork: true })).toBe(BY_WORK);
+    expect(boardScope({ outcome: "D-82" })).toBe("D-82");
 
     expect(hashForChannelTask("#dev", "t-40")).toBe("#/c/dev?task=T-40");
     expect(hashForChannelTask("#dev:86", "T-40")).toBe("#/c/dev?task=T-40");
@@ -435,5 +445,32 @@ describe("the collaboration map (#/collab, T-251)", () => {
     expect(placeFromHash("#/collab")).toEqual({ kind: "collab", period: "7d" });
     expect(placeFromHash("#/collab?period=30d")).toEqual({ kind: "collab", period: "30d" });
     expect(placeFromHash("#/collab?period=year")).toEqual({ kind: "collab", period: "7d" });
+  });
+});
+
+describe("one channel's Chat, Board and Docs (T-913)", () => {
+  it("names the channel in the Board's and the Docs list's fragment, so a view can be bookmarked", () => {
+    expect(hashForChannelView("#heymoney", "chat")).toBe("#/c/heymoney");
+    expect(hashForChannelView("#heymoney", "board")).toBe("#/board?home=heymoney");
+    expect(hashForChannelView("#heymoney", "docs")).toBe("#/docs?home=heymoney");
+    expect(placeFromHash("#/board?home=heymoney")).toEqual({ kind: "board", home: "#heymoney" });
+    expect(placeFromHash("#/docs?home=heymoney")).toEqual({ kind: "docs", home: "#heymoney" });
+  });
+
+  it("keeps the channel with the Board's other scopes, the Docs folder and status, and an open Task", () => {
+    const board = hashForBoard("t-5", BY_WORK, "#heymoney");
+    expect(board).toBe("#/board?home=heymoney&by=work&task=T-5");
+    expect(placeFromHash(board)).toEqual({ kind: "board", taskRef: "T-5", byWork: true, home: "#heymoney" });
+    const docs = hashForDocs({ folder: "pier/design", status: "archived", home: "#pier" });
+    expect(docs).toBe("#/docs?home=pier&folder=pier/design&status=archived");
+    expect(placeFromHash(docs)).toEqual({ kind: "docs", folder: "pier/design", status: "archived", home: "#pier" });
+    expect(placeFromHash(hashForBoard(undefined, undefined, "#游戏"))).toEqual({ kind: "board", home: "#游戏" });
+  });
+
+  it("ignores a Home that is not a channel's name", () => {
+    expect(hashForBoard(undefined, undefined, "@keel")).toBe("#/board");
+    expect(hashForDocs({ home: "#a:12" })).toBe("#/docs");
+    expect(placeFromHash("#/board?home=")).toEqual({ kind: "board" });
+    expect(placeFromHash("#/docs?home=a%2Fb")).toEqual({ kind: "docs" });
   });
 });
