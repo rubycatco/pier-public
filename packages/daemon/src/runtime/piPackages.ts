@@ -20,7 +20,7 @@ const PI_PACKAGE = "@earendil-works/pi-coding-agent";
 /** What OAR imports for Pi and the runner package leaves out. */
 const PI_SPECIFIER = /^(?:@earendil-works\/[^/]+|undici)(?:\/.*)?$/u;
 
-/** The oldest pi Pier runs (README): the first with the Google AI Ultra sign-in. The package's check uses it. */
+/** The oldest pi Pier runs (README): OAR imports Pi's packages at 1.9 (`~1.9.0`), which read the sessions it writes. The package's check uses it. */
 export const PI_PACKAGES_MINIMUM = "1.9.0";
 
 /** Why Pi cannot run when neither the daemon nor a `pi` on its PATH has the packages. */

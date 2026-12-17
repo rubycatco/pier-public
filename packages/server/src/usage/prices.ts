@@ -140,7 +140,7 @@ export const CURRENT_PRICE_VERSION = "2026-12-12";
  * A provider's prefix that a runtime puts before a model it lists, each only before that provider's own models, so
  * that a name priced in no list before stays so whatever is put before it.
  */
-const PROVIDER_PREFIX = /^(?:minimax\/(?=minimax-)|google-ai-ultra\/(?=gemini-)|deepseek-official\/(?=deepseek-))/;
+const PROVIDER_PREFIX = /^(?:minimax\/(?=minimax-)|deepseek-official\/(?=deepseek-))/;
 
 /** The thinking level Antigravity may name a Gemini 4 model with (`gemini-4-neon-high`): it costs the same per token. */
 const GEMINI_4_THINKING = /^(gemini-4-[a-z]+)-(?:minimal|low|medium|high)$/;

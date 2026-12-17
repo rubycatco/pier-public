@@ -246,6 +246,12 @@ describe("what pier wake prints", () => {
 describe("a receipt for what woke nobody", () => {
   it("has a second line that says who was not woken and why, and none otherwise", () => {
     expect(withNotWoken("Sent as message 7 in #general.", {})).toBe("Sent as message 7 in #general.");
+    expect(withNotWoken("Sent as reply 3 in #general:7.", { not_woken_followers: ["keel"] })).toBe(
+      "Sent as reply 3 in #general:7.\n@keel follows this thread and is not woken by it: an agent's reply wakes only the agents it names. Name one to have it go on.",
+    );
+    expect(withNotWoken("Sent as reply 3 in #general:7.", { not_woken_followers: ["keel", "sam"] })).toContain(
+      "@keel, @sam follow this thread and are not woken by it",
+    );
     expect(withNotWoken("Sent as message 7 in #general.", { not_woken: { handles: ["keel"], hop: 4, limit: 4 } })).toBe(
       "Sent as message 7 in #general.\n@keel is not woken by it: this is hop 4 since a person's message, and from hop 4 on agents wake no agents. A person's message starts the count over.",
     );

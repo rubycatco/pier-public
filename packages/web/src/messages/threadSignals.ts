@@ -228,6 +228,8 @@ export interface ThreadWorkingSummary {
   readonly seq: number;
   readonly target: string;
   readonly handles: readonly string[];
+  /** By handle, a Run of that agent at work in the thread, so a receipt avatar can open its live transcript. */
+  readonly runIds: ReadonlyMap<string, string>;
   /** Compact inline label shown beside `ThreadLink`, such as `@tibo` or `@tibo, @max +1`. */
   readonly inlineText: string;
   /** Full accessible status and hover tooltip, including runtime activity when reported. */
@@ -259,23 +261,49 @@ export function activeThreadRunsBySeq(
   }
 
   for (const [seq, { target, runs: threadRuns }] of grouped) {
-    const handles: string[] = [];
+    const runIds = new Map<string, string>();
     for (const run of threadRuns) {
-      if (!handles.includes(run.agent_handle)) handles.push(run.agent_handle);
+      if (!runIds.has(run.agent_handle)) runIds.set(run.agent_handle, run.id);
     }
-    const who = handles.map((handle) => `@${handle}`).join(", ");
-    const verb = handles.length === 1 ? "is" : "are";
-    const singleActivity = threadRuns.length === 1 ? threadRuns[0]?.activity?.trim() : undefined;
-    const detail = singleActivity !== undefined && singleActivity !== "" ? ` (${singleActivity})` : "";
-    result.set(seq, {
-      seq,
-      target,
-      handles,
-      inlineText: formatCompactHandles(handles),
-      label: `${who} ${verb} working in ${target}${detail}`,
-    });
+    result.set(seq, threadWorkingSummary(seq, target, runIds, threadRuns.length === 1 ? threadRuns[0]?.activity : undefined));
   }
   return result;
+}
+
+function threadWorkingSummary(
+  seq: number,
+  target: string,
+  runIds: ReadonlyMap<string, string>,
+  activity: string | null | undefined,
+): ThreadWorkingSummary {
+  const handles = [...runIds.keys()];
+  const who = handles.map((handle) => `@${handle}`).join(", ");
+  const verb = handles.length === 1 ? "is" : "are";
+  const singleActivity = activity?.trim();
+  const detail = singleActivity !== undefined && singleActivity !== "" ? ` (${singleActivity})` : "";
+  return {
+    seq,
+    target,
+    handles,
+    runIds,
+    inlineText: formatCompactHandles(handles),
+    label: `${who} ${verb} working in ${target}${detail}`,
+  };
+}
+
+/**
+ * What the working indicator under a message still has to say once its receipt avatars show who is at work in its
+ * thread (T-948): the agents in `covered` are left out, and nothing is left when they are all covered.
+ */
+export function threadWorkNotOnAvatars(
+  working: ThreadWorkingSummary | undefined,
+  covered: ReadonlySet<string>,
+): ThreadWorkingSummary | undefined {
+  if (working === undefined || covered.size === 0) return working;
+  const left = new Map([...working.runIds].filter(([handle]) => !covered.has(handle)));
+  if (left.size === working.runIds.size) return working;
+  if (left.size === 0) return undefined;
+  return threadWorkingSummary(working.seq, working.target, left, undefined);
 }
 
 export interface ChannelHeaderThreadWork {

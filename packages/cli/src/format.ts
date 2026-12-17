@@ -21,11 +21,11 @@ import {
   type ListedMessage,
   formatNotWoken,
   formatNotWokenArchived,
+  formatNotWokenFollowers,
   formatWakeWait,
   QUOTE_GUTTER,
   threadOf,
   waitingQuestionLines,
-  type NotWoken,
   type SendMessageResponse,
   type WakeDto,
   type WakeResponse,
@@ -70,8 +70,8 @@ export const withJoined = (receipt: string, response: Pick<SendMessageResponse, 
     : `${receipt}\nAdded ${response.joined.handles.map((handle) => `@${handle}`).join(", ")} to #${response.joined.channel}: mentioned there, and not in it until now.`;
 
 /** A receipt, and after it a line when what was sent or done did not wake the agents it would have. */
-export const withNotWoken = (receipt: string, response: { readonly not_woken?: NotWoken | undefined; readonly not_woken_archived?: readonly string[] | undefined }): string =>
-  [receipt, ...(response.not_woken === undefined ? [] : [formatNotWoken(response.not_woken)]), ...(response.not_woken_archived?.length ? [formatNotWokenArchived(response.not_woken_archived)] : [])].join("\n");
+export const withNotWoken = (receipt: string, response: Pick<SendMessageResponse, "not_woken" | "not_woken_archived" | "not_woken_followers">): string =>
+  [receipt, ...(response.not_woken === undefined ? [] : [formatNotWoken(response.not_woken)]), ...(response.not_woken_archived?.length ? [formatNotWokenArchived(response.not_woken_archived)] : []), ...(response.not_woken_followers?.length ? [formatNotWokenFollowers(response.not_woken_followers)] : [])].join("\n");
 
 const fromNow = (wake: WakeDto, now: Date): string => {
   const seconds = (Date.parse(wake.due_at) - now.getTime()) / 1_000;

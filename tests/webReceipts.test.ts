@@ -14,9 +14,12 @@
  *    tapping `"⋯ → Receipts"` clearly distinguishes all three recipients without horizontal
  *    overflow; sending a newer all-pending continued message moves the avatars to it while
  *    keeping `"⋯ → Receipts"` accessible on tap for both messages.
- * 4. Scenario C (T-929): an agent whose Run at work was given the message in a turn that has not ended pulses, and
- *    hovering it opens its live transcript; one whose turn given the message ended stays still, though its Run is
- *    at work again.
+ * 4. Scenario C (T-929): an agent whose Run at work was given the message in a turn that has not ended shows a
+ *    spinner (T-934), and hovering it opens its live transcript; one whose turn given the message ended shows the
+ *    check mark of a received message, though its Run is at work again.
+ * 5. Scenario D (T-948): a called agent at work in the message's thread shows that on its avatar, so the working line
+ *    under the message leaves it out and names only agents the avatars do not cover; another person, who sees no
+ *    avatars on the owner's message, still sees everyone on the working line.
  */
 
 import { expect } from "vitest";
@@ -289,7 +292,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
   );
 
   it(
-    "scenario C (desktop, T-929): pulses only the agent whose turn given the message is still at work, and hovering it opens its live transcript",
+    "scenario C (desktop, T-929): shows a spinner only on the agent whose turn given the message is still at work, and hovering it opens its live transcript",
     async ({ web: { api, browser, database, server, signIn, workspace } }) => {
       const conversation = await database.db.transaction((tx) =>
         createConversation(tx, { kind: "channel", name: "receipts-c" }, [workspace.ownerId, agentBravo.id, agentCharlie.id]),
@@ -359,6 +362,8 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         const bravo = row.locator(`[data-receipt-avatar="${agentBravo.handle}"]`);
         await expect.poll(async () => bravo.getAttribute("data-receipt-state"), { timeout: 10_000 }).toBe("thinking");
         expect(await row.locator(`[data-receipt-avatar="${agentCharlie.handle}"]`).getAttribute("data-receipt-state")).toBe("received");
+        expect(await bravo.locator("[data-receipt-spinner]").count()).toBe(1);
+        expect(await row.locator("[data-receipt-spinner]").count()).toBe(1);
 
         await bravo.hover();
         const card = page.getByRole("dialog", { name: `Live transcript of @${agentBravo.handle}` });
@@ -369,5 +374,102 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
       }
     },
     45_000,
+  );
+
+  it(
+    "scenario D (desktop, T-948): a called agent at work in the message's thread spins on its avatar instead of on the working line",
+    async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+      // Agents of their own: an agent has one channel Run at a time, and scenario C left Runs at work.
+      const { conversation, delta, echo, foxtrot } = await database.db.transaction(async (tx) => {
+        const [d, e, f] = [await createActor(tx, "agent"), await createActor(tx, "agent"), await createActor(tx, "agent")];
+        const channel = await createConversation(tx, { kind: "channel", name: "receipts-d" }, [
+          workspace.ownerId,
+          otherHuman.id,
+          d.id,
+          e.id,
+          f.id,
+        ]);
+        return { conversation: channel, delta: d, echo: e, foxtrot: f };
+      });
+      const asked = (
+        await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent("#receipts-d")}/messages`, {
+          content: `@${delta.handle} @${echo.handle} please look into this`,
+        })
+      ).message;
+      const thread = `#receipts-d:${asked.conv_seq}`;
+      const reply = (
+        await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent(thread)}/messages`, {
+          content: "More detail in the thread.",
+        })
+      ).message;
+      expect(reply.conversation_id).not.toBe(conversation.id);
+
+      // Delta was called and works in the thread; later foxtrot, not called, works there too.
+      const inThread = (agentId: string) => ({
+        agentId,
+        targetConversationId: reply.conversation_id,
+        runnerId: workspace.runnerId,
+        runtime: "claude",
+        status: "running" as const,
+        startedAt: new Date(Date.now() - 60_000),
+        leaseExpiresAt: new Date(Date.now() + 10 * 60_000),
+      });
+      const deltaRun = await database.db.transaction(async (tx) => {
+        await markReceived(tx, delta.id, [asked.id], new Set());
+        await markReceived(tx, echo.id, [asked.id], new Set());
+        const [run] = await tx.insert(schema.runs).values(inThread(delta.id)).returning({ id: schema.runs.id });
+        return run!.id;
+      });
+
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+      const page = await context.newPage();
+      const logs: RunLogsResponse = {
+        run_id: deltaRun,
+        first: 0,
+        total: 1,
+        entries: [{ at: new Date().toISOString(), kind: "text", text: "Answering in the thread." }],
+      };
+      await page.route(`**/api/runs/${deltaRun}/logs*`, (route) => route.fulfill({ json: logs }));
+      const message = page.locator(`li[data-conv-seq="${asked.conv_seq}"]`);
+      const working = message.locator(`a[data-thread-working="${asked.conv_seq}"]`);
+      const deltaAvatar = message.locator(`[data-receipt-avatar="${delta.handle}"]`);
+
+      try {
+        await signIn(page, workspace.owner.token);
+        await page.goto(`${server.url}/#/c/${encodeURIComponent("receipts-d")}`, { waitUntil: "networkidle" });
+        await expect.poll(async () => deltaAvatar.getAttribute("data-receipt-state"), { timeout: 10_000 }).toBe("thinking");
+        expect(await message.locator(`[data-receipt-avatar="${echo.handle}"]`).getAttribute("data-receipt-state")).toBe("received");
+        // Only the avatar says delta is at work: no working line under the message, though the thread link stays.
+        expect(await working.count()).toBe(0);
+        expect(await message.locator(`a[data-thread-trigger="${asked.conv_seq}"]`).count()).toBe(1);
+
+        await deltaAvatar.hover();
+        const card = page.getByRole("dialog", { name: `Live transcript of @${delta.handle}` });
+        await card.getByText("Answering in the thread.").waitFor({ timeout: 10_000 });
+
+        await database.db.insert(schema.runs).values(inThread(foxtrot.id));
+        await page.reload({ waitUntil: "networkidle" });
+        await expect.poll(async () => (await working.textContent())?.trim(), { timeout: 10_000 }).toBe(`@${foxtrot.handle}`);
+        expect(await working.getAttribute("title")).toBe(`@${foxtrot.handle} is working in ${thread}`);
+        expect(await deltaAvatar.getAttribute("data-receipt-state")).toBe("thinking");
+      } finally {
+        await context.close();
+      }
+
+      const otherContext = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+      const otherPage = await otherContext.newPage();
+      try {
+        await signIn(otherPage, otherHuman.token);
+        await otherPage.goto(`${server.url}/#/c/${encodeURIComponent("receipts-d")}`, { waitUntil: "networkidle" });
+        const otherWorking = otherPage.locator(`li[data-conv-seq="${asked.conv_seq}"] a[data-thread-working="${asked.conv_seq}"]`);
+        await expect
+          .poll(async () => (await otherWorking.textContent())?.trim(), { timeout: 10_000 })
+          .toBe(`@${delta.handle}, @${foxtrot.handle}`);
+        expect(await otherPage.locator('[data-message-receipts="inline"]').count()).toBe(0);
+      } finally {
+        await otherContext.close();
+      }
+    },
+    60_000,
   );
 });

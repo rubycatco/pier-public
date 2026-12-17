@@ -10,8 +10,8 @@
  * account not waiting for a usage limit (credentialLimits.ts), and a free slot.
  *
  * While a Run works, a message elsewhere is sent to it as an `[Pier inbox notice]` only when it would wake the agent,
- * would have woken it but for the hop limit, or is news in a thread, Task workroom or Doc it follows; a top-level
- * channel message that does not call for the agent stays in its inbox. Its own Task's workroom goes to that Task's Run.
+ * would have woken it but for the hop limit, or is news where it follows (a Task workroom, a Doc, a person's reply in a
+ * thread); a top-level channel message that does not call for the agent stays in its inbox. Its own Task's workroom goes to that Task's Run.
  *
  * An agent has one Run for everything that is not a Task, and one more for each
  * Task it has that needs it: what is said and done in the Task's workroom goes
@@ -1389,9 +1389,9 @@ export function createOrchestrator({
       if (place === undefined || place.ownTask) continue;
 
       const mentioned = sent.mentions.includes(run.agentId);
-      // Of what does not need it, only what would but for the hops, and news where it follows by choice: a channel's
-      // chatter waits for it to look.
-      const followed = isFollowedByChoice(place.kind) && place.following;
+      // Of what does not need it, only what would but for the hops, and news where it follows by choice (in a thread, a
+      // person's reply: an agent's wakes only whom it names, T-952, and a notice can begin a turn); a channel's chatter waits.
+      const followed = isFollowedByChoice(place.kind) && place.following && (place.kind !== "thread" || message.senderKind === "human");
       const needsAgent = message.wakeDepth < config.wakeDepthLimit && place.wakes;
       // What needs the agent in the conversation it is working in arrives in full.
       if (needsAgent && run.targetConversationId === sent.conversation_id) continue;

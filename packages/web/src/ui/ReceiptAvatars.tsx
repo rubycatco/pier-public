@@ -10,6 +10,7 @@ import {
   formatInlineReceiptTitle,
   receiptAvatars,
   runsThinkingOn,
+  thinkingInThread,
   type ReceiptAvatar,
 } from "../messages/receipts.ts";
 import { Avatar, formatTime } from "./bits.tsx";
@@ -22,17 +23,21 @@ import { useActors, useDisplayTimeZone, useRuns, useSession } from "./session.ts
 const LazyReceiptRunCard = createLazyComponent(async () => (await import("./ReceiptRunCard.tsx")).ReceiptRunCard);
 
 /**
- * Small avatars under the signed-in person's latest message with recipients (T-929): dimmed until received, still
- * once received or read, and a pulsing ring while a turn that was given this message is at work. Hovering or
- * tapping a thinking avatar opens that Run's live transcript. Only the owner, who may read traces and transcripts,
- * ever sees `thinking`; the trace is read only while a recipient has a Run at work in the conversation.
+ * Small avatars under the signed-in person's latest message with recipients (T-929): dimmed until received, a check
+ * mark once received or read, and greyed with a spinner while a turn that was given this message is at work (T-934).
+ * A recipient at work in the message's thread is thinking too (T-948). Hovering or tapping a thinking avatar opens
+ * that Run's live transcript. Only the owner, who may read traces and
+ * transcripts, ever sees `thinking`; the trace is read only while a recipient has a Run at work in the conversation.
  */
 export function ReceiptAvatars({
   message,
   receipts,
+  threadRunIds,
 }: {
   readonly message: Pick<MessageDto, "id" | "conversation_id">;
   readonly receipts: readonly ReceiptDto[];
+  /** By handle, Runs at work in the thread under the message; recipients among them show as thinking (T-948). */
+  readonly threadRunIds?: ReadonlyMap<string, string> | undefined;
 }) {
   const { api, me } = useSession();
   const owner = me.kind === "human" && me.role === "owner";
@@ -47,10 +52,11 @@ export function ReceiptAvatars({
     queryFn: () => api.messageTrace(message.id),
     enabled: candidates.length > 0,
   });
-  const avatars = useMemo(
-    () => receiptAvatars(receipts, runsThinkingOn(candidates.length > 0 ? trace.data : undefined, candidates)),
-    [receipts, candidates, trace.data],
-  );
+  const avatars = useMemo(() => {
+    const inThread = owner ? thinkingInThread(receipts, threadRunIds) : new Map<string, string>();
+    const onMessage = runsThinkingOn(candidates.length > 0 ? trace.data : undefined, candidates);
+    return receiptAvatars(receipts, new Map([...inThread, ...onMessage]));
+  }, [owner, receipts, threadRunIds, candidates, trace.data]);
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const title = useMemo(
     () => formatInlineReceiptTitle(receipts, (iso) => formatTime(iso, undefined, displayTimeZone)),
@@ -65,7 +71,7 @@ export function ReceiptAvatars({
       role="group"
       aria-label={describeReceiptAvatars(avatars)}
       title={title}
-      className="inline-flex min-w-0 flex-wrap items-center gap-1"
+      className="inline-flex min-w-0 flex-wrap items-center gap-x-[7px] gap-y-1"
     >
       {avatars.map((avatar) =>
         avatar.state === "thinking" && avatar.runId !== undefined ? (
@@ -76,9 +82,12 @@ export function ReceiptAvatars({
             data-receipt-avatar={avatar.handle}
             data-receipt-state={avatar.state}
             title={avatar.label}
-            className={`inline-flex ${avatar.state === "pending" ? "opacity-35 grayscale" : ""}`}
+            className="relative inline-flex"
           >
-            <Avatar handle={avatar.handle} agent={avatar.kind === "agent"} size="icon" seed={seedOf(avatar.actorId)} />
+            <span className={`inline-flex ${avatar.state === "pending" ? "opacity-35 grayscale" : ""}`}>
+              <Avatar handle={avatar.handle} agent={avatar.kind === "agent"} size="icon" seed={seedOf(avatar.actorId)} />
+            </span>
+            {avatar.state !== "pending" && <ReadBadge />}
           </span>
         ),
       )}
@@ -116,12 +125,10 @@ function ThinkingAvatar({
         title={avatar.label}
         className="relative inline-flex rounded-sm outline-none before:absolute before:-inset-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-signal-500"
       >
-        <Avatar handle={avatar.handle} agent size="icon" seed={seed} />
-        {/* Pulses; still, in the same ring, under `prefers-reduced-motion`. */}
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute -inset-[3px] rounded-[5px] ring-2 ring-working motion-safe:animate-pulse"
-        />
+        <span className="inline-flex opacity-75 grayscale-60">
+          <Avatar handle={avatar.handle} agent size="icon" seed={seed} />
+        </span>
+        <ThinkingBadge />
       </Popover.Trigger>
       <Popover.Portal>
         <Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={8} className="z-50 outline-none">
@@ -136,5 +143,29 @@ function ThinkingAvatar({
         </Popover.Positioner>
       </Popover.Portal>
     </Popover.Root>
+  );
+}
+
+/** Sits on the avatar's lower right corner, ringed in the page's color so it reads apart from the picture. */
+const BADGE =
+  "pointer-events-none absolute -right-[5px] -bottom-[3px] flex size-[11px] items-center justify-center rounded-full ring-[1.5px] ring-white dark:ring-ink-900";
+
+/** A check mark: the recipient has the message (received or read). */
+function ReadBadge() {
+  return (
+    <span aria-hidden="true" className={`${BADGE} bg-emerald-600 text-white dark:bg-emerald-500 dark:text-ink-950`}>
+      <svg viewBox="0 0 8 8" className="size-[7px]" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+        <path d="M1.4 4.2 3.2 6 6.6 2.2" />
+      </svg>
+    </span>
+  );
+}
+
+/** A small spinner: a turn given the message is at work. Still, as an open arc, under `prefers-reduced-motion`. */
+function ThinkingBadge() {
+  return (
+    <span aria-hidden="true" data-receipt-spinner="" className={`${BADGE} bg-white dark:bg-ink-900`}>
+      <span className="size-[9px] rounded-full border-[1.5px] border-working/25 border-t-working border-r-working motion-safe:animate-spin" />
+    </span>
   );
 }

@@ -163,6 +163,12 @@ export function formatNotWokenArchived(handles: readonly string[]): string {
   return `${names} ${handles.length === 1 ? "is" : "are"} archived, so not woken by it: an owner archived ${handles.length === 1 ? "it" : "them"}. Ask someone else.`;
 }
 
+/** What a receipt says of agents that follow the thread an agent replied in, and that the reply does not name (T-952). */
+export function formatNotWokenFollowers(handles: readonly string[]): string {
+  const names = handles.map((handle) => `@${handle}`).join(", ");
+  return `${names} ${handles.length === 1 ? "follows" : "follow"} this thread and ${handles.length === 1 ? "is" : "are"} not woken by it: an agent's reply wakes only the agents it names. Name one to have it go on.`;
+}
+
 // --- Wakes that come back again and again ---
 
 export const WEEKDAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"] as const;

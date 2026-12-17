@@ -5,7 +5,9 @@
  *    (`sender_id === myId`, `by_server !== true`) that has one or more recipients (`receipts.length > 0`): one per
  *    recipient, dimmed until its runtime received the message (T-929). An agent whose Run at work was given this
  *    message in a turn that has not ended is `thinking`; that is read from the message's wake trace, never guessed
- *    from a Run being busy in the conversation, so a later turn of the same Run does not light it again.
+ *    from a Run being busy in the conversation, so a later turn of the same Run does not light it again. A Run of a
+ *    recipient at work in the message's own thread is `thinking` too, and the working line under the message then
+ *    leaves that agent out (T-948).
  * 2. Every own chat message with recipients exposes its full per-recipient breakdown
  *    through the message's `"⋯"` menu (`"Receipts"`), reading directly from that
  *    message's own `receipts` without cross-message watermark inference.
@@ -177,6 +179,25 @@ export function runsThinkingOn(
     if (record.run_id === null || record.agent_handle === null || !candidates.includes(record.run_id)) continue;
     if (record.given_to_turn_end_id !== null || !record.source_message_ids.includes(trace.message.id)) continue;
     thinking.set(record.agent_handle, record.run_id);
+  }
+  return thinking;
+}
+
+/**
+ * By agent handle, the Run each recipient has at work in the thread under the message (T-948): an agent called in a
+ * channel answers in the message's thread, and later turns there are woken in the thread itself. Those show on its
+ * avatar as `thinking`, in place of a separate "is working" line under the message. Only recipients past `pending`.
+ */
+export function thinkingInThread(
+  receipts: readonly Pick<ReceiptDto, "handle" | "kind" | "state">[],
+  threadRunIds: ReadonlyMap<string, string> | undefined,
+): ReadonlyMap<string, string> {
+  const thinking = new Map<string, string>();
+  if (threadRunIds === undefined || threadRunIds.size === 0) return thinking;
+  for (const receipt of receipts) {
+    if (receipt.kind !== "agent" || receipt.state === "pending") continue;
+    const runId = threadRunIds.get(receipt.handle);
+    if (runId !== undefined) thinking.set(receipt.handle, runId);
   }
   return thinking;
 }

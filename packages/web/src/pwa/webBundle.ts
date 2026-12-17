@@ -170,6 +170,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/ConversationUsage.tsx",
   "packages/web/src/ui/DraftFiles.tsx",
   "packages/web/src/ui/decisionContextOpen.tsx",
+  "packages/web/src/ui/FollowUpRow.tsx",
   "packages/web/src/ui/LazyLater.tsx",
   "packages/web/src/ui/LazyPanels.tsx",
   "packages/web/src/ui/LazySlot.tsx",

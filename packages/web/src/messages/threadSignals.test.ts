@@ -14,6 +14,7 @@ import {
   summarizeChannelHeaderThreadWork,
   replyBarAvatars,
   summarizeChannelHeaderUnreadThreads,
+  threadWorkNotOnAvatars,
 } from "./threadSignals.ts";
 
 function makeRun(
@@ -263,6 +264,7 @@ describe("activeThreadRunsBySeq & summarizeChannelHeaderThreadWork", () => {
       seq: 67,
       target: "#dev:67",
       handles: ["tibo"],
+      runIds: new Map([["tibo", "r1"]]),
       inlineText: "@tibo",
       label: "@tibo is working in #dev:67 (Reading docs/DESIGN.md)",
     });
@@ -270,6 +272,7 @@ describe("activeThreadRunsBySeq & summarizeChannelHeaderThreadWork", () => {
       seq: 139,
       target: "#dev:139",
       handles: ["max", "v50", "scout"],
+      runIds: new Map([["max", "r2"], ["v50", "r3"], ["scout", "r4"]]),
       inlineText: "@max, @v50 +1",
       label: "@max, @v50, @scout are working in #dev:139",
     });
@@ -298,6 +301,33 @@ describe("activeThreadRunsBySeq & summarizeChannelHeaderThreadWork", () => {
       text: "@pick in @pick:18",
       label: "@pick is working in @pick:18 (Checking token scope)",
     });
+  });
+});
+
+describe("threadWorkNotOnAvatars (T-948)", () => {
+  const runs: readonly RunDto[] = [
+    makeRun("r1", "tibo", "running", "#dev:67", "thread", "Reading docs/DESIGN.md"),
+    makeRun("r2", "max", "running", "#dev:67", "thread"),
+    makeRun("r3", "scout", "running", "#dev:67", "thread"),
+  ];
+  const working = activeThreadRunsBySeq("#dev", runs).get(67);
+
+  it("leaves out the agents the receipt avatars show at work, and drops the line once they all are", () => {
+    expect(threadWorkNotOnAvatars(working, new Set(["max"]))).toEqual({
+      seq: 67,
+      target: "#dev:67",
+      handles: ["tibo", "scout"],
+      runIds: new Map([["tibo", "r1"], ["scout", "r3"]]),
+      inlineText: "@tibo, @scout",
+      label: "@tibo, @scout are working in #dev:67",
+    });
+    expect(threadWorkNotOnAvatars(working, new Set(["tibo", "max", "scout"]))).toBeUndefined();
+  });
+
+  it("keeps the line as it is when no avatar covers anyone working there", () => {
+    expect(threadWorkNotOnAvatars(working, new Set())).toBe(working);
+    expect(threadWorkNotOnAvatars(working, new Set(["v50"]))).toBe(working);
+    expect(threadWorkNotOnAvatars(undefined, new Set(["max"]))).toBeUndefined();
   });
 });
 

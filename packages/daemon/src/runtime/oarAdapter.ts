@@ -96,8 +96,8 @@ export function saysWhyPiIsMissing(runtime: Runtime): Runtime {
 
 /**
  * Pi runs as the `pi` CLI the machine's owner installed and signed in to, in its RPC mode: a fault in it cannot
- * take the daemon down, and the Google AI Ultra plan sign-in works only in pi itself (Google approved pi's OAuth
- * client for pi alone). OAR still reads pi's session files in the daemon, with the Pi packages it depends on.
+ * take the daemon down, and the agents use whatever sign-in the owner made in pi. OAR still reads pi's session
+ * files in the daemon, with the Pi packages it depends on.
  * `--no-extensions` keeps the owner's own pi extensions, which run code, out of agent sessions and of the model
  * list the daemon reads when it connects; OAR's own extension, loaded with `-e`, still loads. The owner's skills
  * stay, as they do for Claude Code.
@@ -294,36 +294,6 @@ export function antigravityNotice(records: readonly RawEvent[], turnEndSeq: numb
   if (quota === null) return { kind: "failed", failure: "unknown", reason };
   const seconds = Number(quota[1] ?? 0) * 3_600 + Number(quota[2] ?? 0) * 60 + Number(quota[3] ?? 0);
   return { kind: "failed", failure: "quota", reason, resetsAt: new Date(textAt + seconds * 1_000).toISOString() as UtcInstant };
-}
-
-/** pi's words for a model the Google AI Ultra plan does not include (pi-ai 1.9, `api/google-interactions-errors.ts`). */
-const PI_NOT_ON_PLAN = /is not available on the Google AI Ultra plan\./u;
-
-/** Google's words for the plan's monthly (or daily) allowance, and pi's own where Google's say less. */
-const PI_ALLOWANCE = /Monthly Google AI Ultra allowance reached|reached (?:your monthly|today's) .*?(?:allowance|limit)/iu;
-
-/** The reset pi adds to an allowance it was told: "Resets in 12d 3h.", "(resets in 5h 19m)" or "… 7m". */
-const PI_RESET = /\bresets in (?=\d)(?:(\d+)d\s*)?(?:(\d+)h\s*)?(?:(\d+)m)?/iu;
-
-/**
- * A failed turn of pi's as Pier should take it. OAR reads every 429 as `rate_limited`, and Pier holds back every
- * agent of the runtime on the machine for one. On the Google AI Ultra plan a 429 may also be the monthly allowance,
- * which is a `quota` with the reset pi reports, or a model the plan does not include, which concerns only the
- * agents that chose that model. `endedAt` is when the turn ended, in milliseconds. Exported for tests.
- */
-export function piFailedTurn(outcome: FailedTurn, endedAt: number): FailedTurn {
-  const { reason } = outcome;
-  if (PI_NOT_ON_PLAN.test(reason)) return { kind: "failed", failure: "model_unavailable", reason, ...(outcome.status === undefined ? {} : { status: outcome.status }) };
-  if (!PI_ALLOWANCE.test(reason)) return outcome;
-  const reset = PI_RESET.exec(reason);
-  const minutes = reset === null ? 0 : Number(reset[1] ?? 0) * 1_440 + Number(reset[2] ?? 0) * 60 + Number(reset[3] ?? 0);
-  return {
-    kind: "failed",
-    failure: "quota",
-    reason,
-    ...(outcome.status === undefined ? {} : { status: outcome.status }),
-    ...(minutes === 0 ? {} : { resetsAt: new Date(endedAt + minutes * 60_000).toISOString() as UtcInstant }),
-  };
 }
 
 /** A text as a transcript keeps it: at most `RUN_LOG_LIMITS.textLength` characters, and how many it left out. */
@@ -764,7 +734,6 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
       let notice: { readonly seq: number; readonly outcome: FailedTurn | undefined } | undefined;
       const asReported = (event: Event): Event => {
         if (event.kind !== "turn_ended" || event.agentPath.length > 0) return event;
-        if (runtime.id === "pi" && event.outcome.kind === "failed") return { ...event, outcome: piFailedTurn(event.outcome, event.receivedAt) };
         if (runtime.id !== "antigravity" || event.outcome.kind !== "completed") return event;
         if (notice?.seq !== event.seq) notice = { seq: event.seq, outcome: antigravityNotice(session.records(), event.seq) };
         return notice.outcome === undefined ? event : { ...event, outcome: notice.outcome };

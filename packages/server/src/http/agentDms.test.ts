@@ -92,9 +92,10 @@ describe("the owner looking on at two agents' direct conversation", () => {
     const unanswered = await say(tibo, `@${scout.handle}`, "Also: the docs.");
     const pair = [scout.handle, tibo.handle].toSorted();
 
-    // The two are woken as ever, before anyone looks on.
+    // The two are woken as ever, before anyone looks on. Not by tibo's reply in the thread: an agent's reply wakes
+    // only the agents it names (T-952).
     const before = await sideEffects();
-    expect(before.needs).toEqual(expect.arrayContaining([`${tibo.id}:${dmId}`, `${scout.id}:${reply.conversation_id}`, `${scout.id}:${dmId}`]));
+    expect(before.needs).toEqual([`${tibo.id}:${dmId}`, `${scout.id}:${dmId}`].toSorted());
 
     // Not even `peek`: the server keeps it a look.
     const read = await api.read(page, dmId);

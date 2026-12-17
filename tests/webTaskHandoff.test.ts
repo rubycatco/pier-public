@@ -21,6 +21,8 @@ describeWeb("a Task's ask and its answer as one exchange (T-914)", () => {
     await ask("May I merge PR #81?", "approval");
     await ask("May I merge PR #82 instead?", "approval");
     await api("POST", `/api/tasks/${ref}/approve`, { note: "Go ahead." });
+    // Asked last and not answered yet: the Task still waits on it.
+    await ask("Ship it on Friday?");
 
     const context = await browser.newContext({ viewport: { width: 430, height: 932 }, isMobile: true, hasTouch: true });
     try {
@@ -49,6 +51,13 @@ describeWeb("a Task's ask and its answer as one exchange (T-914)", () => {
       expect(await second.locator('[data-outcome="approved"]').innerText()).toContain("Go ahead.");
       expect(await second.getAttribute("data-reply-seq")).not.toBeNull();
       expect(await page.locator(`li[data-conv-seq="${await second.getAttribute("data-reply-seq")}"]`).count()).toBe(0);
+      // An answered or replaced ask no longer says `waiting` on its own line, which on a phone reads as the Task's
+      // state now; the open one still does (T-936).
+      const transition = (text: string) => row(text).locator("[data-row-transition]");
+      for (const settled of ["Group the pushes by conversation?", "May I merge PR #81?", "May I merge PR #82 instead?"]) {
+        expect(await transition(settled).count()).toBe(0);
+      }
+      expect(await transition("Ship it on Friday?").innerText()).toContain("waiting");
       expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(430);
     } finally {
       await context.close();

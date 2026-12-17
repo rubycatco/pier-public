@@ -428,6 +428,7 @@ describe("channel active Tasks, Docs, and Open in Board view", () => {
             seq: 170,
             target: "#dev:170",
             handles: ["max"],
+            runIds: new Map([["max", "run-max"]]),
             inlineText: "@max",
             label: "@max is working in #dev:170",
           },

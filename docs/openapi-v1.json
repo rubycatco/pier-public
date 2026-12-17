@@ -1534,6 +1534,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "not_woken_followers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         },
         "required": [

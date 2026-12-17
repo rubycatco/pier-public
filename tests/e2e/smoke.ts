@@ -28,8 +28,8 @@ const USAGE = `Usage: pnpm dev:smoke [--runtime scripted|claude|codex|antigravit
   pi, kimi, dsh,      MiniMax Code (mcode), with your login. It runs as you,
   minimax-code        without asking before it acts, and spends tokens.
   --model <name>      With a real runtime: the runtime's own name of the model to use,
-                      such as gpt-6.2-sol, google-ai-ultra/gemini-4-neon or
-                      deepseek-official/deepseek-v4-pro. Without it
+                      such as gpt-6.2-sol or deepseek-official/deepseek-v4-pro.
+                      Without it
                       the runtime uses its configured default.`;
 
 const { values } = parseArgs({

@@ -19,6 +19,7 @@ import type { DbPool } from "../db/client.ts";
 import { readMessages } from "../messages/readMessages.ts";
 import { readReceipts, type ReceiptChanges } from "../messages/receipts.ts";
 import { sendMessage } from "../messages/sendMessage.ts";
+import { followersNotWoken } from "../runs/notWoken.ts";
 import { apiV1 } from "./apiV1.ts";
 import type { AppDependencies } from "./app.ts";
 import type { DocsRoutesOptions } from "./docsRoutes.ts";
@@ -104,7 +105,9 @@ export function serveMessages(
     const { joinEvent, ...result } = await messageTransaction(db, async (tx) => {
       const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen);
       // A message sent again was answered for the first time it was sent.
-      return sent.replayed ? sent : { ...sent, ...(await notWokenBy(tx, [sent.message.id])) };
+      if (sent.replayed) return sent;
+      const followers = await followersNotWoken(tx, sent.message.id);
+      return { ...sent, ...(await notWokenBy(tx, [sent.message.id])), ...(followers === undefined ? {} : { not_woken_followers: followers }) };
     }, { durable: (sent) => sent.joinEvent !== undefined }); // Putting someone in a channel changes who sees it.
     if (!result.replayed) onMessageSent?.(result.message);
     // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.

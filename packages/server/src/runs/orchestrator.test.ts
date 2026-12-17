@@ -302,6 +302,38 @@ describe("what wakes an agent", () => {
     expect(deliveries()[0]?.text).toContain("  │ and one more thing, no mention this time");
   });
 
+  it("in a thread it takes part in, another agent's reply only when it names it (T-952)", async () => {
+    const second = await anotherAgent();
+    const [secondRun] = await database.db
+      .insert(runs)
+      .values({ agentId: second.id, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, status: "idle" })
+      .returning();
+    const posted = await api.send(workspace.agent, channel, { content: "I posted this", force: true });
+    const thread = `${channel}:${posted.body.message.conv_seq}`;
+    sent = [];
+
+    // The agent follows the thread under its own message, and the other agent's reply names nobody: its sender is told.
+    const plain = await api.send(asRunOf(secondRun?.id ?? ""), thread, { content: "an agent's reply that names nobody", force: true });
+    expect(plain.body.not_woken_followers).toEqual([workspace.agent.handle]);
+    await orchestrator.reconcile();
+    expect((await allRuns()).filter((each) => each.agentId === workspace.agentId)).toEqual([]);
+
+    const named = await api.send(asRunOf(secondRun?.id ?? ""), thread, { content: `${mention} over to you`, force: true });
+    expect(named.body).not.toHaveProperty("not_woken_followers");
+    await orchestrator.reconcile();
+    const [run] = (await allRuns()).filter((each) => each.agentId === workspace.agentId);
+    expect(run).toBeDefined();
+    expect(deliveries().at(-1)?.text).toContain("Woken by: a mention.");
+    await turnEnds(run?.id ?? "");
+    sent = [];
+
+    // A person's reply that names nobody still wakes it, as every follower, and tells nobody of followers.
+    const byPerson = await api.send(workspace.owner, thread, { content: "a person's reply that names nobody", force: true });
+    expect(byPerson.body).not.toHaveProperty("not_woken_followers");
+    await orchestrator.reconcile();
+    expect(deliveries().filter((frame) => frame.run_id === run?.id).at(-1)?.text).toContain("  │ a person's reply that names nobody");
+  });
+
   it("a reply under its own message in a channel, without a mention", async () => {
     const posted = await api.send(workspace.agent, channel, { content: "I posted this", force: true });
     expect(await allRuns()).toEqual([]);
@@ -1810,6 +1842,27 @@ describe("an agent at work, told that something is new", () => {
     expect((await allRuns())[0]?.pendingDeliveries).not.toHaveProperty(workspace.channelId);
   });
 
+  it("gets none for another agent's reply in a thread it follows, unless the reply names it (T-952)", async () => {
+    const second = await anotherAgent();
+    const [secondRun] = await database.db
+      .insert(runs)
+      .values({ agentId: second.id, targetConversationId: workspace.channelId, runnerId: workspace.runnerId, status: "idle" })
+      .returning();
+    const rootMessage = await api.send(workspace.owner, channel, { content: "a topic", force: true });
+    const thread = `${channel}:${rootMessage.body.message.conv_seq}`;
+    await watch(true, workspace.agent, thread);
+    sent = [];
+
+    await say(thread, "an agent's plain reply", asRunOf(secondRun?.id ?? ""));
+    expect(notices().filter((frame) => frame.run_id === run.id)).toEqual([]);
+    expect((await api.inbox(workspace.agent)).body.entries.find((entry) => entry.conversation.target === thread)?.unread).toBeGreaterThan(0);
+
+    await say(thread, `${mention} a reply that names you`, asRunOf(secondRun?.id ?? ""));
+    expect(notices().filter((frame) => frame.run_id === run.id).map((frame) => [frame.urgent, frame.text])).toEqual([
+      [false, `[Pier inbox notice] New message from @${second.handle} in thread ${thread}, mentioning you: pier read '${thread}' --unread`],
+    ]);
+  });
+
   it("gets an urgent one when a person asks for it elsewhere, and a plain one when an agent does", async () => {
     const second = await anotherAgent();
     const [secondRun] = await database.db
@@ -3182,7 +3235,7 @@ describe("agents that watch a channel, and the others, on standby there (T-59)",
       expect(more).toEqual([]);
       expect(delivery?.text).toContain(`Woken by: a person's new message in ${channel}, which you watch. Hops since a person's message: 0 of 4.`);
       expect(delivery?.text).toContain(
-        `You watch ${channel}: a person's new message here wakes you, whoever it names. On standby here: @${other.handle}; they wake here only for a mention, a Task, or a reply in a thread they follow.`,
+        `You watch ${channel}: a person's new message here wakes you, whoever it names. On standby here: @${other.handle}; they wake here only for a mention, a Task, or a person's reply in a thread they follow.`,
       );
       expect(delivery?.text).toContain("  │ the deploy is red, can someone look?");
       expect(delivery?.text).not.toContain("nobody watches yet");

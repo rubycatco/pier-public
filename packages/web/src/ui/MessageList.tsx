@@ -46,9 +46,11 @@ import {
   buildReceiptDetails,
   latestOwnReceiptMessageId,
   ownMessageReceipts,
+  thinkingInThread,
 } from "../messages/receipts.ts";
 import {
   describeThreadLink,
+  threadWorkNotOnAvatars,
   type ThreadLinkPresentation,
   type ThreadReplyCounts,
   type ThreadWorkingSummary,
@@ -95,6 +97,7 @@ import {
 } from "./session.ts";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
+import { FollowUpRow, showsFollowUp } from "./FollowUpRow.tsx";
 import { ActivitySummary, flashRow, ReleaseRow, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
@@ -409,7 +412,7 @@ function EventRow({
       ref={anchor}
       data-conv-seq={message.conv_seq}
       // The reply this request shows in place of its own row, so a link to the reply finds it here.
-      data-reply-seq={entry.handoff?.absorbed === true ? entry.handoff.reply?.seq : undefined}
+      data-reply-seq={entry.handoff?.absorbed === true ? entry.handoff.reply?.seq : entry.follow?.absorbedSeq}
       onClick={
         coarsePointer && onDebug !== undefined && onTouchSelect !== undefined
           ? (event) => {
@@ -418,7 +421,7 @@ function EventRow({
             }
           : undefined
       }
-      className={`group flex items-start gap-2.5 px-3 text-xs text-ink-600 sm:gap-3 sm:px-4 dark:text-ink-300 ${failure || wait ? "py-1.5" : "py-0.5"} ${
+      className={`group flex items-start gap-2.5 px-3 text-xs text-ink-600 sm:gap-3 sm:px-4 dark:text-ink-300 ${failure || wait || entry.follow?.start ? "py-1.5" : "py-0.5"} ${
         debugOpen
           ? "bg-signal-50 dark:bg-signal-900/30"
           : touchSelected
@@ -428,6 +431,8 @@ function EventRow({
     >
       {wait ? (
         <TaskWaitUpdate wait={wait} handoff={entry.handoff} message={message} expanded={expanded} toggle={toggle} rowRef={anchor} onResize={onUserBodyResize} />
+      ) : showsFollowUp(entry.follow) ? (
+        <FollowUpRow follow={entry.follow} message={message} said={entry.said ?? message.content} />
       ) : (
         <>
           <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
@@ -651,6 +656,7 @@ function ProjectionRow({
     <li
       ref={anchor}
       data-conv-seq={message.conv_seq}
+      data-folded-seqs={entry.folded?.join(" ")}
       onClick={
         coarsePointer && onDebug !== undefined && onTouchSelect !== undefined
           ? (event) => {
@@ -865,7 +871,13 @@ function ChatRow({
           ? "bg-ink-100/70 dark:bg-ink-800/45"
           : "hover:bg-ink-100/60 dark:hover:bg-ink-800/35";
   const hasOriginTasks = originTasks !== undefined && originTasks.length > 0;
-  const threadWorking = threads?.working?.(message.conv_seq);
+  const threadWorkingAll = threads?.working?.(message.conv_seq);
+  // The owner sees a called agent at work in this thread as a thinking receipt avatar, so not again beside it (T-948).
+  const { me: viewer } = useSession();
+  const avatarsShowWork = inlineReceipts !== undefined && viewer.kind === "human" && viewer.role === "owner";
+  const threadWorking = avatarsShowWork
+    ? threadWorkNotOnAvatars(threadWorkingAll, new Set(thinkingInThread(inlineReceipts, threadWorkingAll?.runIds).keys()))
+    : threadWorkingAll;
   const threadPresentation =
     threads === undefined
       ? undefined
@@ -874,7 +886,7 @@ function ChatRow({
           inbox: threads.inbox?.(message.conv_seq),
           open: threadOpen,
           hasOriginTasks,
-          hasWorkingRun: threadWorking !== undefined,
+          hasWorkingRun: threadWorkingAll !== undefined,
         });
   const isStarterThread = threads !== undefined && threads.readOnly !== true && threadPresentation?.tone === "starter";
   const threadHref = threads?.href(message.conv_seq);
@@ -1030,7 +1042,9 @@ function ChatRow({
               <ThreadWorkingIndicator working={threadWorking} threads={threads} />
             )}
             {hasOriginTasks && <OriginTaskChips tasks={originTasks} myHandle={me.handle} />}
-            {inlineReceipts !== undefined && <ReceiptAvatars message={message} receipts={inlineReceipts} />}
+            {inlineReceipts !== undefined && (
+              <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} />
+            )}
           </div>
         )}
         {showTouchActionRow && (
@@ -1554,7 +1568,8 @@ export function MessageList({
     if (locateRequest === undefined || locateRequest.nonce === handledLocateNonceRef.current) return;
     const scroller = box.current;
     if (scroller === null || !isShown(scroller)) return;
-    const row = list.current?.querySelector<HTMLElement>(`li[data-conv-seq="${locateRequest.seq}"], li[data-reply-seq="${locateRequest.seq}"]`);
+    const seq = locateRequest.seq;
+    const row = list.current?.querySelector<HTMLElement>(`li[data-conv-seq="${seq}"], li[data-reply-seq="${seq}"], li[data-folded-seqs~="${seq}"]`);
     if (row === null || row === undefined) return;
     handledLocateNonceRef.current = locateRequest.nonce;
 

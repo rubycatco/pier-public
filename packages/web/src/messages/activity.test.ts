@@ -181,7 +181,7 @@ describe("buildTimelineItems", () => {
     const [row] = buildTimelineItems([result], options);
     expect(visibleOriginTasks(tasks, row)).toEqual([tasks[1]]);
     expect(visibleOriginTasks(tasks, buildTimelineItems([result], { ...options, newFrom: 1 })[0])).toEqual(tasks);
-    expect(visibleOriginTasks(tasks, buildTimelineItems([result, makeMessage(2, "event", "Another update")], options)[0])).toEqual(tasks);
+    expect(visibleOriginTasks(tasks, buildTimelineItems([makeMessage(2, "event", "Another update"), result], options)[0])).toEqual(tasks);
     const reopened = makeTask({ ref: "T-41", status: "in_progress" });
     expect(visibleOriginTasks([reopened], row)).toEqual([reopened]);
   });
@@ -212,13 +212,14 @@ describe("buildTimelineItems", () => {
       newFrom: undefined, myHandle: "marlow",
       tasksByRef: new Map([["T-21", makeTask({ ref: "T-21", status: "in_progress" })]]),
     });
-    expect(items[0]?.kind).toBe("activity_group");
-    if (items[0]?.kind !== "activity_group") return;
-    expect(groupedTaskUpdates(items[0].entries).map(({ ref, label }) => [ref, label]))
+    // Each ending is a row of its own (T-938); the folded row's lines say the same of any it holds.
+    expect(items.map((item) => item.kind)).toEqual(["activity", "activity", "activity"]);
+    const entries = items.flatMap((item) => (item.kind === "activity" ? [item.entry] : []));
+    expect(groupedTaskUpdates(entries).map(({ ref, label }) => [ref, label]))
       .toEqual([["T-14", "Done"], ["T-16", "Canceled"], ["T-21", "In progress"]]);
   });
 
-  it("supersedes earlier projections of the same Task and folds consecutive settled projections into one summary row", () => {
+  it("gives each Task's ending a row of its own and folds the Task's earlier projections into it (T-938)", () => {
     const messages = [
       makeMessage(1, "chat", "Please ship both", { sender_id: "u-marlow", sender_handle: "marlow" }),
       makeMessage(
@@ -242,23 +243,17 @@ describe("buildTimelineItems", () => {
     ]);
 
     const items = buildTimelineItems(messages, { newFrom: undefined, myHandle: "marlow", tasksByRef });
-    expect(items).toHaveLength(2);
+    expect(items).toHaveLength(3);
     expect(items[0]).toMatchObject({ kind: "chat" });
-    expect(items[1]).toMatchObject({
-      kind: "activity_group",
-      summary: "4 Task updates · T-14, T-16",
-    });
-    if (items[1]?.kind === "activity_group") {
-      const flags = items[1].entries.map((entry) =>
-        entry.kind === "projection" ? [entry.parsed.ref, entry.parsed.action, entry.superseded, entry.waitingOnMe] : [],
-      );
-      expect(flags).toEqual([
-        ["T-14", "waits for an answer", true, false],
-        ["T-14", "is done", false, false],
-        ["T-16", "waits for an answer", true, false],
-        ["T-16", "is done", false, false],
-      ]);
-    }
+    const flags = items.slice(1).map((item) =>
+      item.kind === "activity" && item.entry.kind === "projection"
+        ? [item.entry.parsed.ref, item.entry.parsed.action, item.entry.superseded, item.entry.waitingOnMe]
+        : [item.kind],
+    );
+    expect(flags).toEqual([
+      ["T-14", "is done", false, false],
+      ["T-16", "is done", false, false],
+    ]);
   });
 
   it("keeps an active waiting-on-me projection ungrouped in amber, and drops amber while preserving the row after approval", () => {
@@ -457,7 +452,7 @@ describe("buildTimelineItems", () => {
     ]);
   });
 
-  it("keeps the New divider between 2 read and 2 unread consecutive updates, folding each side separately, and keeps Doc review comments in full between folded edit bursts", () => {
+  it("keeps the New divider on the update it falls on, even one an ending would fold in, and keeps Doc review comments in full between folded edit bursts", () => {
     const threadUpdates = [
       makeMessage(1, "projection", "T-39 waits for a person's answer: PR check\nReady?\nIts conversation is T-39.", { task_ref: "T-39" }),
       makeMessage(2, "projection", "T-39 is done: PR check\nMerged.", { task_ref: "T-39" }),
@@ -482,9 +477,10 @@ describe("buildTimelineItems", () => {
         ["T-40", makeTask({ ref: "T-40", status: "done" })],
       ]),
     });
-    expect(splitItems.map((item) => [item.kind, item.startsNew, item.kind === "activity_group" ? item.summary : ""])).toEqual([
-      ["activity_group", false, "2 Task updates · T-39 · Done"],
-      ["activity_group", true, "2 Task updates · T-40 · Done"],
+    expect(splitItems.map((item) => [item.kind, item.startsNew, item.kind === "activity" ? item.entry.message.conv_seq : 0])).toEqual([
+      ["activity", false, 2],
+      ["activity", true, 3],
+      ["activity", false, 4],
     ]);
 
     const docConversation = [
@@ -678,14 +674,19 @@ const summaryOf = (contents: string[]) =>
 
 describe("a fold of other events (T-706)", () => {
   it("says what kinds of events it holds", () => {
+    // A return set and its coming back are one row of their own (T-920); returns whose setting is not loaded fold.
     expect(summaryOf([
       "will come back here at 2026-12-14 12:55 UTC, in 30 min (wake 757): PR #425: rebase",
       "is back, as it said at 2026-12-14 12:25 UTC (wake 757): PR #425: rebase",
-    ])).toEqual(["Wake set · came back"]);
+    ])).toEqual([]);
+    expect(summaryOf([
+      "is back, as it said at 2026-12-14 12:25 UTC (wake 757): PR #425: rebase",
+      "todo → in progress",
+    ])).toEqual(["Came back · todo → in progress"]);
     expect(summaryOf([
       "in progress → done; merged: o/r#425 (3dfaefb); result: shipped",
       "the worktree at /w/T-693/pier was removed; its branch pier/T-693 stays in /r/pier",
-    ])).toEqual(["In progress → done"]);
+    ])).toEqual(["In progress → done · shipped"]);
     expect(summaryOf(["something new", "the worktree at /w/T-1/r was left in place because it has changes"])).toEqual(["2 events"]);
     expect(summaryOf(["todo → in progress", "works in /Users/me/.pier/worktrees/T-9/pier, on branch pier/T-9 of /Users/me/space/pier"]))
       .toEqual(["Todo → in progress · started coding"]);
@@ -718,7 +719,8 @@ describe("a run of pull request events in the timeline (T-706)", () => {
   it("folds into a row that says where the pull request stands, apart from other events", () => {
     expect(timeline(T693.map((content, index) => prEvent(index + 1, content))).map((item) => (item.kind === "activity_group" ? item.summary : item.kind))).toEqual([
       "PR #425 · checks failed: check · 6 updates",
-      "Wake set · came back",
+      // The return set, showing that it came back right after.
+      "activity",
       // Said again only where it changed since the row above.
       "PR #425 · checks 4/4 ✓ · Codex ✓ · 6 updates",
     ]);
@@ -804,9 +806,9 @@ describe("housekeeping events (T-919)", () => {
 
   it("rides along with the activity before it, or else the activity after it", () => {
     const items = timeline([event(1, "todo → in progress"), event(2, "waiting → in progress"), makeMessage(3, "chat", "hi"), event(4, "in progress → done; result: ok"), event(5, removed)]);
-    expect(rows(items)).toEqual(["Todo → in progress · waiting → in progress", "chat", "In progress → done"]);
-    const after = timeline([makeMessage(1, "chat", "hi"), event(2, notWoken), event(3, "will come back here at 2026-12-15 21:13 UTC, in 15 min (wake 1): x")]);
-    expect(rows(after)).toEqual(["chat", "Wake set"]);
+    expect(rows(items)).toEqual(["Todo → in progress · waiting → in progress", "chat", "In progress → done · ok"]);
+    const after = timeline([makeMessage(1, "chat", "hi"), event(2, notWoken), event(3, "is back, as it said at 2026-12-15 21:13 UTC (wake 1): x")]);
+    expect(rows(after)).toEqual(["chat", "Came back"]);
     expect(after[1]).toMatchObject({ kind: "activity_group", entries: [{ said: "did not wake @tibo, @linus (hop 4)" }, {}] });
     const lead = timeline([prEvent(1, "@" + notWoken), prEvent(2, T909[4]!)]);
     expect(rows(lead)).toEqual(["PR #502 · checks 4/4 ✓"]);
@@ -815,5 +817,101 @@ describe("housekeeping events (T-919)", () => {
   it("keeps a row of its own, said short, with no activity next to it", () => {
     expect(rows(timeline([makeMessage(1, "chat", "hi"), event(2, notWoken), makeMessage(3, "chat", "yo")]))).toEqual(["chat", "did not wake @tibo, @linus (hop 4)", "chat"]);
     expect(rows(timeline([event(1, "did not wake @x with [3]: it is archived.")]))).toEqual(["did not wake @x (archived)"]);
+  });
+});
+
+describe("a return set and a Task needed first, with how each ended (T-920)", () => {
+  const set = event(1, "will come back here at 2026-12-15 21:13 UTC, in 15 min (wake 879): 核对上线");
+  const isBack = (seq: number) => event(seq, "is back, as it said at 2026-12-15 20:58 UTC (wake 879): 核对上线");
+
+  it("shows an outcome right after its request inside the request's row only", () => {
+    const items = timeline([set, isBack(2)]);
+    expect(seqs(items)).toEqual([1]);
+    expect(items[0]).toMatchObject({ kind: "activity", entry: { follow: { absorbed: true, absorbedSeq: 2, ends: [{ outcome: { seq: 2, kind: "back" } }] } } });
+  });
+
+  it("keeps the request on a row of its own and the outcome at its own time when something is between them", () => {
+    const items = timeline([
+      event(1, "now needs T-865 first"),
+      event(2, "in progress → waiting; waits for something outside Pier: T-865"),
+      makeMessage(3, "chat", "waiting on T-865"),
+      event(4, "T-865, which this needed first, is done. Nothing holds this up now."),
+      event(5, "waiting → in progress"),
+    ]);
+    expect(seqs(items)).toEqual([1, 2, "chat", "activity_group"]);
+    expect(items[0]).toMatchObject({ entry: { follow: { start: { kind: "needs", tasks: ["T-865"] }, ends: [{ task: "T-865", outcome: { seq: 4, kind: "done" } }] } } });
+    // The outcome points back up, and folds with the events next to it like any event.
+    expect(items[3]).toMatchObject({ entries: [{ follow: { request: { seq: 1, kind: "needs" }, marker: true } }, {}] });
+  });
+
+  it("shows a request still open on a row of its own", () => {
+    const items = timeline([makeMessage(1, "chat", "hi"), { ...set, conv_seq: 2 }, event(3, "todo → in progress")]);
+    expect(seqs(items)).toEqual(["chat", 2, 3]);
+    expect(items[1]).toMatchObject({ entry: { follow: { ends: [{}] } } });
+  });
+});
+
+const at = (time: string) => ({ created_at: `2026-12-16T${time}:00.000Z` });
+const projection = (seq: number, content: string, time: string) =>
+  makeMessage(seq, "projection", content, { task_ref: content.split(" ")[0], ...at(time) });
+const shown = (items: readonly TimelineItem[]) =>
+  items.map((item) =>
+    item.kind === "activity_group"
+      ? ["group", ...item.entries.map((entry) => entry.message.conv_seq)]
+      : [item.kind, item.kind === "chat" ? item.message.conv_seq : item.entry.message.conv_seq],
+  );
+
+describe("a Task's ending in the conversation it was asked in (T-938)", () => {
+
+  it("shows the ending on a row of its own, with when the Task was created, and no earlier row of that Task", () => {
+    const items = buildTimelineItems([
+      projection(1, "T-1 was created for @ruby: Receipts", "09:00"),
+      makeMessage(2, "chat", "Doing it now", at("09:01")),
+      projection(3, "T-2 was created for @ruby: Sidebar", "09:02"),
+      projection(4, "T-1 waits for a person's answer: Receipts\nShip it?\nIts conversation is T-1.", "09:05"),
+      projection(5, "T-1 is done: Receipts\nReceipts show one tick until read.", "09:24"),
+    ], {
+      newFrom: undefined,
+      myHandle: "marlow",
+      timeZone: "UTC",
+      tasksByRef: new Map([["T-1", makeTask({ ref: "T-1", status: "done" })], ["T-2", makeTask({ ref: "T-2", status: "in_progress" })]]),
+    });
+    // T-2 is still open: its creation stays. T-1's creation and question are said by its ending.
+    expect(shown(items)).toEqual([["chat", 2], ["activity", 3], ["activity", 5]]);
+    // A link to the creation or the question shows the ending's row.
+    expect(items[2]).toMatchObject({ kind: "activity", entry: { createdAt: "2026-12-16T09:00:00.000Z", folded: [1, 4] } });
+    expect(items[1]?.kind === "activity" && items[1].entry.kind === "projection" ? items[1].entry.createdAt : "missing").toBeUndefined();
+  });
+
+  it("keeps an earlier row of the Task that carries a day divider, and says no creation time it did not see", () => {
+    const items = buildTimelineItems([
+      makeMessage(1, "chat", "Please ship it", { created_at: "2026-12-15T09:00:00.000Z" }),
+      projection(2, "T-1 waits for a person's answer: Receipts\nShip it?\nIts conversation is T-1.", "09:05"),
+      projection(3, "T-1 is done: Receipts\nShipped.", "09:24"),
+    ], { newFrom: undefined, myHandle: "marlow", timeZone: "UTC", tasksByRef: new Map([["T-1", makeTask({ ref: "T-1", status: "done" })]]) });
+    expect(shown(items)).toEqual([["chat", 1], ["activity", 2], ["activity", 3]]);
+    expect(items[1]?.dayDivider).toBeDefined();
+    expect(items[2]?.kind === "activity" && items[2].entry.kind === "projection" ? items[2].entry.createdAt : "missing").toBeUndefined();
+  });
+
+  it("folds nothing into an ending a reopened Task has since left behind", () => {
+    const items = buildTimelineItems([
+      projection(1, "T-1 was created for @ruby: Receipts", "09:00"),
+      projection(2, "T-1 is done: Receipts\nShipped.", "09:24"),
+      projection(3, "T-1 waits for a person's answer: Receipts\nAgain?\nIts conversation is T-1.", "10:00"),
+    ], {
+      newFrom: undefined,
+      myHandle: "marlow",
+      timeZone: "UTC",
+      tasksByRef: new Map([["T-1", makeTask({ ref: "T-1", status: "waiting", waiting_on: "answer", waiting_for: "marlow", waiting_for_kind: "human" })]]),
+    });
+    expect(shown(items)).toEqual([["group", 1, 2], ["activity", 3]]);
+  });
+
+  it("says how a Task ended on the folded row of its own timeline", () => {
+    expect(describeActivityGroup([
+      { kind: "event", message: makeMessage(1, "event", "waiting → canceled; result: **Not needed**: T-9 already does it.\nMore below.") },
+      { kind: "event", message: makeMessage(2, "event", "the worktree at /w/T-1/r was removed; its branch pier/T-1 stays in /r") },
+    ])).toBe("Waiting → canceled · Not needed: T-9 already does it.");
   });
 });

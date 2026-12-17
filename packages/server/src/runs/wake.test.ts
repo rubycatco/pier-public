@@ -58,8 +58,9 @@ interface ReferenceNeedRow {
 /**
  * Frozen verbatim pre-optimization `findUnreadNeeds` SQL (actors CROSS JOIN conversations +
  * correlated subqueries), independent of `wake.ts`'s `needsAgent` implementation so differential
- * tests catch any semantic drift in either `findUnreadNeeds` or `needsAgent`. Changed on purpose once
- * since (T-467): the question a Task asks an agent counts as handled only once it was delivered.
+ * tests catch any semantic drift in either `findUnreadNeeds` or `needsAgent`. Changed on purpose twice
+ * since: the question a Task asks an agent counts as handled only once it was delivered (T-467), and a reply in a
+ * followed thread wakes the follower only when a person wrote it (T-952).
  */
 async function referenceFindUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
   const taskLimit = wakeDepthLimit * 4;
@@ -84,7 +85,9 @@ async function referenceFindUnreadNeeds(db: DbPool, wakeDepthLimit: number): Pro
           AND ("conversations"."kind" = 'dm'
             OR "actors"."id" = ANY("messages"."mentions")
             OR ("conversations"."kind" = 'thread' AND coalesce("read_states"."following", false)
-              AND "messages"."conv_seq" > coalesce("read_states"."replies_wake_after_seq", 0))
+              AND "messages"."conv_seq" > coalesce("read_states"."replies_wake_after_seq", 0)
+              AND EXISTS (SELECT 1 FROM "actors" "reply_sender"
+                WHERE "reply_sender"."id" = "messages"."sender_id" AND "reply_sender"."kind" = 'human'))
             OR ("conversations"."kind" = 'task' AND EXISTS (
               SELECT 1 FROM "tasks" WHERE "tasks"."workroom_conversation_id" = "conversations"."id" AND "tasks"."assignee_id" = "actors"."id"
             ))
@@ -599,6 +602,14 @@ describe("findNeeds optimization equivalence and edge cases", () => {
         kind: "chat",
         content: "reply after watermark mentioning unfollowed agent",
         mentions: [otherAgent.id],
+        countsUnread: true,
+        breaksFreshness: true,
+      });
+      await appendMessage(tx, {
+        conversationId: thread.id,
+        senderId: otherAgent.id,
+        kind: "chat",
+        content: "another agent's reply naming nobody (does not wake the follower)",
         countsUnread: true,
         breaksFreshness: true,
       });

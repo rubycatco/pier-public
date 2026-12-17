@@ -101,13 +101,11 @@ describe("the 2026-12-12 list", () => {
 
   it("knows a runtime's provider prefix only before that provider's own models", () => {
     expect(normalizeModel("minimax/MiniMax-M3.1-Flash")).toBe("minimax-m3.1-flash");
-    expect(normalizeModel("google-ai-ultra/gemini-4-neon")).toBe("gemini-4-neon");
     expect(normalizeModel("deepseek-official/deepseek-flash")).toBe("deepseek-flash");
     expect(normalizeModel("gemini-4-carbon-high")).toBe("gemini-4-carbon");
-    expect(normalizeModel("google-ai-ultra/gemini-4-neon-low")).toBe("gemini-4-neon");
     expect(normalizeModel("gemini-4-carbon-high-preview")).toBe("gemini-4-carbon-high-preview");
     expect(priceOf(CURRENT_PRICE_VERSION, "minimax/MiniMax-M3.1-Flash")).toEqual({ input: 0.15, cacheWrite: 0.15, cacheRead: 0.015, output: 0.6 });
-    for (const spelling of ["other/claude-opus-5-5", "minimax/claude-opus-5-5", "google-ai-ultra/gpt-6.2-astra", "other/gemini-4-neon"]) {
+    for (const spelling of ["other/claude-opus-5-5", "minimax/claude-opus-5-5", "deepseek-official/gpt-6.2-astra", "other/gemini-4-neon"]) {
       expect(normalizeModel(spelling)).toBe(spelling);
       expect(priceOf("2026-12-07", spelling)).toBeUndefined();
       expect(priceOf(CURRENT_PRICE_VERSION, spelling)).toBeUndefined();

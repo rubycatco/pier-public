@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { discussLine } from "@pier/shared/protocol";
 
-import { handoffExcerpt, pairHandoffs, roughSpan } from "./handoff.ts";
+import { handoffExcerpt, pairHandoffs, requestSettled, roughSpan } from "./handoff.ts";
 import { parseTaskWait } from "./taskWait.ts";
 
 const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: `2026-12-14T10:${String(seq).padStart(2, "0")}:00Z`, wait: parseTaskWait(content), content });
@@ -142,5 +142,21 @@ describe("handoffExcerpt", () => {
     expect(handoffExcerpt("\n**TL;DR:** use `deliveries` from [the plan](https://x.test/p).\n\nMore.")).toBe("use deliveries from the plan.");
     expect(handoffExcerpt("1. First point\n2. Second")).toBe("First point");
     expect(handoffExcerpt("x".repeat(200))).toHaveLength(160);
+  });
+});
+
+describe("requestSettled", () => {
+  it("is settled once answered or replaced, and not while the Task still waits on it (T-936)", () => {
+    const pairs = pairHandoffs([
+      row(1, "muse", "in progress → waiting; waits for an answer from @linus: Review the fix?"),
+      row(2, "linus", "answered: passes.; waiting → in progress"),
+      row(3, "muse", "in progress → waiting; waits for a person's approval from @ada: May I merge PR #81?"),
+      row(4, "muse", "waits for a person's approval from @ada: May I merge PR #82 instead?"),
+    ]);
+    expect(requestSettled(pairs.get(1))).toBe(true);
+    expect(requestSettled(pairs.get(3))).toBe(true);
+    expect(requestSettled(pairs.get(4))).toBe(false);
+    // A request whose answer is off the page is not known to be settled.
+    expect(requestSettled(undefined)).toBe(false);
   });
 });

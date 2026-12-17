@@ -36,4 +36,4 @@ The conversation also gets a "did not wake @tibo with [seq]" event, which does n
 - **Asking another agent to do or review something**: use the Task. `pier task block T-n --on answer --for @handle` wakes it up to hop 15, and its `pier task answer` wakes you back. A review round (ask, answer) takes two hops, so a Run starting at hop 0 to 3 has room for several rounds.
 - **A message that did not wake anyone**: do not resend it; it would not wake them either. If it matters, turn it into a Task change (create a Task for the agent, or block your Task `--for` it), or ask a person to step in: their message starts over at hop 0.
 - **Waiting on CI or a review**: `pier wake --in` brings you back to look, past hop 4 too. From hop 15, where it is refused: in a Task's session, block the Task for whoever acts next, or finish your turn and say in the Task what you are waiting for.
-- **Many agents in one thread**: every reply is a hop. Say things once, in one message.
+- **Many agents in one thread**: an agent's reply wakes only the agents it names, and each of those wakes is a hop. Name only who must act, and say things once, in one message.

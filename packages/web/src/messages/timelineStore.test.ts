@@ -914,18 +914,12 @@ describe("what the server announces", () => {
       myHandle: "marlow",
       tasksByRef: new Map([["T-41", doneTask]]),
     });
+    // The ending stands alone, and the question it supersedes folds into it (T-938).
     expect(items).toHaveLength(1);
-    expect(items[0]).toMatchObject({ kind: "activity_group", summary: "2 Task updates · T-41 · Done" });
-    if (items[0]?.kind === "activity_group") {
-      expect(
-        items[0].entries.map((entry) =>
-          entry.kind === "projection" ? [entry.parsed.action, entry.superseded, entry.waitingOnMe] : [],
-        ),
-      ).toEqual([
-        ["waits for approval", true, false],
-        ["is done", false, false],
-      ]);
-    }
+    expect(items[0]).toMatchObject({
+      kind: "activity",
+      entry: { kind: "projection", parsed: { action: "is done" }, superseded: false, waitingOnMe: false },
+    });
   });
 
   it("refreshes channel membership caches and catches up the parent channel when a mention joins someone", async () => {

@@ -63,8 +63,19 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // added 2,048 and 1,145: 1,370,279 and 369,202 measured. The list draws those rows itself, so it cannot be lazy.
   // Its module stays out of the shared-ui chunk: listing it and `messages/mention.ts` there left every mention
   // in a message unhighlighted (`tests/webMentions.test.ts`).
-  maxInitialJsTotalBytes: 1_370_700,
-  maxInitialJsBrotliBytes: 369_600,
+  // A return set and a Task needed first, paired with how each ended (T-920), added 8,490 and 2,037: 1,378,769 and
+  // 371,239 measured. They are rows of the message list like T-914's asks; their row module stays in shared-ui with it.
+  // The receipt avatars' check mark once received and spinner while thinking, in place of the pulsing ring (T-934),
+  // added about 870 and 220; they are drawn in the same message row.
+  // Main measured 1,379,984 and 371,530 on 2026-12-16. An answered or replaced ask dropping its `→ waiting` (T-936)
+  // added 132 and 134: 1,380,116 and 371,664 measured. It is the same message row.
+  // A Task's ending on a row of its own in the conversation it was asked in, its earlier rows folded into it and how
+  // long after its creation it ended, and the result's first line on a Task page's folded closing row (T-938), added
+  // about 760 and 75: 1,380,876 and 371,739 measured. It is the same message list.
+  // A called agent at work in the message's thread spinning on its receipt avatar, and the working line under the
+  // message leaving it out (T-948), added 837 and 217: 1,381,713 and 371,956 measured. It is the same message row.
+  maxInitialJsTotalBytes: 1_382_000,
+  maxInitialJsBrotliBytes: 372_200,
   expectedPrecachedFontCount: 5,
   maxPrecachedFontBytes: 200_000,
 };

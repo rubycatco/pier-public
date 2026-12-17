@@ -7,7 +7,7 @@ import { Markdown } from "../messages/Markdown.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
-import { roughSpan, type Handoff, type HandoffEnd } from "../messages/handoff.ts";
+import { requestSettled, roughSpan, type Handoff, type HandoffEnd } from "../messages/handoff.ts";
 import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
@@ -195,6 +195,11 @@ export function TaskUpdate({
           {label !== undefined && <Outcome label={label} done={done} release={done ? releaseLabel(liveTask) : undefined} />}
           {now && liveTask !== undefined && <span className={QUIET_TEXT}>Now: <WhoText text={statusLabel(liveTask)} /></span>}
           {(detail === undefined || expanded) && <Who handle={message.sender_handle} className={QUIET_TEXT} />}
+          {entry.createdAt !== undefined && (
+            <span title={`Created ${formatFullDateTime(entry.createdAt)}`} className={`text-[11px] ${QUIET_TEXT}`}>
+              {roughSpan(entry.createdAt, message.created_at)} after it was created
+            </span>
+          )}
           <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>
         </div>
         <p className={`text-balance break-words ${closed && !superseded ? "text-sm font-semibold text-ink-900 dark:text-ink-100" : `text-[13px] ${QUIET_TEXT}`}`}>
@@ -442,7 +447,7 @@ function revealMessage(from: Element, seq: number, reveal: ((seq: number) => voi
   flashRow(row);
 }
 
-function HandoffJump({ to, label, children, className = "" }: {
+export function HandoffJump({ to, label, children, className = "" }: {
   readonly to: Pick<HandoffEnd, "seq" | "at">;
   /** What is there, for the tooltip. */
   readonly label?: string | undefined;
@@ -462,7 +467,8 @@ function HandoffJump({ to, label, children, className = "" }: {
   );
 }
 
-const later = (from: string, to: string): string => {
+/** How long after `from` `to` came: `within a minute`, `12 min later`. */
+export const later = (from: string, to: string): string => {
   const span = roughSpan(from, to);
   return span === "under a minute" ? "within a minute" : `${span} later`;
 };
@@ -632,8 +638,8 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
                 <Icon name="chevronDown" className={`size-3.5 shrink-0 ${expanded ? "rotate-180" : ""}`} />
               </button>
             ) : <span>{heading}</span>}
-            {transition && (!questions || expanded) && (
-              <span className="text-xs text-ink-500 dark:text-ink-300">
+            {transition && (!questions || expanded) && !(isRequest && requestSettled(handoff)) && (
+              <span data-row-transition className="text-xs text-ink-500 dark:text-ink-300">
                 · <span className={transition.to === "waiting" ? "@max-md:sr-only" : "@max-[18rem]:sr-only"}>{transition.from} → </span>{transition.to}
               </span>
             )}

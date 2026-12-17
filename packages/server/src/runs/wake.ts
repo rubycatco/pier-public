@@ -10,7 +10,7 @@
  * of a wake the agent set itself (wakes/wakes.ts), and once due that too is only a message in the conversation.
  *
  * What wakes an agent (`wouldWake` has the exact rules): a direct message, an `@` mention, a Task it is given and what
- * is said in that Task's workroom, a reply in a thread it follows, and a person's new top-level message in a channel
+ * is said in that Task's workroom, a person's reply in a thread it follows, and a person's new top-level message in a channel
  * it watches (conversations/attention.ts). Any other channel message wakes nobody and only adds to its unread; the
  * first turn of its next wake states that as one line of fact, "`#x` has N unread messages" (composeDelivery.ts).
  */
@@ -93,7 +93,8 @@ export const isWatchedTopic = (agentId: string | AnyPgColumn): SQL =>
 
 /**
  * True for a reply in a thread the agent follows, said after what it was spared when it last stopped following it.
- * For a query with the agent's `read_states` row there left-joined.
+ * For a query with the agent's `read_states` row there left-joined. Such a reply wakes the agent only when a person
+ * wrote it (`chatOrWatchedWake`, T-952): an agent's reply wakes only the agents it names.
  */
 const isReplyInThreadFollowed: SQL = sql`(${conversations.kind} = 'thread' AND coalesce(${readStates.following}, false)
   AND ${messages.convSeq} > coalesce(${readStates.repliesWakeAfterSeq}, 0))`;
@@ -147,7 +148,7 @@ function chatOrWatchedWake(scope: WakeScope): SQL {
       AND NOT (${wakesAssignee} AND ${scope.isTaskOf})
       AND (${scope.conversationKind} = 'dm'
         OR ${scope.agentId} = ANY(${messages.mentions})
-        OR ${scope.isReplyInThreadFollowed}
+        OR (${scope.isReplyInThreadFollowed} AND ${topicSenderIsHuman})
         OR ${scope.isTaskOf}
         OR ${scope.isTaskAsking}))
     OR (${messages.kind} = 'chat'
@@ -202,10 +203,12 @@ function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
  * whatever the agent has seen so far. For a query with `messages`, its conversation as `conversations`
  * and the agent's `read_states` row (left-joined) in scope.
  *
- * - Chat written by someone else: a direct message, a mention, a reply in a
- *   thread the agent follows, or anything said in the workroom of a Task
+ * - Chat written by someone else: a direct message, a mention, a person's reply
+ *   in a thread the agent follows, or anything said in the workroom of a Task
  *   the agent has or that waits for the agent's answer. Anything else in a
- *   channel only adds to its unread.
+ *   channel only adds to its unread, and so does another agent's reply in a
+ *   followed thread that does not name it (T-952): many agents following one
+ *   thread would otherwise each be woken by every reply of every other.
  * - A person's new message in a channel the agent watches, whoever it names.
  * - What happened to a Task the agent has, unless the Task's own Run did it,
  *   while the Task is the agent's to work on: in progress, or to do with

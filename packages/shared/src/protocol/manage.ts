@@ -369,7 +369,7 @@ export interface WatchBody {
 
 /**
  * The answer: whether the one it was for watches the channel now (a person's new message there wakes it), or
- * follows the thread (its replies wake it, and reach its inbox).
+ * follows the thread (its replies reach its inbox, and a person's replies wake it).
  */
 export interface WatchResponse {
   readonly target: string;

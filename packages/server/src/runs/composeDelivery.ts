@@ -491,7 +491,7 @@ async function watchNote(db: DbPool, channel: { readonly id: string; readonly ta
   const others =
     waiting.length === 0
       ? "No other agent is on standby here."
-      : `On standby here: ${waiting.map((handle) => `@${handle}`).join(", ")}; they wake here only for a mention, a Task, or a reply in a thread they follow.`;
+      : `On standby here: ${waiting.map((handle) => `@${handle}`).join(", ")}; they wake here only for a mention, a Task, or a person's reply in a thread they follow.`;
   return `You watch ${channel.target}: a person's new message here wakes you, whoever it names. ${others}`;
 }
 

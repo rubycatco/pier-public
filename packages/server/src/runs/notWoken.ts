@@ -191,3 +191,31 @@ export async function sayWhoIsArchived(tx: DbTx, messageIds: readonly string[]):
   }
   return handles.size === 0 ? undefined : [...handles].toSorted();
 }
+
+/**
+ * For a reply an agent just sent in a thread: the agents that follow the thread and that it does not wake, by handle,
+ * since a reply there wakes followers only when a person wrote it (wake.ts, T-952). Its sender is told, so an agent
+ * that meant another to go on names it. Nothing is recorded in the conversation: such a reply is ordinary, and a line
+ * after each would be noise. Undefined when there are none, and for a person's message or one outside a thread.
+ */
+export async function followersNotWoken(tx: DbTx, messageId: string): Promise<string[] | undefined> {
+  const followers = await tx
+    .select({ handle: actors.handle })
+    .from(messages)
+    .innerJoin(conversations, and(eq(conversations.id, messages.conversationId), eq(conversations.kind, "thread")))
+    .innerJoin(root, isRootOfConversation)
+    .innerJoin(actors, and(eq(actors.kind, "agent"), isNull(actors.archivedAt), ne(actors.id, messages.senderId)))
+    .innerJoin(readStates, and(readStateOf(actors.id), eq(readStates.following, true), sql`${messages.convSeq} > coalesce(${readStates.repliesWakeAfterSeq}, 0)`))
+    .where(
+      and(
+        eq(messages.id, messageId),
+        eq(messages.kind, "chat"),
+        sql`EXISTS (SELECT 1 FROM "actors" "reply_sender" WHERE "reply_sender"."id" = ${messages.senderId} AND "reply_sender"."kind" = 'agent')`,
+        isNotArchived,
+        visibleTo(actors.id),
+        sql`NOT coalesce(${wouldWake(actors.id)}, false)`,
+      ),
+    )
+    .orderBy(asc(actors.handle));
+  return followers.length === 0 ? undefined : followers.map((follower) => follower.handle);
+}

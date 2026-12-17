@@ -21,7 +21,8 @@ import {
   sameCalendarDay,
 } from "../time.ts";
 import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnnouncement.ts";
-import { parseProjection, type ParsedProjection } from "./taskCard.ts";
+import { parseProjection, summarizeProjectionDetail, type ParsedProjection } from "./taskCard.ts";
+import { pairFollowUps, type FollowUp } from "./followUps.ts";
 import { pairHandoffs, type Handoff } from "./handoff.ts";
 import { describePrStates, parsePrEvent, prEventText, prRepos, prStates, type PrEvent, type PrState } from "./prEvents.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
@@ -57,6 +58,13 @@ export interface ProjectionEntry {
   readonly waitingOnMe: boolean;
   /** Settled (superseded, or closed): eligible to fold with adjacent activity rows. */
   readonly settled: boolean;
+  /**
+   * On the row saying how a Task ended, when the row saying it was created is in this timeline too: when that was.
+   * The earlier rows of the Task get none of their own (T-938).
+   */
+  readonly createdAt?: string | undefined;
+  /** The Task's earlier projections that have no row of their own because this ending says them: a link to one shows this row. */
+  readonly folded?: readonly number[] | undefined;
 }
 
 export interface EventEntry {
@@ -66,6 +74,8 @@ export interface EventEntry {
   readonly wait?: TaskWait | undefined;
   /** The request this reply answers, or the reply this request got, when both are loaded. */
   readonly handoff?: Handoff | undefined;
+  /** A return set or a Task needed first, with how it ended; or such an outcome, with what it ends (`followUps.ts`). */
+  readonly follow?: FollowUp | undefined;
   readonly failure?: "retrying" | "stopped" | undefined;
   /** What Pier server said of one of the Task's pull requests. */
   readonly pr?: PrEvent | undefined;
@@ -369,7 +379,24 @@ export function describeActivityGroup(entries: readonly ActivityEntry[]): string
   }
 
   if (taskRefs.length > 0) return `${count} updates · ${formatRefs(taskRefs)}`;
-  return describeEvents(entries);
+  const said = describeEvents(entries);
+  const result = closingResult(entries);
+  return result === undefined ? said : `${said} · ${result}`;
+}
+
+const CLOSES = /^(?:backlog|todo|in progress|waiting) → (?:done|canceled)(?:;|$)/;
+
+/** A Task's own timeline: the opening of the result its closing event carries, so the folded row says how it ended. */
+function closingResult(entries: readonly ActivityEntry[]): string | undefined {
+  for (const entry of entries) {
+    if (entry.kind !== "event") continue;
+    const content = entry.message.content;
+    if (!CLOSES.test(content)) continue;
+    // After "result: " comes the result as written, up to the end (the server's `taskFlow.ts`).
+    const at = content.indexOf("; result: ");
+    if (at >= 0) return summarizeProjectionDetail(content.slice(at + "; result: ".length));
+  }
+  return undefined;
 }
 
 const STATUS = "(?:backlog|todo|in progress|waiting|done|canceled)";
@@ -508,6 +535,10 @@ export function buildTimelineItems(
   const timeZone = options.timeZone;
   const parsedByMessageId = new Map<string, ParsedProjection>();
   const latestProjectionSeq = new Map<string, number>();
+  // Tasks whose last projection here says they ended, and when each Task's creation was projected here.
+  const endedHere = new Set<string>();
+  const createdHere = new Map<string, string>();
+  const foldedInto = new Map<string, number[]>();
 
   for (const message of messages) {
     if (message.kind !== "projection") continue;
@@ -516,6 +547,9 @@ export function buildTimelineItems(
     if (parsed.ref !== undefined) {
       const prev = latestProjectionSeq.get(parsed.ref) ?? 0;
       if (message.conv_seq > prev) latestProjectionSeq.set(parsed.ref, message.conv_seq);
+      if (isClosedStatus(parsed.projectedStatus)) endedHere.add(parsed.ref);
+      else endedHere.delete(parsed.ref);
+      if (parsed.projectedStatus === "open" && !createdHere.has(parsed.ref)) createdHere.set(parsed.ref, message.created_at);
     }
   }
 
@@ -527,6 +561,12 @@ export function buildTimelineItems(
     ),
     options.newFrom,
     timeZone,
+  );
+  const follows = pairFollowUps(
+    messages
+      .filter((message) => message.kind === "event" && message.by_server !== true)
+      .map((message) => ({ seq: message.conv_seq, handle: message.sender_handle, at: message.created_at, content: message.content })),
+    { newFrom: options.newFrom, timeZone },
   );
 
   const items: TimelineItem[] = [];
@@ -655,6 +695,15 @@ export function buildTimelineItems(
         superseded ||
         isClosedStatus(parsed.projectedStatus) ||
         (liveTask !== undefined && isClosedStatus(liveTask.status));
+      // How a Task ended is news: it takes a row of its own, and the Task's earlier rows here fold into it (T-938),
+      // except one that carries the unread divider, a day divider or the read cursor, which must stay drawn.
+      const outcome = ref !== undefined && !superseded && isClosedStatus(parsed.projectedStatus);
+      if (ref !== undefined && superseded && endedHere.has(ref) && !startsNew && !crossesDay && !crossesReadCursor) {
+        foldedInto.set(ref, [...(foldedInto.get(ref) ?? []), message.conv_seq]);
+        return;
+      }
+      const createdAt = outcome ? createdHere.get(ref) : undefined;
+      const folded = outcome ? foldedInto.get(ref) : undefined;
       const entry: ProjectionEntry = {
         kind: "projection",
         message,
@@ -664,8 +713,10 @@ export function buildTimelineItems(
         activeWaiting,
         waitingOnMe,
         settled,
+        ...(createdAt === undefined ? {} : { createdAt }),
+        ...(folded === undefined ? {} : { folded }),
       };
-      if (!settled) {
+      if (!settled || outcome) {
         breakRun();
         items.push({ kind: "activity", entry, startsNew, ...dayProp });
         return;
@@ -684,10 +735,14 @@ export function buildTimelineItems(
     const handoff = wait === undefined ? undefined : handoffs.get(message.conv_seq);
     // Its request shows it in full, right above: it needs no row of its own.
     if (handoff?.absorbed === true && handoff.request !== undefined) return;
+    const follow = wait === undefined && message.by_server !== true ? follows.get(message.conv_seq) : undefined;
+    // Likewise an outcome right after its return or Task needed: that row says how it ended.
+    if (follow?.absorbed === true && follow.start === undefined) return;
     const pr = message.by_server === true ? parsePrEvent(message.content) : undefined;
     const said = pr === undefined ? shortEventText(message.content) : prEventText(message.content);
     const entry: EventEntry = {
       kind: "event", message, failure: runFailure(message.content), wait, handoff, release, pr,
+      ...(follow === undefined ? {} : { follow }),
       ...(said === undefined || said === message.content ? {} : { said }),
     };
     if (pr !== undefined) {
@@ -696,9 +751,11 @@ export function buildTimelineItems(
     }
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
     // and so does what the server said went live: it is news, and opening the conversation reads it. Keep Task requests and
-    // replies visible too, including answers from older servers that we can only show verbatim.
+    // replies visible too, including answers from older servers that we can only show verbatim, and a return set or a
+    // Task needed first, whose row says how it ended. An outcome pointing back up folds like any event.
     if (
       entry.failure !== undefined ||
+      follow?.start !== undefined ||
       parseJoinEvent(message.content) !== undefined ||
       message.by_server === true ||
       wait !== undefined ||

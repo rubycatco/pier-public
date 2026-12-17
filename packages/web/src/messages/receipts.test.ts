@@ -11,6 +11,7 @@ import {
   ownMessageReceipts,
   receiptAvatars,
   runsThinkingOn,
+  thinkingInThread,
 } from "./receipts.ts";
 
 const ME = "actor-marlow";
@@ -165,6 +166,17 @@ describe("runsThinkingOn (T-929)", () => {
     const { given_to_turn_end_id: _unsaid, ...older } = delivery("run-tibo", "tibo");
     expect(runsThinkingOn(traceOf(older), ["run-tibo"])).toEqual(new Map());
     expect(runsThinkingOn(traceOf(delivery("run-tibo", "tibo", { step: "waiting" })), ["run-tibo"])).toEqual(new Map());
+  });
+});
+
+describe("thinkingInThread (T-948)", () => {
+  it("lights a called agent at work in the message's thread, once it has the message", () => {
+    const receipts = [receipt("max", "pending"), receipt("pick", "read"), receipt("tibo", "received"), receipt("alice", "read", { kind: "human" })];
+    const inThread = new Map([["pick", "run-pick"], ["max", "run-max"], ["alice", "run-alice"], ["scout", "run-scout"]]);
+    // Not max (not received yet), not alice (a person), not scout (nobody called it): those stay on the working line.
+    expect(thinkingInThread(receipts, inThread)).toEqual(new Map([["pick", "run-pick"]]));
+    expect(thinkingInThread(receipts, undefined)).toEqual(new Map());
+    expect(thinkingInThread(receipts, new Map())).toEqual(new Map());
   });
 });
 

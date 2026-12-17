@@ -123,6 +123,15 @@ export function pairHandoffs(rows: readonly Row[]): Map<number, Handoff> {
   return pairs;
 }
 
+/**
+ * A request something answered, approved, declined or replaced: the Task no longer waits on it, so its row must not
+ * show the `→ waiting` it once caused (on a phone that reads as the Task's state now, T-936). Its outcome says what
+ * happened instead. Unpaired requests (the answer may be off the page) and the open one still show it.
+ */
+export function requestSettled(handoff: Handoff | undefined): boolean {
+  return handoff?.reply !== undefined || handoff?.ended !== undefined;
+}
+
 /** How long from one time to another, roughly: `under a minute`, `12 min`, `3 h`, `2 d`. */
 export function roughSpan(from: string, to: string): string {
   const minutes = Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60_000));

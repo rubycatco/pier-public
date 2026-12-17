@@ -184,6 +184,11 @@ export interface SendMessageResponse {
   /** Archived agents the message would have woken (a mention, or a direct message to one), by handle. */
   readonly not_woken_archived?: readonly string[] | undefined;
   /**
+   * Agents that follow the thread an agent's reply went to and that it does not name, by handle: a reply in a thread
+   * wakes its followers only when a person wrote it (T-952). Absent when there are none, and on a replay.
+   */
+  readonly not_woken_followers?: readonly string[] | undefined;
+  /**
    * Those the message mentioned and put in the channel, not in it until then (the owner's mention in a channel or a
    * thread under one; see `ActorDto.joins_on_mention`). Absent when it put no one there, and on a replay.
    */
