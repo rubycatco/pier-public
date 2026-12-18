@@ -6,7 +6,7 @@ import {
   MAX_AVATAR_SEED_LENGTH,
   MAX_SEEN_MESSAGE_IDS, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
   type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
-  type ReceiptDto, type TaskReportDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
+  type ImageSizeDto, type ReceiptDto, type TaskReportDto, type ThreadReplyPreview, type ThreadSummaryDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
 } from "@pier/shared/protocol";
 
 import { buildSchema, entrySchema } from "../release.ts";
@@ -82,6 +82,17 @@ const taskReport = z.object({
   text: z.string(),
 }) satisfies z.ZodType<TaskReportDto>;
 
+const threadSummary = z.object({
+  seq: z.int().positive(),
+  target: z.string(),
+  replies: sequence,
+  chat_replies: sequence.optional(),
+  last_reply_at: z.iso.datetime().nullable().optional(),
+  repliers: z.array(z.string()).optional(),
+  latest_replies: z.array(z.object({ sender_handle: z.string(), text: z.string() }) satisfies z.ZodType<ThreadReplyPreview>).optional(),
+  latest_report: taskReport.optional(),
+}) satisfies z.ZodType<ThreadSummaryDto>;
+
 const inboxTaskSummary = z.object({
   title: z.string(),
   status: taskStatusSchema,
@@ -148,6 +159,10 @@ const models = {
   }) satisfies z.ZodType<InboxResponse>,
   MessagePage: z.object({
     conversation, messages: z.array(message), last_seq: sequence, last_read_seq: sequence,
+    thread_summaries: z.array(threadSummary).optional()
+      .describe("With include_previews=true: the threads under the page's messages, newest message first, with their last three replies."),
+    image_sizes: z.record(z.uuid(), z.object({ width: z.int().positive(), height: z.int().positive() }) satisfies z.ZodType<ImageSizeDto>).optional()
+      .describe("With include_previews=true: by attachment id, the size in pixels of each picture the page links to that the caller may see, when known."),
   }) satisfies z.ZodType<ReadMessagesResponse>,
   SendResult: z.object({
     message, replayed: z.boolean(), not_woken: z.object({ handles: z.array(z.string()), hop: sequence, limit: sequence }).optional(),

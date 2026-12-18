@@ -1,11 +1,11 @@
 ---
 title: Task views in Docs
-description: A `pier-view` block in a Doc that the app shows as a live view of Tasks, by group (a trial): its five keys and their values, what each place shows, and how to check a view with `pier doc show`.
+description: A `pier-view` block in a Doc or a message that the app shows as a live view of Tasks, by group (a trial): its five keys and their values, what each place shows, and how to check a view with `pier doc show`.
 ---
 
 # Task views in Docs
 
-A fenced `pier-view` block in a Doc's text is shown in the app as the Tasks it selects, in groups, with the Board's cards, live: a change to a Task or to the block shows at once. It is a trial that ends two weeks after it ships unless it proves useful; then the blocks are code again and nothing is lost. To give someone a view, write one in a Doc (`pier doc create`, `pier doc edit`); they can pin the Doc.
+A fenced `pier-view` block in a Doc's text, a message or a comment is shown in the app as the Tasks it selects, in groups, with the Board's cards, live: a change to a Task or to the block shows at once. It is a trial that ends two weeks after it ships unless it proves useful; then the blocks are code again and nothing is lost. To give someone a view, write one in a Doc (`pier doc create`, `pier doc edit`); they can pin the Doc.
 
 ````markdown
 ```pier-view
@@ -36,8 +36,9 @@ Every key may be left out, and each is given at most once, as `key: value` on a 
 
 | Place | Shows |
 |---|---|
-| The Doc in the app | the view, with `Live` and `Source` above it |
-| Messages, comments, the public page | the code |
+| The app: a Doc, a message, a comment, a Task's request or report | the view, with `Live` and `Source` above it |
+| A Board card or an Activity row | a `Show Task view` button that draws it there |
+| The public page, `pier read` | the code |
 | `pier doc show D-12` (also with `--section`) | the text as it is, then for each block, by the line of its fence, the Tasks it selects in their groups, or what is wrong with it |
 
 Check a view you wrote with `pier doc show`: it lists what the page shows, without a screenshot. A block counts only when its fence starts at the first column of its line: one inside a quote, a list item or a longer fence (as in the example above) is code everywhere.

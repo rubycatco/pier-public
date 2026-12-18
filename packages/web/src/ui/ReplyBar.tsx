@@ -126,10 +126,10 @@ export function ReplyBar({
           </span>
         </span>
         {preview.lines.length + preview.reports.length > 0 && (
-          <span data-reply-preview={preview.lines.length} className="mt-0.5 mb-0.5 flex min-w-0 flex-col font-normal">
+          <span data-reply-preview={preview.lines.length} className="my-0.5 flex min-w-0 flex-col font-normal text-ink-600 dark:text-ink-300 [&_strong]:font-semibold [&_strong]:text-ink-800 dark:[&_strong]:text-ink-100">
             {preview.lines.map((line, index) => (
-              <span key={index} data-reply-preview-line={index === preview.lines.length - 1 ? "latest" : ""} className="block min-w-0 truncate text-ink-600 dark:text-ink-300">
-                <span className="font-semibold text-ink-800 dark:text-ink-100">{line.sender_handle}</span>
+              <span key={index} data-reply-preview-line={index === preview.lines.length - 1 ? "latest" : ""} className="block min-w-0 truncate">
+                <strong>{line.sender_handle}</strong>
                 {": "}
                 {line.text}
               </span>

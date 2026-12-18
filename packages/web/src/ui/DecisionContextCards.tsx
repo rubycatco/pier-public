@@ -13,7 +13,7 @@ import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { extractDocOutline } from "../docs/toc.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { REF_PREVIEW_UNAVAILABLE, type PreviewMessage } from "../messages/refPreview.ts";
-import { hashForRef, hashForTarget } from "../routeHash.ts";
+import { hashForDoc, hashForRef, hashForTarget } from "../routeHash.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { sectionText, type CitedItem } from "../tasks/decisionContext.ts";
 import { CHIP, Icon, LINK, TONE } from "./bits.tsx";
@@ -104,7 +104,7 @@ function Clamped({ children }: { readonly children: ReactNode }) {
 }
 
 /** One cited message, whole. `found` is undefined while it loads, null when it cannot be read. */
-export function CitedMessageCard({ item, found }: { readonly item: Extract<CitedItem, { kind: "message" }>; readonly found: MessageDto | null | undefined }) {
+export function CitedMessageCard({ item, found, full = false }: { readonly full?: boolean; readonly item: Extract<CitedItem, { kind: "message" }>; readonly found: MessageDto | null | undefined }) {
   const { me } = useSession();
   if (found === undefined) return <Loading label={item.label} />;
   if (found === null) return <Missing label={item.label} />;
@@ -119,11 +119,11 @@ export function CitedMessageCard({ item, found }: { readonly item: Extract<Cited
         </span>
         <MessageTime at={found.created_at} />
       </CardHead>
-      <Clamped>
+      {full ? <div className="request-prose mt-1.5"><Markdown chat text={found.content} tldr deferMedia /></div> : <Clamped>
         <div className="message-prose">
           <Markdown chat text={found.content} tldr />
         </div>
-      </Clamped>
+      </Clamped>}
     </div>
   );
 }
@@ -153,7 +153,7 @@ export function CitedTaskCard({ item }: { readonly item: Extract<CitedItem, { ki
   );
 }
 
-export function CitedDocCard({ item }: { readonly item: Extract<CitedItem, { kind: "doc" }> }) {
+export function CitedDocCard({ item, full = false }: { readonly full?: boolean; readonly item: Extract<CitedItem, { kind: "doc" }> }) {
   const doc = useDoc(item.ref);
   const content = doc.data?.content;
   const { section, note } = useMemo(() => {
@@ -169,9 +169,10 @@ export function CitedDocCard({ item }: { readonly item: Extract<CitedItem, { kin
   if (doc.isPending) return <Loading label={item.label} />;
   if (doc.data === undefined) return <Missing label={item.label} />;
   const info = doc.data.doc;
+  const text = full && item.section === undefined ? content : section;
   return (
     <div className={CARD} data-cited={item.label}>
-      <CardHead label={item.label} href={hashForTarget(info.ref)}>
+      <CardHead label={item.label} href={hashForDoc(info.ref, item.section, item.heading)}>
         <span className={MUTED}>{DOC_STATUS[info.status]} · v{info.version}</span>
       </CardHead>
       <p className="mt-1 text-sm font-semibold break-words">{info.title}</p>
@@ -180,9 +181,9 @@ export function CitedDocCard({ item }: { readonly item: Extract<CitedItem, { kin
           {note}
         </p>
       )}
-      {section !== undefined && (
-        <div className="request-prose mt-1.5 max-h-80 overflow-y-auto rounded-lg bg-ink-50 px-3 py-2 text-[13px] dark:bg-ink-950/50">
-          <Markdown text={section} deferMedia />
+      {text !== undefined && (
+        <div className={full ? "request-prose mt-1.5" : "request-prose mt-1.5 max-h-80 overflow-y-auto rounded-lg bg-ink-50 px-3 py-2 text-[13px] dark:bg-ink-950/50"}>
+          <Markdown text={text} docText deferMedia />
         </div>
       )}
     </div>

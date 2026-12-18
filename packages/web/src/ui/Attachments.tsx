@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 
-import { MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
+import { attachmentIdOf, MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
 
 import {
   attachmentFilename,
@@ -10,9 +10,11 @@ import {
   isPreviewableImageMime,
   type MarkdownAttachmentScope,
 } from "../messages/imagePreview.ts";
+import type { Timeline } from "../messages/timeline.ts";
 import { attachmentType } from "../messages/messageAttachments.ts";
 import { Icon, ICON_BUTTON } from "./bits.tsx";
 import {
+  attachmentQueryKey,
   cachedAttachmentMime,
   fetchAndSaveAttachment,
   fetchAttachmentBlob,
@@ -24,6 +26,10 @@ import { Tip } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 export { isAttachmentPath };
+
+// Old uploads have no dimensions on the server. Reuse theirs while the session holds the preview blob.
+const measuredSizes = new WeakMap<Blob, { width: number; height: number }>();
+export const ImageSizesContext = createContext<Timeline["image_sizes"]>(undefined);
 
 /** Connects rendered attachment elements to their enclosing `<Markdown>` block's gallery order. */
 export const MarkdownAttachmentContext = createContext<MarkdownAttachmentScope | undefined>(undefined);
@@ -194,9 +200,31 @@ export function AttachmentImage({
   const queries = useQueryClient();
   const preview = useImagePreview();
   const scope = useContext(MarkdownAttachmentContext);
-  const { url, error } = useAttachmentObjectUrl(src, true, true);
+  // Native lazy loading only sees the blob URL. Defer the authenticated download itself.
+  const button = useRef<HTMLButtonElement>(null);
+  const [nearby, setNearby] = useState(false);
+  useEffect(() => {
+    const element = button.current;
+    const root = element?.closest("[data-message-scroller]");
+    if (!element || !root) {
+      setNearby(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setNearby(true);
+      }
+    }, { root, rootMargin: "480px 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
+  const { url, error } = useAttachmentObjectUrl(src, nearby, true);
   const [saveProblem, setSaveProblem] = useState<string>();
 
+  const sizes = useContext(ImageSizesContext);
+  const cached = queries.getQueryData<Blob>(attachmentQueryKey(src, true));
+  const dimensions = sizes?.[attachmentIdOf(src) ?? ""] ?? (cached && measuredSizes.get(cached));
   const rawAlt = alt?.trim() ?? "";
   const filename = attachmentFilename(src, rawAlt === "" ? "image" : rawAlt);
   const label = rawAlt === "" ? filename : rawAlt;
@@ -211,10 +239,17 @@ export function AttachmentImage({
   };
 
   const problem = saveProblem ?? (error !== null ? messageOf(error) : undefined);
+  const reserved = problem === undefined ? dimensions : undefined;
 
   return (
     <button
       type="button"
+      ref={button}
+      data-sized-image={reserved && ""}
+      style={reserved && {
+        width: `min(${reserved.width}px, var(--image-height, 20rem) * ${reserved.width / reserved.height})`,
+        aspectRatio: `${reserved.width} / ${reserved.height}`,
+      }}
       title={problem ?? `Preview ${filename}`}
       onClick={(event) => {
         event.stopPropagation();
@@ -240,12 +275,17 @@ export function AttachmentImage({
       className="my-1 inline-block max-w-full cursor-zoom-in rounded text-left align-middle"
     >
       {url === undefined ? (
-        <span className={`break-words ${problem === undefined ? "text-ink-500" : "text-red-700 dark:text-red-400"}`}>{label}</span>
+        <span className={reserved ? "sr-only" : problem === undefined ? "break-words text-ink-500" : "break-words text-red-700 dark:text-red-400"}>{label}</span>
       ) : (
         <img
           src={url}
           alt={label}
           loading="lazy"
+          onLoad={({ currentTarget }) => {
+            if (cached && !dimensions && currentTarget.naturalWidth && currentTarget.naturalHeight) {
+              measuredSizes.set(cached, { width: currentTarget.naturalWidth, height: currentTarget.naturalHeight });
+            }
+          }}
           className="block max-h-80 max-w-full rounded border border-ink-200 dark:border-ink-800"
         />
       )}

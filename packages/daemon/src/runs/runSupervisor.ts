@@ -32,11 +32,13 @@ import {
   LOCAL_VERSION_PATH,
   LOCAL_TASK_WORKSPACE_PATH,
   type BackgroundAnswer,
+  type BackgroundProcessDto,
   type BuildVersion,
   memoryRepositoryPath,
   type ApiErrorCode,
   type ApiErrorResponse,
   type DeliveredMessages,
+  type RunContextReading,
   type TaskWorkspaceResponse,
 } from "@pier/shared/protocol";
 
@@ -46,7 +48,7 @@ import type { DaemonRelease, PierVersions } from "../release/pierVersions.ts";
 import { releasesForRun, sessionReleases } from "../release/sessionReleases.ts";
 import { gitMemory, type AgentMemory } from "../memory/agentMemory.ts";
 import { json, startRunProxy, type LocalRequest, type ProxyAnswer } from "../proxy/runProxy.ts";
-import type { LoginGate } from "../runtime/loginGate.ts";
+import type { SignInGate } from "../runtime/loginGate.ts";
 import { loadRuntimeDriver } from "../runtime/oarAdapter.ts";
 import { taskStartPlace, type MadeWorkspace, type StartPlace } from "../workspaces/taskStartPlace.ts";
 import {
@@ -60,11 +62,12 @@ import {
 
 import type { ModelUsage, RunUsage, RuntimeDriver, RuntimeKind } from "../runtime/runtimeSession.ts";
 import { loadActiveRuns } from "./activeRuns.ts";
-import type { DebugLog } from "./debugLog.ts";
+import type { DebugLogUse } from "./debugLog.ts";
 import { answerDebugReport } from "./debugReport.ts";
 import { killRunProcesses } from "./processSweep.ts";
 import { prepareRunDirectory, runEnvironmentChanges, sideQuestionEnvironmentChanges } from "./runDirectory.ts";
-import { RunSession, type Delivery, type DeliveryResult, type RunSessionEvent } from "./runSession.ts";
+import { RunSession } from "./runSession.ts";
+import type { Delivery, DeliveryResult, RunSessionEvent } from "./runSessionTypes.ts";
 import { sessionPlaces, type SessionPlace } from "./sessionPlaces.ts";
 import { pierSystemPrompt } from "./systemPrompt.ts";
 import { openTranscript, pruneTranscripts, type Transcript } from "./transcripts.ts";
@@ -121,7 +124,7 @@ export interface RunSupervisorOptions {
   /** How a runtime is loaded. Tests pass a scripted one. */
   readonly loadDriver?: (kind: RuntimeKind) => Promise<RuntimeDriver>;
   /** The gate of the runtime's sign-in on this machine, where Pier may switch it to another account (loginGate.ts). */
-  readonly loginOf?: (kind: RuntimeKind) => LoginGate | undefined;
+  readonly loginOf?: (kind: RuntimeKind) => SignInGate | undefined;
   /** Grace period for a Run's processes between SIGTERM and SIGKILL. */
   readonly killGraceMs?: number;
   /** How long a Run may sit quiet after a turn before it is stopped. Default `IDLE_LIMIT_MS`; 0: never. */
@@ -136,12 +139,28 @@ export interface RunSupervisorOptions {
    */
   readonly openMemory?: (agent: { readonly handle: string; readonly directory: string }) => AgentMemory;
   /** What `pier debug report` takes from this daemon, and the daemon's version. Without it there is no report. */
-  readonly debug?: { readonly log: DebugLog; readonly version: string };
+  readonly debug?: { readonly log: DebugLogUse; readonly version: string };
   /** The versions of Pier this machine works with, which each session is told. Without it none are told. */
   readonly versions?: PierVersions;
   /** Where `pier bg` starts its processes. Without it a Run cannot start any. */
-  readonly background?: BackgroundProcesses;
+  readonly background?: BackgroundControl;
+  /**
+   * Set in a Run's own process (`runs/host/`), which holds that one Run: the daemon that started the process keeps
+   * `active-runs.json`, ends what an earlier daemon left behind, and kills what is left of the Run once the process
+   * has gone (T-1138).
+   */
+  readonly inRunProcess?: boolean;
+  /**
+   * Each Run's runtime is started in a sandbox of the Run's own, which lets its processes signal only each other
+   * (runtime/signalSandbox.ts). Only where that is possible: on macOS.
+   */
+  readonly signalSandbox?: boolean;
 }
+
+/** What a Run's `pier bg` asks of the machine's background processes: the daemon's own, or reached from a Run's process. */
+export type BackgroundControl = Pick<BackgroundProcesses, "start" | "stop"> & {
+  list(): readonly BackgroundProcessDto[] | Promise<readonly BackgroundProcessDto[]>;
+};
 
 export interface RunSpec {
   /** The owner's override for this Run only. Zero disables the idle timer. */
@@ -195,6 +214,8 @@ export interface RunSupervisor {
     readonly summary: string | null;
     readonly lastRuntimeEventAt: number | null;
   }[];
+  /** How full the context of the Run's open session is, as its runtime last reported; undefined when it is not open here or has not said. */
+  context(runId: string): RunContextReading | undefined;
   /** Ends the Run and kills its processes. Does nothing for a Run that is not running here. */
   stop(runId: string, reason: StopReason): Promise<void>;
   /** While true, no Run begins a turn of Pier's own, such as tidying its agent's memory: the machine drains for a new version. */
@@ -237,6 +258,9 @@ interface SupervisedRun {
 
 const refusal = (code: ApiErrorCode, message: string): ApiErrorResponse => ({ error: { code, message } });
 
+/** A Run's own process keeps no list of Runs: the daemon that started it does. */
+const NO_ACTIVE_RUNS = { leftBehind: [], add: async () => {}, remove: async () => {} } satisfies Awaited<ReturnType<typeof loadActiveRuns>>;
+
 /** The error an answer carries, if its body is one. */
 function errorOf(answer: ProxyAnswer): ApiErrorResponse["error"] | undefined {
   try {
@@ -249,38 +273,46 @@ function errorOf(answer: ProxyAnswer): ApiErrorResponse["error"] | undefined {
 /** What `POST /local/version` answers: what this daemon is. */
 const buildVersion = ({ version, sha }: DaemonRelease): BuildVersion => ({ version, ...(sha === undefined ? {} : { sha }) });
 
-export async function startRunSupervisor(options: RunSupervisorOptions): Promise<RunSupervisor> {
-  const { pierHome, onEvent, debug } = options;
-  const loadDriver = options.loadDriver ?? loadRuntimeDriver;
-  const sweep = options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs };
-  const runs = new Map<string, SupervisedRun>();
+/** Each agent's memory, one per agent directory: all of an agent's Runs work in the same files. */
+export function agentMemories(
+  options: Pick<RunSupervisorOptions, "openMemory" | "pierHome" | "serverUrl" | "runnerToken" | "memoryTidyIntervalMs">,
+): (handle: string, directory: string) => AgentMemory {
   const openMemory =
     options.openMemory ??
     (({ handle, directory }) =>
       gitMemory({
         handle,
         directory,
-        gitDirectory: join(pierHome, "memory", `${handle}.git`),
+        gitDirectory: join(options.pierHome, "memory", `${handle}.git`),
         remoteUrl: new URL(memoryRepositoryPath(handle), options.serverUrl).href,
         authorization: `Bearer ${options.runnerToken}`,
         ...(options.memoryTidyIntervalMs === undefined ? {} : { tidyIntervalMs: options.memoryTidyIntervalMs }),
       }));
-  /** One per agent directory: all of an agent's Runs work in the same files. */
   const memories = new Map<string, AgentMemory>();
+  return (handle, directory) => {
+    const memory = memories.get(directory) ?? openMemory({ handle, directory });
+    memories.set(directory, memory);
+    return memory;
+  };
+}
+
+export async function startRunSupervisor(options: RunSupervisorOptions): Promise<RunSupervisor> {
+  const { pierHome, onEvent, debug } = options;
+  const loadDriver = options.loadDriver ?? loadRuntimeDriver;
+  const sweep = options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs };
+  const runs = new Map<string, SupervisedRun>();
+  const memoryOf = agentMemories(options);
   /** One for every session on this machine: a session's id is its own, whichever agent it is of. */
   const guides = sessionGuides(join(pierHome, "guides"));
   /** Which Task worktree each session began in: it goes on there. */
   const places = sessionPlaces(join(pierHome, "session-places"));
   const releases = options.versions === undefined ? undefined : sessionReleases(join(pierHome, "releases"), options.versions);
-  const memoryOf = (handle: string, directory: string): AgentMemory => {
-    const memory = memories.get(directory) ?? openMemory({ handle, directory });
-    memories.set(directory, memory);
-    return memory;
-  };
 
-  await pruneTranscripts(pierHome);
+  const inRunProcess = options.inRunProcess === true;
+  // In a Run's own process the daemon does all of this, and the Run's leftovers are its to clean up.
+  const activeRuns = inRunProcess ? NO_ACTIVE_RUNS : await loadActiveRuns(pierHome);
+  if (!inRunProcess) await pruneTranscripts(pierHome);
   // Before anything new starts: finish what a daemon that died left running.
-  const activeRuns = await loadActiveRuns(pierHome);
   for (const runId of activeRuns.leftBehind) {
     await killRunProcesses(runId, sweep);
     await rm(join(pierHome, "runs", runId), { recursive: true, force: true });
@@ -296,12 +328,14 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       });
       // What the runtime said last is on disk before the Run, or the daemon, is done.
       await run.transcript.flushed();
-      const { survivors } = await killRunProcesses(runId, sweep);
-      if (survivors.length > 0) {
-        console.error(`Run ${runId}: processes ${survivors.join(", ")} survived SIGKILL.`);
+      if (!inRunProcess) {
+        const { survivors } = await killRunProcesses(runId, sweep);
+        if (survivors.length > 0) {
+          console.error(`Run ${runId}: processes ${survivors.join(", ")} survived SIGKILL.`);
+        }
       }
       proxy.forgetRun(runId);
-      await rm(run.directory, { recursive: true, force: true });
+      if (!inRunProcess) await rm(run.directory, { recursive: true, force: true });
       runs.delete(runId);
       await activeRuns.remove(runId);
       const { model, usageByModel } = run.session;
@@ -417,7 +451,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       return json(409, refusal("NOT_FOUND", "This daemon starts no background processes."));
     }
     const processes = options.background;
-    const mine = () => processes.list().filter((entry) => entry.agent_handle === handle);
+    const mine = async () => (await processes.list()).filter((entry) => entry.agent_handle === handle);
     const asked = (body ?? {}) as { name?: unknown; command?: unknown; cwd?: unknown };
     try {
       if (path === LOCAL_BACKGROUND_PATHS.start) {
@@ -426,17 +460,17 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
           return json(400, refusal("INVALID_REQUEST", "Send { name, command: [program, ...arguments], cwd }."));
         }
         const started = await processes.start({ name, agentHandle: handle, runId, command: command as string[], cwd });
-        const answer: BackgroundAnswer = { process: started, processes: mine() };
+        const answer: BackgroundAnswer = { process: started, processes: await mine() };
         return json(201, answer);
       }
       if (path === LOCAL_BACKGROUND_PATHS.stop) {
-        const found = mine().find((entry) => entry.name === asked.name);
+        const found = (await mine()).find((entry) => entry.name === asked.name);
         if (found === undefined) return json(404, refusal("BACKGROUND_NOT_FOUND", `You have no background process called ${String(asked.name)} running.`));
         await processes.stop(found.id);
-        const answer: BackgroundAnswer = { process: found, processes: mine() };
+        const answer: BackgroundAnswer = { process: found, processes: await mine() };
         return json(200, answer);
       }
-      const answer: BackgroundAnswer = { processes: mine() };
+      const answer: BackgroundAnswer = { processes: await mine() };
       return json(200, answer);
     } catch (error) {
       if (error instanceof BackgroundRefusal) return json(409, refusal("INVALID_REQUEST", error.message));
@@ -495,7 +529,8 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     let supervised: SupervisedRun | undefined;
     const login = options.loginOf?.(spec.runtime);
     const session = new RunSession({
-      driver,
+      // Each session the Run opens starts its runtime in the Run's sandbox, where there is one.
+      driver: options.signalSandbox === true ? { ...driver, open: (opening, report) => driver.open({ ...opening, signalSandbox: { directory } }, report) } : driver,
       ...(login === undefined ? {} : { login }),
       onLog: (entry) => transcript.append(entry),
       onActivityChanged: () => options.onActivityChanged?.(runId),
@@ -620,6 +655,11 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     },
 
     activity: () => [...runs].map(([runId, run]) => ({ runId, ...run.session.activity })),
+
+    context(runId) {
+      const reading = runs.get(runId)?.session.activity.context ?? null;
+      return reading === null ? undefined : { tokens: reading.tokens, window: reading.window, at: new Date(reading.at).toISOString(), this_turn: reading.thisTurn };
+    },
 
     setDraining(on) {
       draining = on;

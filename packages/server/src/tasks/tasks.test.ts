@@ -1007,18 +1007,74 @@ describe("what a Task needs done first", () => {
     });
   });
 
-  it("holds up a Task that goes back to work after waiting, and is dropped from one Task alone", async () => {
+  it("lets a Task go back to work after waiting, held up again once there, and is dropped from one Task alone", async () => {
     const { owner } = await seed();
     const [first, waiting, bystander] = [await make(owner), await make(owner), await make(owner)];
     await change(owner, waiting.ref, { status: "in_progress" });
-    await change(owner, waiting.ref, { status: "waiting", waiting_on: "external", add_dependencies: [first.ref] });
+    // While it waits, it is on its wait, not held up.
+    expect(await change(owner, waiting.ref, { status: "waiting", waiting_on: "external", add_dependencies: [first.ref] })).toMatchObject({ blocked: false });
     await change(owner, bystander.ref, { add_dependencies: [first.ref] });
 
-    const resumed = await api.updateTask(owner, waiting.ref, { status: "in_progress" });
-    expect([resumed.error?.code, refs(resumed.body.blocked_by ?? [])]).toEqual(["TASK_BLOCKED", [first.ref]]);
+    // It was started already: back in progress, what it needs first holds it up again.
+    expect(await change(owner, waiting.ref, { status: "in_progress" })).toMatchObject({ status: "in_progress", blocked: true });
+    // Put back to To do, it is a start again, and that is held up.
+    await change(owner, waiting.ref, { status: "todo" });
+    expect(await refused(owner, waiting.ref, { status: "in_progress" })).toEqual([409, "TASK_BLOCKED"]);
 
     expect((await change(owner, waiting.ref, { status: "in_progress", remove_dependencies: [first.ref] })).depends_on).toEqual([]);
     expect(refs((await api.task(owner, bystander.ref)).body.task.depends_on)).toEqual([first.ref]);
+  });
+
+  it("takes an answer or approval to a started Task whose earlier Task was reopened, and wakes whoever has it (T-1150)", async () => {
+    const { owner, agent } = await seed();
+    for (const waitingOn of ["answer", "approval"] as const) {
+      const first = await make(owner);
+      await change(owner, first.ref, { status: "in_progress" });
+      await change(owner, first.ref, { status: "done" });
+      const task = await make(owner, { assignee: agent.handle, depends_on: [first.ref] });
+      await change(agent, task.ref, { status: "in_progress" });
+      const asked = await change(agent, task.ref, { status: "waiting", waiting_on: waitingOn, waiting_note: "Merge PR #12?" });
+      // Reopened while the Task waits, as one is to open its pull request.
+      await change(owner, first.ref, { status: "todo" });
+      expect((await api.task(owner, task.ref)).body.task).toMatchObject({ status: "waiting", blocked: false });
+
+      const back =
+        waitingOn === "answer"
+          ? await api.answerTask(owner, task.ref, { answer: "Yes, merge it.", waiting_event_id: asked.waiting_event_id })
+          : await api.decideTask(owner, task.ref, "approve", { waiting_event_id: asked.waiting_event_id });
+      expect([back.status, back.error?.code]).toEqual([200, undefined]);
+      expect(back.body.task).toMatchObject({ status: "in_progress", blocked: true, depends_on: [{ ref: first.ref, status: "todo" }] });
+      expect(back.body.task.decisions.map((each) => [each.decision, each.request])).toEqual(waitingOn === "approval" ? [["approved", "Merge PR #12?"]] : []);
+      const said = (await messagesOf(database.db, task.workroom_conversation_id)).at(-1);
+      expect([said?.sender, said?.content]).toEqual([
+        owner.handle,
+        waitingOn === "answer" ? "answered: Yes, merge it.; waiting → in progress" : "approved: Merge PR #12?; waiting → in progress",
+      ]);
+      const [record] = await database.db
+        .select({ metadata: messages.metadata })
+        .from(messages)
+        .where(and(eq(messages.conversationId, task.workroom_conversation_id), eq(messages.content, said?.content ?? "")));
+      expect(record?.metadata).toEqual({ wakes_assignee: true });
+      expect((await findNeeds(database.db, 4)).some((need) => need.agentId === agent.id && need.conversationId === task.workroom_conversation_id)).toBe(true);
+      // The card is answered: it is not answered twice.
+      const again =
+        waitingOn === "answer"
+          ? await api.answerTask(owner, task.ref, { answer: "Yes, merge it.", waiting_event_id: asked.waiting_event_id })
+          : await api.decideTask(owner, task.ref, "approve", { waiting_event_id: asked.waiting_event_id });
+      expect([again.status, again.error?.code]).toEqual([409, "TASK_CONFLICT"]);
+    }
+  });
+
+  it("lets no agent start a Task for someone else, also one back from waiting", async () => {
+    const { owner, agent } = await seed();
+    const helper = await inTx((tx) => createActor(tx, "agent"));
+    const task = await make(owner, { assignee: agent.handle });
+    expect(await refused(agent, task.ref, { status: "in_progress", assignee: helper.handle })).toEqual([409, "TASK_CONFLICT"]);
+    await change(agent, task.ref, { status: "in_progress" });
+    await change(agent, task.ref, { status: "waiting", waiting_on: "external" });
+
+    expect(await refused(agent, task.ref, { status: "in_progress", assignee: helper.handle })).toEqual([409, "TASK_CONFLICT"]);
+    expect((await api.task(owner, task.ref)).body.task).toMatchObject({ status: "waiting", assignee: agent.handle });
   });
 
   it("counts for a start in the request that adds it", async () => {

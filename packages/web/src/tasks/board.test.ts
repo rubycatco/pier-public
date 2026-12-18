@@ -238,6 +238,18 @@ describe("a Task's card", () => {
     expect(cardFor(task(7, "canceled", { depends_on: needs }), [], []).heldUpBy).toEqual([]);
     expect(cardFor(task(7, "done", { depends_on: needs }), [], []).heldUpBy).toEqual([]);
   });
+
+  it("does not hold up a Task that waits, though what it needs first is not done; back in progress, it does again (T-1150)", () => {
+    const needs = [{ ref: "T-2", title: null, status: "in_progress" }] as const;
+    const asked = task(7, "waiting", { assignee: "sam", waiting_on: "answer", waiting_for: "tao", waiting_for_kind: "human", depends_on: needs });
+    const waiting = cardFor(asked, [], [], [], "tao");
+    expect(waiting.heldUpBy).toEqual([]);
+    expect(waiting.ball).toMatchObject({ state: "you", on: "you" });
+
+    const resumed = cardFor({ ...asked, status: "in_progress", waiting_on: null, waiting_for: null, waiting_for_kind: null, blocked: true }, [], [], [], "tao");
+    expect(resumed.heldUpBy).toEqual(["T-2"]);
+    expect(resumed.ball).toMatchObject({ state: "waiting", on: "task" });
+  });
 });
 
 describe("how far a Task is, in words", () => {

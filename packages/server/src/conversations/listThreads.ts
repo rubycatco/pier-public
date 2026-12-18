@@ -34,7 +34,7 @@ export async function listThreads(
   const conversation = await findConversation(db, actor.id, parseTarget(targetText), { observe: isOwnerWebSession(actor) });
   if (conversation === undefined) throw new ConversationNotFoundError(targetText);
   if (!isThreadParent(conversation.kind)) return { threads: [] };
-  if (previewSeqs !== undefined) return { threads: await listPreviews(db, conversation, previewSeqs) };
+  if (previewSeqs !== undefined) return { threads: await threadSummaries(db, conversation, previewSeqs) };
 
   const page = db.$with("thread_page").as(
     db.select({ id: conversations.id, seq: messages.convSeq, replies: conversations.lastSeq })
@@ -105,28 +105,37 @@ function parsePreviewSeqs(text: string): readonly number[] {
   return seqs;
 }
 
-interface PreviewRow {
+interface SummaryRow {
   readonly id: string;
   readonly seq: number | string;
   readonly replies: number | string;
-  readonly chat_replies: number | string;
+  readonly chat_replies: number | string | null;
+  readonly last_reply_at: string | null;
+  readonly repliers: readonly string[] | string | null;
   readonly latest: readonly { readonly sender_handle: string; readonly content: string }[] | string | null;
   readonly report: ReportRow | string | null;
 }
 
+/** A `json` column, as one driver gives it parsed and another as text. */
+const parsedJson = <T>(value: T | string): T => (typeof value === "string" ? (JSON.parse(value) as T) : value);
+
 /**
- * The threads under the given messages of `conversation`, each with its last `PREVIEW_REPLIES` `chat` replies as
- * one-line text, the oldest first (T-655), and the Task that ended after them, if any (T-1051). A Task at work again
- * since is left out. Reads no read state and moves no cursor. Only a slice of each text is read from the database.
+ * The threads under the messages numbered `seqs` in `conversation`, newest message first, each as `/threads` lists it
+ * (counts, last reply time, newest repliers) with its last `PREVIEW_REPLIES` `chat` replies as one-line text, the
+ * oldest first (T-655), and the Task that ended after them, if any (T-1051). A Task at work again since is left out.
+ * `/threads?previews=` and a page of messages with `include_previews=true` (T-1133) both read them here. Reads no
+ * read state and moves no cursor. Only a slice of each text is read from the database, and only these threads: the
+ * messages are found by their numbers in `conversation`, and the thread under each by the message. Counts, last reply
+ * time and repliers come from one row per replier, summed, as `/threads` makes them.
  */
-async function listPreviews(
+export async function threadSummaries(
   db: DbPool,
   conversation: { readonly id: string; readonly target: string; readonly archivedAt: Date | null },
   seqs: readonly number[],
 ): Promise<ThreadsResponse["threads"]> {
+  if (seqs.length === 0) return [];
   const result = (await db.execute(sql`
-    SELECT t.id, pm.conv_seq AS seq, t.last_seq AS replies,
-      (SELECT count(*)::int FROM ${messages} c WHERE c.conversation_id = t.id AND c.kind = 'chat') AS chat_replies,
+    SELECT t.id, pm.conv_seq AS seq, t.last_seq AS replies, chat.chat_replies, chat.last_reply_at, chat.repliers,
       (SELECT coalesce(json_agg(json_build_object('sender_handle', l.handle, 'content', l.content) ORDER BY l.conv_seq), '[]'::json)
          FROM (SELECT a.handle, left(m.content, ${PREVIEW_SOURCE_CHARS}) AS content, m.conv_seq
                  FROM ${messages} m JOIN ${actors} a ON a.id = m.sender_id
@@ -139,23 +148,34 @@ async function listPreviews(
         WHERE p.conversation_id = t.id AND p.kind = 'projection' AND p.metadata->>'task_status' IN ('done', 'canceled')
           AND p.conv_seq > coalesce((SELECT max(c.conv_seq) FROM ${messages} c WHERE c.conversation_id = t.id AND c.kind = 'chat'), 0)
         ORDER BY p.conv_seq DESC LIMIT 1) AS report
-      FROM ${conversations} t
-      JOIN ${messages} pm ON pm.id = t.parent_message_id
-     WHERE t.kind = 'thread' AND t.parent_conversation_id = ${conversation.id}
+      FROM ${messages} pm
+      JOIN ${conversations} t ON t.parent_message_id = pm.id AND t.kind = 'thread' AND t.parent_conversation_id = ${conversation.id}
+      CROSS JOIN LATERAL (
+        SELECT sum(s.sent)::int AS chat_replies,
+               to_char(max(s.last_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') AS last_reply_at,
+               array_to_json((array_agg(s.handle ORDER BY s.last_at DESC, s.handle))[1:${sql.raw(String(MAX_REPLIERS_LISTED))}]) AS repliers
+          FROM (SELECT a.handle, count(*) AS sent, max(c.created_at) AS last_at
+                  FROM ${messages} c JOIN ${actors} a ON a.id = c.sender_id
+                 WHERE c.conversation_id = t.id AND c.kind = 'chat'
+                 GROUP BY a.handle) s
+      ) chat
+     WHERE pm.conversation_id = ${conversation.id}
        AND pm.conv_seq = ANY(${`{${seqs.join(",")}}`}::bigint[])
      ORDER BY pm.conv_seq DESC
-  `)) as { readonly rows: readonly PreviewRow[] };
+  `)) as { readonly rows: readonly SummaryRow[] };
   return result.rows.map((row) => {
     const seq = Number(row.seq);
-    const latest = typeof row.latest === "string" ? (JSON.parse(row.latest) as Exclude<PreviewRow["latest"], string>) : row.latest;
-    const reported = typeof row.report === "string" ? (JSON.parse(row.report) as Exclude<PreviewRow["report"], string>) : row.report;
+    const latest = row.latest === null ? [] : parsedJson(row.latest);
+    const reported = row.report === null ? null : parsedJson(row.report);
     const report = reported === null ? undefined : taskReportOf(reported);
     return {
       seq,
       target: conversation.archivedAt === null ? `${conversation.target}:${seq}` : row.id,
       replies: Number(row.replies),
-      chat_replies: Number(row.chat_replies),
-      latest_replies: (latest ?? []).map((reply) => ({
+      chat_replies: Number(row.chat_replies ?? 0),
+      last_reply_at: row.last_reply_at,
+      repliers: row.repliers === null ? [] : parsedJson(row.repliers),
+      latest_replies: latest.map((reply) => ({
         sender_handle: reply.sender_handle,
         text: summarizeThreadTopic(reply.content, PREVIEW_CHARS) ?? "",
       })),

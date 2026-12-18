@@ -1,4 +1,5 @@
-import { access, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import { access, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,7 +12,9 @@ import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { changes } from "../testing.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { PI_PACKAGES_MISSING } from "./piPackages.ts";
-import { antigravityNotice, loadRuntimeDriver, logEntry, oarDriver, PI_SIGNED_OUT, runtimeEvent, saysWhyPiIsMissing, usageByModelOf, usageDto, usageFromTotals, wholeTokens, type ToolCall } from "./oarAdapter.ts";
+import { runtimeEvent } from "./oarEvents.ts";
+import { SIGNAL_SANDBOX_PROFILE } from "./signalSandbox.ts";
+import { antigravityNotice, loadRuntimeDriver, logEntry, oarDriver, PI_SIGNED_OUT, saysWhyPiIsMissing, usageByModelOf, usageDto, usageFromTotals, wholeTokens, type ToolCall } from "./oarAdapter.ts";
 import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
@@ -67,6 +70,42 @@ describe("opening a session", () => {
     expect(seen[0]?.systemPrompt).toBeUndefined();
     expect(seen[0]?.resume).toBeUndefined();
     expect(seen[0]?.model).toBeUndefined();
+  });
+
+  it("starts the runtime in a sandbox of the Run's own where asked, but not one set to sandbox itself (T-1138)", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "pier-sandbox-open-"));
+    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
+    try {
+      const started: string[] = [];
+      const scripted = scriptedRuntime({ id: "claude", turn: () => {} });
+      const runtime: Runtime = {
+        ...scripted,
+        installation: async () => ({ kind: "available", via: "executable", command: "/opt/example/bin/claude" }),
+        session: (installation, options) => {
+          started.push(installation.via === "executable" ? installation.command : "bundled");
+          return scripted.session({ kind: "available", via: "bundled" }, options);
+        },
+      };
+      // The owner's own settings are not this machine's.
+      const options = { ...OPTIONS, cwd: directory, env: { ...OPTIONS.env, HOME: directory, CLAUDE_CONFIG_DIR: null } };
+
+      await open(runtime, { ...options, signalSandbox: { directory } });
+      expect(started).toEqual([join(directory, "sandboxed-claude")]);
+      expect(await readFile(join(directory, "sandboxed-claude"), "utf8")).toBe(
+        `#!/bin/sh\nexec /usr/bin/sandbox-exec -p '${SIGNAL_SANDBOX_PROFILE}' '/opt/example/bin/claude' "$@"\n`,
+      );
+
+      // Not asked for, as installed; nor where the owner turned Claude Code's own sandbox on, which Pier leaves alone.
+      await open(runtime, options);
+      await mkdir(join(directory, ".claude"));
+      await writeFile(join(directory, ".claude", "settings.json"), JSON.stringify({ sandbox: { enabled: true } }));
+      await open(runtime, { ...options, signalSandbox: { directory } });
+      expect(started.slice(1)).toEqual(["/opt/example/bin/claude", "/opt/example/bin/claude"]);
+      expect(log).toHaveBeenCalledWith(`claude runs in no sandbox of Pier's: ${join(directory, ".claude", "settings.json")} turns Claude Code's own sandbox on.`);
+    } finally {
+      log.mockRestore();
+      await rm(directory, { recursive: true, force: true });
+    }
   });
 
   it("passes the prompt again when resuming, with the conversation and the model asked for", async () => {
@@ -406,9 +445,12 @@ process.exit(1);
   });
 });
 
+/** An OAR event of session `s-1` (`agentPath`, `sessionId`: whose it is), mapped for session `s-1`. */
+const mapped = (event: Record<string, unknown>) =>
+  runtimeEvent({ agentPath: [], sessionId: "s-1", ...event } as unknown as Parameters<typeof runtimeEvent>[0], "s-1");
+
 /** A failed turn's end as OAR reports it, mapped. */
-const failed = (outcome: Record<string, unknown>) =>
-  runtimeEvent({ kind: "turn_ended", agentPath: [], outcome: { kind: "failed", reason: "no", ...outcome } } as unknown as Parameters<typeof runtimeEvent>[0]);
+const failed = (outcome: Record<string, unknown>) => mapped({ kind: "turn_ended", outcome: { kind: "failed", reason: "no", ...outcome } });
 
 describe("a session's input and state", () => {
   it("starts a turn, reports its end, and is idle again", async () => {
@@ -522,6 +564,75 @@ describe("a session's input and state", () => {
     await until("turn_ended");
 
     expect(events).toEqual([{ kind: "turn_ended", outcome: { kind: "completed" } }]);
+  });
+
+  it("leaves out what a child session reports under the root's empty path, as Codex's child threads do (T-1180)", async () => {
+    const scripted = scriptedRuntime({ turn: () => {} });
+    const runtime: Runtime = {
+      ...scripted,
+      async session(...args) {
+        const session = await scripted.session(...args);
+        const events: typeof session.events = (observer, options) =>
+          session.events((event) => {
+            // Before each of the root's events, the same one from a child thread, and a turn of the child's own.
+            observer({ ...event, sessionId: "child-thread" });
+            observer({ ...event, kind: "turn_active", sessionId: "child-thread" } as typeof event);
+            observer(event);
+          }, options);
+        return Object.assign(Object.create(session) as typeof session, { events });
+      },
+    };
+    const { session, events, until } = await open(runtime);
+
+    await session.prompt("hello");
+    await until("turn_ended");
+
+    expect(events).toEqual([{ kind: "turn_ended", outcome: { kind: "completed" } }]);
+  });
+
+  it("reports a turn the runtime says is at work, its own too, and what a turn's end says it ran (T-1180)", () => {
+    expect(mapped({ kind: "turn_active" })).toEqual({ kind: "turn_began" });
+    expect(mapped({ kind: "turn_active", inputId: "in-1" })).toEqual({ kind: "turn_began" });
+    // A prompt that began a turn is known from its answer; a refused one begins none.
+    expect(mapped({ kind: "turn_started", requestId: "r-1", input: "hello" })).toBeUndefined();
+    expect(mapped({ kind: "turn_active", agentPath: ["researcher"] })).toBeUndefined();
+    expect(mapped({ kind: "turn_active", sessionId: "child-thread" })).toBeUndefined();
+    expect(mapped({ kind: "turn_ended", sessionId: "child-thread", outcome: { kind: "completed" } })).toBeUndefined();
+    expect(mapped({ kind: "compaction_ended", sessionId: "child-thread" })).toBeUndefined();
+    expect(mapped({ kind: "turn_ended", outcome: { kind: "completed" }, inputId: "in-1", inputIds: ["in-1", "in-2"] })).toEqual({
+      kind: "turn_ended",
+      outcome: { kind: "completed" },
+      inputIds: ["in-1", "in-2"],
+    });
+    expect(mapped({ kind: "turn_ended", outcome: { kind: "failed", failure: "unknown", reason: "no" }, inputIds: ["in-1"] })).toEqual({
+      kind: "turn_ended",
+      outcome: { kind: "failed", failure: "unknown", reason: "no" },
+      inputIds: ["in-1"],
+    });
+  });
+
+  it("names each input as Pier asks, for a prompt and for input handed into a running turn", async () => {
+    const { runtime: scripted, finishTurn } = heldTurns();
+    const asked: unknown[] = [];
+    const runtime: Runtime = {
+      ...scripted,
+      async session(...args) {
+        const session = await scripted.session(...args);
+        const prompt: typeof session.prompt = (input, options) => (asked.push(options), session.prompt(input, options));
+        const deliver: typeof session.deliver = (input, options) => (asked.push(options), session.deliver(input, options));
+        return Object.assign(Object.create(session) as typeof session, { prompt, deliver });
+      },
+    };
+    const { session, until } = await open(runtime);
+
+    // OAR takes only a UUID.
+    const [first, second] = [randomUUID(), randomUUID()];
+    await session.prompt("hello", { inputId: first });
+    await session.deliverNow("one more thing", { inputId: second });
+    finishTurn();
+    await until("turn_ended");
+
+    expect(asked).toEqual([{ inputId: first }, { when: "now", inputId: second }]);
   });
 
   it("reports the process ending, after which a prompt is refused as something a new session may cure", async () => {
@@ -751,6 +862,9 @@ describe("live activity summary", () => {
   });
 });
 
+/** A root usage report of the context, as an event to inject. */
+const contextReport = (tokens: number, contextWindow: number | null) => ({ kind: "usage", usage: { context: { tokens, contextWindow, percent: null } } }) as Partial<Event>;
+
 describe("usage", () => {
   it("says how large the session's context is, as the runtime last reported it: unknown before it has", async () => {
     const { session, until } = await open(scriptedRuntime({ turn: (turn) => turn.say("four words of output") }));
@@ -760,6 +874,79 @@ describe("usage", () => {
     await until("turn_ended");
 
     expect(session.contextTokens?.()).toBeGreaterThan(0);
+  });
+
+  it("says how full the context is for people, with when and in which turn the runtime said it (T-1174)", async () => {
+    const held = heldTurns();
+    const { session, until } = await open(held.runtime);
+    expect(session.context?.()).toBeNull();
+
+    const before = Date.now();
+    void session.prompt("first");
+    await held.untilTurn(1);
+    held.finishTurn();
+    await until("turn_ended");
+    const first = session.context?.();
+    // The scripted runtime reports the context as a turn ends, for a model with a window of 200,000 tokens.
+    expect(first).toEqual({ tokens: session.contextTokens?.(), window: 200_000, at: expect.any(Number), thisTurn: true });
+    expect(first?.at).toBeGreaterThanOrEqual(before);
+
+    // A new turn has said nothing yet: the figure is the last turn's.
+    void session.prompt("second");
+    await held.untilTurn(2);
+    await vi.waitFor(() => expect(session.context?.()).toEqual({ ...first, thisTurn: false }));
+    held.finishTurn();
+    await until("turn_ended", 2);
+    expect(session.context?.()).toMatchObject({ thisTurn: true });
+    expect(session.context?.()?.tokens).toBeGreaterThan(first?.tokens ?? 0);
+  });
+
+  it("reads the context only from the root agent of this session, only when the report names the window, and not across a compaction", async () => {
+    let inject: ((event: Partial<Event>) => void) | undefined;
+    const held = heldTurns();
+    const runtime: Runtime = {
+      ...held.runtime,
+      async session(...args) {
+        const session = await held.runtime.session(...args);
+        const events: typeof session.events = (observer, options) =>
+          session.events((event) => {
+            observer(event);
+            if (event.kind === "turn_started") inject = (extra) => observer({ ...event, receivedAt: Date.now(), ...extra } as Event);
+          }, options);
+        return Object.assign(Object.create(session) as typeof session, { events });
+      },
+    };
+    const { session, until } = await open(runtime);
+    void session.prompt("go");
+    await held.untilTurn(1);
+
+    inject?.(contextReport(40_000, 200_000));
+    const root = session.context?.();
+    expect(root).toEqual({ tokens: 40_000, window: 200_000, at: expect.any(Number), thisTurn: true });
+    // A sub-agent's context, a derived child session's (its own id, with an empty agent path), and a count without a
+    // window, such as an older Codex's total input, are not this session's context.
+    inject?.({ ...contextReport(150_000, 200_000), agentPath: ["toolu_sub_1"] });
+    inject?.({ ...contextReport(150_000, 200_000), sessionId: "child-thread" });
+    inject?.(contextReport(600_000, null));
+    expect(session.context?.()).toEqual(root);
+
+    inject?.({ kind: "compaction_ended" } as Partial<Event>);
+    expect(session.context?.()).toMatchObject({ tokens: null, window: 200_000, thisTurn: true });
+    held.finishTurn();
+    await until("turn_ended");
+    expect(session.context?.()).toMatchObject({ window: 200_000, thisTurn: true });
+    expect(session.context?.()?.tokens).toBeGreaterThan(0);
+  });
+
+  it("gives a new session no reading of the one before", async () => {
+    const runtime = scriptedRuntime({ turn: (turn) => turn.say("done") });
+    const first = await open(runtime);
+    await first.session.prompt("hello");
+    await first.until("turn_ended");
+    expect(first.session.context?.()).not.toBeNull();
+
+    const second = await open(runtime);
+    expect(second.session.context?.()).toBeNull();
   });
 
   it("gives the context's size as a count the server takes, or null: a frame it refuses is lost whole", () => {

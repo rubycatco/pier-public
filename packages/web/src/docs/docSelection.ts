@@ -1,4 +1,5 @@
 import { checkQuote, type QuoteCheck } from "./docPage.ts";
+import { nthIndexOf } from "./passageMarks.ts";
 import type { DocReadingScope } from "./toc.ts";
 
 /** A selection boundary may sit between elements or on a badge. Find the first and last selected prose characters. */
@@ -46,4 +47,37 @@ export function selectedQuote(prose: HTMLElement, selection: Selection | null, s
     return { ok: false, reason: "This selection could not be matched to the Doc. Try selecting the passage again." };
   }
   return checkQuote(content.slice(start, end), content, start);
+}
+
+/**
+ * The `occurrence`-th place (from 0) `quote` is read in `block`, as a DOM range for the CSS Custom Highlight API, or
+ * `undefined` when the rendered text does not hold it as written (a quote across Markdown syntax). Badges and
+ * buttons are not text.
+ */
+export function passageRange(block: Element, quote: string, occurrence = 0): Range | undefined {
+  if (quote.trim() === "") return undefined;
+  const nodes: Text[] = [];
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT, {
+    acceptNode: (node) => (node.parentElement?.closest("button") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT),
+  });
+  for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) nodes.push(node as Text);
+  const text = nodes.map((node) => node.data).join("");
+  const at = nthIndexOf(text, quote, occurrence);
+  if (at === -1) return undefined;
+  const range = document.createRange();
+  let offset = 0;
+  let started = false;
+  for (const node of nodes) {
+    const end = offset + node.length;
+    if (!started && at < end) {
+      range.setStart(node, at - offset);
+      started = true;
+    }
+    if (started && at + quote.length <= end) {
+      range.setEnd(node, at + quote.length - offset);
+      return range;
+    }
+    offset = end;
+  }
+  return undefined;
 }

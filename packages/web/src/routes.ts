@@ -15,7 +15,7 @@
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
  * those whose Home is #general), `#/d/D-12` for a Doc, `#/runs` for the agents
- * at work, `#/debug` for an owner's wake traces, `#/manage` for an owner's
+ * at work, `#/manage` for an owner's
  * computers, agents and channels (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
  * explicit mobile conversation list (distinct from opening `/` with no fragment,
@@ -48,7 +48,6 @@ export const INBOX_HASH = "#/inbox";
 export const BOARD_HASH = "#/board";
 export const DOCS_HASH = "#/docs";
 export const RUNS_HASH = "#/runs";
-export const DEBUG_HASH = "#/debug";
 export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
 export const COLLAB_HASH = "#/collab";
@@ -155,14 +154,7 @@ export interface ManageUsageFilters {
   readonly metric?: "all" | "uncached" | "output" | undefined;
 }
 
-/** Optional filters carried in `#/debug?...`. */
-export interface DebugFilters {
-  readonly agent?: string | undefined;
-  readonly conversationId?: string | undefined;
-  readonly runId?: string | undefined;
-}
-
-/** A place in the page: the board of Tasks, the list of Docs, a Doc, the Runs, wake traces, the owner's settings, or a conversation. */
+/** A place in the page: the board of Tasks, the list of Docs, a Doc, the Runs, the owner's settings, or a conversation. */
 export type Place =
   /** A tapped notification (`#/push/<actor id>/<pushTargetPath>`), checked before it opens its target. */
   | { readonly kind: "push"; readonly actorId: string; readonly target: PushTarget }
@@ -178,7 +170,6 @@ export type Place =
       readonly home?: `#${string}`;
     }
   | { readonly kind: "runs" }
-  | { readonly kind: "debug"; readonly filters: DebugFilters }
   /** Who reached whom over `period` (T-251). */
   | { readonly kind: "collab"; readonly period: CollabPeriod }
   /** What a day did to the Tasks (T-422): `day` as `YYYY-MM-DD`, absent for today. */
@@ -232,37 +223,6 @@ function searchParam(query: string, name: "section" | "heading"): string | undef
   if (query === "") return undefined;
   const raw = new URLSearchParams(query).get(name)?.trim();
   return raw !== undefined && raw !== "" ? raw : undefined;
-}
-
-/** The fragment of the owner's wake trace stream, optionally filtered by agent, conversation or Run. */
-export function hashForDebug(filters: DebugFilters = {}): string {
-  const params = new URLSearchParams();
-  const agent = filters.agent?.trim().replace(/^@/, "");
-  const conversationId = filters.conversationId?.trim();
-  const runId = filters.runId?.trim();
-  if (agent !== undefined && agent !== "") params.set("agent", agent);
-  if (conversationId !== undefined && UUID_PATTERN.test(conversationId)) params.set("conversation_id", conversationId);
-  if (runId !== undefined && UUID_PATTERN.test(runId)) params.set("run_id", runId);
-  const query = params.toString();
-  return query === "" ? DEBUG_HASH : `${DEBUG_HASH}?${query}`;
-}
-
-function debugFiltersFromSearch(query: string): DebugFilters {
-  const params = new URLSearchParams(query);
-  const agent = params.get("agent")?.trim().replace(/^@/, "");
-  const conversationId = (params.get("conversation_id") ?? params.get("conversation"))?.trim();
-  const runId = (params.get("run_id") ?? params.get("run"))?.trim();
-  return {
-    ...(agent !== undefined && agent !== "" ? { agent } : {}),
-    ...(conversationId !== undefined && UUID_PATTERN.test(conversationId) ? { conversationId } : {}),
-    ...(runId !== undefined && UUID_PATTERN.test(runId) ? { runId } : {}),
-  };
-}
-
-/** When the browser opened `/debug` by pathname, the `#/debug` fragment that names the same view. */
-export function debugHashFromLocation(pathname: string, search: string): string | undefined {
-  if (pathname !== "/debug" && pathname !== "/debug/") return undefined;
-  return hashForDebug(debugFiltersFromSearch(search.replace(/^\?/, "")));
 }
 
 const VALID_USAGE_BY = [...WORKSPACE_USAGE_DIMENSIONS, "token_kind"] as const;
@@ -437,7 +397,6 @@ export function placeFromHash(hash: string): Place | undefined {
   }
   if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };
-  if (path === DEBUG_HASH) return { kind: "debug", filters: debugFiltersFromSearch(query) };
   // The owner's list of others' direct conversations until T-471: the map lists them by who reached whom.
   if (path === "#/agent-dms") return { kind: "collab", period: DEFAULT_COLLAB_PERIOD };
   if (path === SEARCH_HASH) return searchPlaceFromSearch(query);

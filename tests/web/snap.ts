@@ -32,10 +32,8 @@ function sizesFor(height: number | undefined, phoneWidth: number | undefined): R
   });
   return { desktop: sized(SIZES.desktop), mobile: sized(SIZES.mobile, phoneWidth) };
 }
-const THEMES = ["light", "dark"] as const;
-/** The looks people can pick in Settings (`packages/web/src/theme.ts`). */
-const LOOKS = ["pixel-pier", "letterpress"] as const;
-type Look = (typeof LOOKS)[number];
+
+const COLOR_SCHEMES = ["light", "dark"] as const;
 
 /** How long a view may take to show its content before the picture is taken anyway, with an error. */
 const READY_TIMEOUT_MS = 15_000;
@@ -113,17 +111,15 @@ interface Shot {
   readonly errors: readonly string[];
 }
 
-/** Shoots each route at each size and theme, one signed-in browser context per size and theme. */
-async function snapRoutes(stack: WebStack, routes: readonly string[], out: string, look: Look, sizes: Record<string, BrowserContextOptions>): Promise<Shot[]> {
+/** Shoots each route at each size and color scheme, one signed-in browser context per size and color scheme. */
+async function snapRoutes(stack: WebStack, routes: readonly string[], out: string, sizes: Record<string, BrowserContextOptions>): Promise<Shot[]> {
   const viewer = stack.workspace.owner.handle;
   const hashes = routes.map((route) => ({ route, hash: hashForRoute(route, viewer) }));
   const shots: Shot[] = [];
   for (const [size, sizeOptions] of Object.entries(sizes)) {
-    for (const theme of THEMES) {
-      const context = await stack.browser.newContext({ ...sizeOptions, colorScheme: theme, reducedMotion: "reduce", serviceWorkers: "block" });
+    for (const colorScheme of COLOR_SCHEMES) {
+      const context = await stack.browser.newContext({ ...sizeOptions, colorScheme, reducedMotion: "reduce", serviceWorkers: "block" });
       try {
-        // The look is chosen per browser, as in Settings; Pixel Pier is the default when nothing is stored.
-        if (look !== "pixel-pier") await context.addInitScript(`localStorage.setItem("pier.theme", ${JSON.stringify(look)})`);
         await stack.signIn(await context.newPage());
         for (const { route, hash } of hashes) {
           // A page of its own for each route: a fresh load, as when a person opens a link, and the errors are its own.
@@ -137,7 +133,7 @@ async function snapRoutes(stack: WebStack, routes: readonly string[], out: strin
           await waitForView(page).catch((error: unknown) => errors.push(`Not ready: ${error instanceof Error ? error.message : String(error)}`));
           const directory = join(out, slugForHash(hash));
           await mkdir(directory, { recursive: true });
-          const path = join(directory, `${size}-${theme}.png`);
+          const path = join(directory, `${size}-${colorScheme}.png`);
           await page.screenshot({ path, animations: "disabled", caret: "hide" });
           shots.push({ route, path, errors: [...errors] });
           await page.close();
@@ -161,7 +157,7 @@ function describeWorld(world: SnapWorld): string {
   ].join("\n");
 }
 
-const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--look letterpress] [--height <px>] [--phone-width <px>]
+const USAGE = `Usage: pnpm snap <route…> [--out <dir>] [--height <px>] [--phone-width <px>]
 
 Screenshots of the first screen of each route against an in-memory Pier with example data: desktop
 (1280×800) and phone (375×812 at 2×), light and dark. It builds the page from this checkout first.
@@ -172,8 +168,7 @@ The example data: #general with a thread under message 3, a DM with @keel, Tasks
 a card of questions waiting, done), a chain of Tasks T-8 to T-12 for the Links view, Doc D-1, Docs D-5 and D-6 with
 pier-view blocks, a Task whose pull request was watched through three pushes, Runs.
 
-  --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<theme>.png.
-  --look <look> The look chosen in Settings: pixel-pier (default) or letterpress.
+  --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<color-scheme>.png.
   --height <px> A taller (or shorter) window at both sizes, to fit a whole conversation in one picture.
   --phone-width <px>  The phone's width instead of 375, such as 430 for a large phone.
 `;
@@ -188,14 +183,9 @@ function pixels(value: string | undefined, name: string): number | undefined {
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { out: { type: "string" }, look: { type: "string" }, height: { type: "string" }, "phone-width": { type: "string" }, help: { type: "boolean" } },
+    options: { out: { type: "string" }, height: { type: "string" }, "phone-width": { type: "string" }, help: { type: "boolean" } },
   });
   const sizes = sizesFor(pixels(values.height, "height"), pixels(values["phone-width"], "phone-width"));
-  const look = values.look ?? "pixel-pier";
-  if (!(LOOKS as readonly string[]).includes(look)) {
-    process.stderr.write(`--look must be one of ${LOOKS.join(", ")}.\n`);
-    return 2;
-  }
   if (values.help || positionals.length === 0) {
     (values.help ? process.stdout : process.stderr).write(USAGE);
     return values.help ? 0 : 2;
@@ -217,7 +207,7 @@ async function main(): Promise<number> {
   const stack = cleanup.use(await startWebStack({ webBuild: buildDir, names: SNAP_NAMES }));
   const world = await seedSnapWorld(stack);
   process.stderr.write(`${describeWorld(world)}\n`);
-  const shots = await snapRoutes(stack, positionals, out, look as Look, sizes);
+  const shots = await snapRoutes(stack, positionals, out, sizes);
   let failed = false;
   for (const shot of shots) {
     process.stdout.write(`${shot.path}\n`);

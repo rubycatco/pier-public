@@ -574,7 +574,7 @@ export async function removeFromChannel(
 
 /**
  * Who is in a channel, its admins first. Of each agent also whether it watches the channel, what runs it, and whether
- * it is held back from waking: its Runs kept failing, or the account of its runtime waits for a limit (as
+ * it is held back from waking: the account of its runtime waits for a limit (as
  * `getAgentDetails` says).
  *
  * For those who are in it themselves, for owners, and for admin agents where the channel is public. Of a private
@@ -604,7 +604,6 @@ export async function channelMembers(
       description: actors.description,
       runtime: actors.runtime,
       runnerId: actors.defaultRunnerId,
-      wakeBackoffUntil: actors.wakeBackoffUntil,
     })
     .from(conversationMembers)
     .innerJoin(actors, eq(actors.id, conversationMembers.actorId))
@@ -621,14 +620,13 @@ export async function channelMembers(
   const runnerIds = [...new Set(members.flatMap((member) => (member.kind === "agent" && member.runnerId !== null ? [member.runnerId] : [])))];
   const limits = await listLimits(db, now, { runnerIds });
   return {
-    members: members.map(({ id: _id, watchFromSeq, description, runtime, runnerId, wakeBackoffUntil, ...member }) =>
+    members: members.map(({ id: _id, watchFromSeq, description, runtime, runnerId, ...member }) =>
       member.kind === "agent"
         ? {
             ...member,
             watching: watchFromSeq !== null,
             description,
             runtime,
-            wake_paused_until: wakeBackoffUntil !== null && wakeBackoffUntil > now ? wakeBackoffUntil.toISOString() : null,
             usage_limit: limits.find((limit) => limit.runner_id === runnerId && limit.runtime === runtime) ?? null,
           }
         : member,

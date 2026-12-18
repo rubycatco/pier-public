@@ -106,6 +106,63 @@ describe("replying in a thread", () => {
     expect((await api.threads(owner, channel)).body.threads.every((thread) => thread.latest_replies === undefined)).toBe(true);
   });
 
+  it("gives a page read with include_previews=true the summaries of its threads, as /threads and its previews do (T-1133)", async () => {
+    const { owner, agent, channelName } = await seed();
+    const other = await human();
+    const channel = `#${channelName}`;
+    const reported = await say(owner, channel, "a Task's only");
+    const busy = await say(owner, channel, "busy topic");
+    await say(owner, channel, "no thread here");
+    const quiet = await say(owner, channel, "quiet topic");
+    const busyThread = `${channel}:${busy.conv_seq}`;
+    await say(other, busyThread, "one");
+    await say(owner, busyThread, "two");
+    expect((await api.send(agent, busyThread, { content: "three", force: true })).status).toBe(201);
+    await say(other, busyThread, "four");
+    await say(owner, `${channel}:${quiet.conv_seq}`, "only one");
+    const task = (await api.createTask(owner, {
+      title: "Report only", home: channel, assignee: agent.handle, from_message: { target: channel, seq: reported.conv_seq },
+    })).body.task;
+    expect((await api.updateTask(agent, task.ref, { status: "in_progress" })).status).toBe(200);
+    expect((await api.updateTask(agent, task.ref, { status: "done", result: "Done, nothing to discuss." })).status).toBe(200);
+    const unreadBefore = (await api.inbox(owner, "?kind=thread")).body.entries.find((entry) => entry.conversation.target === busyThread)?.unread;
+
+    const page = await api.read(owner, channel, "?include_previews=true");
+    expect(page.status).toBe(200);
+    const summaries = page.body.thread_summaries;
+    // Newest message first, only those with a thread, each as `?previews=` gives it, which adds to what `/threads` says.
+    expect(summaries?.map((thread) => thread.seq)).toEqual([quiet.conv_seq, busy.conv_seq, reported.conv_seq]);
+    expect(summaries).toEqual((await api.threads(owner, channel, [quiet, busy, reported].map((m) => m.conv_seq).join(","))).body.threads);
+    const listed = (await api.threads(owner, channel)).body.threads;
+    for (const summary of summaries ?? []) expect(summary).toMatchObject(listed.find((thread) => thread.seq === summary.seq)!);
+    expect(summaries?.[1]).toMatchObject({
+      target: busyThread, replies: 4, chat_replies: 4, repliers: [other.handle, agent.handle, owner.handle],
+      latest_replies: [{ sender_handle: owner.handle, text: "two" }, { sender_handle: agent.handle, text: "three" }, { sender_handle: other.handle, text: "four" }],
+    });
+    // A thread of what a Task said, with no reply, still has its summary, and the Task's report in it.
+    expect(summaries?.[2]).toEqual({
+      seq: reported.conv_seq, target: `${channel}:${reported.conv_seq}`, replies: 2, chat_replies: 0, last_reply_at: null, repliers: [],
+      latest_replies: [], latest_report: { seq: 2, task_ref: task.ref, status: "done", text: "Done, nothing to discuss." },
+    });
+    // The threads' replies are as unread as before.
+    expect((await api.inbox(owner, "?kind=thread")).body.entries.find((entry) => entry.conversation.target === busyThread)?.unread).toBe(unreadBefore);
+
+    // Only the page's threads: an older page has its own, and a page with none says so.
+    const older = await api.read(owner, channel, `?peek=true&include_previews=true&before=${quiet.conv_seq}&limit=2`);
+    expect([older.body.messages.map((m) => m.conv_seq), older.body.thread_summaries?.map((thread) => thread.seq)]).toEqual([
+      [busy.conv_seq, busy.conv_seq + 1], [busy.conv_seq],
+    ]);
+    const none = await api.read(owner, channel, `?peek=true&include_previews=true&after=${busy.conv_seq}&limit=1`);
+    expect([none.body.messages.map((m) => m.content), none.body.thread_summaries]).toEqual([["no thread here"], []]);
+    // A conversation that has no threads has none to summarize.
+    expect((await api.read(owner, busyThread, "?peek=true&include_previews=true")).body.thread_summaries).toEqual([]);
+    // Without the parameter the page is as it was.
+    const plain = await api.read(owner, channel, "?peek=true");
+    expect(Object.keys(plain.body)).not.toContain("thread_summaries");
+    expect(plain.body.messages).toEqual(page.body.messages);
+    expect((await api.read(owner, channel, "?include_previews=yes")).status).toBe(400);
+  });
+
   it("refuses previews for anything but 1 to 50 message numbers", async () => {
     const { owner, channelName } = await seed();
     const channel = `#${channelName}`;

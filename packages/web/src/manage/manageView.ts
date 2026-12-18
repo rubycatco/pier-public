@@ -122,12 +122,6 @@ const isFutureLimit = (limit: Pick<CredentialLimitDto, "until">, nowMs: number):
   return !Number.isFinite(untilMs) || untilMs > nowMs;
 };
 
-const isFutureIso = (iso: string | null | undefined, nowMs: number): iso is string => {
-  if (iso === null || iso === undefined || iso === "") return false;
-  const ms = Date.parse(iso);
-  return Number.isFinite(ms) && ms > nowMs;
-};
-
 /** Compact single-line 14-day summary for the `#/manage` link into `#/manage/usage`. */
 export function formatManageUsageSummary(usage: WorkspaceUsageResponse | undefined): string {
   if (usage === undefined) return "Last 14 days";
@@ -354,7 +348,6 @@ export interface ManagedAgentView {
   readonly queued: readonly ManagedAgentQueuedSummary[];
   readonly idleCount: number;
   readonly usageLimit: CredentialLimitDto | null;
-  readonly backoffUntil: string | null;
   readonly configIssue: string | null;
   readonly isActive: boolean;
   readonly needsAttention: boolean;
@@ -437,15 +430,6 @@ export function buildManagedAgentViews({
         }),
       );
 
-    let backoffUntil: string | null = null;
-    for (const wake of agentQueued) {
-      if (wake.reason === "backoff" && isFutureIso(wake.until, nowMs)) {
-        if (backoffUntil === null || Date.parse(wake.until) > Date.parse(backoffUntil)) {
-          backoffUntil = wake.until;
-        }
-      }
-    }
-
     const usageLimit =
       agent.runtime === null || agent.runner_name === null
         ? null
@@ -481,7 +465,7 @@ export function buildManagedAgentViews({
         wake.reason === "backoff" ||
         wake.reason === "usage_limit",
     );
-    const needsAttention = configIssue !== null || usageLimit !== null || backoffUntil !== null || hasHardWakeBlock;
+    const needsAttention = configIssue !== null || usageLimit !== null || hasHardWakeBlock;
 
     return {
       agent,
@@ -497,7 +481,6 @@ export function buildManagedAgentViews({
       queued: agentQueued,
       idleCount,
       usageLimit,
-      backoffUntil,
       configIssue,
       isActive,
       needsAttention,

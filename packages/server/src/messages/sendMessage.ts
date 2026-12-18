@@ -40,16 +40,19 @@ import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, messages } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
+import { settleByReply } from "../obligations/settle.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { appendMessage } from "./appendMessage.ts";
 import { everyoneMentioned, MENTION_ALL_KEY, namedHandles, type MentionAllMetadata } from "./mentionAll.ts";
 import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoins.ts";
 import { mentionedHandles } from "./mentions.ts";
+import { passToTask, reportAbove } from "./passToTask.ts";
 import { selectMessages, toMessageDto } from "./queries.ts";
 import { settleAnswered } from "./readElsewhere.ts";
 import { recordRecipients, withReceipts, type ReceiptChanges } from "./receipts.ts";
 import { actorsNamed } from "../actors/handles.ts";
+import { PASSED_TO_TASK_KEY } from "../runs/wake.ts";
 
 /**
  * What a sender has seen of a conversation (docs/DESIGN.md §4.1): everything up
@@ -98,7 +101,9 @@ function threadOfReply(text: string, senderHandle: string): { readonly thread: s
  * with a TL;DR line (shared `tldr.ts`); a person's need not.
  *
  * The owner's mention in a channel, or in a thread under one, may put those it names in the channel
- * (mentionJoins.ts); `joinEvent` is the event that records it there, for the caller to announce.
+ * (mentionJoins.ts); `joinEvent` is the event that records it there, for the caller to announce. A person's reply in a
+ * thread may be passed to the Task reporting there (passToTask.ts): `passedEvent` is the event that carries it into the
+ * Task's workroom, for the caller to announce too.
  *
  * What an agent's Run answers while it is at work elsewhere, it is done with (`settleAnswered`): `parentSeenFrom` says
  * what it has seen before a thread, and `changes` takes the conversations whose receipts that changed.
@@ -110,7 +115,7 @@ export async function sendMessage(
   body: SendMessageBody,
   seen: SeenCursor | undefined,
   { parentSeenFrom, changes = new Set() }: { readonly parentSeenFrom?: number | undefined; readonly changes?: ReceiptChanges } = {},
-): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto }> {
+): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto; readonly passedEvent?: MessageDto }> {
   // A Run that is ended while this transaction is open waits for it; one that has
   // already ended writes nothing.
   const run = sender.run === undefined ? undefined : await holdRunLive(tx, sender.run.id);
@@ -138,6 +143,8 @@ export async function sendMessage(
   const written = mentionedHandles(body.content);
   const handles = namedHandles(written);
   const joinsInto = handles.length === 0 ? undefined : await channelJoinedByMention(tx, sender, conversation);
+  // A person's reply in a thread may be for the Task reporting there: its workroom is locked with the thread (passToTask.ts).
+  const reportBefore = sender.kind === "human" ? await reportAbove(tx, conversation) : undefined;
 
   // From here until commit nobody else can append to this conversation — nor archive it or a thread's parent channel —
   // so what the checks below find is still true when the message is stored.
@@ -145,6 +152,7 @@ export async function sendMessage(
     conversation.id,
     ...(conversation.kind === "thread" ? [conversation.rootId] : []),
     ...(joinsInto === undefined ? [] : [joinsInto.id]),
+    ...(reportBefore === undefined ? [] : [reportBefore.task.workroomId]),
   ]);
   await assertNotArchived(tx, conversation, targetText);
 
@@ -200,16 +208,25 @@ export async function sendMessage(
   if (sender.kind === "agent" && run !== undefined) {
     await settleAnswered(tx, sender.id, run, conversation, stored.convSeq, { seen, parentSeenFrom }, changes);
   }
+  // What the agent saw there it has answered, as the record of who owes a response says (obligations/settle.ts).
+  if (sender.kind === "agent") {
+    const saw = seen ?? { upToSeq: await lastReadSeq(tx, sender.id, conversation.id), messageIds: [] };
+    await settleByReply(tx, sender.id, sender.run?.id, conversation, stored.convSeq, saw);
+  }
+  // After the follows above, which decide whether anyone else hears it.
+  const passed = sender.kind === "human" ? await passToTask(tx, sender, conversation, stored, reportBefore) : undefined;
+  const saved = passed === undefined ? stored : { ...stored, metadata: { ...stored.metadata, [PASSED_TO_TASK_KEY]: passed.taskId } };
   // What people write shows whether those it was for have got it.
-  if (sender.kind === "human") await recordRecipients(tx, stored, conversation);
+  if (sender.kind === "human") await recordRecipients(tx, saved, conversation);
   // After the follows above, which decide what needs whom (docs/DESIGN.md §4.7).
-  await enqueueMessagePush(tx, stored);
+  await enqueueMessagePush(tx, saved);
 
-  const [sent] = await withReceipts(tx, [toMessageDto({ ...stored, senderHandle: sender.handle })]);
+  const [sent] = await withReceipts(tx, [toMessageDto({ ...saved, senderHandle: sender.handle })]);
   if (sent === undefined) throw new Error("A sent message went missing");
-  if (joinsInto === undefined || joined.length === 0) return { message: sent, replayed: false };
+  const passedEvent = passed === undefined ? {} : { passedEvent: toMessageDto({ ...passed.event, senderHandle: sender.handle }) };
+  if (joinsInto === undefined || joined.length === 0) return { message: sent, replayed: false, ...passedEvent };
   const joinEvent = toMessageDto({ ...(await recordJoin(tx, sender, joinsInto, joined, wakeDepth)), senderHandle: sender.handle });
-  return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joined }, joinEvent };
+  return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joined }, joinEvent, ...passedEvent };
 }
 
 /** The Freshness Gate. Call it holding the conversation lock. */

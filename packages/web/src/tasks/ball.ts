@@ -12,6 +12,9 @@ import { splitWaitingPrompt } from "./waitingPrompt.ts";
 
 export type BallKind = BallOn;
 
+/** The overview and the work lists use the same labels for a Task's live state. */
+export const LIVE_STATE: Partial<Record<BallKind, string>> = { working: "working", queue: "queued", time: "scheduled", check_in: "scheduled", nobody: "nobody" };
+
 export interface Ball {
   /** Whose move, in one of five words. */
   readonly state: BallState;

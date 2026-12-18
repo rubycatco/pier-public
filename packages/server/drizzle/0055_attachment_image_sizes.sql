@@ -1,0 +1,3 @@
+ALTER TABLE "attachments" ADD COLUMN "width" integer;--> statement-breakpoint
+ALTER TABLE "attachments" ADD COLUMN "height" integer;--> statement-breakpoint
+ALTER TABLE "attachments" ADD CONSTRAINT "attachments_dimensions_check" CHECK (("attachments"."width" IS NULL AND "attachments"."height" IS NULL) OR ("attachments"."width" IS NOT NULL AND "attachments"."height" IS NOT NULL AND "attachments"."width" > 0 AND "attachments"."height" > 0));

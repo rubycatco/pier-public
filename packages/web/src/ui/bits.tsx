@@ -1,42 +1,20 @@
 /** Small pieces several screens share. */
 
-import {
-  type HumanAvatarSlot,
-  effectiveAvatarSeed,
-  generateHumanPixelAvatar,
-  generatePixelAvatar,
-} from "@pier/shared/protocol";
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEventHandler } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 
 import { Pin, SquareTerminal } from "lucide-react";
 import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { portraitFor } from "../pixel/portraits.ts";
-import { CALLSIGN, SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
 import {
   createWordmarkMorseController,
   type MorseBeaconPhase,
   type WordmarkMorseController,
 } from "../pwa/wordmarkMorse.ts";
-import { getTheme, subscribeTheme } from "../theme.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { CHANNELS_HASH, isPlainLeftClick } from "../routes.ts";
 import { ICONS, type IconName } from "./icons.ts";
-
-const HUMAN_AVATAR_SLOT_FILL: Readonly<Record<HumanAvatarSlot, string>> = {
-  skin: "var(--human-avatar-skin)",
-  skinShade: "var(--human-avatar-skin-shade)",
-  hair: "var(--human-avatar-hair)",
-  hairHi: "var(--human-avatar-hair-hi)",
-  glassesRim: "var(--human-avatar-glasses-rim)",
-  ink: "var(--human-avatar-ink)",
-  cream: "var(--human-avatar-cream)",
-  accent: "var(--human-avatar-accent)",
-  blush: "var(--human-avatar-blush)",
-  coat: "var(--human-avatar-coat)",
-  coatTrim: "var(--human-avatar-coat-trim)",
-};
 
 export type AvatarSize = "icon-sm" | "icon" | "tiny" | "small" | "normal" | "medium" | "large";
 
@@ -54,66 +32,7 @@ function agentRadius(size: AvatarSize) {
   return size === "icon-sm" || size === "icon" ? "rounded-sm" : size === "tiny" ? "rounded-md" : "rounded-lg";
 }
 
-function AgentPixelAvatar({ seed, size }: { readonly seed: string; readonly size: AvatarSize }) {
-  const avatar = useMemo(() => generatePixelAvatar(seed), [seed]);
-  return (
-    <span
-      aria-hidden="true"
-      data-avatar-palette={avatar.palette}
-      data-avatar-species={avatar.species}
-      className={`flex shrink-0 items-center justify-center overflow-hidden ${agentRadius(size)} bg-[var(--avatar-bg)] ring-1 ring-ink-900/10 ring-inset select-none dark:ring-white/12 ${size === "small" ? "size-7 p-0.5" : AVATAR_SIZE[size]}`}
-    >
-      <svg
-        viewBox={`0 0 ${avatar.size} ${avatar.size}`}
-        shapeRendering="crispEdges"
-        className={size === "small" ? "size-6" : AVATAR_SIZE[size]}
-      >
-        {avatar.rects.map((rect) => (
-          <rect
-            key={`${rect.y}-${rect.x}`}
-            x={rect.x}
-            y={rect.y}
-            width={rect.width}
-            height={1}
-            fill={`var(--avatar-${rect.slot})`}
-          />
-        ))}
-      </svg>
-    </span>
-  );
-}
-
-function HumanPixelAvatar({ seed, size }: { readonly seed: string; readonly size: AvatarSize }) {
-  const avatar = useMemo(() => generateHumanPixelAvatar(seed), [seed]);
-  // 28px (size-7) uses viewBox="-1 -1 14 14" (2× crisp pixels) with 1px bottom bleed so shoulders stay flush to the circle.
-  const useBleed = size === "small";
-  const viewBox = useBleed ? "-1 -1 14 14" : `0 0 ${avatar.size} ${avatar.size}`;
-  const rects = useBleed ? [...avatar.rects, ...avatar.bottomBleedRects] : avatar.rects;
-  return (
-    <span
-      aria-hidden="true"
-      data-human-avatar-palette={avatar.palette}
-      data-human-avatar-hair={avatar.hair}
-      data-human-avatar-outfit={avatar.outfit}
-      className={`flex shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--human-avatar-bg)] ring-1 ring-ink-950/16 ring-inset select-none dark:ring-white/18 ${AVATAR_SIZE[size]}`}
-    >
-      <svg viewBox={viewBox} shapeRendering="crispEdges" className={AVATAR_SIZE[size]}>
-        {rects.map((rect) => (
-          <rect
-            key={`${rect.y}-${rect.x}`}
-            x={rect.x}
-            y={rect.y}
-            width={rect.width}
-            height={1}
-            fill={HUMAN_AVATAR_SLOT_FILL[rect.slot]}
-          />
-        ))}
-      </svg>
-    </span>
-  );
-}
-
-/** People are round and agents are square in both themes. */
+/** People have round portraits and agents have square ones. */
 export function Avatar({
   handle,
   agent,
@@ -125,26 +44,18 @@ export function Avatar({
   readonly size?: AvatarSize;
   readonly seed?: string | null | undefined;
 }) {
-  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
   // A renamed agent looks as it did: its default is drawn from the handle it had first (agents/firstHandles.ts).
   const known = useSyncExternalStore(subscribeFirstHandles, firstHandles, firstHandles);
   const first = avatarHandleOf(known, handle);
-  const portrait = portraitFor(theme, first, agent, seed);
-  if (portrait !== undefined) {
-    const radius = agent ? agentRadius(size) : "rounded-full";
-    return (
-      <span
-        aria-hidden="true"
-        data-portrait={portrait}
-        className={`block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
-      />
-    );
-  }
-  const resolvedSeed = effectiveAvatarSeed(first, seed);
-  if (agent) {
-    return <AgentPixelAvatar seed={resolvedSeed} size={size} />;
-  }
-  return <HumanPixelAvatar seed={resolvedSeed} size={size} />;
+  const portrait = portraitFor(first, agent, seed);
+  const radius = agent ? agentRadius(size) : "rounded-full";
+  return (
+    <span
+      aria-hidden="true"
+      data-portrait={portrait}
+      className={`block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
+    />
+  );
 }
 
 export function AgentTag() {
@@ -165,10 +76,12 @@ export interface Unread {
 }
 
 /** The count of what is unread, red when the reader is mentioned. Nothing when nothing is unread. */
-export function UnreadBadge({ unread, className = "", sidebar = false }: {
+export function UnreadBadge({ unread, className = "", sidebar = false, unit }: {
   readonly unread: Unread | undefined;
   readonly className?: string;
   readonly sidebar?: boolean;
+  /** A word after the number where a bare number could be read as something else: `3 new`. */
+  readonly unit?: string | undefined;
 }) {
   if (unread === undefined || unread.count <= 0) return null;
   const mention = sidebar ? "bg-red-600 text-white md:bg-[#bf2142] md:dark:bg-signal-300 md:dark:text-ink-950" : "bg-red-600 text-white";
@@ -180,17 +93,18 @@ export function UnreadBadge({ unread, className = "", sidebar = false }: {
       {unread.mentioned ? "@ " : ""}
       {unread.count}
       {unread.capped ? "+" : ""}
+      {unit ? ` ${unit}` : ""}
     </span>
   );
 }
 
-/** Activity includes the counts shown on Board and Docs, along with unread thread replies. */
+/** What waits on the reader on Board or Docs: a count, or a quiet dot for passive unread activity. */
 export function ActionBadge({
   indicator,
   suffix,
 }: {
   readonly indicator: SidebarActionIndicator | undefined;
-  readonly suffix?: "total" | "for you";
+  readonly suffix?: "for you";
 }) {
   if (indicator === undefined || indicator.kind === "none") return null;
   if (indicator.kind === "dot") {
@@ -200,11 +114,10 @@ export function ActionBadge({
       </span>
     );
   }
-  const tone = suffix === "total"
-    ? "font-medium text-ink-500 group-aria-[current=page]:text-ink-100 dark:text-ink-400"
-    : "action-badge rounded-md bg-signal-50 px-1.5 py-0.5 font-semibold text-signal-800 dark:bg-signal-950 dark:text-signal-100";
   return (
-    <span className={`inline-flex shrink-0 items-center gap-1 text-xs tabular-nums ${tone} ${suffix ? "ml-auto" : ""}`}>
+    <span
+      className={`action-badge inline-flex shrink-0 items-center gap-1 rounded-md bg-signal-50 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-signal-800 dark:bg-signal-950 dark:text-signal-100 ${suffix ? "ml-auto" : ""}`}
+    >
       <span aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}>
         {indicator.count}
         {indicator.capped ? "+" : ""}
@@ -279,65 +192,12 @@ export const TONE = {
 export const REF =
   "inline-flex shrink-0 items-center rounded-sm border border-ink-300/80 px-1 font-mono text-[11px] leading-4 font-medium text-ink-500 tabular-nums dark:border-ink-700 dark:text-ink-400";
 
-/** The upper left dot of the Callsign mark flashes when the viewer clicks it in the wordmark. */
-export function PierMark({
-  className = "size-5",
-  large = false,
-  beaconPhase = "idle",
-  onBeaconClick,
-}: {
-  readonly className?: string;
-  readonly large?: boolean;
-  readonly beaconPhase?: MorseBeaconPhase | undefined;
-  onBeaconClick?(): void;
-}) {
-  const { path, beaconY } = large ? CALLSIGN : SMALL_CALLSIGN;
-  const showRing = beaconPhase === "on" || beaconPhase === "acknowledged";
-  const beaconClass =
-    beaconPhase === "off"
-      ? "fill-beacon opacity-20 transition-opacity duration-75"
-      : "fill-beacon";
-  return (
-    <svg
-      aria-hidden="true"
-      viewBox="0 0 24 24"
-      fill="none"
-      data-pier-mark=""
-      data-beacon-phase={beaconPhase === "idle" ? undefined : beaconPhase}
-      className={`shrink-0 ${className}`}
-    >
-      {showRing && (
-        <circle
-          cx={4}
-          cy={beaconY}
-          r={3.4}
-          fill="none"
-          strokeWidth={1.2}
-          className={beaconPhase === "on" ? "stroke-signal-400/85" : "stroke-signal-500/55"}
-        />
-      )}
-      <path d={path} fill="currentColor" />
-      <circle cx={4} cy={beaconY} r={showRing ? 1.9 : 4} className={beaconClass} />
-      {onBeaconClick !== undefined && (
-        <rect
-          y={beaconY - 6}
-          width={10}
-          height={12}
-          fill="transparent"
-          className="cursor-pointer"
-          onClick={(event) => {
-            event.stopPropagation();
-            onBeaconClick();
-          }}
-        />
-      )}
-    </svg>
-  );
+export function PierMark({ className }: { readonly className: string }) {
+  return <span aria-hidden="true" data-pier-mark="" className={`block shrink-0 ${className}`} />;
 }
 
-/** Clicking the beacon flashes `PIER` in Morse code in either theme. */
+/** Clicking the beacon flashes `PIER` in Morse code. */
 export function Wordmark({ large = false }: { readonly large?: boolean }) {
-  const theme = useSyncExternalStore(subscribeTheme, getTheme, getTheme);
   const [beaconPhase, setBeaconPhase] = useState<MorseBeaconPhase>("idle");
   const mountedRef = useRef(true);
   const morseRef = useRef<WordmarkMorseController | undefined>(undefined);
@@ -360,28 +220,14 @@ export function Wordmark({ large = false }: { readonly large?: boolean }) {
     morseRef.current.trigger();
   }, []);
 
-  if (theme === "pixel-pier") {
-    return (
-      <button
-        type="button"
-        aria-label="Flash Pier in Morse code"
-        className={`pixel-wordmark ${large ? "w-[138px]" : "w-[92px]"}`}
-        data-beacon-phase={beaconPhase}
-        onClick={handleBeaconClick}
-      />
-    );
-  }
-
   return (
-    <span className={`flex items-center gap-[0.16em] font-serif leading-none font-[710] tracking-[-0.035em] text-brand lowercase ${large ? "text-[32px]" : "text-[24px]"}`}>
-      <PierMark
-        className="size-[0.8em]"
-        large={large}
-        beaconPhase={beaconPhase}
-        onBeaconClick={handleBeaconClick}
-      />
-      Pier
-    </span>
+    <button
+      type="button"
+      aria-label="Flash Pier in Morse code"
+      className={`pixel-wordmark ${large ? "w-[138px]" : "w-[92px]"}`}
+      data-beacon-phase={beaconPhase}
+      onClick={handleBeaconClick}
+    />
   );
 }
 
@@ -416,6 +262,7 @@ export function BackLink({
   label = "Back to all conversations",
   always = false,
   until = "md",
+  children = <Icon name="back" />,
   className = "",
   onClick,
 }: {
@@ -423,13 +270,14 @@ export function BackLink({
   readonly label?: string;
   readonly always?: boolean;
   readonly until?: "md" | "lg";
+  readonly children?: ReactNode;
   readonly className?: string;
   readonly onClick?: MouseEventHandler<HTMLAnchorElement>;
 }) {
   const visibility = always ? "" : until === "lg" ? "lg:hidden" : "md:hidden";
   return (
     <a href={href} onClick={onClick} aria-label={label} className={`${ICON_BUTTON} -ml-1.5 ${visibility} ${className}`}>
-      <Icon name="back" />
+      {children}
     </a>
   );
 }

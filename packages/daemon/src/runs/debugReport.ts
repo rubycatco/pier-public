@@ -23,14 +23,14 @@ import {
 } from "@pier/shared/protocol";
 
 import { json, type LocalRequest, type ProxyAnswer } from "../proxy/runProxy.ts";
-import type { DebugLog } from "./debugLog.ts";
+import type { DebugLogView } from "./debugLog.ts";
 
 /** Refusals of the server that answer what the agent asked about: given back to it rather than reported. */
 const ABOUT_REFUSALS: ReadonlySet<string> = new Set(["INVALID_REQUEST", "CONVERSATION_NOT_FOUND", "TASK_NOT_FOUND"]);
 const VERSION_TIMEOUT_MS = 3_000;
 
 export interface DebugReportOptions {
-  readonly log: DebugLog;
+  readonly log: DebugLogView;
   /** This daemon's version (its package's). */
   readonly daemonVersion: string;
   readonly serverUrl: string;
@@ -47,7 +47,7 @@ export async function answerDebugReport(request: LocalRequest, options: DebugRep
   if (typeof asked !== "object" || Object.keys(asked).some((key) => key !== "about") || (asked.about !== undefined && typeof asked.about !== "string")) {
     return json(400, refusal("INVALID_REQUEST", "Send { about? } and nothing else: a report holds no words, so that it may be posted anywhere."));
   }
-  const run = options.log.run(request.runId);
+  const run = await options.log.run(request.runId);
   const now = options.now ?? (() => new Date());
 
   const [fromServer, version] = await Promise.all([
@@ -74,7 +74,7 @@ export async function answerDebugReport(request: LocalRequest, options: DebugRep
     generated_at: now().toISOString(),
     versions: { server: version, daemon: options.daemonVersion, node: process.version, runtime: run?.runtime ?? "unknown" },
     runtime_session: sessionShown ? (options.sessionOf?.(request.runId) ?? null) : null,
-    errors: handle === undefined ? [] : options.log.errorsOf(handle),
+    errors: handle === undefined ? [] : await options.log.errorsOf(handle),
     server_part: serverPart,
     truncated: false,
     ...(server === undefined

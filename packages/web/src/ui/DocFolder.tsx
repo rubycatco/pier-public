@@ -368,8 +368,8 @@ export function DocFolderTreeNav({
     () => new Map(),
   );
   const effectiveExpanded = useMemo(
-    () => openDocFolders(turned, selection),
-    [selection, turned],
+    () => openDocFolders(turned, selection, tree),
+    [selection, tree, turned],
   );
   const toggle = useCallback(
     (path: string) =>
@@ -424,10 +424,10 @@ export function DocFolderTreeNav({
             <a
               href={hashForDocs({ folder: null, status, home })}
               aria-current={selection === null ? "page" : undefined}
-              className={`${TREE_ROW} gap-1.5 py-1 pl-1.5 italic ${treeRowTone(selection === null)}`}
+              className={`${TREE_ROW} gap-1.5 py-1 pl-1.5 ${treeRowTone(selection === null)}`}
             >
               <span aria-hidden="true" className="size-3.5 shrink-0" />
-              <span className="min-w-0 truncate">Unfiled</span>
+              <span className={`min-w-0 truncate ${selection === null ? "" : "text-ink-500 dark:text-ink-400"}`}>Unfiled</span>
               <TreeCount count={tree.unfiled} />
             </a>
           </li>

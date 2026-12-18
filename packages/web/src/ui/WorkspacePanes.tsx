@@ -1,8 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
-import type { MessageDto } from "@pier/shared/protocol";
 
 import { withMessage } from "../routeHash.ts";
-import { paneHref, paneRoute, traceHash } from "../paneRoute.ts";
+import { paneHref, paneRoute } from "../paneRoute.ts";
 import { currentPushedFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
 import { LINK } from "./bits.tsx";
@@ -10,9 +9,8 @@ import { KeptChatHost } from "./KeptChatHost.tsx";
 import { KeepDetailOpen } from "./KeepOpen.tsx";
 import type { MenuAction } from "./kit.tsx";
 import { Conversation } from "./Conversation.tsx";
-import { LazyMessageTracePaneSlot, LazyTaskPaneSlot } from "./LazyPanels.tsx";
+import { LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
-import type { MessageTraceTarget } from "./MessageTracePane.tsx";
 import { PaneContext, subscribePaneLayout, widePaneLayout } from "./PaneContext.ts";
 import { useCompactViewport } from "./session.ts";
 import { SidePane, sidePaneMainClass } from "./SidePane.tsx";
@@ -22,10 +20,10 @@ const Doc = createLazyComponent(async () => (await import("./DocPage.tsx")).DocP
 
 const blockDismiss = '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
 
-/** The parent stays mounted. Only the detail, and optionally its wake trace, change on navigation. */
+/** The parent stays mounted. Only the detail changes on navigation. */
 export function WorkspacePanes({ hash, children }: { readonly hash: string; readonly children: ReactNode }) {
   const route = useMemo(() => paneRoute(hash), [hash]);
-  const { base, open, task, detail, trace, withoutTrace } = route;
+  const { base, open, task, detail } = route;
   const wide = useSyncExternalStore(subscribePaneLayout, widePaneLayout);
   const [splitRequested, setDocked] = useState(false);
   // A split can resume after a resize, but below lg the primary page is hidden and cannot be read.
@@ -40,16 +38,14 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const floating = open && (!docked || maximized);
   const opener = useRef<HTMLElement | null>(null);
   const keepScroll = useKeepScroll(open);
-  const traceOpener = useRef<HTMLElement | null>(null);
-  const inspected = useRef<MessageTraceTarget | undefined>(undefined);
   const last = useRef(route);
   const focusComposer = useRef<HTMLElement | null>(null);
 
   // Only entries we pushed ourselves can safely go back. A pasted or bookmarked link has no such parent.
   const close = useCallback(() => {
     if (history.state?.pierPane === location.hash || currentPushedFrom() !== undefined) history.back();
-    else navigateHash(trace ? withoutTrace : base, "replace");
-  }, [base, trace, withoutTrace]);
+    else navigateHash(base, "replace");
+  }, [base]);
 
   const visit = useCallback((next: string, nested: boolean, state?: object) => {
     if (next === location.hash) return;
@@ -68,15 +64,6 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     visit(next, inside, review?.startsWith("D-") ? { activityComments: review, fromActivity: base } : undefined);
   }, [base, visit]);
 
-  const inspect = useCallback((message: MessageDto | string, where = "", trigger?: HTMLElement | null) => {
-    const target = typeof message === "string" ? { messageId: message } : {
-      messageId: message.id, preview: message, conversationHint: { conversationId: message.conversation_id, target: where },
-    };
-    traceOpener.current = trigger ?? null;
-    inspected.current = target;
-    visit(traceHash(withoutTrace, target.messageId), !trace);
-  }, [trace, visit, withoutTrace]);
-
   useLayoutEffect(() => {
     const prev = last.current;
     last.current = route;
@@ -88,17 +75,15 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     if (prev.open && !open && focusComposer.current?.isConnected) {
       focusComposer.current.focus({ preventScroll: true });
       focusComposer.current = null;
-    } else if (prev.trace && !trace && prev.withoutTrace === hash) {
-      traceOpener.current?.focus({ preventScroll: true });
     } else if (prev.open && !open && prev.base === base) {
       opener.current?.focus({ preventScroll: true });
       opener.current = null;
     }
-  }, [route, base, hash, open, trace, close]);
+  }, [route, base, open, close]);
 
   const context = useMemo(() => ({
-    ...route, floating, docked, maximized, setDocked, setMaximized, show, inspect, close,
-  }), [route, floating, docked, maximized, show, inspect, close]);
+    ...route, floating, docked, maximized, setDocked, setMaximized, show, close,
+  }), [route, floating, docked, maximized, show, close]);
 
   const pressed = useRef<EventTarget | null>(null);
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -127,10 +112,10 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const onToggleMaximize = () => setMaximized((now) => !now);
   const shell = { maximized, onToggleMaximize, onClose: close };
   const source = placeFromHash(base);
-  const supportsPanes = source && ["today", "activity", "board", "conversation", "doc", "debug", "manage"].includes(source.kind);
+  const supportsPanes = source && ["today", "activity", "board", "conversation", "doc", "manage"].includes(source.kind);
   const backLabel = source?.kind === "today" ? "Back to Today" : source?.kind === "board" ? "Back to Board"
     : source?.kind === "activity" ? "Back to Activity" : source?.kind === "conversation" ? `Back to ${source.target}`
-    : source?.kind === "debug" ? "Back to Debug" : "Back to Doc";
+    : "Back to Doc";
   const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section, detail.heading) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
   const title = detail?.kind === "doc" ? detail.ref : detail?.target ?? "";
   const isThread = detail?.kind === "conversation" && threadOf(detail.target) !== undefined;
@@ -153,15 +138,15 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
         )}
         {task && (
           <LazyTaskPaneSlot
-            key={task} taskRef={task} backHref={base} backLabel={backLabel} hidden={Boolean(trace)}
+            key={task} taskRef={task} backHref={base} backLabel={backLabel}
             onOpenTask={(ref) => show(hashForTarget(ref), null, true)}
-            onDebug={inspect} debugMessageId={trace} {...shell}
+            {...shell}
           />
         )}
         {detail && (isThread ? conversation : (
           <DetailPane
             key={title} title={title} href={href} chat={detail.kind === "conversation" ? detail.target : undefined}
-            backHref={base} backLabel={backLabel} hidden={Boolean(trace)} {...shell}
+            backHref={base} backLabel={backLabel} {...shell}
           >
             {detail.kind === "doc" ? (
               <LazySlot resetKey={detail.ref} label="this Doc">
@@ -170,12 +155,6 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
             ) : conversation}
           </DetailPane>
         ))}
-        {trace && (
-          <LazyMessageTracePaneSlot
-            key={trace} target={inspected.current?.messageId === trace ? inspected.current : { messageId: trace }}
-            {...shell}
-          />
-        )}
       </div>
     </PaneContext>
   ) : children;
@@ -193,7 +172,6 @@ function DetailPane({ title, href, chat, children, ...pane }: {
   readonly chat: string | undefined;
   readonly backHref: string;
   readonly backLabel: string;
-  readonly hidden: boolean;
   readonly maximized: boolean;
   onToggleMaximize(): void;
   onClose(): void;

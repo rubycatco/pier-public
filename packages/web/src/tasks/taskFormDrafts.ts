@@ -132,7 +132,7 @@ export interface TaskFormDraftStore {
   /** Keeps what is chosen on a card of several questions for `request`; none forgets it. */
   writePicks(taskRef: string, drafts: readonly QuestionDraft[] | undefined, request: string | null): void;
   /** Forgets the reply box, its note and what was chosen on a card of questions: once answered, or given up. */
-  clearDecision(taskRef: string): void;
+  clearDecision(taskRef: string, request?: string | null): void;
   /** Opens or collapses (`status = undefined`) a closing move, keeping any unsent conclusion. */
   chooseClosing(taskRef: string, status: TaskStatus | undefined): void;
   writeConclusion(taskRef: string, conclusion: string): void;
@@ -241,12 +241,20 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
       put(key, { ...current, picks: drafts === undefined ? undefined : { request, drafts } });
     },
-    clearDecision(taskRef) {
+    clearDecision(taskRef, request) {
       if (disposed) return;
       const key = keyOf(taskRef);
       const current = held.get(key);
       if (current === undefined) return;
-      put(key, { ...current, decision: undefined, noteRequest: undefined, note: "", picks: undefined });
+      // A late success must not discard the reply to a newer question on the same Task.
+      const clearNote = request === undefined || current.noteRequest === request;
+      put(key, {
+        ...current,
+        decision: request === undefined || current.decision?.request === request ? undefined : current.decision,
+        noteRequest: clearNote ? undefined : current.noteRequest,
+        note: clearNote ? "" : current.note,
+        picks: request === undefined || current.picks?.request === request ? undefined : current.picks,
+      });
     },
     chooseClosing(taskRef, status) {
       if (disposed) return;

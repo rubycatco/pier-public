@@ -226,7 +226,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await signIn(page);
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
 
-      const cardSelector = `a[data-task-card="${answerTaskRef}"]`;
+      const cardSelector = `a[data-task-open="${answerTaskRef}"]`;
       const card = page.locator(cardSelector);
       await card.waitFor();
       await card.focus();
@@ -276,7 +276,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       // The second Escape goes back through browser history before restoring focus to the Board card.
       await page.keyboard.press("Escape");
       await expect.poll(() => taskPane.count()).toBe(0);
-      expect(await activeElementAttr(page, "data-task-card")).toBe(answerTaskRef);
+      expect(await activeElementAttr(page, "data-task-open")).toBe(answerTaskRef);
 
       // Reopen from the focused card with Enter, then open Answer… -> draft is intact.
       await page.keyboard.press("Enter");
@@ -293,7 +293,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.locator('header h1:has-text("Board")').click();
       await page.keyboard.press("Escape");
       await expect.poll(() => taskPane.count()).toBe(0);
-      expect(await activeElementAttr(page, "data-task-card")).toBe(answerTaskRef);
+      expect(await activeElementAttr(page, "data-task-open")).toBe(answerTaskRef);
 
       // Reopen once more to confirm Ask draft also survived closing and reopening the Task sidebar.
       await page.keyboard.press("Enter");
@@ -306,7 +306,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
     }
   }, 35_000);
 
-  it("keeps Thread open when Esc dismisses an image preview, wake trace sidebar, or @ mention list, and opens ? shortcuts outside inputs", async ({ web }) => {
+  it("keeps Thread open when Esc dismisses an image preview, message menu, or @ mention list, and opens ? shortcuts outside inputs", async ({ web }) => {
     const { browser, server, signIn, workspace } = web;
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -338,19 +338,12 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await previewDialog.waitFor({ state: "detached" });
       expect(await threadPane.isVisible()).toBe(true);
 
-      // 2. Thread → MessageTracePane (Debug): even with focus outside the sidebar, 1st Esc closes trace and reveals Thread.
-      const threadMoreButton = threadPane.locator('button[aria-label^="More actions for message"]').first();
-      await threadMoreButton.click();
-      await page.getByRole("menuitem", { name: "Debug" }).click();
-
-      const tracePane = page.locator('section[aria-label*="Debug wake timeline"]');
-      await tracePane.waitFor();
-      expect(await threadPane.isHidden()).toBe(true);
-
-      // Click outside the right sidebar in the main channel header, then press Esc once.
-      await page.locator(`header h1:has-text("${channel.slice(1)}")`).click();
+      // 2. The thread menu still offers message actions, and Escape leaves the thread open.
+      await threadPane.locator('button[aria-label^="More actions for message"]').first().click();
+      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
+      expect(await page.getByRole("menuitem", { name: "Debug" }).count()).toBe(0);
       await page.keyboard.press("Escape");
-      await expect.poll(() => tracePane.count()).toBe(0);
+      await page.getByRole("menu").waitFor({ state: "hidden" });
       expect(await threadPane.isVisible()).toBe(true);
 
       // 3. Thread Composer → @ Mention list: 1st Esc dismisses @ mentions only; 2nd Esc closes Thread and returns focus to thread trigger.
@@ -443,20 +436,6 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await agentDetails.waitFor();
       await agentDetails.getByRole("tab", { name: "Usage" }).click();
       await agentDetails.locator('section[aria-label="Usage"]').waitFor();
-
-      // Opening a wake trace overlay above Agent Details peels cleanly on 1st Esc and restores the selected Usage tab.
-      const dmMoreButton = page.locator('button[aria-label^="More actions for message"]').first();
-      if ((await dmMoreButton.count()) > 0) {
-        await dmMoreButton.click();
-        await page.getByRole("menuitem", { name: "Debug" }).click();
-        const dmTracePane = page.locator('section[aria-label*="Debug wake timeline"]');
-        await dmTracePane.waitFor();
-        expect(await agentDetails.isHidden()).toBe(true);
-        await page.keyboard.press("Escape");
-        await expect.poll(() => dmTracePane.count()).toBe(0);
-        expect(await agentDetails.isVisible()).toBe(true);
-        expect(await agentDetails.getByRole("tab", { name: "Usage" }).getAttribute("aria-selected")).toBe("true");
-      }
 
       await page.keyboard.press("Escape");
       await expect.poll(() => agentDetails.count()).toBe(0);

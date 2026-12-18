@@ -85,8 +85,56 @@ describe("unwrapShell", () => {
 });
 
 describe("cleanToolOutput", () => {
+  const BASH = { tool: "Bash", ok: true };
+  const AGY = { tool: "run_command", ok: true };
+
   it("drops the runtime's cwd reset lines and trailing blank lines", () => {
-    expect(cleanToolOutput("a\nb\nShell cwd was reset to /Users/x/.pier/agents/muse\n\n")).toBe("a\nb");
+    expect(cleanToolOutput("a\nb\nShell cwd was reset to /Users/x/.pier/agents/muse\n\n", BASH)).toEqual({ text: "a\nb" });
+  });
+
+  it("reads Antigravity's exit line on a command as the exit code, and an output that is only that as no output", () => {
+    expect(cleanToolOutput("Command exited with code 0.\n\nCommand output:\n@bob  agent\n@keel agent\n", AGY)).toEqual({ text: "@bob  agent\n@keel agent", exitCode: 0 });
+    expect(cleanToolOutput("Command exited with code 1.\n\nCommand output:\nError: no such file", AGY)).toEqual({ text: "Error: no such file", exitCode: 1 });
+    expect(cleanToolOutput("Command exited with code 0.", AGY)).toEqual({ text: "", exitCode: 0 });
+  });
+
+  it("says when Antigravity left out the middle of a long output, without where it kept the whole", () => {
+    const output = [
+      "The tool's output was truncated due to being too long. You can find the full output in a file at file:///Users/ada/.gemini/antigravity-cli/brain/7634/.system_generated/steps/31/output.txt",
+      "",
+      "Here is a preview with the middle of the output truncated:",
+      "Command exited with code 0.",
+      "",
+      "Command output:",
+      "first",
+      "<truncated 2741 bytes>",
+      "last",
+    ].join("\n");
+    expect(cleanToolOutput(output, AGY)).toEqual({ text: "first\n<truncated 2741 bytes>\nlast", exitCode: 0, cut: "middle left out by its runtime" });
+  });
+
+  it("reads Claude Code's wrapping: a long output kept in a file, a failed command's exit code, and no output", () => {
+    const persisted = "<persisted-output>\nOutput too large (35.7KB). Full output saved to: /Users/ada/.claude/projects/x/tool-results/b1.txt\n\nPreview (first 2KB):\nD-7  Notes\n│ line\n...\n</persisted-output>";
+    expect(cleanToolOutput(persisted, BASH)).toEqual({ text: "D-7  Notes\n│ line", cut: "cut short by its runtime (35.7KB in all)" });
+    expect(cleanToolOutput("Exit code 1\nError: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL", { tool: "Bash", ok: false })).toEqual({ text: "Error: ERR_PNPM_RECURSIVE_EXEC_FIRST_FAIL", exitCode: 1 });
+    expect(cleanToolOutput("Exit code 2", { tool: "Bash", ok: false })).toEqual({ text: "", exitCode: 2 });
+    expect(cleanToolOutput("(Bash completed with no output)", BASH)).toEqual({ text: "" });
+  });
+
+  it("keeps the same words when the call printed them: a successful command, a file read, or another runtime's tool", () => {
+    // A successful read of a file that begins so, and a successful command that prints it (T-1174:12).
+    const said = "Exit code 1\nIndicates a syntax error";
+    for (const call of [{ tool: "read_file", ok: true }, { tool: "Read", ok: true }, BASH, { tool: "Bash" }, { tool: "commandExecution", ok: false }]) {
+      expect(cleanToolOutput(said, call)).toEqual({ text: said });
+    }
+    expect(cleanToolOutput("Command exited with code 0.\n\nCommand output:\nx", { tool: "read_file", ok: true })).toEqual({ text: "Command exited with code 0.\n\nCommand output:\nx" });
+    expect(cleanToolOutput("(Bash completed with no output)", { tool: "Read", ok: true })).toEqual({ text: "(Bash completed with no output)" });
+    const notice = "The tool's output was truncated due to being too long. You can find the full output in a file at file:///tmp/notes.txt\n\nHere is a preview with the middle of the output truncated:\nx";
+    expect(cleanToolOutput(notice, BASH)).toEqual({ text: notice });
+  });
+
+  it("leaves an output that only mentions such words further on as it is", () => {
+    expect(cleanToolOutput("grep found: Command exited with code 0.\nExit code 1", AGY)).toEqual({ text: "grep found: Command exited with code 0.\nExit code 1" });
   });
 });
 

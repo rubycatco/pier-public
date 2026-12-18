@@ -3,8 +3,8 @@
  * and phone (375x812, coarse-pointer touch, zero horizontal overflow) (T-160):
  *
  * 1. A row of small avatars renders only under the signed-in person's latest loaded chat message
- *    that has recipients, one per recipient (dimmed while `pending`), and is not displaced by a
- *    plain broadcast without recipients or another person's message (T-929).
+ *    that has recipients, one per recipient (dimmed while `pending`). A confirmed broadcast
+ *    replaces all but the thinking avatars with a hint on the new message (T-1101).
  * 2. Scenario A: two consecutive own messages mentioning the same actor where the first remains
  *    `pending` and the second is `read` — inline receipt appears only on the second message, and
  *    opening `"⋯ → Receipts"` on each message (including via keyboard) reports that message's own
@@ -20,6 +20,9 @@
  * 5. Scenario D (T-948): a called agent at work in the message's thread shows that on its avatar, so the working line
  *    under the message leaves it out and names only agents the avatars do not cover; another person, who sees no
  *    avatars on the owner's message, still sees everyone on the working line.
+ * 6. Scenario E (T-1101): a phone shows the hint on a new Doc Discussion message until someone answers it.
+ * 7. Scenario F (T-1174): the live transcript says how full the Run's context is, and opening a step's output keeps
+ *    that step in view rather than following the transcript to its end, until the reader scrolls back there.
  */
 
 import { expect } from "vitest";
@@ -29,6 +32,19 @@ import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, createConversation, type TestActor } from "../packages/server/src/db/testing.ts";
 import { markReadMessages, markReceived } from "../packages/server/src/messages/receipts.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+/** Antigravity's command number `n` in a transcript, printing 30 + n lines, so each output's button is named apart. */
+function antigravityStep(n: number): RunLogsResponse["entries"][number] {
+  return {
+    at: new Date().toISOString(),
+    kind: "tool",
+    tool: "run_command",
+    input: JSON.stringify({ CommandLine: `pier usage --step ${n}`, WaitMsBeforeAsync: 5000, toolSummary: `Step ${n}` }),
+    output: `Command exited with code 0.\n\nCommand output:\n${Array.from({ length: 30 + n }, (_, line) => `step ${n} line ${line + 1}`).join("\n")}`,
+    ok: true,
+    exit_code: 0,
+  };
+}
 
 describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () => {
   let otherHuman: TestActor;
@@ -73,7 +89,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
   }, 60_000);
 
   it(
-    "scenario A (desktop + keyboard): shows inline receipt only on the latest own message with recipients and preserves each message's own receipt state in ⋯ -> Receipts",
+    "scenario A (desktop + keyboard): replaces the last receipt after a confirmed broadcast and preserves each message's own receipt state in ⋯ -> Receipts",
     async ({ web: { api, browser, database, server, signIn, workspace } }) => {
       const encodedA = encodeURIComponent(channelA);
 
@@ -105,7 +121,7 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         await markReadMessages(tx, agentAlpha.id, [secondOwn.id], new Set());
       });
 
-      // Plain broadcast without recipients: must not displace secondOwn's inline receipt and must not expose ⋯ -> Receipts.
+      // No recipients: wait for the trace before displacing secondOwn's inline receipt.
       const broadcastOwn = (
         await api<SendMessageResponse>("POST", `/api/conversations/${encodedA}/messages`, {
           content: "Ordinary broadcast with no recipients",
@@ -117,6 +133,19 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         serviceWorkers: "block",
       });
       const page = await context.newPage();
+      let recorded = false;
+      let requests = 0;
+      let announceTrace: () => void;
+      await page.routeWebSocket("**/ws/web", (ws) => {
+        ws.connectToServer();
+        announceTrace = () => ws.send(JSON.stringify({ type: "trace:new" }));
+      });
+      await page.route(`**/api/debug/messages/${broadcastOwn.id}/trace`, (route) => {
+        requests++;
+        if (recorded) return route.continue();
+        const { id, conversation_id, conv_seq } = broadcastOwn;
+        return route.fulfill({ json: { message: { id, conversation_id, conv_seq }, traces: [] } });
+      });
 
       try {
         await signIn(page, workspace.owner.token);
@@ -132,6 +161,16 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         expect(await secondRowInline.getAttribute("aria-label")).toBe(`Receipts: @${agentAlpha.handle} has read it`);
         expect(await secondRowInline.locator(`[data-receipt-avatar="${agentAlpha.handle}"]`).getAttribute("data-receipt-state")).toBe("read");
         expect(await page.locator("ol").textContent()).not.toContain("✓");
+
+        const hint = page.locator(`li[data-conv-seq="${broadcastOwn.conv_seq}"]`).getByText("No agent was woken. Mention one with @.");
+        expect(requests).toBeGreaterThan(0);
+        expect(await hint.count()).toBe(0);
+        recorded = true;
+        announceTrace!();
+        await hint.waitFor();
+        expect(await inlineReceipts.count()).toBe(0);
+        const confirmed = requests;
+        announceTrace!();
 
         // Plain broadcast and other human's message do NOT offer "Receipts" in their ⋯ menus.
         for (const seq of [otherMsg.conv_seq, broadcastOwn.conv_seq]) {
@@ -175,6 +214,13 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         expect(await secondActorRow.getAttribute("data-receipt-state")).toBe("read");
         expect(await secondActorRow.textContent()).toContain("Seen");
         await dialog.getByRole("button", { name: "Close" }).click();
+        expect(requests).toBe(confirmed);
+
+        const next = (await api<SendMessageResponse>("POST", `/api/conversations/${encodedA}/messages`, {
+          content: `@${agentAlpha.handle} please take a look.`,
+        })).message;
+        await page.locator(`li[data-conv-seq="${next.conv_seq}"] [data-receipt-avatar="${agentAlpha.handle}"]`).waitFor();
+        expect(await hint.count()).toBe(0);
       } finally {
         await context.close();
       }
@@ -369,6 +415,11 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
         const card = page.getByRole("dialog", { name: `Live transcript of @${agentBravo.handle}` });
         await card.getByText("Reading the thread before I answer.").waitFor({ timeout: 10_000 });
         expect(await card.textContent()).toContain(`@${agentBravo.handle} is thinking`);
+        await page.mouse.move(0, 0);
+        await api("POST", `/api/conversations/${encodeURIComponent("#receipts-c")}/messages`, { content: "One more thing." });
+        await page.getByText("No agent was woken. Mention one with @.").waitFor();
+        expect(await bravo.getAttribute("data-receipt-state")).toBe("thinking");
+        expect(await row.locator("[data-receipt-avatar]").count()).toBe(1);
       } finally {
         await context.close();
       }
@@ -471,5 +522,148 @@ describeWeb("Message receipts on desktop and 375px phone in WebKit (T-160)", () 
       }
     },
     60_000,
+  );
+
+  it(
+    "scenario F (desktop, T-1174): shows the context's fill, and opening a step's output keeps it in view instead of following to the end",
+    async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+      const { conversation, golf } = await database.db.transaction(async (tx) => {
+        const g = await createActor(tx, "agent");
+        const channel = await createConversation(tx, { kind: "channel", name: "receipts-f" }, [workspace.ownerId, g.id]);
+        return { conversation: channel, golf: g };
+      });
+      const asked = (
+        await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent("#receipts-f")}/messages`, {
+          content: `@${golf.handle} what did the agents spend this fortnight?`,
+        })
+      ).message;
+      const runId = await database.db.transaction(async (tx) => {
+        await markReceived(tx, golf.id, [asked.id], new Set());
+        const [run] = await tx
+          .insert(schema.runs)
+          .values({
+            agentId: golf.id,
+            targetConversationId: conversation.id,
+            runnerId: workspace.runnerId,
+            runtime: "antigravity",
+            status: "running",
+            startedAt: new Date(Date.now() - 60_000),
+            leaseExpiresAt: new Date(Date.now() + 10 * 60_000),
+          })
+          .returning({ id: schema.runs.id });
+        const [trace] = await tx
+          .insert(schema.wakeTraces)
+          .values({ at: new Date(Date.now() - 50_000), step: "delivered", reason: "mention", agentId: golf.id, conversationId: conversation.id, runId: run!.id, deliverySeq: 1 })
+          .returning({ id: schema.wakeTraces.id });
+        await tx.insert(schema.wakeTraceSources).values({ traceId: trace!.id, messageId: asked.id });
+        return run!.id;
+      });
+
+      const entries = [1, 2, 3, 4, 5, 6].map(antigravityStep);
+      let logs: RunLogsResponse = {
+        run_id: runId,
+        first: 0,
+        total: entries.length,
+        entries,
+        context: { tokens: 84_846, window: 1_048_576, at: new Date().toISOString(), this_turn: true },
+      };
+      const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+      const page = await context.newPage();
+      await page.route(`**/api/runs/${runId}/logs*`, (route) => route.fulfill({ json: logs }));
+
+      try {
+        await signIn(page, workspace.owner.token);
+        await page.goto(`${server.url}/#/c/${encodeURIComponent("receipts-f")}`, { waitUntil: "networkidle" });
+        const avatar = page.locator(`li[data-conv-seq="${asked.conv_seq}"] [data-receipt-avatar="${golf.handle}"]`);
+        await expect.poll(async () => avatar.getAttribute("data-receipt-state"), { timeout: 10_000 }).toBe("thinking");
+        await avatar.hover();
+        const card = page.getByRole("dialog", { name: `Live transcript of @${golf.handle}` });
+        await card.getByText("Step 6", { exact: true }).waitFor({ timeout: 10_000 });
+        expect(await card.locator("[data-run-context]").textContent()).toMatch(/Context.*8% · 84\.8K of 1\.05M.*This turn · \d\d:\d\d/);
+        // The runtime's wrapping and the command's leftover arguments are not shown.
+        expect(await card.textContent()).not.toContain("Command exited with code");
+        expect(await card.textContent()).not.toContain("WaitMsBeforeAsync");
+
+        const scroller = card.locator("[data-run-transcript]");
+        const gap = () => scroller.evaluate((el) => {
+          const box = el.closest(".overflow-y-auto")!;
+          return Math.round(box.scrollHeight - box.scrollTop - box.clientHeight);
+        });
+        // Whether the first line of `target` shows in the transcript's scrolling box.
+        const startInView = (target: ReturnType<typeof card.locator>) =>
+          target.evaluate((el) => {
+            const box = el.closest(".overflow-y-auto")!.getBoundingClientRect();
+            const rect = el.getBoundingClientRect();
+            return rect.top >= box.top - 1 && rect.top + 16 <= box.bottom + 1;
+          });
+        const outputOf = (n: number) => card.getByText(new RegExp(`^step ${n} line 1\\n`));
+        const toEnd = () => scroller.evaluate((el) => {
+          const box = el.closest(".overflow-y-auto")!;
+          box.scrollTop = box.scrollHeight;
+        });
+        await expect.poll(gap).toBeLessThan(2);
+
+        // A step in the middle: its output opens where it is, and its first line stays in view.
+        await card.getByRole("button", { name: "Output · 33 lines" }).click();
+        await outputOf(3).waitFor();
+        await page.waitForTimeout(300);
+        expect(await startInView(outputOf(3))).toBe(true);
+        expect(await gap()).toBeGreaterThan(100);
+
+        // The last step, once the reader is back at the end.
+        await toEnd();
+        await expect.poll(gap).toBeLessThan(2);
+        await card.getByRole("button", { name: "Output · 36 lines" }).click();
+        await outputOf(6).waitFor();
+        await page.waitForTimeout(300);
+        expect(await startInView(outputOf(6))).toBe(true);
+        expect(await startInView(card.getByText("Step 6", { exact: true }))).toBe(true);
+
+        // Back at the end, it follows what comes next again.
+        await toEnd();
+        logs = { ...logs, total: logs.total + 1, entries: [...logs.entries, { at: new Date().toISOString(), kind: "text", text: "Writing up the totals now." }] };
+        await card.getByText("Writing up the totals now.").waitFor({ timeout: 10_000 });
+        await expect.poll(gap).toBeLessThan(2);
+      } finally {
+        await context.close();
+      }
+    },
+    45_000,
+  );
+
+  it(
+    "scenario E (phone): shows the hint after sending in a Doc Discussion and removes it on a reply",
+    async ({ web: { api, browser, server, signIn, workspace } }) => {
+      const { doc } = await api<{ doc: { ref: string } }>("POST", "/api/docs", {
+        title: "Release notes",
+        content: "Draft for this week.",
+        home: channelA,
+      });
+      const context = await browser.newContext({
+        viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, colorScheme: "dark", serviceWorkers: "block",
+      });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/t/${doc.ref}`, { waitUntil: "networkidle" });
+        const composer = page.locator(`textarea[aria-label="Message ${doc.ref}"]`);
+        await composer.fill("Please check the formatting too.");
+        await page.getByRole("button", { name: "Send", exact: true }).tap();
+        const hint = page.getByText("No agent was woken. Mention one with @.");
+        await hint.waitFor();
+        const box = (await hint.boundingBox())!;
+        expect(box.y + box.height).toBeLessThan((await composer.boundingBox())!.y);
+        expect(await page.evaluate("document.documentElement.scrollWidth")).toBeLessThanOrEqual(375);
+
+        await api("POST", `/api/conversations/${doc.ref}/messages`, {
+          content: "I checked the formatting.", force: true,
+        }, workspace.agent.token);
+        await page.getByText("I checked the formatting.").waitFor();
+        expect(await hint.count()).toBe(0);
+      } finally {
+        await context.close();
+      }
+    },
+    45_000,
   );
 });

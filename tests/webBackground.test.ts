@@ -142,7 +142,8 @@ describeWeb("background processes where they were started, in WebKit (T-1055)", 
       end: null,
       online: true,
     });
-    const processes = [running("site", workspace.channelId), running("build", conversation?.id ?? "")];
+    // A wide, maximum-length handle must leave room for the process name and the log control on a phone.
+    const processes = [{ ...running("site", workspace.channelId), agent_handle: "w".repeat(32) }, running("build", conversation?.id ?? "")];
     const lines = { site: ["GET / 200"], build: ["compiling"] };
 
     for (const [what, size] of [["hidden beneath the thread", PHONE], ["covered by the floating thread", DESKTOP]] as const) {
@@ -192,6 +193,8 @@ describeWeb("background processes where they were started, in WebKit (T-1055)", 
         const away = played.asked.length;
         await page.locator(`main ${STRIP} [data-background-toggle]`).first().click();
         await expect.poll(() => page.locator(`main ${STRIP}`).first().textContent()).toContain("Its log is on laptop-ada.local, which is not connected.");
+        const process = page.locator('main [data-background-process="site"]:visible').first();
+        expect(await process.evaluate((row) => row.scrollWidth <= row.clientWidth + 1), what).toBe(true);
         await played.later();
         expect(played.asked.length).toBe(away);
       } finally {

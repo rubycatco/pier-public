@@ -110,6 +110,7 @@ import {
   type RunsResponse,
   type SendMessageBody,
   type SendMessageResponse,
+  type SendPreviewResponse,
   type LinksResponse,
   type TaskFlowResponse,
   type CollabResponse,
@@ -161,28 +162,24 @@ export class ApiError extends Error {
 export const isUnauthenticatedError = (error: unknown): boolean =>
   error instanceof ApiError && (error.code === "UNAUTHENTICATED" || error.status === 401);
 
-/**
- * Which page of a conversation to read. With neither bound, the newest messages.
- * The page never moves its user's read cursor by fetching: it says what was read with `markRead`.
- */
 /** How `GET /api/refs` lists: one row per place, or only one place's references. */
 export interface RefsView {
   readonly group?: "place" | undefined;
   readonly place?: string | undefined;
 }
 
+/** A fetch never advances the cursor. With neither bound it reads the newest messages. */
 export interface PageQuery {
+  readonly includePreviews?: boolean;
   readonly after?: number;
   readonly before?: number;
   readonly limit: number;
 }
 
-export interface DebugTracesQuery {
-  readonly agent?: string | undefined;
-  readonly conversationId?: string | undefined;
-  readonly runId?: string | undefined;
+interface DebugTracesQuery {
+  readonly conversationId: string;
   readonly before?: string | undefined;
-  readonly limit?: number | undefined;
+  readonly limit: number;
 }
 
 export interface ActivityQuery {
@@ -309,6 +306,8 @@ export interface Api {
   messages(target: string, page: PageQuery): Promise<ReadMessagesResponse>;
   /** Sending again with the same key stores nothing new, so a send whose answer was lost can be repeated. */
   send(target: string, content: string, idempotencyKey: string): Promise<SendMessageResponse>;
+  /** Whom `content` sent to `target` now would be for; stores nothing. People only. */
+  previewSend(target: string, content: string): Promise<SendPreviewResponse>;
   markRead(target: string, upToSeq: number): Promise<MarkReadResponse>;
   /** Marks all visible, followed conversations of `kind` (`task` or `doc`) read up to a server snapshot. */
   markAllRead(kind: InboxReadKind): Promise<MarkAllReadResponse>;
@@ -406,7 +405,7 @@ export interface Api {
   /** What a message led to: waits and why, Runs started and given it, and the turns that followed. Owners only. */
   messageTrace(messageId: string): Promise<MessageTraceResponse>;
   /** The latest wake trace records, newest first, filtered and paged by `next_before`. Owners only. */
-  debugTraces(query?: DebugTracesQuery): Promise<WakeTracesResponse>;
+  debugTraces(query: DebugTracesQuery): Promise<WakeTracesResponse>;
   /** Uploads a file to the conversation `to` names, such as `#general` or `D-12`. */
   attach(to: string, file: File, upload?: UploadOptions): Promise<AttachmentResponse>;
   /** An attachment's bytes, by its path `/api/attachments/<id>/<name>`. */
@@ -632,6 +631,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     backgroundOutput: (id, lines) => call("GET", `/api/background/${encodeURIComponent(id)}/output?lines=${lines}`),
     messages(target, page) {
       const query = new URLSearchParams({ peek: "true", limit: String(page.limit) });
+      if (page.includePreviews) query.set("include_previews", "true");
       if (page.after !== undefined) query.set("after", String(page.after));
       if (page.before !== undefined) query.set("before", String(page.before));
       return call("GET", `${conversationPath(target, "messages")}?${query.toString()}`);
@@ -640,6 +640,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       const body: SendMessageBody = { content, idempotency_key: idempotencyKey };
       return call("POST", conversationPath(target, "messages"), body);
     },
+    previewSend: (target, content) => call("POST", `${conversationPath(target, "messages")}/preview`, { content }),
     markRead: (target, upToSeq) => call("POST", conversationPath(target, "read"), { up_to_seq: upToSeq }),
     markAllRead: (kind) => call("POST", "/api/inbox/read", { kind }),
     threads: (target) => call("GET", conversationPath(target, "threads")),
@@ -734,15 +735,11 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     publishDocPreview: (ref, body) => call("POST", `${docPath(ref)}/publication/publish`, body),
     revokeDocPublicLink: (ref) => call("POST", `${docPath(ref)}/publication/revoke`, {}),
     messageTrace: (messageId) => call("GET", `/api/debug/messages/${encodeURIComponent(messageId)}/trace`),
-    debugTraces(filter = {}) {
-      const query = new URLSearchParams();
-      if (filter.agent !== undefined && filter.agent !== "") query.set("agent", filter.agent);
-      if (filter.conversationId !== undefined && filter.conversationId !== "") query.set("conversation_id", filter.conversationId);
-      if (filter.runId !== undefined && filter.runId !== "") query.set("run_id", filter.runId);
-      if (filter.before !== undefined && filter.before !== "") query.set("before", filter.before);
-      if (filter.limit !== undefined) query.set("limit", String(filter.limit));
-      const search = query.toString();
-      return call("GET", search === "" ? "/api/debug/traces" : `/api/debug/traces?${search}`);
+    debugTraces({ conversationId, before, limit }) {
+      const query = new URLSearchParams({ conversation_id: conversationId });
+      if (before !== undefined) query.set("before", before);
+      query.set("limit", String(limit));
+      return call("GET", `/api/debug/traces?${query}`);
     },
     async attach(to, file, upload) {
       const query = new URLSearchParams({ to, name: file.name === "" ? "file" : file.name });

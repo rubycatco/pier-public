@@ -1,6 +1,5 @@
 import { createContext, useContext, type Dispatch, type SetStateAction } from "react";
 
-import type { MessageDto } from "@pier/shared/protocol";
 import type { PaneRoute } from "../paneRoute.ts";
 
 export interface WorkspacePane extends PaneRoute {
@@ -10,7 +9,6 @@ export interface WorkspacePane extends PaneRoute {
   setDocked: Dispatch<SetStateAction<boolean>>;
   setMaximized: Dispatch<SetStateAction<boolean>>;
   show(href: string, opener?: HTMLElement | null, nested?: boolean): void;
-  inspect(message: MessageDto | string, where?: string, opener?: HTMLElement | null): void;
   close(): void;
 }
 
@@ -38,5 +36,5 @@ export function usePaneCovered(): boolean {
   const inside = useContext(InsidePane);
   const cover = useContext(ChatCoverContext);
   if (cover === "all" || (cover === "main" && !inside)) return true;
-  return inside ? Boolean(pane?.trace) : Boolean(pane?.floating);
+  return !inside && Boolean(pane?.floating);
 }

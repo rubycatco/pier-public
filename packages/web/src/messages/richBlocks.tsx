@@ -1,14 +1,22 @@
 import type { ReactNode } from "react";
 
-import type { MarkdownNode } from "./diagram.ts";
-import { htmlBlockFor } from "./HtmlBlock.tsx";
-import { taskViewFor } from "./TaskViewBlock.tsx";
+import { HtmlBlock } from "./HtmlBlock.tsx";
+import type { RichBlock } from "./richBlock.ts";
+import { TaskViewFigure } from "./TaskViewBlock.tsx";
 
 /**
- * The blocks of code a Doc's body shows as something else (`DocReadingOptions.richBlock`), by their language:
- * `html` as a page (T-692), `pier-view` as a live view of Tasks (T-705, a trial: to end it, drop `taskViewFor`
- * here and delete what only it uses). Any other block is code.
+ * What draws a `pier-view` block (T-705, a trial: to end it, drop `TaskViewFigure` here and the kind in `richBlock.ts`,
+ * and delete what only it uses) and a Doc's `html` block (T-692). Loaded with the first such block a page shows,
+ * not with every message: until it is, and if it cannot be, the block shows as code. A diagram is drawn by
+ * `Diagram`, which loads what it needs in its own frame.
  */
-export function richBlockFor(node: MarkdownNode | undefined, code: ReactNode): ReactNode | undefined {
-  return htmlBlockFor(node, code) ?? taskViewFor(node, code);
+export function RichBlockView({ block, code }: { readonly block: RichBlock; readonly code: ReactNode }) {
+  switch (block.kind) {
+    case "task-view":
+      return <TaskViewFigure key={block.source} source={block.source} code={code} />;
+    case "html":
+      return <HtmlBlock key={block.source} source={block.source} code={code} />;
+    case "diagram":
+      return code;
+  }
 }

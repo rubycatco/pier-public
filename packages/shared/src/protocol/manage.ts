@@ -384,14 +384,13 @@ export interface ChannelMembersResponse {
     readonly kind: "human" | "agent";
     readonly display_name: string;
     readonly role: "admin" | "member";
-    /** Custom deterministic avatar seed; null falls back to `handle`. Absent from an older server. */
+    /** A saved portrait ID or legacy seed. Older servers may omit this field. */
     readonly avatar_seed?: string | null;
     /** Agents only: whether it watches the channel; on standby otherwise. Absent for a person, and from an older server. */
     readonly watching?: boolean;
     /** Agents only, as in `AgentDetailsResponse.agent`. */
     readonly description?: string | null;
     readonly runtime?: string | null;
-    readonly wake_paused_until?: string | null;
     readonly usage_limit?: CredentialLimitDto | null;
   }[];
 }

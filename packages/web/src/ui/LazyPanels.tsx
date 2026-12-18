@@ -3,17 +3,13 @@ import type { AgentDetailsProps } from "./AgentDetails.tsx";
 import type { ChannelDetailsPaneProps } from "./ChannelDetailsPane.tsx";
 import type { DecisionContextProps } from "./DecisionContext.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
-import type { MessageTracePaneProps } from "./MessageTracePane.tsx";
 import type { SignInNoticesProps } from "./SignInNotices.tsx";
 import type { TaskPaneProps } from "./TaskPane.tsx";
 
-// Lazy-loaded secondary panels opened on demand from Conversation, Board, Activity, or Debug.
+// Lazy-loaded secondary panels opened on demand from Conversation, Board, or Activity.
 const LazyAgentDetails = createLazyComponent(async () => (await import("./AgentDetails.tsx")).AgentDetails);
 const LazyChannelDetailsPane = createLazyComponent(
   async () => (await import("./ChannelDetailsPane.tsx")).ChannelDetailsPane,
-);
-const LazyMessageTracePane = createLazyComponent(
-  async () => (await import("./MessageTracePane.tsx")).MessageTracePane,
 );
 const LazyDecisionContext = createLazyComponent(async () => (await import("./DecisionContext.tsx")).DecisionContext);
 const LazyTaskLinks = createLazyComponent(async () => (await import("./TaskLinks.tsx")).TaskLinks);
@@ -104,7 +100,6 @@ export function LazyAgentDetailsPane(props: AgentDetailsProps) {
         maximizeLabel: "Maximize agent details",
         restoreLabel: "Restore agent details width",
         closeLabel: "Close agent details",
-        hidden: props.hidden,
         onToggleMaximize: props.onToggleMaximize,
         onClose: props.onClose,
       }}
@@ -129,7 +124,6 @@ export function LazyChannelDetailsPaneSlot(props: ChannelDetailsPaneProps) {
         maximizeLabel: "Maximize channel details",
         restoreLabel: "Restore channel details width",
         closeLabel: "Close channel details",
-        hidden: props.hidden,
         onToggleMaximize: props.onToggleMaximize,
         onClose: props.onClose,
       }}
@@ -155,40 +149,11 @@ export function LazyTaskPaneSlot(props: TaskPaneProps) {
         maximizeLabel: `Maximize ${upperRef}`,
         restoreLabel: `Restore ${upperRef} width`,
         closeLabel: `Close ${upperRef}`,
-        hidden: props.hidden,
         onToggleMaximize: props.onToggleMaximize,
         onClose: props.onClose,
       }}
     >
       <LazyTaskPane {...props} />
-    </LazySlot>
-  );
-}
-
-/** Lazy `MessageTracePane` side panel keeping the parent view usable while loading or on failure. */
-export function LazyMessageTracePaneSlot(props: MessageTracePaneProps) {
-  const seq = props.target.preview?.conv_seq;
-  return (
-    <LazySlot
-      resetKey={`trace-pane:${props.target.messageId}`}
-      label="the debug trace"
-      pane={{
-        ariaLabel:
-          seq === undefined
-            ? "Debug wake timeline for this event"
-            : `Debug wake timeline for event ${seq}`,
-        title: "Debug · This event",
-        backLabel: "Back",
-        maximized: props.maximized,
-        maximizeLabel: "Maximize debug pane",
-        restoreLabel: "Restore debug pane width",
-        closeLabel: "Close debug pane",
-        escapeTier: "overlay",
-        onToggleMaximize: props.onToggleMaximize,
-        onClose: props.onClose,
-      }}
-    >
-      <LazyMessageTracePane {...props} />
     </LazySlot>
   );
 }

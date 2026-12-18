@@ -144,7 +144,8 @@ const isClosedTaskWorkroomSql = sql`EXISTS (
 
 /**
  * True for an unread message that needs the actor, which the inbox shows under "Waiting on you" and Web Push sends:
- * - in a direct conversation, any chat message, and in a thread under one, a message mentioning it, or a chat message
+ * - in a direct conversation, any chat message, or an event mentioning it, such as Pier's notice that it stopped
+ *   retrying a turn there (runs/failures.ts), and in a thread under one, a message mentioning it, or a chat message
  *   where it follows;
  * - in a Doc's conversation it follows, a published review for it (`direct_for`: a direct reply to its comment, or
  *   its `@handle` in a comment; a comment on text it wrote is not), or a Discussion message mentioning it;
@@ -160,7 +161,7 @@ export function needsMeMessageSql(actor: Pick<Actor, "id" | "kind">): SQL {
   const following = sql`coalesce(${readStates.following}, false)`;
   const directForMe = JSON.stringify({ [DOC_REVIEW_DIRECT_FOR_KEY]: [actor.id] });
   return sql`(${isInboxMessageUnreadSql(actor)} AND CASE
-      WHEN ${conversations.kind} = 'dm' THEN ${messages.kind} = 'chat'
+      WHEN ${conversations.kind} = 'dm' THEN ${messages.kind} = 'chat' OR (${messages.kind} = 'event' AND ${mentioned})
       WHEN ${conversations.kind} = 'thread' AND ${root.kind} = 'dm' THEN ${mentioned} OR (${messages.kind} = 'chat' AND ${following})
       WHEN ${conversations.kind} = 'doc' THEN ${following} AND CASE
         WHEN ${messages.metadata} ? 'doc_review' THEN ${messages.metadata} @> ${directForMe}::jsonb

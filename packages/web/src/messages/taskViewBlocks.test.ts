@@ -15,7 +15,7 @@ interface Node {
 
 /**
  * The blocks the Doc page shows as views: fenced code marked `pier-view` whose fence starts at the first column
- * (`taskViewFor`), as the page's Markdown reads the text. `pier doc show` must find the same ones (T-705).
+ * (`richBlockOf`), as the page's Markdown reads the text. `pier doc show` must find the same ones (T-705).
  */
 function pageViews(content: string): TaskViewBlock[] {
   const views: TaskViewBlock[] = [];

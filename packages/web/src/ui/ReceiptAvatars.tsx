@@ -1,13 +1,15 @@
 import { Popover } from "@base-ui/react/popover";
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState } from "react";
 
 import type { MessageDto, ReceiptDto } from "@pier/shared/protocol";
 
 import {
+  broadcastDecision,
   candidateRuns,
   describeReceiptAvatars,
   formatInlineReceiptTitle,
+  needsBroadcastTrace,
   receiptAvatars,
   runsThinkingOn,
   thinkingInThread,
@@ -22,6 +24,18 @@ import { useActors, useDisplayTimeZone, useRuns, useSession } from "./session.ts
 // The live transcript loads only when a thinking avatar is opened.
 const LazyReceiptRunCard = createLazyComponent(async () => (await import("./ReceiptRunCard.tsx")).ReceiptRunCard);
 
+/** Stop following workspace-wide trace events once the answer is in. */
+export function useUnwokenMessage(candidate: MessageDto | undefined): string | undefined {
+  const { api, me } = useSession();
+  const message = me.kind === "human" && me.role === "owner" ? candidate : undefined;
+  const trace = useQuery({
+    queryKey: ["debug", "message", message?.id],
+    queryFn: message === undefined ? skipToken : () => api.messageTrace(message.id),
+    enabled: ({ state }) => message !== undefined && state.status !== "error" && needsBroadcastTrace(message, state.data, Date.now()),
+  });
+  return message && trace.isSuccess && broadcastDecision(message.id, trace.data) === "noWake" ? message.id : undefined;
+}
+
 /**
  * Small avatars under the signed-in person's latest message with recipients (T-929): dimmed until received, a check
  * mark once received or read, and greyed with a spinner while a turn that was given this message is at work (T-934).
@@ -33,9 +47,11 @@ export function ReceiptAvatars({
   message,
   receipts,
   threadRunIds,
+  thinkingOnly,
 }: {
   readonly message: Pick<MessageDto, "id" | "conversation_id">;
   readonly receipts: readonly ReceiptDto[];
+  readonly thinkingOnly: boolean;
   /** By handle, Runs at work in the thread under the message; recipients among them show as thinking (T-948). */
   readonly threadRunIds?: ReadonlyMap<string, string> | undefined;
 }) {
@@ -55,8 +71,8 @@ export function ReceiptAvatars({
   const avatars = useMemo(() => {
     const inThread = owner ? thinkingInThread(receipts, threadRunIds) : new Map<string, string>();
     const onMessage = runsThinkingOn(candidates.length > 0 ? trace.data : undefined, candidates);
-    return receiptAvatars(receipts, new Map([...inThread, ...onMessage]));
-  }, [owner, receipts, threadRunIds, candidates, trace.data]);
+    return receiptAvatars(receipts, new Map([...inThread, ...onMessage]), thinkingOnly);
+  }, [owner, receipts, threadRunIds, candidates, trace.data, thinkingOnly]);
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const title = useMemo(
     () => formatInlineReceiptTitle(receipts, (iso) => formatTime(iso, undefined, displayTimeZone)),
@@ -65,6 +81,7 @@ export function ReceiptAvatars({
   const seeds = useActors().data?.actors;
   const seedOf = (actorId: string) => seeds?.find((actor) => actor.id === actorId)?.avatar_seed;
 
+  if (avatars.length === 0) return null;
   return (
     <span
       data-message-receipts="inline"
@@ -134,7 +151,7 @@ function ThinkingAvatar({
         <Popover.Positioner side="top" align="start" sideOffset={8} collisionPadding={8} className="z-50 outline-none">
           <Popover.Popup
             aria-label={`Live transcript of @${avatar.handle}`}
-            className={`${SURFACE} ${POP} flex w-[min(26rem,calc(100vw-1rem))] max-h-[min(30rem,var(--available-height,calc(100dvh-2rem)))] flex-col overflow-hidden`}
+            className={`${SURFACE} ${POP} flex w-[min(30rem,calc(100vw-1rem))] max-h-[min(36rem,var(--available-height,calc(100dvh-2rem)))] flex-col overflow-hidden`}
           >
             <LazySlot resetKey={`receipt-run:${runId}`} label="transcript" loadingLabel="Loading transcript…" compact>
               <LazyReceiptRunCard handle={avatar.handle} runId={runId} />

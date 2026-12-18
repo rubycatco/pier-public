@@ -32,6 +32,36 @@ describeWeb("Command palette and global keys in WebKit", () => {
     colleague = await web.database.db.transaction((tx) => createActor(tx, "human", { role: "member" }));
   }, 60_000);
 
+  it("offers shortcut help on a touch tablet after keyboard use and on a narrow desktop from the start", async ({ web }) => {
+    for (const touch of [true, false]) {
+      const context = await web.browser.newContext({
+        viewport: { width: touch ? 1024 : 390, height: 844 }, hasTouch: touch, isMobile: touch, serviceWorkers: "block",
+      });
+      try {
+        const page = await context.newPage();
+        await web.signIn(page);
+        if (touch) {
+          await page.getByRole("button", { name: "Jump to…" }).click();
+          await page.locator('[data-palette-item="page:settings"]').waitFor();
+          expect(await page.locator('[data-palette-item="action:shortcuts"]').count()).toBe(0);
+          expect(await page.locator('[data-palette-item="page:debug"]').count()).toBe(0);
+          await page.keyboard.press("ControlOrMeta+k");
+          await page.locator("[data-command-palette-input]").waitFor({ state: "detached" });
+          await page.keyboard.press("ControlOrMeta+k");
+          await page.locator('[data-palette-item="action:shortcuts"]').waitFor();
+          await page.keyboard.press("Escape");
+          await page.locator("[data-command-palette-input]").waitFor({ state: "detached" });
+          await page.locator('nav[aria-label="Conversations"]').getByRole("button", { name: `@${web.workspace.owner.handle}` }).click();
+        } else {
+          await page.locator("[data-mobile-bottom-nav]").getByRole("button", { name: /^More\b/ }).click();
+        }
+        await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).waitFor();
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   it("opens from a text field, finds and opens places, and runs actions", async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
     const channel = `#${workspace.channelName}`;

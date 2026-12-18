@@ -228,13 +228,11 @@ export function AgentRunsSection({
   handle,
   controller,
   live,
-  hidden = false,
   onOpenUsage,
 }: {
   readonly handle: string;
   readonly controller: AgentUsageController;
   readonly live: readonly RunDto[] | undefined;
-  readonly hidden?: boolean;
   onOpenUsage(): void;
 }) {
   const {
@@ -316,7 +314,6 @@ export function AgentRunsSection({
                   handle={handle}
                   live={live?.find((candidate) => candidate.id === run.id)}
                   now={now}
-                  hidden={hidden}
                 />
               ))}
             </ul>
@@ -469,13 +466,11 @@ function UsageRunRow({
   handle,
   live,
   now,
-  hidden,
 }: {
   readonly run: RunUsageDto;
   readonly handle: string;
   readonly live: RunDto | undefined;
   readonly now: Date;
-  readonly hidden: boolean;
 }) {
   const [turnsOpen, setTurnsOpen] = useState(false);
   const [transcriptOpen, setTranscriptOpen] = useState(false);
@@ -578,7 +573,7 @@ function UsageRunRow({
       {turnsOpen && items.length > 0 && <RunTurnsList items={items} />}
       {asking && (
         <div className="mt-2.5">
-          <AskPanel id={askId} runId={run.id} handle={handle} entry={ask} hidden={hidden} onClose={() => setAsking(false)} />
+          <AskPanel id={askId} runId={run.id} handle={handle} entry={ask} onClose={() => setAsking(false)} />
         </div>
       )}
       {transcriptOpen && (

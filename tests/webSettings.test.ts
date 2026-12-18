@@ -4,71 +4,38 @@ import type { RunnersResponse, WakeDto } from "../packages/shared/src/protocol/i
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Owner settings", () => {
-  it("starts in Pixel Pier, applies a choice to open tabs without losing a draft and remembers it on reload", async ({
-    web: { browser, server, signIn, workspace },
+  it("opens directly in Pixel Pier after a reload with a retired theme and follows the device color scheme", async ({
+    web: { browser, server, signIn },
   }) => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light" });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light", serviceWorkers: "block" });
     try {
       const page = await context.newPage();
       await signIn(page);
-      await page.goto(`${server.url}/#/settings`);
-      const group = page.getByRole("radiogroup", { name: "Theme" });
-      const pixel = group.getByRole("radio", { name: "Pixel Pier" });
-      const letterpress = group.getByRole("radio", { name: "Letterpress" });
-      expect(await pixel.isChecked()).toBe(true);
-      expect(await page.evaluate("localStorage.getItem('pier.theme')")).toBeNull();
-      const browserTint = () => page.locator('meta[name="theme-color"]').first().getAttribute("content");
-      const defaultTint = await browserTint();
-      const background = () => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sidebar')");
-      const day = await background();
-      expect(day).toBeTruthy();
-      await page.emulateMedia({ colorScheme: "dark" });
-      await expect.poll(background).not.toBe(day);
-      await page.emulateMedia({ colorScheme: "light" });
-
-      const channel = await context.newPage();
-      await channel.goto(`${server.url}/#/c/${workspace.channelName}`);
-      await channel.locator(".pixel-wordmark").waitFor();
-      const composer = channel.locator("[data-composer-box] textarea");
-      await composer.fill("A draft stays here.");
-
-      await pixel.press("ArrowRight");
-      expect(await letterpress.isChecked()).toBe(true);
-      await expect.poll(() => channel.locator("html").getAttribute("data-theme")).toBe("letterpress");
-      expect(await composer.inputValue()).toBe("A draft stays here.");
+      await page.goto(`${server.url}/#/settings`, { waitUntil: "networkidle" });
+      await page.evaluate(() => localStorage.setItem("pier.theme", "letterpress"));
+      const errors: string[] = [];
+      page.on("pageerror", (error) => errors.push(error.message));
+      // Watch from document creation so a brief switch before React renders also fails the test.
+      await page.addInitScript(`
+        new MutationObserver((records) => {
+          if (records.some((record) => record.target === document.documentElement && record.oldValue !== null)) {
+            throw new Error("The page changed its theme during startup.");
+          }
+        }).observe(document, { subtree: true, attributeFilter: ["data-theme"], attributeOldValue: true });
+      `);
       await page.reload();
-      expect(await letterpress.isChecked()).toBe(true);
-      expect(await browserTint()).not.toBe(defaultTint);
-
-      await page.setViewportSize({ width: 320, height: 640 });
-      await expect.poll(() => group.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
-      await pixel.click();
-      await channel.locator(".pixel-wordmark").waitFor();
-      expect(await composer.inputValue()).toBe("A draft stays here.");
-      expect(await browserTint()).toBe(defaultTint);
-      expect(await page.evaluate("localStorage.getItem('pier.theme')")).toBe("pixel-pier");
-    } finally {
-      await context.close();
-    }
-  }, 45_000);
-
-  it("skips Pixel Pier's scenes and font on a device that chose Letterpress", async ({
-    web: { browser, server, signIn, workspace },
-  }) => {
-    const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light" });
-    try {
-      await context.addInitScript(() => localStorage.setItem("pier.theme", "letterpress"));
-      const requests: string[] = [];
-      context.on("request", (request) => requests.push(request.url()));
-      const page = await context.newPage();
-      await signIn(page);
-      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
-      await page.locator("[data-composer-box] textarea").waitFor();
-      expect(await page.locator("html").getAttribute("data-theme")).toBe("letterpress");
-      expect(await page.locator(".pixel-wordmark").count()).toBe(0);
-      await page.goto(`${server.url}/#/search?q=no-such-message`);
-      await page.locator("[data-search-empty]").waitFor();
-      expect(requests.filter((url) => /assets\/(harbor|inter-variable|welcome|breakfast|librarian|dive)-/.test(url))).toEqual([]);
+      await page.getByRole("heading", { name: "This device" }).waitFor();
+      await page.locator(".pixel-wordmark").waitFor();
+      expect(await page.locator("html").getAttribute("data-theme")).toBe("pixel-pier");
+      expect(await page.getByRole("radiogroup", { name: "Theme" }).count()).toBe(0);
+      const tint = (scheme: string) => page.locator(`meta[name="theme-color"][media="(prefers-color-scheme: ${scheme})"]`).getAttribute("content");
+      expect(await tint("light")).toBe("#f3f9fd");
+      expect(await tint("dark")).toBe("#0c1c30");
+      const background = () => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sidebar').trim()");
+      expect(await background()).toBe("#e5f3fb");
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect.poll(background).toBe("#0c1b31");
+      expect(errors).toEqual([]);
     } finally {
       await context.close();
     }
@@ -82,7 +49,7 @@ describeWeb("Owner settings", () => {
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/settings`);
-      await page.getByRole("radio", { name: "Pixel Pier" }).click();
+      await page.getByRole("heading", { name: "This device" }).waitFor();
       await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
       await page.close();
 

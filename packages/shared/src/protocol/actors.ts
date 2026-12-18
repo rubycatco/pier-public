@@ -13,7 +13,7 @@ export interface ActorDto {
   readonly description: string | null;
   /** What runs an agent, such as `claude-code`; null for a person. */
   readonly runtime: string | null;
-  /** Optional custom seed for deterministic pixel avatars; null falls back to `handle`. Absent from older servers. */
+  /** A saved portrait ID or legacy seed. Older servers may omit this field. */
   readonly avatar_seed?: string | null | undefined;
   /** `owner` (a person), `admin` (an agent that manages the channels it sees) or `member`. Absent from older servers. */
   readonly role?: ActorRole | undefined;

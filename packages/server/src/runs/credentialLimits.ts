@@ -7,8 +7,8 @@
  * Pier's own that doubles each time the limit is reached anew. A turn on the account that is given messages and
  * ends well shows that it can be used again, and ends the wait for all of them.
  *
- * In detail: a turn that fails as `quota` (a usage limit, until it resets) or `rate_limited` (brief throttling) adds
- * nothing to `consecutive_failures`, sets no `wake_backoff_until`, and is kept to be done again (`runs.retry_through`).
+ * In detail: a turn that fails as `quota` (a usage limit, until it resets) or `rate_limited` (brief throttling) counts
+ * as no failure (failures.ts: `runs.retry_at` stays empty), and is kept to be done again (`runs.retry_through`).
  * The table `credential_limits` holds `limited_until` per `credential_key`. A reset time the runtime reported (OAR's
  * `resetsAt`, passed on as `run:turn_end.resets_at`) is waited for when it parses and lies ahead; otherwise Pier waits
  * 1 minute, doubled each time the same account is limited again, up to 60 minutes (`strikes`). While the account

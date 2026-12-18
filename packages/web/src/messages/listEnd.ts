@@ -198,7 +198,7 @@ function computeRowAnchoredTop(
 /**
  * Computes the `scrollTop` after a container width change so the reader's anchor
  * message stays at the same viewport offset despite line-wrap reflow:
- * - prioritizes `preferredSeq` (such as `threads?.open` or `debugMessageId`) when it
+ * - prioritizes `preferredSeq` (such as `threads?.open`) when it
  *   was visible in `snapshot` — even if `atEnd` was true and reflowing messages below
  *   it would otherwise push `preferredSeq` off the top of the viewport;
  * - otherwise keeps `nextBox.scrollHeight` when `atEnd` was true, or anchors on

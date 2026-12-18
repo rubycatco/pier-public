@@ -88,14 +88,12 @@ function ReleaseTitles({ titles, expanded }: { readonly titles: readonly string[
 export function ReleaseRow({
   release,
   message,
-  debugOpen,
   coarsePointer,
   onUserBodyResize,
   menu,
 }: {
   readonly release: ReleaseAnnouncement;
   readonly message: MessageDto;
-  readonly debugOpen: boolean;
   readonly coarsePointer: boolean;
   readonly onUserBodyResize: () => void;
   readonly menu: ReactNode;
@@ -113,7 +111,7 @@ export function ReleaseRow({
       ref={anchor}
       data-conv-seq={message.conv_seq}
       data-release
-      className={`group scroll-mb-11 px-3 text-[11px] text-ink-500 sm:px-4 dark:text-ink-400 ${debugOpen ? "bg-signal-50 dark:bg-signal-900/30" : ""}`}
+      className="group scroll-mb-11 px-3 text-[11px] text-ink-500 sm:px-4 dark:text-ink-400"
     >
       <div className="flex items-center gap-2">
         <button
@@ -124,7 +122,7 @@ export function ReleaseRow({
           className="@container flex min-h-6 min-w-0 max-w-[55rem] flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
         >
           <span data-release-sender className="flex w-9 shrink-0 justify-center">
-            <PierMark className="size-3.5 opacity-70 [&>circle]:fill-current" />
+            <PierMark className="size-3.5 opacity-70" />
           </span>
           {/* A phone keeps the mark, the build, the first title and the time: the count and the full list are a tap away. */}
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
@@ -235,11 +233,10 @@ export function TaskUpdate({
 }
 
 /** A settled channel event keeps its time and a full-width button for the underlying record. */
-export function ChannelActivityButton({ icon, at, expanded, disabled, toggle, children }: {
+export function ChannelActivityButton({ icon, at, expanded, toggle, children }: {
   readonly icon: "members" | "clock";
   readonly at: string;
   readonly expanded: boolean;
-  readonly disabled?: boolean;
   readonly toggle: () => void;
   readonly children: ReactNode;
 }) {
@@ -247,10 +244,9 @@ export function ChannelActivityButton({ icon, at, expanded, disabled, toggle, ch
     <button
       type="button"
       aria-expanded={expanded}
-      disabled={disabled}
       onClick={toggle}
       data-channel-activity={icon}
-      className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-[13px] leading-5 text-ink-500 hover:bg-ink-100 disabled:cursor-default max-[360px]:gap-1 max-[360px]:text-xs sm:gap-3 pointer-coarse:min-h-11 dark:text-ink-400 dark:hover:bg-ink-800"
+      className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-[13px] leading-5 text-ink-500 hover:bg-ink-100 max-[360px]:gap-1 max-[360px]:text-xs sm:gap-3 pointer-coarse:min-h-11 dark:text-ink-400 dark:hover:bg-ink-800"
     >
       <span className="flex w-7 shrink-0 justify-center min-[400px]:w-[30px] sm:w-9"><Icon name={icon} className="size-3.5" /></span>
       <span className="channel-event-label min-w-0 flex-1 wrap-anywhere">{children}</span>
@@ -266,7 +262,6 @@ export function ActivitySummary({
   prs,
   latestAt,
   expanded,
-  hasDebug,
   toggle,
 }: {
   readonly entries: readonly ActivityEntry[];
@@ -275,13 +270,12 @@ export function ActivitySummary({
   readonly prs?: readonly PrState[] | undefined;
   readonly latestAt: string;
   readonly expanded: boolean;
-  readonly hasDebug: boolean;
   readonly toggle: () => void;
 }) {
   const removals = groupedRemovals(entries);
   if (removals) {
     return (
-      <ChannelActivityButton icon="members" at={latestAt} expanded={expanded} disabled={hasDebug} toggle={toggle}>
+      <ChannelActivityButton icon="members" at={latestAt} expanded={expanded} toggle={toggle}>
         {removals.by} removed <span className="font-medium">{removals.members}</span>
       </ChannelActivityButton>
     );
@@ -293,9 +287,8 @@ export function ActivitySummary({
     <button
       type="button"
       aria-expanded={expanded}
-      disabled={hasDebug}
       onClick={toggle}
-      className={`flex w-full cursor-pointer items-start gap-2.5 rounded-md py-1 text-left text-xs hover:bg-ink-100 disabled:cursor-default sm:gap-3 dark:hover:bg-ink-800 ${QUIET_TEXT}`}
+      className={`flex w-full cursor-pointer items-start gap-2.5 rounded-md py-1 text-left text-xs hover:bg-ink-100 sm:gap-3 dark:hover:bg-ink-800 ${QUIET_TEXT}`}
     >
       <span className="flex w-9 shrink-0 justify-center">
         <Icon name={expanded ? "chevronDown" : "next"} className="size-5 rounded-full bg-ink-100 p-0.5 dark:bg-ink-800" />
@@ -304,7 +297,7 @@ export function ActivitySummary({
         {prs !== undefined && !expanded ? (
           <PrStates prs={prs} summary={summary} />
         ) : shown.length === 0 ? (
-          <span className="leading-5 font-medium break-words">{summary}{expanded && !hasDebug && " · Hide"}</span>
+          <span className="leading-5 font-medium break-words">{summary}{expanded && " · Hide"}</span>
         ) : (
           <>
             {shown.map(({ ref, label, status, release }) => (

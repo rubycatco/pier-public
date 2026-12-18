@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { DocPublicationStateResponse, PublishDocHeldDto, TaskWaitingActionReviewResponse } from "@pier/shared/protocol";
 
-import { approveLabel, checkPublishDoc, publishAck, reviewedOnTaskPage, summarizePublish, summaryLine } from "./publishReview.ts";
+import { approveLabel, checkPublishDoc, publishAck, summarizePublish, summaryLine } from "./publishReview.ts";
+import { reviewedOnTaskPage } from "./waitingOptions.ts";
 
 const SHA = "a".repeat(64);
 const WARNINGS = "b".repeat(64);

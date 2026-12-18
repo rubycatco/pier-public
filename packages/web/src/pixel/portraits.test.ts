@@ -34,30 +34,27 @@ describe("fixed portraits", () => {
   });
 
   it("uses the same crew as the website and assigns newcomers a stable cat", () => {
-    expect(portraitFor("pixel-pier", "you", false)).toBe("pier:blue-cap");
+    expect(portraitFor("you", false)).toBe("pier:blue-cap");
     for (const handle of ["pick", "bighead", "tibo", "scout"]) {
-      expect(portraitFor("pixel-pier", handle, true)).toBe(`pier:${handle}`);
+      expect(portraitFor(handle, true)).toBe(`pier:${handle}`);
     }
-    const cats = new Set(Array.from({ length: 100 }, (_, i) => portraitFor("pixel-pier", `new-${i}`, true)));
+    const cats = new Set(Array.from({ length: 100 }, (_, i) => portraitFor(`new-${i}`, true)));
     expect(cats).toEqual(new Set(CAT_PORTRAITS));
     // Even a handle that matches a new portrait keeps the cat it had before.
-    expect(portraitFor("pixel-pier", "new-1", true)).toBe("pier:calico");
-    expect(portraitFor("pixel-pier", "otter", true, null)).toBe("pier:bell");
-    expect(portraitFor("pixel-pier", "tape", true)).toBe("pier:captain");
-    expect(portraitFor("pixel-pier", "fox", true)).toBe("pier:diver");
-    expect(portraitFor("pixel-pier", "toast", true)).toBe("pier:shades");
-    expect(portraitFor("pixel-pier", "saturn", true)).toBe("pier:diver");
+    expect(portraitFor("new-1", true)).toBe("pier:calico");
+    expect(portraitFor("otter", true, null)).toBe("pier:bell");
+    expect(portraitFor("tape", true)).toBe("pier:captain");
+    expect(portraitFor("fox", true)).toBe("pier:diver");
+    expect(portraitFor("toast", true)).toBe("pier:shades");
+    expect(portraitFor("saturn", true)).toBe("pier:diver");
   });
 
-  it("keeps an explicit portrait in both themes, with legacy rendering only in Letterpress", () => {
-    for (const theme of ["letterpress", "pixel-pier"] as const) {
-      for (const id of HUMAN_PORTRAITS) expect(portraitFor(theme, "ada", false, id)).toBe(id);
-      for (const id of AGENT_PORTRAITS) expect(portraitFor(theme, "pick", true, id)).toBe(id);
-    }
+  it("honors a saved portrait from the right collection and falls back for legacy seeds", () => {
+    for (const id of HUMAN_PORTRAITS) expect(portraitFor("ada", false, id)).toBe(id);
+    for (const id of AGENT_PORTRAITS) expect(portraitFor("pick", true, id)).toBe(id);
     for (const old of [undefined, null, "old choice", "pier:pick", "pier:otter", "pier:tape", "toString"]) {
-      expect(portraitFor("letterpress", "ada", false, old)).toBeUndefined();
-      expect(portraitFor("pixel-pier", "ada", false, old)).toBe("pier:blue-cap");
+      expect(portraitFor("ada", false, old)).toBe("pier:blue-cap");
     }
-    expect(portraitFor("pixel-pier", "pick", true, "pier:yellow-hat")).toBe("pier:pick");
+    expect(portraitFor("pick", true, "pier:yellow-hat")).toBe("pier:pick");
   });
 });

@@ -386,6 +386,17 @@ function compactingRuntime() {
 }
 
 describe("a running Run", () => {
+  it.each([
+    ["starts its runtime in a sandbox of the Run's own where there is one (T-1138)", true],
+    ["starts its runtime as installed where there is no sandbox", false],
+  ] as const)("%s", async (_name, signalSandbox) => {
+    const runtime = compactingRuntime();
+    const { supervising } = await supervisor(runtime.driver, { signalSandbox });
+    await supervising.start(spec());
+    await supervising.deliver(RUN_ID, { text: "work", urgent: true, deliverySeq: 1 });
+    expect(runtime.options?.signalSandbox).toEqual(signalSandbox ? { directory: join(home, "runs", RUN_ID) } : undefined);
+  });
+
   it("has seen the messages of a delivery once a turn of its has them, and not while they are held for it", async () => {
     const received: IncomingHttpHeaders[] = [];
     const runtime = compactingRuntime();

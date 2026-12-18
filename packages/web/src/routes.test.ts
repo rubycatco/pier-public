@@ -4,8 +4,6 @@ import {
   ACTIVITY_HASH,
   BOARD_HASH,
   CHANNELS_HASH,
-  DEBUG_HASH,
-  debugHashFromLocation,
   dmParentOfThread,
   hashForActivity,
   hashForAgentDetails,
@@ -15,7 +13,6 @@ import {
   hashForChannelDetails,
   hashForChannelTask,
   hashForChannelView,
-  hashForDebug,
   hashForDoc,
   hashForDocLinks,
   hashForManageUsage,
@@ -246,26 +243,10 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/c/search")).toEqual({ kind: "conversation", target: "#search" });
   });
 
-  it("names the owner's wake trace page, with optional agent, conversation and Run filters, and maps /debug paths to it", () => {
-    const convId = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
-    const runId = "2c5f39cb-3fb2-42e3-994f-1127e4ddb538";
-    expect(placeFromHash(DEBUG_HASH)).toEqual({ kind: "debug", filters: {} });
-    expect(hashForDebug()).toBe("#/debug");
-    expect(hashForDebug({ agent: "@max", conversationId: convId, runId })).toBe(
-      `#/debug?agent=max&conversation_id=${convId}&run_id=${runId}`,
-    );
-    expect(placeFromHash(`#/debug?agent=%40max&conversation_id=${convId}&run_id=${runId}`)).toEqual({
-      kind: "debug",
-      filters: { agent: "max", conversationId: convId, runId },
-    });
-    expect(placeFromHash(`#/debug?conversation=${convId}&run=not-a-uuid`)).toEqual({
-      kind: "debug",
-      filters: { conversationId: convId },
-    });
+  it("leaves retired Debug links to the normal landing page and keeps the channel named debug", () => {
+    expect(placeFromHash("#/debug")).toBeUndefined();
+    expect(placeFromHash("#/debug?agent=max")).toBeUndefined();
     expect(placeFromHash("#/c/debug")).toEqual({ kind: "conversation", target: "#debug" });
-    expect(debugHashFromLocation("/debug", `?agent=@scout&run=${runId}`)).toBe(`#/debug?agent=scout&run_id=${runId}`);
-    expect(debugHashFromLocation("/debug/", "")).toBe("#/debug");
-    expect(debugHashFromLocation("/", "")).toBeUndefined();
   });
 });
 

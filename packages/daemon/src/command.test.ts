@@ -42,6 +42,7 @@ const packagedBuild = (packageRoot: string, version = "0.1.0+aaaaaaaaaaaa"): Bui
   sha: "a".repeat(40),
   packaged: true,
   cliEntry: join(packageRoot, "dist", "pier.js"),
+  processEntry: join(packageRoot, "dist", "run.js"),
   packageRoot,
 });
 
@@ -246,7 +247,7 @@ describe("pier daemon", () => {
 
   it("installs from a checkout nowhere: that is the script's", async () => {
     const result = await runCommand(["install"], { PIER_HOME: join(root, "home") }, {
-      build: { version: "0.0.0", sha: undefined, packaged: false, cliEntry: join(root, "pier.js"), packageRoot: undefined },
+      build: { version: "0.0.0", sha: undefined, packaged: false, cliEntry: join(root, "pier.js"), processEntry: join(root, "run.js"), packageRoot: undefined },
       platform: "darwin",
       service: fakeLaunchd(join(root, "agent.plist")),
     });

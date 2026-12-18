@@ -9,7 +9,6 @@ import {
   type ReactNode,
 } from "react";
 
-import type { EscapeLayerTier } from "../keyboard.ts";
 import { createRetryableLoader, describeLazyLoadFailure } from "../pwa/lazyChunk.ts";
 import { reloadFromNetwork } from "../pwa/serviceWorker.ts";
 import { OUTLINE_BUTTON, PRIMARY_BUTTON, PAGE_NOTICE } from "./bits.tsx";
@@ -32,13 +31,13 @@ const LazyAttemptContext = createContext<LazyAttempt>({});
  */
 export function createLazyComponent<P extends object>(
   load: () => Promise<ComponentType<P>>,
-): ComponentType<P> {
+): ComponentType<P> & { preload(): void } {
   const loader = createRetryableLoader(load);
   // Each boundary keeps its own. Sharing one, two boundaries waiting for the same chunk would replace each other's on
   // every render, so neither would see that it failed, and both would ask for it again without end.
   const lazyByAttempt = new WeakMap<LazyAttempt, ComponentType<P>>();
 
-  return function RetryableLazyView(props: P) {
+  function RetryableLazyView(props: P) {
     const loaded = loader.getLoaded();
     if (loaded !== undefined) {
       const Resolved = loaded;
@@ -51,7 +50,9 @@ export function createLazyComponent<P extends object>(
       lazyByAttempt.set(attempt, ActiveLazy);
     }
     return <ActiveLazy {...props} />;
-  };
+  }
+  // Fetched ahead, it draws at once where it is first shown; a failure here is met again, and shown, there.
+  return Object.assign(RetryableLazyView, { preload: () => void loader.load().catch(() => undefined) });
 }
 
 export interface LazySidePaneShell {
@@ -63,8 +64,6 @@ export interface LazySidePaneShell {
   readonly maximizeLabel: string;
   readonly restoreLabel: string;
   readonly closeLabel: string;
-  readonly hidden?: boolean | undefined;
-  readonly escapeTier?: EscapeLayerTier | undefined;
   onToggleMaximize(): void;
   onClose(): void;
 }
@@ -84,6 +83,8 @@ export interface LazySlotProps {
    * returns to the foreground or the network comes back.
    */
   readonly quiet?: boolean | undefined;
+  /** Shown while loading and after a failure, which is tried again as a `quiet` one is: such as a block's source until what draws it arrives. */
+  readonly fallback?: ReactNode;
   readonly children: ReactNode;
 }
 
@@ -171,7 +172,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
   };
 
   override componentDidUpdate(): void {
-    const listen = this.props.quiet === true && this.state.failed;
+    const listen = (this.props.quiet === true || this.props.fallback !== undefined) && this.state.failed;
     const method = listen ? "addEventListener" : "removeEventListener";
     document[method]("visibilitychange", this.retryWhenBack);
     window[method]("online", this.retryWhenBack);
@@ -183,7 +184,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
   }
 
   override render(): ReactNode {
-    const { pane, compact = false, quiet = false, label = "this view", loadingLabel = "Loading…", children } = this.props;
+    const { pane, compact = false, quiet = false, label = "this view", loadingLabel = "Loading…", fallback, children } = this.props;
     const { failed, attempt } = this.state;
 
     const wrapInPane = (content: ReactNode): ReactNode =>
@@ -199,8 +200,6 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
           maximizeLabel={pane.maximizeLabel}
           restoreLabel={pane.restoreLabel}
           closeLabel={pane.closeLabel}
-          {...(pane.hidden === undefined ? {} : { hidden: pane.hidden })}
-          {...(pane.escapeTier === undefined ? {} : { escapeTier: pane.escapeTier })}
           onToggleMaximize={pane.onToggleMaximize}
           onClose={pane.onClose}
         >
@@ -209,11 +208,12 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
       );
 
     if (failed) {
+      if (fallback !== undefined) return fallback;
       if (quiet) return null;
       return wrapInPane(<LazyFallbackBox label={label} compact={compact} onRetry={this.retry} />);
     }
 
-    const loadingNode = quiet ? null : compact ? (
+    const loadingNode = fallback !== undefined ? fallback : quiet ? null : compact ? (
       <p className="border-b border-ink-200 px-4 py-2 text-xs text-ink-500 dark:border-ink-800">{loadingLabel}</p>
     ) : (
       <p className={PAGE_NOTICE}>{loadingLabel}</p>

@@ -7,10 +7,6 @@
 
 import type { DocPublicationStateResponse, PublicationPreflightFindingDto, PublishAck, PublishDocHeldDto, TaskDto, TaskWaitingActionReviewResponse } from "@pier/shared/protocol";
 
-/** Whether approving what the Task waits for needs the review on its own page: no one-tap approval elsewhere. */
-export const reviewedOnTaskPage = (task: Pick<TaskDto, "status" | "waiting_action">): boolean =>
-  task.status === "waiting" && task.waiting_action?.kind === "publish_docs";
-
 /** What a Doc of the request comes to now. */
 export type PublishDocCheck =
   | { readonly kind: "loading" }

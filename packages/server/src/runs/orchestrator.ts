@@ -6,7 +6,7 @@
  * messages, ends an idle one that another conversation needs, and ends Runs
  * whose lease ran out. A message being sent or a Task changing only makes the
  * next pass come sooner. A Run is started only for an agent with unread messages it should answer (wake.ts:
- * `read_states`, `messages.mentions`, Task assignment), no active Run for them, no `wake_backoff_until` ahead, an
+ * `read_states`, `messages.mentions`, Task assignment), no active Run for them, no wait there after a failure (failures.ts), an
  * account not waiting for a usage limit (credentialLimits.ts), and a free slot.
  *
  * While a Run works, a message elsewhere is sent to it as an `[Pier inbox notice]` only when it would wake the agent,
@@ -65,6 +65,7 @@ import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivi
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
 import { announceInterrupt, interruptForUpgrade, runnerNameOf, type Announced, type InterruptRefusal, type Interrupted, type PausedRunner } from "./upgradeInterrupt.ts";
 import { createWaitingWakesRegistry, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
+import { createObligationShadow } from "../obligations/shadow.ts";
 import { createTraceRecorder, forgetOldTraces, sourcesHandedTo, type TraceEntry, type Wait } from "./wakeTraces.ts";
 import {
   clearLimit,
@@ -89,26 +90,25 @@ import {
   lastDeliverySeq,
   recordContext,
   pendingOf,
-  recordFailure,
-  recordSuccess,
   recordUsage,
   resumeDecision,
   shownIn,
   splitPending,
   tooLargeForEveryWakes,
   type EndedRun,
-  type FailurePolicy,
   type FreshSessionPolicy,
   type PendingDeliveries,
 } from "./runLifecycle.ts";
+import { recordFailure, waitsAfterFailures, type FailurePolicy } from "./failures.ts";
 import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
 import { fireDueWakes } from "../wakes/wakes.ts";
 import { quietTaskCheck } from "../tasks/checkIn.ts";
+import { wasPassedToTask } from "../messages/passToTask.ts";
 import {
   DEFAULT_WAKE_DEPTH_LIMIT,
-  dropRetriesOfTasksNoLongerTheirs,
   findNeeds,
+  isPassedToTask,
   isWorkroomOfTaskOf,
   readStateOf,
   wouldWake,
@@ -132,6 +132,8 @@ export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
   readonly defaultTaskSlots: number;
   /** When a session left cold with a large context is not resumed, and a new one starts instead. */
   readonly freshSession: FreshSessionPolicy;
+  /** Compare the record of who owes a response with these wake rules each pass, in log lines only (obligations/shadow.ts). */
+  readonly compareObligations: boolean;
   readonly now: () => Date;
 }
 
@@ -146,6 +148,7 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
   giveUpAfterFailures: 5,
   limitBackoffBaseMs: 60_000,
   limitBackoffMaxMs: 60 * 60_000,
+  compareObligations: false,
   now: () => new Date(),
 };
 
@@ -252,7 +255,6 @@ interface Agent {
   readonly model: string | null;
   readonly effort: string | null;
   readonly defaultRunnerId: string | null;
-  readonly wakeBackoffUntil: Date | null;
 }
 
 /** What tells apart the Runs that serve needs: the Task, or else the agent. */
@@ -272,11 +274,11 @@ const wait = (cause: WaitCause): Served => ({ kind: "wait", cause });
 /**
  * The messages a need answers: those that need the agent in its conversation and that its Run there was not given
  * yet (each conversation numbers its own messages, so only the Run's delivery there counts), and for a turn to be
- * done again, what the failed turn's Run was handed (`handed`, by Run).
+ * done again, what the failed turn's Run was handed (`handed`, by Run). A reply carried to a Task comes with its event.
  */
 function sourcesOf(need: Need, run: LiveRun | undefined, handed: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
   const given = run?.targetConversationId === need.conversationId ? (run.pending[need.conversationId]?.delivered ?? 0) : 0;
-  const unread = need.causes.filter((cause) => cause.convSeq > given).map((cause) => cause.id);
+  const unread = need.causes.filter((cause) => cause.convSeq > given).flatMap(({ id, carries }) => (carries === undefined ? [id] : [id, carries]));
   const failedRun = need.retry?.runId;
   return failedRun === undefined ? unread : [...new Set([...(handed.get(failedRun) ?? []), ...unread])];
 }
@@ -440,15 +442,16 @@ export function createOrchestrator({
    */
   const recentlyEnded = new Set<string>();
   const checkInOnQuietTasks = quietTaskCheck(db, config.wakeDepthLimit);
+  const shadow = config.compareObligations ? createObligationShadow({ db, wakeDepthLimit: config.wakeDepthLimit, now: config.now }) : undefined;
 
   async function pass(): Promise<void> {
     await endExpiredRuns();
     await endRunsTheirTaskNoLongerNeeds();
     await endRunsInArchivedConversations();
-    await dropRetriesOfTasksNoLongerTheirs(db);
     await settleWorkspacesOfClosedTasks();
     await fireWakesThatAreDue();
     await forgetTracesOnceAnHour();
+    shadow?.compareInBackground();
 
     const needs = await findNeeds(db, config.wakeDepthLimit);
     if (needs.length === 0) {
@@ -466,7 +469,6 @@ export function createOrchestrator({
         model: actors.model,
         effort: actors.effort,
         defaultRunnerId: actors.defaultRunnerId,
-        wakeBackoffUntil: actors.wakeBackoffUntil,
       })
       .from(actors)
       .where(inArray(actors.id, agentIds));
@@ -476,9 +478,20 @@ export function createOrchestrator({
     const waiting: WaitingWake[] = [];
     const waits: Wait[] = [];
 
+    // Where a turn failed, it waits to be done again; what needs the agent elsewhere does not wait with it.
+    const waitsUntil = await waitsAfterFailures(db, config.now());
+    const ready = needs.filter((need) => {
+      const until = waitsUntil(need);
+      if (until === undefined) return true;
+      const cause: WaitCause = { reason: "backoff", until };
+      waiting.push(...waitingFor([need], cause));
+      waits.push(...waitsFor([need], undefined, handed, cause.reason, detailOf(cause)));
+      return false;
+    });
+
     // One Run serves all that an agent is needed for outside its Tasks, and one each serves a Task.
     // In the order their oldest message has been waiting, so a full machine serves the longest wait first.
-    for (const [, wanted] of Map.groupBy(needs, servedBy)) {
+    for (const [, wanted] of Map.groupBy(ready, servedBy)) {
       const oldest = wanted[0];
       const agent = agents.find((candidate) => candidate.id === oldest?.agentId);
       if (agent === undefined || oldest === undefined) continue;
@@ -581,7 +594,6 @@ export function createOrchestrator({
     const notTaking = notTakingWork(runnerId);
     if (notTaking !== undefined) return wait(notTaking);
     const now = config.now();
-    if (agent.wakeBackoffUntil !== null && agent.wakeBackoffUntil > now) return wait({ reason: "backoff", until: agent.wakeBackoffUntil });
     const forTask = need.taskId !== null;
     const full = await slots.full(runnerId, runtime, forTask);
     if (full !== undefined) return wait({ reason: full, runnerId, runtime });
@@ -866,15 +878,14 @@ export function createOrchestrator({
   }
 
   /**
-   * Ends a Run as failed. A turn in flight is done again by a new Run; when the failure counts against the
-   * agent, only after a wait, and it delays its next wake. Without a turn in flight there was nothing to fail at.
-   * A Run that reached a limit of its account's does not count against the agent: the account waits instead.
+   * Ends a Run as failed. A turn in flight is done again by a new Run, after a wait when the failure counts
+   * (failures.ts). Without a turn in flight there was nothing to fail at; a limit of the account's makes the account wait.
    */
   async function failRun(
     runId: string,
     reason: string,
     how: {
-      readonly countsAgainstAgent: boolean;
+      readonly countsAsFailure: boolean;
       readonly limit?: ReachedLimit;
       /** For the record: a short name for the failure, and who decided it was one. */
       readonly code: string;
@@ -888,7 +899,7 @@ export function createOrchestrator({
       const inFlight = Object.keys(run.pending).length > 0;
       if (inFlight) await keepForRetry(tx, run, reason);
       if (how.limit !== undefined) return { ended: run, toldConversation: await accountLimited(tx, run, how.limit, now) };
-      const counts = how.countsAgainstAgent && inFlight;
+      const counts = how.countsAsFailure && inFlight;
       return { ended: run, toldConversation: counts && (await recordFailure(tx, run, reason, config, now)) };
     });
     runActivity.clear(runId);
@@ -942,7 +953,7 @@ export function createOrchestrator({
       .from(runs)
       .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), lt(runs.leaseExpiresAt, config.now())));
     for (const run of expired) {
-      await failRun(run.id, "its daemon stopped reporting", { countsAgainstAgent: true, code: "lease_expired", by: "server" });
+      await failRun(run.id, "its daemon stopped reporting", { countsAsFailure: true, code: "lease_expired", by: "server" });
     }
   }
 
@@ -1065,7 +1076,7 @@ export function createOrchestrator({
     const lost = await selectLiveRuns(
       and(eq(runs.runnerId, runnerId), activeRunIds.length === 0 ? undefined : notInArray(runs.id, [...activeRunIds])),
     );
-    for (const run of lost) await failRun(run.id, "its daemon restarted", { countsAgainstAgent: false, code: "daemon_restarted", by: "server" });
+    for (const run of lost) await failRun(run.id, "its daemon restarted", { countsAsFailure: false, code: "daemon_restarted", by: "server" });
 
     // Runs the daemon has, but not everything they were sent: a delivery was recorded as given to a turn and
     // went out as the connection was lost. No turn will end for it, so the Run would wait for good, and the
@@ -1074,7 +1085,7 @@ export function createOrchestrator({
       for (const run of await selectLiveRuns(eq(runs.runnerId, runnerId))) {
         if (lastDeliverySeq(run.pending) > (receivedThrough[run.id] ?? 0)) {
           await failRun(run.id, "a delivery to it was lost with the connection", {
-            countsAgainstAgent: false,
+            countsAsFailure: false,
             code: "delivery_lost",
             by: "server",
           });
@@ -1185,15 +1196,12 @@ export function createOrchestrator({
         // Asked before they count as given: a report of the turn's end that the daemon repeats moves nothing.
         const advances = await advancesDeliveries(tx, run.agentId, given);
         facts.advances = advances;
-        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts });
+        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts, runId: frame.run_id });
         // What this turn was shown in full it has read, wherever the read cursor stands. Not what an earlier turn
         // that failed was shown: that turn's record went with its Run.
         await markReadMessages(tx, run.agentId, shownIn(given), receipts);
-        // Only a turn that was given messages shows that waking the agent works again. A daemon also repeats
-        // its report of a turn's end when it cannot know that the report arrived, and then nothing is left to settle.
-        if (Object.keys(given).length > 0) await recordSuccess(tx, run.agentId);
-        // Nor its account: every agent on it may start turns again. Not on a repeated report, which may come after
-        // the account reached a limit anew.
+        // A turn that was given something shows that its account may be used: every agent on it may start turns again.
+        // Not on a repeated report of the turn's end, which may come after the account reached a limit anew.
         if (advances && frame.account_switched !== true) {
           const credential = await credentialOfRun(tx, frame.run_id);
           if (credential !== undefined) await clearLimit(tx, credential.key);
@@ -1232,7 +1240,7 @@ export function createOrchestrator({
           }
         : undefined;
       await failRun(frame.run_id, why === "" ? `the turn ended ${frame.outcome}` : why, {
-        countsAgainstAgent: true,
+        countsAsFailure: true,
         ...(limit === undefined ? {} : { limit }),
         code: frame.error_class ?? `turn_${frame.outcome}`,
         by: "runtime",
@@ -1316,9 +1324,9 @@ export function createOrchestrator({
 
     switch (frame.reason) {
       case "failed":
-        return failRun(frame.run_id, "the runtime would not go on", { countsAgainstAgent: true, code: "runtime_stopped", by: "runtime" });
+        return failRun(frame.run_id, "the runtime would not go on", { countsAsFailure: true, code: "runtime_stopped", by: "runtime" });
       case "unknown":
-        return failRun(frame.run_id, "its daemon does not have it", { countsAgainstAgent: false, code: "unknown_to_daemon", by: "daemon" });
+        return failRun(frame.run_id, "its daemon does not have it", { countsAsFailure: false, code: "unknown_to_daemon", by: "daemon" });
       case "fenced":
       case "requested":
       case "idle": {
@@ -1350,7 +1358,7 @@ export function createOrchestrator({
    */
   async function noticeAgentsAtWork(sent: MessageDto): Promise<void> {
     const [message] = await db
-      .select({ wakeDepth: messages.wakeDepth, senderKind: actors.kind })
+      .select({ wakeDepth: messages.wakeDepth, senderKind: actors.kind, passed: isPassedToTask })
       .from(messages)
       .innerJoin(actors, eq(actors.id, messages.senderId))
       .where(eq(messages.id, sent.id));
@@ -1394,8 +1402,9 @@ export function createOrchestrator({
 
       const mentioned = sent.mentions.includes(run.agentId);
       // Of what does not need it, only what would but for the hops, and news where it follows by choice (in a thread, a
-      // person's reply: an agent's wakes only whom it names, T-952, and a notice can begin a turn); a channel's chatter waits.
-      const followed = isFollowedByChoice(place.kind) && place.following && (place.kind !== "thread" || message.senderKind === "human");
+      // person's reply: an agent's wakes only whom it names, T-952, and a notice can begin a turn; nor one passed to the Task
+      // reporting there, which that Task hears, T-1097); a channel's chatter waits.
+      const followed = isFollowedByChoice(place.kind) && place.following && (place.kind !== "thread" || message.senderKind === "human") && !message.passed;
       const needsAgent = message.wakeDepth < config.wakeDepthLimit && place.wakes;
       // What needs the agent in the conversation it is working in arrives in full.
       if (needsAgent && run.targetConversationId === sent.conversation_id) continue;
@@ -1430,11 +1439,12 @@ export function createOrchestrator({
 
   /**
    * Records a message said where nobody is woken by it, so that what it led to can be looked up too: it only adds
-   * to unread. The same rule as for waking, without the limit on hops, which says so itself (notWoken.ts).
+   * to unread. The same rule as for waking, without the limit on hops, which says so itself (notWoken.ts). A reply
+   * passed to the Task reporting in its thread is heard there: its record names that Task's Run (messages/passToTask.ts).
    */
   async function recordIfNobodyIsWoken(sent: MessageDto): Promise<void> {
     if (sent.kind !== "chat") return;
-    if ((await agentsWokenBy(db, sent.id)).length > 0) return;
+    if ((await agentsWokenBy(db, sent.id)).length > 0 || (await wasPassedToTask(db, sent.id))) return;
     await traces.record([
       {
         step: "broadcast_unread_only",

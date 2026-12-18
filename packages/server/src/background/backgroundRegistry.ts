@@ -16,12 +16,14 @@
 
 import { randomUUID } from "node:crypto";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, or } from "drizzle-orm";
 
 import {
   BACKGROUND_ENDED_KEPT_MS,
+  taskRef,
   type BackgroundEnd,
   type BackgroundEndedDto,
+  type BackgroundOrigin,
   type BackgroundOutput,
   type BackgroundOutputFrame,
   type BackgroundOutputResponse,
@@ -33,9 +35,9 @@ import {
 
 import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
-import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
+import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversations, runners, runs } from "../db/schema.ts";
+import { actors, conversations, messages, runners, runs, tasks } from "../db/schema.ts";
 import { BackgroundNotFoundError, ForbiddenError, RunnerUnavailableError } from "../errors.ts";
 
 export interface BackgroundRegistry {
@@ -137,19 +139,32 @@ export function createBackgroundRegistry({
       );
       if (started.length === 0) return [];
       const rows = await db
-        .select({ runId: runs.id, runnerId: runs.runnerId, conversationId: runs.targetConversationId, handle: actors.handle, runnerName: runners.name })
+        .select({
+          runId: runs.id, runnerId: runs.runnerId, handle: actors.handle, runnerName: runners.name,
+          conversationId: conversations.id, kind: conversations.kind, parentMessageId: conversations.parentMessageId,
+          target: targetFor(actor.id), homeId: root.id, homeKind: root.kind, taskTitle: tasks.title,
+        })
         .from(runs)
         .innerJoin(actors, eq(actors.id, runs.agentId))
         .innerJoin(runners, eq(runners.id, runs.runnerId))
         .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
         .innerJoin(root, isRootOfConversation)
-        .where(and(inArray(runs.id, [...new Set(started.map((entry) => entry.run_id))]), sql`${visibleTo(actor.id)}`));
+        .leftJoin(tasks, eq(tasks.workroomConversationId, conversations.id))
+        .where(and(inArray(runs.id, [...new Set(started.map((entry) => entry.run_id))]), visibleTo(actor.id)));
       const byRun = new Map(rows.map((row) => [row.runId, row]));
+      const fromThreads = await tasksFromThreads(db, actor.id, new Map(rows.flatMap((row) =>
+        row.kind === "thread" && row.parentMessageId !== null ? [[row.parentMessageId, row.conversationId]] : [],
+      )));
       return started.flatMap(({ id, name, run_id, started_at, end, runnerId, online }) => {
         const run = byRun.get(run_id);
         // A machine speaks only for its own Runs.
         if (run?.runnerId !== runnerId) return [];
-        return [{ id, name, agent_handle: run.handle, runner_name: run.runnerName, conversation_id: run.conversationId, started_at, end, online }];
+        const origin: BackgroundOrigin = {
+          target: run.target,
+          home_id: run.homeKind === "task" || run.homeKind === "doc" ? null : run.homeId,
+          tasks: run.taskTitle === null ? fromThreads.get(run.conversationId) ?? [] : [{ ref: run.target, title: run.taskTitle }],
+        };
+        return [{ id, name, agent_handle: run.handle, runner_name: run.runnerName, conversation_id: run.conversationId, origin, started_at, end, online }];
       });
     },
     async output(actor, id, lines) {
@@ -187,3 +202,30 @@ export function createBackgroundRegistry({
 }
 
 const endOf = ({ outcome, exit_code, signal, ended_at }: BackgroundEndedDto): BackgroundEnd => ({ outcome, exit_code, signal, ended_at });
+
+/**
+ * Like Links' made_from edge, the root post and any reply count. The threads above are visible to the reader.
+ * Check the workrooms separately and read only names, in one batch, including Tasks past the Board's closed page.
+ */
+async function tasksFromThreads(db: DbPool, actorId: string, threadByPost: ReadonlyMap<string, string>) {
+  const found = new Map<string, BackgroundOrigin["tasks"][number][]>();
+  if (threadByPost.size === 0) return found;
+  const rows = await db
+    .select({ post: messages.id, room: messages.conversationId, number: tasks.taskNumber, title: tasks.title })
+    .from(tasks)
+    .innerJoin(messages, eq(messages.id, tasks.originMessageId))
+    .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
+    .innerJoin(root, isRootOfConversation)
+    .where(and(
+      or(inArray(messages.id, [...threadByPost.keys()]), inArray(messages.conversationId, [...threadByPost.values()])),
+      visibleTo(actorId),
+    ))
+    .orderBy(tasks.taskNumber);
+  for (const row of rows) {
+    const thread = threadByPost.get(row.post) ?? row.room;
+    const list = found.get(thread) ?? [];
+    list.push({ ref: taskRef(row.number), title: row.title });
+    found.set(thread, list);
+  }
+  return found;
+}

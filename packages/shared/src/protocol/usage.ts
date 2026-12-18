@@ -388,6 +388,21 @@ export interface RunContextPartsDto {
   readonly partial: boolean;
 }
 
+/**
+ * How full a Run's context is, from its root agent's latest report that named the model's window (T-1174). Claude
+ * reports it when a turn ends; Codex and Antigravity after each model call.
+ */
+export interface RunContextReading {
+  /** Tokens the context holds: what the next model call sends again. Null after a compaction, until the next report. */
+  readonly tokens: number | null;
+  /** The model's context window. */
+  readonly window: number;
+  /** When the runtime reported it. */
+  readonly at: string;
+  /** Reported in the turn at work now (or the last, between turns); false when a newer turn has said nothing yet. */
+  readonly this_turn: boolean;
+}
+
 /** Calls of one MCP tool in one Run's transcript, its sub-agents' included. */
 export interface RunMcpCall {
   readonly server: string;

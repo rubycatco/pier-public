@@ -6,7 +6,7 @@ import { paletteItems, paletteSections, type PaletteActionId, type PaletteItem }
 import { readRecentPlaces, recentKeyForPlace } from "../recentPlaces.ts";
 import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
 import { ChannelIcon, Icon, GROUP_LABEL } from "./bits.tsx";
-import { Keycap, useCompositionTracker } from "./KeyboardShortcuts.tsx";
+import { Keycap, useCompositionTracker, useShowShortcuts } from "./KeyboardShortcuts.tsx";
 import { reportFailure, SURFACE, toasts } from "./kit.tsx";
 import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
 import { messageOf, useActors, useChannels, useDocs, useSession, useTasks } from "./session.ts";
@@ -18,7 +18,6 @@ const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> =
   "page:saved": "saved",
   "page:search": "search",
   "page:runs": "runs",
-  "page:debug": "debug",
   "page:manage": "manage",
   "page:settings": "settings",
   "action:new-task": "plus",
@@ -128,17 +127,19 @@ function PaletteBody({
   const [active, setActive] = useState(0);
   const composition = useCompositionTracker();
   const listId = useId();
+  const showShortcuts = useShowShortcuts();
 
   const items = useMemo(
     () =>
       paletteItems({
         meId: me.id,
+        showShortcuts,
         channels: channels ?? [],
         actors: actors ?? [],
         tasks: [...(openTasks ?? []), ...(closedTasks ?? [])],
         docs: docs ?? [],
       }),
-    [me.id, channels, actors, openTasks, closedTasks, docs],
+    [me.id, channels, actors, openTasks, closedTasks, docs, showShortcuts],
   );
   const currentKey = useMemo(
     () =>

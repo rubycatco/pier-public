@@ -10,9 +10,10 @@
  * of a wake the agent set itself (wakes/wakes.ts), and once due that too is only a message in the conversation.
  *
  * What wakes an agent (`wouldWake` has the exact rules): a direct message, an `@` mention, a Task it is given and what
- * is said in that Task's workroom, a person's reply in a thread it follows, and a person's new top-level message in a channel
- * it watches (conversations/attention.ts). Any other channel message wakes nobody and only adds to its unread; the
- * first turn of its next wake states that as one line of fact, "`#x` has N unread messages" (composeDelivery.ts).
+ * is said in that Task's workroom, a person's reply in a thread it follows or where its Task reports (messages/passToTask.ts),
+ * and a person's new top-level message in a channel it watches (conversations/attention.ts). Any other channel message
+ * wakes nobody and only adds to its unread; the first turn of its next wake states that as one line of fact, "`#x` has
+ * N unread messages" (composeDelivery.ts).
  */
 
 import { and, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";
@@ -50,6 +51,16 @@ export const WAKES_ASSIGNEE = { wakes_assignee: true } as const;
  * The agent itself is its sender.
  */
 export const SELF_WAKE = { self_wake: true } as const;
+
+/** On a person's reply in a thread that was passed to the Task reporting there (messages/passToTask.ts): the Task's id. */
+export const PASSED_TO_TASK_KEY = "passed_to_task";
+/** On the event in a Task's workroom that carries such a reply: the reply's id. */
+export const PASSED_REPLY_KEY = "passed_reply";
+
+/** True for a reply in scope as `messages` that was passed to a Task: its Task hears it, and no follower of the thread. */
+export const isPassedToTask: SQL<boolean> = sql<boolean>`(${messages.metadata} ? ${sql.raw(`'${PASSED_TO_TASK_KEY}'`)})`;
+/** True for the event in scope as `messages` that carries into a Task's workroom a reply passed to it. */
+export const isPassedReply: SQL<boolean> = sql<boolean>`(${messages.kind} = 'event' AND ${messages.metadata} ? ${sql.raw(`'${PASSED_REPLY_KEY}'`)})`;
 
 /** How many hops agents may wake each other by what they say before a person has to speak (docs/DESIGN.md §4.5). */
 export const DEFAULT_WAKE_DEPTH_LIMIT = 4;
@@ -157,9 +168,10 @@ function chatOrWatchedWake(scope: WakeScope): SQL {
       AND NOT (${wakesAssignee} AND ${scope.isTaskOf})
       AND (${scope.conversationKind} = 'dm'
         OR ${scope.agentId} = ANY(${messages.mentions})
-        OR (${scope.isReplyInThreadFollowed} AND ${topicSenderIsHuman})
+        OR (${scope.isReplyInThreadFollowed} AND ${topicSenderIsHuman} AND NOT ${isPassedToTask})
         OR ${scope.isTaskOf}
         OR ${scope.isTaskAsking}))
+    OR (${isPassedReply} AND ${messages.senderId} <> ${scope.agentId} AND ${scope.isTaskOf})
     OR (${messages.kind} = 'chat'
       AND ${scope.isWatchedByMember}
       AND ${topicSenderIsHuman}))`;
@@ -218,6 +230,9 @@ function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
  *   channel only adds to its unread, and so does another agent's reply in a
  *   followed thread that does not name it (T-952): many agents following one
  *   thread would otherwise each be woken by every reply of every other.
+ * - A person's reply in a thread passed to the Task that reports there (messages/passToTask.ts, T-1097): the event
+ *   that carries it into the workroom wakes whoever has the Task as chat there does, and the reply itself wakes no
+ *   follower of the thread.
  * - A person's new message in a channel the agent watches, whoever it names.
  * - The owner's decision of a request the agent asked in a message (T-1027), wherever it asked.
  * - What happened to a Task the agent has, unless the Task's own Run did it,
@@ -305,32 +320,30 @@ export interface Need {
 export interface NeedCause {
   readonly id: string;
   readonly convSeq: number;
+  /** For an event that carries a person's reply into a Task's workroom: the reply's id, so that its record says what waits. */
+  readonly carries?: string;
 }
 
 /**
- * True when the Task the Run in scope as `runs` was for, if any, is still its agent's to work on: assigned to it,
- * in progress or to do. Only then is a failed turn of the Run done again.
+ * True when a failed turn of the Run in scope as `runs` is still its agent's to do: it was for no Task, or for one the
+ * agent has that is in progress, or to do with nothing holding it up. While the Task is none of these, only when
+ * something the turn was given needs the agent as the Task stands, such as what someone said there while it waits or
+ * after it was closed. What was given before the Task last left its agent's hands or came back to them is dropped by that change
+ * (`dropRetriesOfTask`). With `conversations` and the agent's `read_states` row in scope.
  */
-const taskStillTheirs: SQL = sql`(${runs.taskId} IS NULL OR EXISTS (SELECT 1 FROM ${tasks}
-  WHERE ${tasks.id} = ${runs.taskId} AND ${tasks.assigneeId} = ${runs.agentId} AND ${tasks.status} IN ('in_progress', 'todo')))`;
-
-/**
- * Forgets the failed turns of Runs for Tasks that are no longer their agent's to work on: closed, put away,
- * waiting on someone, or given to someone else. Their old assignee is not woken for them again.
- */
-export async function dropRetriesOfTasksNoLongerTheirs(db: DbPool): Promise<void> {
-  await db
-    .update(runs)
-    .set({ retryThrough: null })
-    .where(and(isNotNull(runs.retryThrough), isNotNull(runs.taskId), sql`NOT ${taskStillTheirs}`));
-}
+const turnStillTheirs = (wakeDepthLimit: number): SQL => sql`(${runs.taskId} IS NULL OR EXISTS (SELECT 1 FROM ${tasks}
+  WHERE ${tasks.id} = ${runs.taskId} AND ${tasks.assigneeId} = ${runs.agentId}
+    AND (${tasks.status} = 'in_progress' OR (${tasks.status} = 'todo' AND ${heldUpByNothing})))
+  OR (${isWorkroomOfTaskOf(runs.agentId)} AND EXISTS (SELECT 1 FROM ${messages}
+    WHERE ${messages.conversationId} = ${runs.targetConversationId} AND ${messages.convSeq} > coalesce(${runs.turnFrom}, 0)
+      AND ${messages.convSeq} <= ${runs.retryThrough} AND ${needsAgent(runs.agentId, wakeDepthLimit)})))`;
 
 /**
  * Every failed turn still to be done again, one per agent, conversation and Task: the furthest-reaching.
  * Measured against what the agent was given (`last_delivered_seq`) alone, never against what it read:
  * a turn usually reads its own conversation, and then nothing there would be unread to wake it again.
  */
-async function findRetries(db: DbPool): Promise<(Need & { readonly retry: Retry })[]> {
+async function findRetries(db: DbPool, wakeDepthLimit: number): Promise<(Need & { readonly retry: Retry })[]> {
   const found = await db
     .selectDistinctOn([runs.agentId, runs.targetConversationId, runs.taskId], {
       runId: runs.id,
@@ -355,15 +368,13 @@ async function findRetries(db: DbPool): Promise<(Need & { readonly retry: Retry 
         visibleTo(runs.agentId),
         // Nor is an archived agent's failed turn done again; the archive dropped them, this is for the record.
         sql`NOT EXISTS (SELECT 1 FROM ${actors} WHERE ${actors.id} = ${runs.agentId} AND ${actors.archivedAt} IS NOT NULL)`,
-        taskStillTheirs,
-        // A Task that waits for another to be done wakes nobody until then.
-        sql`(${runs.taskId} IS NULL OR EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.id} = ${runs.taskId}
-          AND (${tasks.status} = 'in_progress' OR ${heldUpByNothing})))`,
+        turnStillTheirs(wakeDepthLimit),
         // What a Run outside the Task was given in a workroom that has since become the agent's own is the Task's Run's now.
         sql`(${runs.taskId} IS NOT NULL OR NOT ${isWorkroomOfTaskOf(runs.agentId)})`,
       ),
     )
-    .orderBy(runs.agentId, runs.targetConversationId, runs.taskId, desc(runs.retryThrough));
+    // The last to fail, when they were given as much: its reason is the one to tell.
+    .orderBy(runs.agentId, runs.targetConversationId, runs.taskId, desc(runs.retryThrough), desc(runs.endedAt));
   return found.map((row) => ({
     agentId: row.agentId,
     conversationId: row.conversationId,
@@ -380,7 +391,7 @@ async function findRetries(db: DbPool): Promise<(Need & { readonly retry: Retry 
  */
 export async function findNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
   const unread = await findUnreadNeeds(db, wakeDepthLimit);
-  const retries = await findRetries(db);
+  const retries = await findRetries(db, wakeDepthLimit);
   if (retries.length === 0) return unread;
   const needs = [...unread];
   for (const retry of retries) {
@@ -528,7 +539,7 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
             SELECT 1 FROM ${messages} AS "m"
             WHERE "m"."conversation_id" = "c"."id"
               AND "m"."conv_seq" > coalesce("rs"."handled_seq", 0)
-              AND "m"."kind" = 'chat'
+              AND ("m"."kind" = 'chat' OR ("m"."kind" = 'event' AND "m"."metadata" ? ${sql.raw(`'${PASSED_REPLY_KEY}'`)}))
               AND "m"."sender_id" <> "t"."assignee_id"
               AND "m"."wake_depth" < ${wakeDepthLimit}
           )
@@ -598,7 +609,9 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
     INNER JOIN LATERAL (
       SELECT
         min(${messages.createdAt}) AS "since",
-        coalesce(json_agg(json_build_object('id', ${messages.id}, 'convSeq', ${messages.convSeq}) ORDER BY ${messages.convSeq}), '[]'::json) AS "causes"
+        coalesce(json_agg(json_strip_nulls(json_build_object('id', ${messages.id}, 'convSeq', ${messages.convSeq},
+          'carries', CASE WHEN ${messages.kind} = 'event' THEN ${messages.metadata} ->> ${sql.raw(`'${PASSED_REPLY_KEY}'`)} END))
+          ORDER BY ${messages.convSeq}), '[]'::json) AS "causes"
       FROM ${messages}
       WHERE ${needed}
       HAVING count(*) > 0

@@ -1,8 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
-import type { MarkdownNode } from "./diagram.ts";
-import { htmlBlockSource, htmlFrameDocument, inertHtml } from "./htmlBlock.ts";
+import { htmlFrameDocument, inertHtml } from "./htmlBlock.ts";
 
 /**
  * An `html` block in a Doc, shown as the page it describes in a frame that runs
@@ -35,10 +34,4 @@ export function HtmlBlock({ source, code }: { readonly source: string; readonly 
       )}
     </figure>
   );
-}
-
-/** A Doc's `html` block shown as a page, or undefined for any other block (`DocReadingOptions.richBlock`). */
-export function htmlBlockFor(node: MarkdownNode | undefined, code: ReactNode): ReactNode | undefined {
-  const source = htmlBlockSource(node);
-  return source === undefined ? undefined : <HtmlBlock key={source} source={source} code={code} />;
 }

@@ -244,8 +244,6 @@ function AgentState({ view }: { readonly view: ManagedAgentView }) {
         </span>
       )}
 
-      {view.backoffUntil !== null && <span className={`${CHIP} ${TONE.amber}`}>Paused until {formatTime(view.backoffUntil)}</span>}
-
       {(agent.runtime === null || agent.runner_name === null) && view.configIssue !== null && view.queued.length === 0 && (
         <span className={`${CHIP} ${TONE.amber}`}>{view.configIssue}</span>
       )}

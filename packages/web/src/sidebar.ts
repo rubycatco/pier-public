@@ -12,7 +12,7 @@
  *    server and never require disabling focused buttons.
  * 4. Collapsed section attention summaries (`UnreadBadge` + `Working`) that follow
  *    row-level unread and `@mention` rules without double-counting any conversation.
- * 5. Low-frequency workspace destinations (`Runs`, `Debug`, `Manage`) folded into the
+ * 5. Low-frequency workspace destinations (`Runs`, `Manage`) folded into the
  *    bottom account menu.
  */
 
@@ -29,7 +29,6 @@ import { hasActivityAttention } from "./messages/inboxSummary.ts";
 import {
   ACTIVITY_HASH,
   CHANNELS_HASH,
-  DEBUG_HASH,
   dmParentOfThread,
   hashForTarget,
   isDmThreadConversation,
@@ -557,13 +556,13 @@ export function channelBareName(
 
 // --- Bottom account menu workspace destinations ---
 
-export type SidebarFooterPlaceKind = "saved" | "runs" | "debug" | "manage" | "settings";
+export type SidebarFooterPlaceKind = "saved" | "runs" | "manage" | "settings";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
   readonly sigil: SidebarFooterPlaceKind;
-  readonly label: "Saved" | "Runs" | "Debug" | "Manage" | "Settings";
+  readonly label: "Saved" | "Runs" | "Manage" | "Settings";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -585,13 +584,6 @@ export function sidebarFooterPlaces(options: {
       open: place?.kind === "runs",
       working: count === 0 ? undefined : `${count} at work`,
       workingCount: count === 0 ? undefined : count,
-    },
-    {
-      kind: "debug",
-      href: DEBUG_HASH,
-      sigil: "debug",
-      label: "Debug",
-      open: place?.kind === "debug",
     },
     {
       kind: "manage",
@@ -692,7 +684,6 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
       return "docs";
     case "saved":
     case "runs":
-    case "debug":
     case "settings":
     case "manage":
     case "manage_usage":

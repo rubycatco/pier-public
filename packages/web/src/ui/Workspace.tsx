@@ -37,7 +37,7 @@ import {
 import { createHarbourChimeTracker, harbourChimePlayer, MENTION_PEEK_LIMIT } from "../pwa/harbourChime.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
-import { debugHashFromLocation, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
+import { hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
 import { loadSessionKey, saveSessionActor } from "../session.ts";
 import {
   createChannelPinController,
@@ -545,13 +545,6 @@ function Shell({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [shortcutsFromMenu, setShortcutsFromMenu] = useState(false);
   const commands = useCommandSurfaces(place, () => (setShortcutsFromMenu(false), setShortcutsOpen(true)));
-
-  // Normalize `/debug` paths opened directly in the address bar to the `#/debug` fragment router.
-  useEffect(() => {
-    if (location.hash !== "") return;
-    const debugHash = debugHashFromLocation(location.pathname, location.search);
-    if (debugHash !== undefined) history.replaceState(null, "", `/${debugHash}`);
-  }, []);
 
   const queries = useQueryClient();
   // A channel was renamed: what is kept under its old name moves to the new one, and so does the page, unless both

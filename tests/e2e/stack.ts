@@ -13,6 +13,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 
 import { startDaemon, type Daemon, type DaemonOptions } from "../../packages/daemon/src/daemon.ts";
+import { endRunProcesses, endRunsInThisProcess } from "../../packages/daemon/src/runs/host/runProcesses.ts";
 import type { RuntimeKind } from "../../packages/daemon/src/runtime/runtimeSession.ts";
 import { scriptedDriver, type ScriptedTurn } from "../../packages/daemon/src/runtime/testing.ts";
 import type { Database } from "../../packages/server/src/db/client.ts";
@@ -86,10 +87,16 @@ function agentTurn(turn: ScriptedTurn): AgentTurn {
 }
 
 export interface StackOptions {
-  /** A script that plays the agent, or the real runtime to run it with: this machine's own binary and login. */
-  readonly agent: AgentScript | { readonly runtime: RuntimeKind; readonly model?: string | undefined };
+  /**
+   * A script that plays the agent, or the real runtime to run it with: this machine's own binary and login. Or a
+   * module whose runtime the Runs load, with the daemon in a process of its own, which `killDaemon` kills (T-1138).
+   */
+  readonly agent:
+    | AgentScript
+    | { readonly runtime: RuntimeKind; readonly model?: string | undefined }
+    | { readonly module: string; readonly env?: Readonly<Record<string, string>> };
   readonly orchestrator?: Partial<OrchestratorConfig>;
-  readonly daemon?: Partial<Pick<DaemonOptions, "runHeartbeatMs" | "killGraceMs" | "memoryTidyRestMs" | "memoryTidyIntervalMs" | "readPrs" | "buildSha">>;
+  readonly daemon?: Partial<Pick<DaemonOptions, "runHeartbeatMs" | "killGraceMs" | "idleLimitMs" | "memoryTidyRestMs" | "memoryTidyIntervalMs" | "readPrs" | "buildSha">>;
   /** What the server says it runs, and its changelog. Absent: none, as from a checkout. */
   readonly release?: RuntimeRelease;
   /** The built web page to serve next to the API (`packages/web/dist`). */
@@ -113,8 +120,12 @@ export interface Stack {
   listen(token: string): Promise<WebServerFrame[]>;
   /** Stops the server, runs `whileDown`, and starts a new server on the same port: with another release, a deployment. */
   restartServer(whileDown: () => Promise<void>, release?: RuntimeRelease): Promise<void>;
-  /** Shuts the daemon down, Runs and all, and starts a new one in the same home. */
+  /** Shuts the daemon down, leaving its Runs to the next, and starts a new one in the same home. */
   restartDaemon(): Promise<void>;
+  /** With the agent's runtime in a module: kills the daemon's process outright, as SIGKILL does, and its Runs go on. */
+  killDaemon(): Promise<void>;
+  /** With the agent's runtime in a module: starts a daemon in the same home, after `killDaemon`. */
+  startDaemon(): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -126,7 +137,7 @@ export async function startStack(options: StackOptions): Promise<Stack> {
   const database = postgres.connect();
   const workspace = await database.db.transaction(seedWorkspace);
   const { agent } = options;
-  if (typeof agent !== "function") await setAgentRuntime(database.db, workspace.agentId, agent.runtime, agent.model);
+  if (typeof agent !== "function" && "runtime" in agent) await setAgentRuntime(database.db, workspace.agentId, agent.runtime, agent.model);
   const home = await mkdtemp(join(tmpdir(), "pier-stack-"));
 
   const serve = (port: number, release = options.release): Promise<PierServer> =>
@@ -143,8 +154,11 @@ export async function startStack(options: StackOptions): Promise<Stack> {
   let server = await serve(0);
   const port = Number(new URL(server.url).port);
 
+  let child: ReturnType<typeof spawn> | undefined;
   const launchDaemon = (): Promise<Daemon> =>
-    startDaemon({
+    typeof agent !== "function" && "module" in agent
+      ? launchDaemonProcess(agent.module, agent.env ?? {})
+      : startDaemon({
       serverUrl: `http://127.0.0.1:${port}`,
       runnerToken: workspace.runnerToken,
       pierHome: join(home, "pier"),
@@ -156,6 +170,44 @@ export async function startStack(options: StackOptions): Promise<Stack> {
         : {}),
       link: { reconnectBaseMs: 50, reconnectMaxMs: 200 },
       ...options.daemon,
+    });
+  /** `daemonProcess.ts`, as `pier daemon run` runs the daemon: ready once it printed so. */
+  const launchDaemonProcess = (driverModule: string, env: Readonly<Record<string, string>>): Promise<Daemon> =>
+    new Promise((resolve, reject) => {
+      const daemonOptions = {
+        serverUrl: `http://127.0.0.1:${port}`,
+        runnerToken: workspace.runnerToken,
+        pierHome: join(home, "pier"),
+        cliEntry,
+        version: "test",
+        runHeartbeatMs: 100,
+        killGraceMs: 300,
+        link: { reconnectBaseMs: 50, reconnectMaxMs: 200 },
+        ...options.daemon,
+        driverModule,
+      };
+      const started = spawn(process.execPath, [fileURLToPath(new URL("./daemonProcess.ts", import.meta.url)), JSON.stringify(daemonOptions)], {
+        env: { ...process.env, ...env },
+        // Its stdin ends with this process, so that a test killed before its `close` leaves no daemon behind.
+        stdio: ["pipe", "pipe", "inherit"],
+      });
+      child = started;
+      started.on("error", reject);
+      started.on("exit", (code) => reject(new Error(`The daemon's process exited with ${code} before it was ready`)));
+      let said = "";
+      started.stdout?.on("data", (chunk: Buffer) => {
+        said += chunk.toString("utf8");
+        const ready = /^ready (.*)$/m.exec(said);
+        if (ready === null) return;
+        const recoveredRunIds = JSON.parse(ready[1] ?? "[]") as string[];
+        resolve({
+          recoveredRunIds,
+          connected: true,
+          pause: undefined,
+          quiet: () => false,
+          close: () => stopChild(started, "SIGTERM"),
+        });
+      });
     });
 
   const ownerEnv = { PATH: process.env.PATH, HOME: home, PIER_TOKEN: workspace.owner.token, PIER_URL: server.url };
@@ -194,15 +246,34 @@ export async function startStack(options: StackOptions): Promise<Stack> {
       await stack.daemon.close();
       stack.daemon = await launchDaemon();
     },
+    async killDaemon() {
+      if (child === undefined) throw new Error("The daemon runs in this process: there is nothing to kill.");
+      await stopChild(child, "SIGKILL");
+    },
+    async startDaemon() {
+      stack.daemon = await launchDaemon();
+    },
     async close() {
       for (const page of pages.splice(0)) page.close();
       await stack.daemon.close();
+      // A daemon leaves its Runs running for the next one (T-1138): here there is none.
+      await endRunsInThisProcess();
+      await endRunProcesses(join(home, "pier"));
       await server.close();
       await postgres.drop();
       await rm(home, { recursive: true, force: true });
     },
   };
   return stack;
+}
+
+/** Stops a child process with `signal`, and settles once it has gone. */
+function stopChild(child: ReturnType<typeof spawn>, signal: NodeJS.Signals): Promise<void> {
+  return new Promise((resolve) => {
+    if (child.exitCode !== null || child.signalCode !== null) return resolve();
+    child.once("exit", () => resolve());
+    child.kill(signal);
+  });
 }
 
 /** Resolves with the first value `look` returns that is not undefined, or fails after `timeoutMs`. */

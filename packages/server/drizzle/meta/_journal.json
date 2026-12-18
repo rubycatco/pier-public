@@ -379,6 +379,27 @@
       "when": 1797505031646,
       "tag": "0053_message_requests",
       "breakpoints": true
+    },
+    {
+      "idx": 54,
+      "version": "7",
+      "when": 1797536087425,
+      "tag": "0054_run_retry_at",
+      "breakpoints": true
+    },
+    {
+      "idx": 55,
+      "version": "7",
+      "when": 1797596688054,
+      "tag": "0055_attachment_image_sizes",
+      "breakpoints": true
+    },
+    {
+      "idx": 56,
+      "version": "7",
+      "when": 1797599279025,
+      "tag": "0056_obligations",
+      "breakpoints": true
     }
   ]
 }

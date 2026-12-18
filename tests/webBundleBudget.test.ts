@@ -90,9 +90,12 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // chunk would make the message list jump.
   // Whether an agent started anything with `pier bg` here, and the request for its output (T-1055), added about 620 and
   // 90: 1,395,864 and 375,796 measured. The strip that shows it is lazy, loaded only where something was started.
+  // The receipt hint when no agent woke (T-1101) is part of the first message list. Its trace check and the
+  // avatars that still show work in progress took the compressed total from 375,854 to 376,339 bytes.
   maxInitialJsTotalBytes: 1_396_100,
-  maxInitialJsBrotliBytes: 376_000,
-  expectedPrecachedFontCount: 5,
+  maxInitialJsBrotliBytes: 376_500,
+  // Only the two Latin weights of DM Mono are precached. Inter loads when the workspace opens.
+  expectedPrecachedFontCount: 2,
   maxPrecachedFontBytes: 200_000,
 };
 
@@ -113,12 +116,10 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/ManageUsage-",
   "/assets/Board-",
   "/assets/Runs-",
-  "/assets/Debug-",
   "/assets/Collab-",
   "/assets/Search-",
   "/assets/AgentDetails-",
   "/assets/ChannelDetailsPane-",
-  "/assets/MessageTracePane-",
   "/assets/KeptChatWindow-",
   "/assets/TaskPane-",
   "/assets/TaskPanel-",
@@ -217,6 +218,8 @@ describe("web bundle size and SW font precache budget", () => {
     for (const file of assetFiles) {
       const code = await readFile(join(distDir, "assets", file), "utf8");
       if (code.includes(entryBase)) entryImporters.push(file);
+      // Shared UI reads session constants during initialization, so session must never import it back.
+      if (file.startsWith("session-")) expect(code).not.toContain("./shared-ui-");
     }
     expect(entryImporters, `Chunks importing ${entryBase} break cache isolation`).toEqual([]);
   });

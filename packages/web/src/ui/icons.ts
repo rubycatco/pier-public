@@ -5,7 +5,6 @@
  */
 
 import {
-  Activity,
   ArrowUp,
   AtSign,
   Bookmark,
@@ -44,6 +43,7 @@ import {
   TextAlignStart,
   Undo2,
   Users,
+  Workflow,
   X,
 } from "lucide-react";
 
@@ -58,7 +58,6 @@ export const ICONS = {
   runs: Terminal,
   settings: Settings,
   manage: SlidersHorizontal,
-  debug: Activity,
   hash: Hash,
   lock: Lock,
   at: AtSign,
@@ -90,6 +89,8 @@ export const ICONS = {
   backlink: Undo2,
   /** A window with a panel on its right. */
   sidebar: PanelRight,
+  /** Boxes joined by a line: a Mermaid diagram not drawn yet. */
+  diagram: Workflow,
 } as const satisfies Record<string, LucideIcon>;
 
 export type IconName = keyof typeof ICONS;

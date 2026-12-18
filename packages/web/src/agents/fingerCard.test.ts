@@ -160,7 +160,7 @@ describe("describeFingerDuty", () => {
     });
   });
 
-  it("falls back to paused, usage limit, queued wait, and idle when no Run is actively working", () => {
+  it("falls back to usage limit, queued wait, and idle when no Run is actively working", () => {
     expect(
       describeFingerDuty({
         handle: "qi",
@@ -168,14 +168,6 @@ describe("describeFingerDuty", () => {
         nowMs,
       }),
     ).toEqual({ tone: "idle", label: "Idle" });
-
-    expect(
-      describeFingerDuty({
-        handle: "qi",
-        wakePausedUntil: "2026-12-09T17:10:00.000Z",
-        nowMs,
-      }),
-    ).toEqual({ tone: "waiting", label: "Paused" });
 
     expect(
       describeFingerDuty({
@@ -225,7 +217,6 @@ describe("buildFingerCardViewModel", () => {
       effort: "high",
       runner_name: "mini",
       created_at: "2026-12-06T00:00:00.000Z",
-      wake_paused_until: null,
       usage_limit: null,
     };
 
@@ -307,18 +298,9 @@ describe("buildFingerCardViewModel", () => {
     expect(failedVm.hostUnavailable).toBe(true);
   });
 
-  it("marks agents with wake pauses or usage limits as timed state so duty refreshes on expiry", () => {
-    expect(hasTimedFingerState({ isAgent: false, handle: "alice", wakePausedUntil: "2026-12-09T17:10:00.000Z" })).toBe(
-      false,
-    );
+  it("marks agents with usage limits as timed state so duty refreshes on expiry", () => {
+    expect(hasTimedFingerState({ isAgent: false, handle: "alice" })).toBe(false);
     expect(hasTimedFingerState({ isAgent: true, handle: "qi" })).toBe(false);
-    expect(
-      hasTimedFingerState({
-        isAgent: true,
-        handle: "qi",
-        wakePausedUntil: "2026-12-09T17:10:00.000Z",
-      }),
-    ).toBe(true);
     expect(
       hasTimedFingerState({
         isAgent: true,
@@ -336,34 +318,6 @@ describe("buildFingerCardViewModel", () => {
         },
       }),
     ).toBe(true);
-
-    const pausedActor: ActorDto = {
-      id: "agent-3",
-      handle: "qi",
-      kind: "agent",
-      display_name: "Qi",
-      description: null,
-      runtime: "claude",
-      role: "member",
-    };
-    const pausedDetails: AgentDetailsResponse["agent"] = {
-      ...pausedActor,
-      model: null,
-      effort: null,
-      runner_name: "mini",
-      created_at: "2026-12-06T00:00:00.000Z",
-      wake_paused_until: "2026-12-09T17:10:00.000Z",
-      usage_limit: null,
-    };
-    const pausedVm = buildFingerCardViewModel({
-      handle: "qi",
-      actor: pausedActor,
-      me: ME,
-      agentDetails: pausedDetails,
-      nowMs,
-    });
-    expect(pausedVm.duty).toEqual({ tone: "waiting", label: "Paused" });
-    expect(pausedVm.hasLiveElapsed).toBe(true);
   });
 
   it("builds a compact self card without agent-only fields", () => {

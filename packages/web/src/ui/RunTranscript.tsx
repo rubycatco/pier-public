@@ -2,12 +2,15 @@
  * A Run's transcript as people follow it, on a phone too (T-926): what the agent said reads as text, what it ran
  * as a command, and its output as quieter text below, folded to a few lines with the rest one tap away. A time
  * shows once per minute rather than on every entry. Tool calls are read by `describeToolCall`.
+ *
+ * `compact`, for the popup over a thinking avatar (T-1174), keeps each step to what it did and the command it ran:
+ * a command's leftover arguments are left out, and its output waits behind a button unless the step failed.
  */
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 
-import type { RunLogEntry } from "@pier/shared/protocol";
+import type { RunLogEntry, RunLogsResponse } from "@pier/shared/protocol";
 
 import { cleanToolOutput, describeToolCall, lineCount, needsFold } from "../runs/transcriptView.ts";
 import { formatClockSeconds, formatHourMinute } from "../time.ts";
@@ -20,6 +23,8 @@ const MONO = "font-mono whitespace-pre-wrap break-words";
 const COMMAND = `mt-1 rounded-md bg-ink-100 px-2 py-1 text-xs leading-[1.45] text-ink-900 dark:bg-ink-800/70 dark:text-ink-100 ${MONO}`;
 const OUTPUT = `mt-1 rounded-md px-2 py-1 text-[11px] leading-[1.5] text-ink-600 ring-1 ring-ink-200/80 ring-inset dark:text-ink-400 dark:ring-ink-800 ${MONO}`;
 const DETAILS = `mt-1 rounded-md bg-ink-50 px-2 py-1 text-[11px] leading-[1.5] text-ink-700 dark:bg-ink-900/60 dark:text-ink-300 ${MONO}`;
+/** A command in the popup: a line or two of quiet monospace under what the step did, with no box around it. */
+const COMMAND_COMPACT = `mt-0.5 text-[11px] leading-normal text-ink-600 dark:text-ink-400 ${MONO}`;
 
 function clamp(lines: number): CSSProperties {
   return { display: "-webkit-box", WebkitLineClamp: lines, WebkitBoxOrient: "vertical", overflow: "hidden" };
@@ -35,12 +40,15 @@ function Folded({
   className,
   label,
   prompt,
+  aside,
 }: {
   readonly text: string;
   readonly lines: number;
   readonly className: string;
   readonly label?: string | undefined;
   readonly prompt?: string | undefined;
+  /** A few words after the button, such as that the runtime cut the text short. */
+  readonly aside?: string | undefined;
 }) {
   const [open, setOpen] = useState(false);
   const guess = needsFold(text, lines);
@@ -79,10 +87,15 @@ function Folded({
           </div>
         </div>
       )}
-      {fold && (
-        <button type="button" className={FOLD_BUTTON} aria-expanded={open} onClick={() => setOpen(!open)}>
-          {open ? (lines === 0 ? `Hide ${(label ?? "").toLowerCase()}`.trim() : "Show less") : more}
-        </button>
+      {(fold || aside !== undefined) && (
+        <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
+          {fold && (
+            <button type="button" className={FOLD_BUTTON} aria-expanded={open} onClick={() => setOpen(!open)}>
+              {open ? (lines === 0 ? `Hide ${(label ?? "").toLowerCase()}`.trim() : "Show less") : more}
+            </button>
+          )}
+          {aside !== undefined && <span className="min-w-0 text-[11px] text-ink-400 dark:text-ink-500">{aside}</span>}
+        </div>
       )}
     </div>
   );
@@ -93,11 +106,13 @@ function SubAgent({ name }: { readonly name: string | undefined }) {
   return <span className={`${CHIP} ${TONE.neutral} max-w-40 truncate`} title={`Sub-agent ${name}`}>{name}</span>;
 }
 
-function ToolEntry({ entry }: { readonly entry: Extract<RunLogEntry, { kind: "tool" }> }) {
+function ToolEntry({ entry, compact }: { readonly entry: Extract<RunLogEntry, { kind: "tool" }>; readonly compact: boolean }) {
   const view = describeToolCall(entry.tool, entry.input, entry.server);
-  const output = entry.output === undefined ? "" : cleanToolOutput(entry.output);
-  const failed = entry.ok === false || (entry.exit_code !== undefined && entry.exit_code !== 0);
-  const exit = entry.exit_code === undefined || entry.exit_code === 0 ? "" : ` · exit ${entry.exit_code ?? "unknown"}`;
+  const output = entry.output === undefined ? { text: "" } : cleanToolOutput(entry.output, { tool: entry.tool, ok: entry.ok });
+  // The runtime's own field first; otherwise the code it wrote at the head of the output, now left out of it.
+  const exitCode = entry.exit_code !== undefined ? entry.exit_code : output.exitCode;
+  const failed = entry.ok === false || (exitCode !== undefined && exitCode !== 0);
+  const exit = exitCode === undefined || exitCode === 0 ? "" : ` · exit ${exitCode ?? "unknown"}`;
   const inline = view.shell ? undefined : view.subject;
   return (
     <>
@@ -120,7 +135,7 @@ function ToolEntry({ entry }: { readonly entry: Extract<RunLogEntry, { kind: "to
             <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-red-700 dark:text-red-400">
               <Icon name="alert" className="size-3.5" />
               {entry.ok === false ? "failed" : "exit"}
-              {entry.ok === false ? exit : ` ${entry.exit_code ?? "unknown"}`}
+              {entry.ok === false ? exit : ` ${exitCode ?? "unknown"}`}
             </span>
           ) : entry.ok === true ? (
             <span className="inline-flex text-emerald-600 dark:text-emerald-400" title="ok">
@@ -130,11 +145,15 @@ function ToolEntry({ entry }: { readonly entry: Extract<RunLogEntry, { kind: "to
           ) : null}
         </span>
       </div>
-      {view.shell && view.subject !== undefined && <Folded text={view.subject} lines={3} className={COMMAND} prompt="$ " />}
-      {view.details !== "" && (
-        <Folded text={view.details} lines={view.subject === undefined ? 3 : 0} className={DETAILS} label={view.detailsLabel} />
+      {view.shell && view.subject !== undefined && (
+        <Folded text={view.subject} lines={compact ? 2 : 3} className={compact ? COMMAND_COMPACT : COMMAND} prompt="$ " />
       )}
-      {output !== "" && <Folded text={output} lines={failed ? 8 : 4} className={OUTPUT} />}
+      {view.details !== "" && !(compact && view.shell) && (
+        <Folded text={view.details} lines={view.subject === undefined ? (compact ? 2 : 3) : 0} className={DETAILS} label={view.detailsLabel} />
+      )}
+      {output.text !== "" && (
+        <Folded text={output.text} lines={failed ? (compact ? 6 : 8) : compact ? 0 : 4} className={OUTPUT} label="Output" aside={output.cut} />
+      )}
     </>
   );
 }
@@ -146,15 +165,15 @@ const TURN_ENDED: Readonly<Record<string, string>> = {
   refused: "Turn refused",
 };
 
-function EntryBody({ entry }: { readonly entry: RunLogEntry }) {
+function EntryBody({ entry, compact }: { readonly entry: RunLogEntry; readonly compact: boolean }) {
   switch (entry.kind) {
     case "tool":
-      return <ToolEntry entry={entry} />;
+      return <ToolEntry entry={entry} compact={compact} />;
     case "text":
       return (
         <>
           {entry.sub_agent !== undefined && <SubAgent name={entry.sub_agent} />}
-          <Folded text={entry.text} lines={12} className="text-sm leading-relaxed whitespace-pre-wrap break-words text-ink-900 dark:text-ink-100" />
+          <Folded text={entry.text} lines={compact ? 6 : 12} className="text-sm leading-relaxed whitespace-pre-wrap break-words text-ink-900 dark:text-ink-100" />
         </>
       );
     case "reasoning":
@@ -163,7 +182,7 @@ function EntryBody({ entry }: { readonly entry: RunLogEntry }) {
           <p className="flex items-center gap-1.5 text-[11px] font-medium text-ink-400 dark:text-ink-500">
             Thinking <SubAgent name={entry.sub_agent} />
           </p>
-          <Folded text={entry.text} lines={3} className="text-[13px] leading-normal whitespace-pre-wrap break-words text-ink-500 italic dark:text-ink-400" />
+          <Folded text={entry.text} lines={compact ? 2 : 3} className="text-[13px] leading-normal whitespace-pre-wrap break-words text-ink-500 italic dark:text-ink-400" />
         </>
       );
     case "input":
@@ -174,7 +193,7 @@ function EntryBody({ entry }: { readonly entry: RunLogEntry }) {
           </p>
           <Folded
             text={entry.text}
-            lines={3}
+            lines={compact ? 2 : 3}
             className="mt-0.5 rounded-md bg-ink-50 px-2 py-1.5 text-[13px] leading-normal whitespace-pre-wrap break-words text-ink-700 ring-1 ring-ink-200/70 ring-inset dark:bg-ink-900/60 dark:text-ink-300 dark:ring-ink-800"
           />
         </>
@@ -205,14 +224,33 @@ function EntryBody({ entry }: { readonly entry: RunLogEntry }) {
  * The newest entries of a Run's transcript, read from its machine, and read again every two seconds while the
  * page is in view; an ended Run's, which no longer grows, is read once.
  */
-export function Transcript({ runId, live = true }: { readonly runId: string; readonly live?: boolean }) {
+export function useRunLogs(runId: string, live: boolean): UseQueryResult<RunLogsResponse> {
   const { api } = useSession();
   const visible = usePageVisible();
-  const logs = useQuery({
+  return useQuery({
     queryKey: ["runs", "logs", runId],
     queryFn: () => api.runLogs(runId),
     refetchInterval: live && visible ? 2_000 : false,
   });
+}
+
+/** A Run's transcript, read as `useRunLogs` does. */
+export function Transcript({ runId, live = true }: { readonly runId: string; readonly live?: boolean }) {
+  return <TranscriptView runId={runId} logs={useRunLogs(runId, live)} live={live} />;
+}
+
+/** The entries `logs` holds; `compact` for the popup over a thinking avatar. */
+export function TranscriptView({
+  runId,
+  logs,
+  live,
+  compact = false,
+}: {
+  readonly runId: string;
+  readonly logs: UseQueryResult<RunLogsResponse>;
+  readonly live: boolean;
+  readonly compact?: boolean;
+}) {
   const data = logs.data;
   if (data === undefined) {
     return <p className="text-sm break-words text-ink-500">{logs.error === null ? "Asking its machine…" : messageOf(logs.error)}</p>;
@@ -241,7 +279,7 @@ export function Transcript({ runId, live = true }: { readonly runId: string; rea
                   {at}
                 </time>
               )}
-              <EntryBody entry={entry} />
+              <EntryBody entry={entry} compact={compact} />
             </li>
           );
         })}

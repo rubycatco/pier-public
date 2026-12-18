@@ -49,6 +49,11 @@ export interface OpenSessionOptions {
    * A runtime that cannot take one with a header for a single session is given none, and says so in the daemon's log.
    */
   readonly mcpServers?: readonly McpServerEntry[];
+  /**
+   * The Run's directory, where its runtime is started in a sandbox of its own that lets its processes signal only
+   * each other (runtime/signalSandbox.ts). Given only where that is possible: on macOS.
+   */
+  readonly signalSandbox?: { readonly directory: string };
 }
 
 /** One MCP server a session is given: its name there, where it is, and the headers each request to it carries. */
@@ -62,6 +67,18 @@ export interface McpServerEntry {
 export interface LiveActivity {
   readonly summary: string | null;
   readonly lastEventAt: number | null;
+}
+
+/** How full a session's context is, as its runtime reported for its root agent. */
+export interface ContextReading {
+  /** Tokens the context holds: what the next request sends again. Null after a compaction, until the next report. */
+  readonly tokens: number | null;
+  /** The model's context window. */
+  readonly window: number;
+  /** When the runtime reported it, in epoch milliseconds. */
+  readonly at: number;
+  /** Reported in the turn at work now, or the last turn when none is: false once a new turn has begun since. */
+  readonly thisTurn: boolean;
 }
 
 /** Token counts as a runtime reports them. A cache count it did not report is null, never a guessed 0. */
@@ -100,9 +117,18 @@ export type TurnOutcome =
 /** What the root agent is doing, as the runtime last reported it. */
 export type SessionState = "idle" | "running" | "compacting";
 
-/** The moments at which a session's state may have changed to one that takes input again. */
+/** The moments at which a session's state may have changed to one that takes input again, or a turn began. */
 export type RuntimeEvent =
-  | { readonly kind: "turn_ended"; readonly outcome: TurnOutcome }
+  /**
+   * A turn ended. `inputIds`, when the runtime names them, are inputs the turn ran (`InputOptions.inputId`). A runtime
+   * may leave some out, so one missing from them is not known to have been left for a later turn.
+   */
+  | { readonly kind: "turn_ended"; readonly outcome: TurnOutcome; readonly inputIds?: readonly string[] }
+  /**
+   * The runtime reports a turn at work. Also one it began on its own: with input it held for after the turn before,
+   * such as input that came as that turn was ending. Reported again during a turn as the runtime sees fit.
+   */
+  | { readonly kind: "turn_began" }
   | { readonly kind: "compaction_ended" }
   /** The runtime's process ended. A turn that was running ends with it, and no `turn_ended` follows. */
   | { readonly kind: "exited"; readonly code: number | null };
@@ -117,13 +143,18 @@ export type InputResult =
    */
   | { readonly accepted: false; readonly code: string; readonly reason: string; readonly reopenMayHelp: boolean };
 
+/** `inputId` names the input, so that a turn's end can say whether it ran it (`turn_ended.inputIds`). */
+export interface InputOptions {
+  readonly inputId?: string;
+}
+
 export interface RuntimeSession {
   /** The runtime's name for this conversation; pass it as `resume` to continue it later. */
   readonly id: string;
   /** Starts a turn. Refused while another turn is running. */
-  prompt(input: string): Promise<InputResult>;
+  prompt(input: string, options?: InputOptions): Promise<InputResult>;
   /** Hands over input now: into the running turn, or as a new turn when the session is idle. */
-  deliverNow(input: string): Promise<InputResult>;
+  deliverNow(input: string, options?: InputOptions): Promise<InputResult>;
   /** `compacting` while the runtime rewrites its context: input sent then can be lost or can corrupt the rewrite. */
   state(): SessionState;
   /**
@@ -149,6 +180,11 @@ export interface RuntimeSession {
    * does not report it); a driver without the method never can.
    */
   contextTokens?(): number | null;
+  /**
+   * How full the session's context is, for people to read (T-1174): the root agent's latest report that named the
+   * model's window, so the count is known to be the context. Null before any, or from a driver without the method.
+   */
+  context?(): ContextReading | null;
   /** Ends the session and its processes. Safe to call more than once. */
   dispose(): Promise<void>;
 }

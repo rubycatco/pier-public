@@ -96,7 +96,7 @@ export function groupByWork(desk: Desk, columns: readonly BoardColumn[], rows: r
   ];
 }
 
-/** Only a complete, unfiltered phone Board can say that nothing needs the reader. */
+/** Only a complete, unfiltered Board can say that nothing needs the reader. */
 export function emptyRequestNote({ scoped, loading, incomplete, waitingCount }: {
   readonly scoped: boolean;
   readonly loading: boolean;

@@ -7,7 +7,6 @@ import { clearPersistedDocCommentDrafts } from "./docs/docCommentDrafts.ts";
 import { clearPersistedDocEditDrafts } from "./docs/docEditDrafts.ts";
 import { emailLinkOf } from "./emailLink.ts";
 import { clearPersistedDrafts } from "./messages/drafts.ts";
-import { markBootStage } from "./pwa/bootTiming.ts";
 import { isTransientServerError } from "./pwa/connectivity.ts";
 import { pageReleaseTracker } from "./release.ts";
 import {
@@ -100,10 +99,8 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    markBootStage("shown");
     let cancelled = false;
     void resolveInitialBoot().then((resolved) => {
-      if (resolved.kind === "signed_in") markBootStage("signedIn");
       if (cancelled) return;
       if (resolved.kind === "signed_out") {
         void createApi(undefined)

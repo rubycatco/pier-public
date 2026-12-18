@@ -46,6 +46,11 @@ export const sendMessageBodySchema: z.ZodType<SendMessageBody> = z.strictObject(
   force: z.boolean().optional(),
 });
 
+/** `POST /api/conversations/:target/messages/preview`: the draft, as it would be sent. */
+export const sendPreviewBodySchema: z.ZodType<Pick<SendMessageBody, "content">> = z.strictObject({
+  content: z.string().min(1).max(MAX_MESSAGE_CONTENT_LENGTH),
+});
+
 export const updateMeBodySchema: z.ZodType<UpdateMeBody> = z.strictObject({
   avatar_seed: z
     .string()
@@ -69,6 +74,8 @@ export const readMessagesQuerySchema = z
     unread: z.enum(["true", "false"]).optional(),
     peek: z.enum(["true", "false"]).optional(),
     refs: z.enum(["all", "new"]).optional(),
+    /** With `true`, the page also carries `thread_summaries` and `image_sizes`: what the web page needs to draw it at once (T-1133). */
+    include_previews: z.enum(["true", "false"]).optional(),
     limit: z.coerce.number().int().min(1).max(200).default(50),
   })
   .refine(

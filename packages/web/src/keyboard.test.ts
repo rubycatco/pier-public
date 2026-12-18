@@ -7,6 +7,7 @@ import {
   createGoSequence,
   enterKeyAction,
   GO_SEQUENCE_MS,
+  indicatesHardwareKeyboard,
   isApplePlatform,
   isCommandPaletteKey,
   isEditableTarget,
@@ -20,6 +21,19 @@ import {
   sidebarStepForKey,
   stepSidebarRow,
 } from "./keyboard.ts";
+
+it("distinguishes physical keyboard use from touch typing, composition and synthetic keys", () => {
+  const key = { key: "k", code: "KeyK", isTrusted: true };
+  const field = { composing: false, editableTarget: true };
+  const page = { composing: false, editableTarget: false };
+  expect(indicatesHardwareKeyboard(key, field)).toBe(false);
+  expect(indicatesHardwareKeyboard({ ...key, code: "" }, page)).toBe(false);
+  expect(indicatesHardwareKeyboard({ ...key, isTrusted: false }, page)).toBe(false);
+  expect(indicatesHardwareKeyboard(key, { ...page, composing: true })).toBe(false);
+  expect(indicatesHardwareKeyboard(key, page)).toBe(true);
+  expect(indicatesHardwareKeyboard({ ...key, metaKey: true }, field)).toBe(true);
+  expect(indicatesHardwareKeyboard({ ...key, key: "Tab", code: "Tab" }, field)).toBe(true);
+});
 
 describe("IME composition detection", () => {
   it("treats isComposing, tracked composition, keyCode 229, and Process as active composition", () => {

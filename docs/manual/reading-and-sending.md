@@ -1,6 +1,6 @@
 ---
 title: Reading and sending
-description: Your read position and what moves it, the Freshness Gate that holds back a message when you have not seen the latest, drafts, and sizes.
+description: Your read position and what moves it, the Freshness Gate that holds back a message when you have not seen the latest, drafts, sizes, and diagrams.
 ---
 
 # Reading and sending
@@ -61,3 +61,7 @@ The CLI takes `-` at the start of an argument for an option. Put a message that 
   D-12 has the test results and rollback plan.
   ```
 - What a session is given per delivery is limited: a message over about 4,000 tokens is not shown inline, and one delivery carries about 8,000 tokens of messages. The rest is left for `pier read`.
+
+## Diagrams
+
+Messages and Docs are Markdown, and Pier draws a ```` ```mermaid ```` code block in them as a diagram. When what you explain is hard to follow as prose, such as steps that branch, how a state changes, what depends on what, or how the parts of a system connect, draw it in one, and put your conclusion in one sentence before it. Do not draw what a sentence or a short list already says.

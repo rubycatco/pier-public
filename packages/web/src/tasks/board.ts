@@ -7,6 +7,7 @@
 import {
   TASK_TRANSITIONS,
   ballPlace,
+  heldUpBy as heldUpByOf,
   type BallPlace,
   type ActorDto,
   type ActorKind,
@@ -16,7 +17,6 @@ import {
   type QueuedWakeDto,
   type RunDto,
   type TaskDto,
-  type TaskLinkDto,
   type TaskStatus,
   type WakeDto,
 } from "@pier/shared/protocol";
@@ -71,7 +71,7 @@ export interface TaskCard {
    * still to come).
    */
   readonly ball: BallPlace;
-  /** The Tasks it needs first that are not done, by reference. Empty for a closed Task. */
+  /** The Tasks it needs first that hold it up (`heldUpBy`), by reference: none once it is closed, nor while it waits. */
   readonly heldUpBy: readonly string[];
   /** True when the Task waits specifically for the signed-in person's answer or approval. */
   readonly waitsOnMe: boolean;
@@ -185,10 +185,6 @@ export function columnOf(card: TaskCard): BoardColumnId {
   if (ball.state === "nobody") return "nobody";
   return task.status;
 }
-
-/** The Tasks an open Task needs first that are not done. A closed Task needs nothing any more. */
-export const stillNeededBy = (task: Pick<TaskDto, "status" | "depends_on">): readonly TaskLinkDto[] =>
-  isClosed(task.status) ? [] : task.depends_on.filter((needed) => needed.status !== "done");
 
 /** Keeps `primary` in order and appends any Tasks from `extra` whose `id` is not already present. */
 export function mergeTasksById(primary: readonly TaskDto[], extra: readonly TaskDto[]): TaskDto[] {
@@ -325,7 +321,7 @@ export function cardFor(
     !working && !closed && queuedWake === undefined && live?.wakes !== undefined
       ? taskWakes(live.wakes.filter((wake) => wake.conversation.id === task.workroom_conversation_id), task.assignee)
       : [];
-  const heldUpBy = stillNeededBy(task).map((needed) => needed.ref);
+  const heldUpBy = heldUpByOf(task).map((needed) => needed.ref);
   const asked = asksAnAgent(task) ? task.waiting_for : null;
   const handedOffAtWork =
     asked !== null &&

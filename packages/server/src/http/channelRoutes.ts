@@ -38,13 +38,14 @@ import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveChannels(
   app: Hono<Env>,
-  { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onDocChanged, onRunEnded }: {
+  { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded }: {
     readonly db: DbPool;
     readonly now: () => Date;
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onChannelRenamed: AppDependencies["onChannelRenamed"];
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
     readonly onChannelArchivedChanged: AppDependencies["onChannelArchivedChanged"];
+    readonly onReachChanged: AppDependencies["onReachChanged"];
     readonly onDocChanged: AppDependencies["onDocChanged"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
   },
@@ -77,7 +78,11 @@ export function serveChannels(
         },
       });
     });
-    if (event !== undefined) onMessageSent?.(event);
+    if (event !== undefined) {
+      onMessageSent?.(event);
+      // Whom `@all` or a reply in its threads reaches, and the list of who is in it, are told apart (T-1137).
+      onReachChanged?.(event.conversation_id);
+    }
     for (const actorId of addedIds) {
       onChannelsChanged?.(actorId);
       onDocChanged?.(actorId);
@@ -98,6 +103,7 @@ export function serveChannels(
       });
     });
     onMessageSent?.(event);
+    onReachChanged?.(event.conversation_id);
     if (removedId !== undefined) {
       onChannelsChanged?.(removedId);
       onDocChanged?.(removedId);

@@ -1,6 +1,11 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import { pierSystemPrompt } from "./systemPrompt.ts";
+
+/** A topic of `pier manual`, as the repository has it. */
+const manual = (id: string): string => readFileSync(new URL(`../../../../docs/manual/${id}.md`, import.meta.url), "utf8");
 
 describe("Pier's system prompt", () => {
   it("is the same bytes every time for the same agent", () => {
@@ -71,11 +76,30 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain("In a thread, Task, or Doc, reply to the same target.");
   });
 
-  it("asks for a mermaid diagram, after a one-sentence conclusion, when prose would be hard to follow, and not otherwise", () => {
+  it("asks for no message that adds nothing, and leaves counting a summary's characters to the server and the manual (T-1184)", () => {
     const prompt = pierSystemPrompt({ handle: "scout" });
-    expect(prompt).toContain("Messages and Docs are Markdown, and Pier draws a ```mermaid code block in them as a diagram.");
-    expect(prompt).toContain("such as steps that branch, how a state changes, what depends on what, or how the parts of a system connect, draw it in one, and put your conclusion in one sentence before it.");
-    expect(prompt).toContain("Do not draw what a sentence or a short list already says.");
+    expect(prompt).toContain('Send nothing that adds nothing new, such as "got it" or "+1".');
+    expect(prompt).toContain("Messages over about 400 characters or 12 non-blank lines must start with `TL;DR: `");
+    expect(prompt).not.toContain("count CJK");
+    expect(manual("reading-and-sending")).toContain("Count each CJK character as one and everything else, including spaces and link addresses, as half.");
+  });
+
+  it("asks for a mermaid diagram when prose would be hard to follow, and leaves when and how to the manual (T-1184)", () => {
+    expect(pierSystemPrompt({ handle: "scout" })).toContain("Messages and Docs are Markdown: when prose would be hard to follow, draw a ```mermaid block, which Pier shows as a diagram.");
+    const topic = manual("reading-and-sending");
+    expect(topic).toContain("such as steps that branch, how a state changes, what depends on what, or how the parts of a system connect, draw it in one, and put your conclusion in one sentence before it.");
+    expect(topic).toContain("Do not draw what a sentence or a short list already says.");
+  });
+
+  // What each paragraph cut in T-1184 said is where an agent looks when it needs it, or a command refuses the mistake.
+  it("points to the commands and the manual for Docs, attached files and processes that outlive a turn (T-1184)", () => {
+    const prompt = pierSystemPrompt({ handle: "scout" });
+    expect(prompt).toContain(
+      "`pier --help` the other commands, such as those for Docs and attached files, and `pier bg`, which keeps a process such as a dev server after your turn, as your shell may not.",
+    );
+    expect(prompt).toContain("read the one that applies (`pier manual <id>`) before guessing how a mechanism behaves.");
+    expect(manual("docs")).toContain("--old");
+    expect(manual("sessions")).toContain("A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>`");
   });
 
   it("calls someone with @ only to have them act now, and says that quotation marks do not stop a mention (D-71 A1)", () => {
@@ -119,10 +143,10 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain("In any other session, change no files in a git repository: make a Task for the change.");
   });
 
-  // D-71 A6 cut it from 2,489 to at most 1,950 o200k_base tokens, about 8,050 bytes; it is in every session's
-  // input. Details belong in `pier manual`: make room before adding to it.
+  // D-71 A6 cut it from 2,489 to at most 1,950 o200k_base tokens, about 8,050 bytes, and T-1184 to 7,301 bytes; it is
+  // in every session's input. Details belong in `pier manual`: make room before adding to it.
   it("stays within its budget", () => {
-    expect(Buffer.byteLength(pierSystemPrompt({ handle: "scout" }))).toBeLessThanOrEqual(8_100);
+    expect(Buffer.byteLength(pierSystemPrompt({ handle: "scout" }))).toBeLessThanOrEqual(7_301);
   });
 
   // That every command it names exists is checked against the one list of them, in tests/commands.test.ts.
@@ -144,8 +168,7 @@ describe("Pier's system prompt", () => {
       "pier task create \"<title>\" --brief <file>",
       "pier task reopen T-42",
       "pier task --help",
-      "pier doc show D-12",
-      "pier doc edit D-12 --old",
+      "pier bg",
       "pier wake --in 10m",
       "pier actors",
       "pier --help",

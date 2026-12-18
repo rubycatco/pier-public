@@ -12,7 +12,8 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { createActor, createPgliteDatabase, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
+import { tasks } from "../db/schema.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient } from "../http/testing.ts";
 import { createBackgroundRegistry } from "./backgroundRegistry.ts";
@@ -129,7 +130,8 @@ describe("a background process in the conversation it was started in", () => {
       [endedOf("p3", "deploy", otherRun, { exit_code: 1 })],
     );
 
-    const common = { agent_handle: workspace.agent.handle, runner_name: `laptop-${workspace.owner.handle}`, conversation_id: workspace.channelId, started_at: "2026-12-05T12:00:00.000Z", online: true };
+    const origin = { target: `#${workspace.channelName}`, home_id: workspace.channelId, tasks: [] };
+    const common = { origin, agent_handle: workspace.agent.handle, runner_name: `laptop-${workspace.owner.handle}`, conversation_id: workspace.channelId, started_at: "2026-12-05T12:00:00.000Z", online: true };
     // The agent by the handle it has now, whatever its first one was.
     expect(await shown(workspace.owner)).toEqual([
       { id: "p1", name: "web", end: null, ...common },
@@ -138,6 +140,46 @@ describe("a background process in the conversation it was started in", () => {
     const admin = await database.db.transaction((tx) => createActor(tx, "agent", { role: "admin" }));
     expect(await shown(admin)).toBeUndefined();
     expect(await shown(workspace.agent)).toBeUndefined();
+  });
+
+  it("links a workroom and a thread's root and reply Tasks, including closed work, only where visible", async () => {
+    const { api, registry, shown } = served(new Set([workspace.runnerId]));
+    const { owner, agent, channelName, channelId } = workspace;
+    const channel = `#${channelName}`;
+    const post = (await api.send(owner, channel, "Ship the compact layout.")).body.message;
+    const thread = `${channel}:${post.conv_seq}`;
+    const reply = (await api.send(owner, thread, "And its tests.")).body.message;
+    const make = async (title: string, target: string, seq: number) =>
+      (await api.createTask(owner, { title, from_message: { target, seq }, assignee: agent.handle })).body.task;
+    const first = await make("Ship the layout", channel, post.conv_seq);
+    await api.updateTask(agent, first.ref, { status: "in_progress" });
+    expect((await api.updateTask(agent, first.ref, { status: "done", result: "Shipped." })).body.task.status).toBe("done");
+    const second = await make("Check the layout", thread, reply.conv_seq);
+    const another = (await api.send(owner, channel, "A different thread.")).body.message;
+    await make("Unrelated", channel, another.conv_seq);
+
+    // Give a Task a different audience to exercise the workroom check independently of its origin's.
+    const hidden = await database.db.transaction(async (tx) => {
+      const privateChannel = await createConversation(tx, { kind: "private" }, [agent.id]);
+      const room = await createConversation(tx, { kind: "task", parentConversationId: privateChannel.id }, []);
+      await tx.insert(tasks).values({ title: "Private", workroomConversationId: room.id, originMessageId: post.id, createdBy: agent.id });
+      return room.id;
+    });
+    const started = (targetConversationId: string) =>
+      database.db.transaction((tx) => startRun(tx, workspace, { status: "stopped", targetConversationId }));
+    const inThread = await started(reply.conversation_id);
+    const inTask = await started(first.workroom_conversation_id);
+    const inPrivate = await started(hidden);
+    registry.reported(workspace.runnerId, [
+      { ...processOf("p1", "deploy"), run_id: inThread.id },
+      { ...processOf("p2", "dev"), run_id: inTask.id },
+      { ...processOf("p3", "secret"), run_id: inPrivate.id },
+    ], [endedOf("p4", "check", inThread.id)]);
+    const link = { ref: first.ref, title: first.title };
+    const fromThread = { target: thread, home_id: channelId, tasks: [link, { ref: second.ref, title: second.title }] };
+    expect((await shown(owner))?.map((entry) => entry.origin)).toEqual([
+      fromThread, { target: first.ref, home_id: channelId, tasks: [link] }, fromThread,
+    ]);
   });
 
   it("is not shown where another machine, or an unknown Run, is named", async () => {

@@ -76,20 +76,18 @@ export function AskPanel({
   runId,
   handle,
   entry,
-  hidden = false,
   onClose,
 }: {
   readonly id: string;
   readonly runId: string;
   readonly handle: string;
   readonly entry: AskEntry;
-  readonly hidden?: boolean | undefined;
   readonly onClose?: (() => void) | undefined;
 }) {
   const asked = useAsked(runId);
   const shown = entry.kind !== "hidden" || asked !== undefined;
   useEscapeLayer(
-    shown && !hidden && onClose !== undefined,
+    shown && onClose !== undefined,
     () => {
       const trigger = document.querySelector<HTMLElement>(`[aria-controls="${CSS.escape(id)}"]`);
       trigger?.focus({ preventScroll: true });

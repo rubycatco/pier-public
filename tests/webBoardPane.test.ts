@@ -107,21 +107,27 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       const line = page.locator(`[data-task-card="${other.ref}"]`);
       await card.waitFor();
       await line.waitFor();
-      // The columns of the cards and the lines, the left edge and width of each, and whether the desk scrolls sideways.
+      // The columns of a request and a work line, the left edge and width of each, and whether the desk scrolls sideways.
       // A string: the repository's TypeScript has no DOM types outside packages/web.
       const layout = () =>
-        page.evaluate<{ cards: number; line: number; sideways: boolean; items: number[][] }>(`(() => {
+        page.evaluate<{ request: number; line: number; sideways: boolean; items: number[][] }>(`(() => {
           const desk = document.querySelector("[data-board-desk]");
           const columns = (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length;
           const card = desk.querySelector('[data-desk-section="requests"] [data-task-card="${asking.ref}"]');
           const line = desk.querySelector('[data-task-card="${other.ref}"]');
           const items = [...desk.querySelectorAll("li")].map((item) => [item.getBoundingClientRect().left, item.getBoundingClientRect().width]);
-          return { cards: columns(card.closest("ul").parentElement), line: columns(line.closest("div")), sideways: desk.scrollWidth > desk.clientWidth, items };
+          return { request: columns(card.closest(".overview-line")), line: columns(line.closest(".overview-line")), sideways: desk.scrollWidth > desk.clientWidth, items };
         })()`);
       const alone = await layout();
-      expect(alone).toMatchObject({ cards: 2, line: 6, sideways: false });
+      expect(alone).toMatchObject({ request: 5, line: 5, sideways: false });
 
-      await card.click();
+      // In Upcoming the explanation uses the full line below the title.
+      const title = (await line.boundingBox())!;
+      const detail = (await page.getByText("The vendor replies.", { exact: true }).boundingBox())!;
+      expect(detail.x).toBeCloseTo(title.x, 0);
+      expect(detail.y).toBeGreaterThanOrEqual(title.y + title.height);
+
+      await page.getByRole("link", { name: `Open Task ${asking.ref}` }).click();
       await page.getByRole("link", { name: `Open ${asking.ref} as a full page` }).waitFor();
       const pane = page.locator("[data-side-pane]");
       const paneWidth = async () => Math.round((await pane.boundingBox())!.width);
@@ -153,15 +159,16 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
 
       // Side by side, the desk keeps 320px, about a phone's width, and reads like one; with room it has its columns.
       await pane.getByRole("button", { name: "Show side by side" }).click();
-      await expect.poll(layout).toMatchObject({ cards: 1, line: 3, sideways: false });
+      await expect.poll(layout).toMatchObject({ request: 4, line: 4, sideways: false });
       expect((await line.boundingBox())!.width).toBeGreaterThan(120);
       await dragTo(1400);
-      await expect.poll(layout).toMatchObject({ cards: 2, line: 6, sideways: false });
+      await expect.poll(layout).toMatchObject({ request: 5, line: 5, sideways: false });
       await pane.getByRole("button", { name: "Float over page" }).click();
       await expect.poll(layout).toEqual(alone);
 
       // Opened from its address on a short window, the Task's line is scrolled into sight.
-      await page.setViewportSize({ width: 1440, height: 420 });
+      for (let n = 1; n <= 7; n++) await make(`Question ${n} before the vendor replies`, ask);
+      await page.setViewportSize({ width: 1440, height: 360 });
       await page.goto("about:blank");
       await page.goto(`${server.url}/#/board?task=${other.ref}`);
       await line.waitFor();
@@ -171,6 +178,11 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
         return box !== null && rect !== null && rect.y >= box.y && rect.y + rect.height <= box.y + box.height;
       }).toBe(true);
       expect(await desk.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
+      expect(await line.getAttribute("aria-current")).toBe("true");
+      await page.getByRole("link", { name: `Open ${other.ref} as a full page` }).waitFor();
+      await pane.getByRole("button", { name: /close/i }).first().click();
+      await expect.poll(() => line.evaluate((link) => link === link.ownerDocument.activeElement)).toBe(true);
+      expect(await line.getAttribute("aria-current")).toBeNull();
     } finally {
       await context.close();
     }

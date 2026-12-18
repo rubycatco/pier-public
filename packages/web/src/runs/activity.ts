@@ -69,6 +69,8 @@ export interface ShownTaskActivity extends ShownRunActivity {
   /** True when the working agent is someone other than the Task's assignee (such as an agent answering a question). */
   readonly byOtherAgent: boolean;
   readonly status: "starting" | "running";
+  /** When the Run began, if known. */
+  readonly startedAt: string | null;
 }
 
 /**
@@ -80,7 +82,7 @@ export function describeTaskActivity(
   runs: readonly RunDto[] | undefined,
   nowMs: number = Date.now(),
 ): ShownTaskActivity | null {
-  const candidate: Pick<TaskActiveRunDto, "agent_handle" | "status" | "activity" | "last_activity_at"> | undefined =
+  const candidate: Pick<TaskActiveRunDto, "agent_handle" | "status" | "activity" | "last_activity_at" | "started_at"> | undefined =
     runs !== undefined
       ? (() => {
           const found = activeRunForTask(task, runs);
@@ -91,6 +93,7 @@ export function describeTaskActivity(
                 status: found.status,
                 activity: found.activity ?? null,
                 last_activity_at: found.last_activity_at ?? null,
+                started_at: found.started_at,
               };
         })()
       : (task.active_run ?? undefined);
@@ -103,6 +106,7 @@ export function describeTaskActivity(
     summary: shown?.summary ?? null,
     age: shown?.age ?? null,
     stale: shown?.stale ?? false,
+    startedAt: candidate.started_at ?? null,
   };
 }
 
@@ -111,7 +115,7 @@ export const WAKE_WAIT_LABEL: Record<WakeWaitReason, string> = {
   no_runner: "No machine set",
   runner_offline: "Machine offline",
   runner_paused: "Machine paused",
-  backoff: "Paused after failures",
+  backoff: "Retrying after a failure",
   usage_limit: "Usage limit",
   no_slot: "Waiting for a slot",
   no_task_slot: "Waiting for a slot",

@@ -60,6 +60,16 @@ describe("reading a Run's transcript", () => {
     expect(await reading).toEqual({ run_id: runId, first: 3, entries: [ENTRY], total: 4 });
   });
 
+  it("passes on how full the Run's context is, when its machine says (T-1174)", async () => {
+    const { logs, asked } = logsWith([workspace.runnerId]);
+    const reading = logs.read(person(workspace.ownerId, "owner"), runId, undefined);
+    const { frame } = await asked();
+    const context = { tokens: 84_846, window: 1_048_576, at: "2026-12-18T15:42:00.000Z", this_turn: true };
+    logs.answered(workspace.runnerId, { type: "run:logs", request_id: frame.request_id, first: 0, entries: [ENTRY], total: 1, context });
+
+    expect(await reading).toEqual({ run_id: runId, first: 0, entries: [ENTRY], total: 1, context });
+  });
+
   it("is for the owner, whoever the machine's row names, and an admin agent; no other agent, not even of its own Run", async () => {
     const { logs, asked, sent } = logsWith([workspace.runnerId]);
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };

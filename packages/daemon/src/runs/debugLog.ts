@@ -26,6 +26,17 @@ export interface DebugLogEntry {
   count: number;
 }
 
+/** What a debug report reads of the log: this daemon's own, or the daemon's as a Run's process asks it (T-1138). */
+export interface DebugLogView {
+  run(runId: string): DebugRunNote | undefined | Promise<DebugRunNote | undefined>;
+  errorsOf(handle: string): readonly Readonly<DebugLogEntry>[] | Promise<readonly Readonly<DebugLogEntry>[]>;
+}
+
+/** What a Run's supervisor does with the log: records codes, and reads them for a report. */
+export interface DebugLogUse extends DebugLogView {
+  record(runId: string, code: string): void;
+}
+
 export class DebugLog {
   readonly #runs = new Map<string, DebugRunNote>();
   readonly #errors = new Map<string, DebugLogEntry[]>();

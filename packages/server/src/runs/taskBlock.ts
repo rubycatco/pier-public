@@ -145,9 +145,10 @@ export async function composeTaskBlock(
 export async function answeredInPassing(
   db: DbPool,
   workroomConversationId: string,
-  given: readonly { readonly convSeq: number; readonly kind: string; readonly senderHandle: string }[],
+  given: readonly { readonly convSeq: number; readonly kind: string; readonly senderHandle: string; readonly passedReply?: string | null }[],
 ): Promise<string> {
-  const chats = given.filter((row) => row.kind === "chat");
+  // What they replied where the Task reports, passed here, is said to the Task as much (messages/passToTask.ts).
+  const chats = given.filter((row) => row.kind === "chat" || (row.passedReply ?? null) !== null);
   if (chats.length === 0) return "";
   const asked = alias(messages, "asked");
   const waitingFor = alias(actors, "waiting_for");

@@ -1,5 +1,6 @@
+import { CalendarDays } from "lucide-react";
 import { BOARD_HASH, TODAY_HASH } from "../routes.ts";
-import { SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { PAGE_TITLE, QUIET_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 
 const VIEWS = [
   { id: "board", label: "Board", href: BOARD_HASH },
@@ -7,10 +8,22 @@ const VIEWS = [
 ] as const;
 
 /**
- * The title of the Board and of Today (T-422), drawn as a two-way switch: the page's own name is its heading, the
- * other is a link to it. The Tasks as they are now, or what a day did to them.
+ * The current view is the heading and the other view is a link. On the Board, the page's title and the Today link
+ * leave the segmented look to the Board's own views (Overview and Decisions, All and For me on the phone), so a
+ * change of page does not look like a change of view (T-1170). The waiting count determines how much room Today has.
  */
-export function BoardViewSwitch({ current }: { readonly current: (typeof VIEWS)[number]["id"] }) {
+export function BoardViewSwitch({ current, phone }: { readonly current: (typeof VIEWS)[number]["id"]; readonly phone?: boolean }) {
+  if (current === "board") {
+    return (
+      <nav aria-label="Board or Today" className={`flex items-center gap-1 ${phone ? "@container/title flex-1" : "mr-2 shrink-0"}`}>
+        <h1 className={PAGE_TITLE}>Board</h1>
+        <a href={TODAY_HASH} className={`${QUIET_BUTTON} relative @max-[6.75rem]/title:px-0 after:absolute after:inset-x-0 after:-inset-y-2`}>
+          <CalendarDays aria-hidden="true" className={phone ? "hidden size-3.5 @min-[8rem]/title:inline" : "size-3.5"} />
+          Today
+        </a>
+      </nav>
+    );
+  }
   return (
     <nav
       aria-label="Board or Today"

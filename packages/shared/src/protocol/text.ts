@@ -210,7 +210,7 @@ export function formatWakeWait(
         wake.paused_by === "upgrade" ? " while its daemon is upgraded" : wake.paused_by === "owner" ? " by an owner" : ""
       } and takes no new work until the pause is lifted`;
     case "backoff":
-      return `its Runs kept failing; it is tried again${wake.until === null ? " later" : ` at ${at(wake.until)}`}`;
+      return `its last Run here failed; it is tried again${wake.until === null ? " later" : ` at ${at(wake.until)}`}`;
     case "usage_limit":
       return "its account waits for a usage limit";
     case "no_slot":

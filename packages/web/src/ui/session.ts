@@ -34,7 +34,7 @@ import {
   subscribeKeyboardViewport,
   type KeyboardViewportSnapshot,
 } from "../pwa/viewport.ts";
-import { debugHashFromLocation, placeFromHash, type Place } from "../routes.ts";
+import { placeFromHash, type Place } from "../routes.ts";
 import { hasReleaseBuild } from "../release.ts";
 import {
   pinnedIdsFromServerChannels,
@@ -499,10 +499,8 @@ const onHashChange = (notify: () => void): (() => void) => {
     window.removeEventListener("popstate", notify);
   };
 };
-const currentHash = (): string =>
-  location.hash !== "" ? location.hash : (debugHashFromLocation(location.pathname, location.search) ?? "");
+const currentHash = (): string => location.hash;
 
-/** The raw URL fragment (including `/debug` pathname normalization), or `""` when opened at `/`. */
 export const useLocationHash = (): string => useSyncExternalStore(onHashChange, currentHash);
 
 /** The place the URL names, or undefined. */

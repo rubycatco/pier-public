@@ -462,21 +462,30 @@ const BARE_GITHUB_ITEM = /(?<![(<[\w/])(?<!^[ \t]*\[[^\]\n]+\]:[ \t]*)https:\/\/
 /** Fenced code blocks (to their closing fence, or the end) and inline code spans, which are shown as written. */
 const MARKDOWN_CODE = /^[ \t]*(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^[ \t]*\1[ \t]*$|(?![\s\S]))|(`+)[\s\S]*?[^`]\2(?!`)/gm;
 
-/**
- * Writes bare GitHub pull request and issue addresses in a request as short links named `repo#n`, so a card's two
- * lines go to the words rather than to `https://github.com/owner/repo/pull/n`. Code spans and blocks, and everything
- * else, are left as they are.
- */
-export function shortenPullRequestLinks(markdown: string): string {
+// Only combine a repeated PR number and a parenthesized URL when both identify the same pull request.
+const NAMED_PR = /(^|[ \t])PR #([1-9]\d*)[ \t]*\((https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/\2)\)/gm;
+
+function withPrLabels(markdown: string, shortenBare: boolean): string {
+  const format = (text: string) => {
+    const linked = text.replace(NAMED_PR, "$1[$4#$2]($3)");
+    if (!shortenBare) return linked;
+    return linked.replace(BARE_GITHUB_ITEM, (url: string, repo: string, number: string) => `[${repo}#${number}](${url})`);
+  };
   let out = "";
   let from = 0;
   for (const code of markdown.matchAll(MARKDOWN_CODE)) {
-    out += shortenProse(markdown.slice(from, code.index)) + code[0];
+    out += format(markdown.slice(from, code.index)) + code[0];
     from = code.index + code[0].length;
   }
-  return out + shortenProse(markdown.slice(from));
+  return out + format(markdown.slice(from));
 }
 
-function shortenProse(text: string): string {
-  return text.replace(BARE_GITHUB_ITEM, (url: string, repo: string, number: string) => `[${repo}#${number}](${url})`);
+/** The full request keeps the owner, repository and original link. Leave standalone URLs as written. */
+export function linkNamedPullRequests(markdown: string): string {
+  return withPrLabels(markdown, false);
+}
+
+/** On short cards, use repo#n for bare GitHub pull request and issue addresses. */
+export function shortenPullRequestLinks(markdown: string): string {
+  return withPrLabels(markdown, true);
 }

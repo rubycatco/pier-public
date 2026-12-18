@@ -1,6 +1,5 @@
 import { Popover } from "@base-ui/react/popover";
-import { useQueryClient } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
+import { useCallback, useContext, useMemo, useState, type ButtonHTMLAttributes, type ReactNode } from "react";
 
 import type { ActorDto, ActorKind } from "@pier/shared/protocol";
 
@@ -84,19 +83,6 @@ function DutyValue({ duty, onNavigate }: { readonly duty: FingerDuty; onNavigate
   );
 }
 
-function useRefreshWhenWakePauseEnds(wakePausedUntil: string | null): void {
-  const queries = useQueryClient();
-  const untilMs = wakePausedUntil === null ? Number.NaN : Date.parse(wakePausedUntil);
-  useEffect(() => {
-    if (!Number.isFinite(untilMs)) return;
-    const timer = setTimeout(
-      () => void queries.invalidateQueries({ queryKey: ["runs"] }),
-      Math.max(0, untilMs - Date.now()) + 1_000,
-    );
-    return () => clearTimeout(timer);
-  }, [untilMs, queries]);
-}
-
 function MemberFingerCardBody({
   handle,
   actorHint,
@@ -131,7 +117,6 @@ function MemberFingerCardBody({
   const agentQuery = useAgent(isAgent ? canonicalHandle : "");
   const agentDetails = agentQuery.data?.agent;
   useRefreshWhenLimitsEnd(agentDetails?.usage_limit == null ? [] : [agentDetails.usage_limit]);
-  useRefreshWhenWakePauseEnds(agentDetails?.wake_paused_until ?? null);
 
   const runs = runsQuery.data?.runs;
   const queued = runsQuery.data?.queued;
@@ -143,10 +128,9 @@ function MemberFingerCardBody({
         handle: canonicalHandle,
         runs,
         queued,
-        wakePausedUntil: agentDetails?.wake_paused_until ?? null,
         usageLimit: agentDetails?.usage_limit ?? null,
       }),
-    [isAgent, canonicalHandle, runs, queued, agentDetails?.wake_paused_until, agentDetails?.usage_limit],
+    [isAgent, canonicalHandle, runs, queued, agentDetails?.usage_limit],
   );
   const nowMs = useNow(hasTimedState);
 

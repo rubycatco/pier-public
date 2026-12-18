@@ -15,18 +15,15 @@ const it = webTest.extend("picker", async ({ web }, { onCleanup }) => {
 
   const page = await context.newPage();
   await signIn(page);
-  // Start in Letterpress, which is no longer the default, to see the cat change look.
   await page.goto(`${server.url}/#/settings`);
-  await page.getByRole("radio", { name: "Letterpress" }).click();
   const chat = await context.newPage();
   await chat.goto(`${server.url}/#/c/${workspace.channelName}`);
   const face = (name: string) => chat.locator(`[data-finger-avatar-trigger="${name}"]`).first();
   const person = face(workspace.owner.handle);
   const cat = face(handle);
-  await cat.locator("[data-avatar-species]").waitFor();
+  await cat.locator("[data-portrait]").waitFor();
 
   await page.setViewportSize({ width: 320, height: 640 });
-  await page.getByRole("radio", { name: "Pixel Pier" }).click();
   const dialog = page.getByRole("dialog");
   const save = async () => {
     await dialog.getByRole("button", { name: "Save", exact: true }).click();
@@ -36,8 +33,8 @@ const it = webTest.extend("picker", async ({ web }, { onCleanup }) => {
 });
 
 describeWeb("Fixed portraits", () => {
-  it("keeps a person's choice across tabs and themes until they reset it", async ({
-    picker: { page, person, cat, dialog, save },
+  it("keeps a person's choice across tabs until they reset it", async ({
+    picker: { page, person, dialog, save },
   }) => {
     await person.locator('[data-portrait="pier:blue-cap"]').waitFor();
     const change = page.getByRole("button", { name: "Change avatar", exact: true });
@@ -54,13 +51,11 @@ describeWeb("Fixed portraits", () => {
     expect(await girl.getAttribute("aria-pressed")).toBe("true");
     await dialog.getByRole("button", { name: "Reset to default" }).click();
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    await page.getByRole("radio", { name: "Letterpress" }).click();
-    await cat.locator("[data-avatar-species]").waitFor();
     await person.locator('[data-portrait="pier:yellow-hat"]').waitFor();
     await change.click();
     await dialog.getByRole("button", { name: "Reset to default" }).click();
     await save();
-    await person.locator("[data-human-avatar-palette]").waitFor();
+    await person.locator('[data-portrait="pier:blue-cap"]').waitFor();
   }, 45_000);
 
   it("shows a choice from each collection in chat and the sidebar and restores the original cat on reset", async ({
@@ -102,12 +97,6 @@ describeWeb("Fixed portraits", () => {
       expect(bounds.y + bounds.height).toBeLessThanOrEqual((await dialog.locator("footer").boundingBox())!.y);
     }
     await dialog.getByRole("button", { name: "Cancel" }).click();
-    await page.goto(`${server.url}/#/settings`);
-    await page.getByRole("radio", { name: "Letterpress" }).click();
-    await chat.locator('html[data-theme="letterpress"]').waitFor();
-    await cat.locator('[data-portrait="pier:telescope"]').waitFor();
-    await page.getByRole("radio", { name: "Pixel Pier" }).click();
-    await page.goto(`${server.url}/#/manage?section=agents`);
     await edit.click();
     await dialog.getByRole("button", { name: "Reset to default" }).click();
     await save();

@@ -198,9 +198,11 @@ describe("buildTimelineItems", () => {
       makeMessage(4, "chat", stopped + restart),
       makeMessage(5, "event", "Run failed is mentioned in the title"),
       makeMessage(6, "event", "todo → in progress"),
+      makeMessage(7, "event", "Run failed 5 times in a row, so Pier stopped. Mention @qi here to try again. @marlow: fix the cause first, if it still stands (bad input). The messages up to [1] here are not retried."),
+      makeMessage(8, "event", "Run failed 5 times in a row, so Pier stopped. Mention @qi here to try again. Fix the cause first, if it still stands (bad input). The messages up to [1] here are not retried."),
     ], { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() });
     expect(items.map((row) => row.kind === "activity" && row.entry.kind === "event" ? row.entry.failure : row.kind))
-      .toEqual(["retrying", "stopped", "stopped", "chat", "activity_group"]);
+      .toEqual(["retrying", "stopped", "stopped", "chat", "activity_group", "stopped", "stopped"]);
   });
 
   it("uses the last report per Task, preferring a known current status after a reopen", () => {

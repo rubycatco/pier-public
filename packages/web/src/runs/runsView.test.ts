@@ -213,7 +213,7 @@ describe("runsView priority and partitioning (T-167)", () => {
     expect(model.blockedWakes[1]?.reasonText).toBe(
       "its account waits for a usage limit (five_hour); Pier tries again after 12:40 UTC",
     );
-    expect(model.blockedWakes[2]?.reasonText).toBe("its Runs kept failing; it is tried again at 12:12 UTC");
+    expect(model.blockedWakes[2]?.reasonText).toBe("its last Run here failed; it is tried again at 12:12 UTC");
 
     // Normal concurrency waits ordered oldest-waiting first, preserving slot holders and busy target.
     expect(model.slotWakes.map((item) => [item.wake.agent_handle, item.chipTone])).toEqual([

@@ -3,14 +3,10 @@ import { useLayoutEffect, useMemo, useRef, useState, type Ref } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto, InboxEntry } from "@pier/shared/protocol";
 
-import {
-  sidebarActionIndicator,
-  sidebarActivityIndicator,
-} from "../messages/inboxSummary.ts";
+import { sidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
 import { boardWithRequests } from "../messages/ownerRequests.ts";
 import {
-  ACTIVITY_HASH,
   BOARD_HASH,
   DOCS_HASH,
   hashForDoc,
@@ -33,6 +29,7 @@ import {
   type SidebarSectionId,
 } from "../sidebar.ts";
 import { isApplePlatform } from "../keyboard.ts";
+import { useShowShortcuts } from "./KeyboardShortcuts.tsx";
 import { DesktopSidebar } from "./DesktopSidebar.tsx";
 import type { Liveness } from "../sync/eventSocket.ts";
 import {
@@ -264,7 +261,7 @@ export interface AccountMenuItemsProps {
 }
 
 /**
- * Shared role-filtered operational destinations (`Runs`, `Debug`, `Manage`) and account actions
+ * Shared role-filtered operational destinations (`Runs`, `Manage`) and account actions
  * rendered inside both the desktop sidebar footer menu and the mobile bottom bar's `More` menu.
  */
 export function AccountMenuItems({
@@ -274,6 +271,7 @@ export function AccountMenuItems({
   onOpenShortcuts,
 }: AccountMenuItemsProps) {
   const { api, signOut } = useSession();
+  const showShortcuts = useShowShortcuts();
   const { versionLabel, buildSummary, undeployedSummary } = useReleaseState();
   const releaseAriaLabel = `${versionLabel}${buildSummary === undefined ? "" : `, ${buildSummary}`}${
     undeployedSummary === null ? "" : `, ${undeployedSummary.sentence}`
@@ -314,7 +312,8 @@ export function AccountMenuItems({
                 aria-hidden="true"
                 className="font-mono text-[11px] leading-4 text-ink-500 tabular-nums dark:text-ink-400"
               >
-                {item.workingCount}
+                <span className="md:hidden">{item.working}</span>
+                <span className="max-md:hidden">{item.workingCount}</span>
               </span>
             </span>
           )}
@@ -324,21 +323,23 @@ export function AccountMenuItems({
         </Menu.Item>
       ))}
       <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
-      <Menu.Item
-        onClick={() => {
-          onWillOpenDialog();
-          onOpenShortcuts();
-        }}
-        className={`${MENU_ITEM} justify-between`}
-      >
-        <span className="truncate">Keyboard shortcuts</span>
-        <kbd
-          aria-hidden="true"
-          className="shrink-0 rounded border border-ink-300/80 px-1 font-mono text-[10px] leading-4 text-ink-500 dark:border-ink-700 dark:text-ink-400"
+      {showShortcuts && (
+        <Menu.Item
+          onClick={() => {
+            onWillOpenDialog();
+            onOpenShortcuts();
+          }}
+          className={`${MENU_ITEM} justify-between`}
         >
-          ?
-        </kbd>
-      </Menu.Item>
+          <span className="truncate">Keyboard shortcuts</span>
+          <kbd
+            aria-hidden="true"
+            className="shrink-0 rounded border border-ink-300/80 px-1 font-mono text-[10px] leading-4 text-ink-500 dark:border-ink-700 dark:text-ink-400"
+          >
+            ?
+          </kbd>
+        </Menu.Item>
+      )}
       <Menu.Item disabled={downloading} onClick={() => void downloadCli()} className={MENU_ITEM}>
         <span className="truncate">{downloading ? "Downloading…" : "Download CLI"}</span>
       </Menu.Item>
@@ -444,10 +445,8 @@ export function Sidebar({
   const openDocRef = place?.kind === "doc" ? place.ref.toUpperCase() : undefined;
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const threadsOpen = place?.kind === "activity" && place.threads === true;
-  const activityOpen = place?.kind === "activity" && !threadsOpen;
   const boardOpen = (place?.kind === "board" && channelView === undefined) || place?.kind === "today";
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
-  const activityAction = sidebarActivityIndicator(inboxResponse);
   const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: boardOpen });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });
   const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
@@ -607,7 +606,6 @@ export function Sidebar({
         </div>
         <div className="shrink-0 border-b border-ink-200 px-2.25 pt-1.25 pb-1.5 dark:border-ink-800">
           <ul>
-            <NavItem href={ACTIVITY_HASH} open={activityOpen} sigil="activity" label="Activity" action={activityAction} />
             <NavItem
               href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
               unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}

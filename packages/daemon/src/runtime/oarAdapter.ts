@@ -9,6 +9,7 @@
 
 import type {
   AccountUsageSnapshot,
+  AvailableInstallation,
   ControlOutcome,
   DeliverResult,
   Event,
@@ -36,19 +37,22 @@ import {
 import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
 import { inputParts } from "../runs/contextParts.ts";
 import { deniedTools } from "./deniedTools.ts";
+import { isRootEvent, runtimeEvent } from "./oarEvents.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
+import { sandboxedCommand, whyNotSandboxed } from "./signalSandbox.ts";
 import {
   ResumeTargetMissingError,
   RuntimeRefusedError,
   RuntimeUnavailableError,
+  type ContextReading,
   type InputResult,
   type LimitResetAnswer,
   type LimitResetOptions,
   type LiveActivity,
   type ModelUsage,
+  type OpenSessionOptions,
   type RunUsage,
   type RuntimeDriver,
-  type RuntimeEvent,
   type RuntimeKind,
   type SideAnswer,
   type SideQuestionOptions,
@@ -163,30 +167,19 @@ export function usageByModelOf(usage: SessionUsage, model: string | null): Model
 export const wholeTokens = (tokens: number | null | undefined): number | null =>
   typeof tokens === "number" && Number.isFinite(tokens) ? Math.max(0, Math.round(tokens)) : null;
 
-/** An OAR event as Pier's, for the events that decide a session's state; undefined for the rest. Exported for tests. */
-export function runtimeEvent(event: Event): RuntimeEvent | undefined {
-  // Sub-agents report their own turns and compactions; only the root agent's decide the session's state.
-  if (event.agentPath.length > 0) return undefined;
-  switch (event.kind) {
-    case "turn_ended": {
-      const { outcome } = event;
-      if (outcome.kind !== "failed") return { kind: "turn_ended", outcome: { kind: outcome.kind } };
-      const limit =
-        outcome.failure === "quota"
-          ? {
-              ...(outcome.resetsAt === undefined ? {} : { resetsAt: outcome.resetsAt }),
-              ...(outcome.rateLimitType === undefined ? {} : { limitType: outcome.rateLimitType }),
-            }
-          : {};
-      return { kind: "turn_ended", outcome: { kind: "failed", failure: outcome.failure, reason: outcome.reason, ...limit } };
-    }
-    case "compaction_ended":
-      return { kind: "compaction_ended" };
-    case "exited":
-      return { kind: "exited", code: event.code };
-    default:
-      return undefined;
-  }
+/**
+ * The context reading after one of the root session's events (T-1174). A report counts only when it names the
+ * window: without one the count may be something else (Codex before `tokenUsage.last` gives its total input).
+ * A new turn makes the reading an earlier turn's; a compaction makes the count unknown until the next report.
+ * Exported for tests.
+ */
+export function nextContext(reading: ContextReading | null, event: Event): ContextReading | null {
+  if (event.kind === "turn_started") return reading === null ? null : { ...reading, thisTurn: false };
+  if (event.kind === "compaction_ended") return reading === null ? null : { ...reading, tokens: null, at: event.receivedAt, thisTurn: true };
+  if (event.kind !== "usage" || event.usage.context === undefined) return reading;
+  const window = wholeTokens(event.usage.context.contextWindow);
+  if (window === null || window === 0) return reading;
+  return { tokens: wholeTokens(event.usage.context.tokens), window, at: event.receivedAt, thisTurn: true };
 }
 
 const ACP_METADATA_FRAMES: ReadonlySet<string> = new Set([
@@ -439,6 +432,20 @@ function canAskSideQuestions(runtime: Runtime, installation: Installation & { ki
   return runtime.sideQuestion !== undefined && runtime.sessionCapabilities?.(installation).sideQuestion === true;
 }
 
+/**
+ * The installation to open the session with: where asked and the runtime allows it, its command started in a sandbox
+ * of the Run's own (runtime/signalSandbox.ts). The daemon's log says why one is not.
+ */
+async function sandboxed(runtime: Runtime, installation: AvailableInstallation, options: OpenSessionOptions): Promise<AvailableInstallation> {
+  if (options.signalSandbox === undefined || installation.via !== "executable") return installation;
+  const why = await whyNotSandboxed(runtime.id as RuntimeKind, options.cwd, options.env);
+  if (why !== undefined) {
+    console.info(`${runtime.id} runs in no sandbox of Pier's: ${why}.`);
+    return installation;
+  }
+  return { ...installation, command: await sandboxedCommand(options.signalSandbox.directory, runtime.id as RuntimeKind, installation.command) };
+}
+
 /** What a runtime's processes are given: Claude Code is told that Pier runs it. */
 function runtimeEnv(runtime: Runtime, env: Readonly<Record<string, string | null>>): Readonly<Record<string, string | null>> {
   // Requests labeled sdk-* use up a subscription's 5-hour limit faster (docs/DESIGN.md §8).
@@ -680,7 +687,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
       if (mcpRefused !== undefined && options.mcpServers?.length) console.info(`${runtime.id} is not given ${options.mcpServers.map((each) => each.name).join(", ")}: ${mcpRefused}`);
 
       const session = await runtime
-        .session(installation, {
+        .session(await sandboxed(runtime, installation, options), {
           cwd: options.cwd,
           env: runtimeEnv(runtime, options.env),
           appendSystemPrompt: options.systemPrompt,
@@ -709,6 +716,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
       let turnOpen = false;
       let activitySummary: string | null = null;
       let lastRuntimeEventAt: number | null = null;
+      // The root agent's latest context report that names the window, taken whole from one event (T-1174).
+      let context: ContextReading | null = null;
       const activeRootTools = new Map<string, ToolCall>();
       const activeRootToolOrder: string[] = [];
       const activityContext = (): ActivityContext => ({
@@ -743,7 +752,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
         lastActivityAt = Date.now();
         trackTask(tasks, event);
         const previousSummary = activitySummary;
-        if (event.agentPath.length > 0) {
+        if (isRootEvent(event, session.id)) context = nextContext(context, event);
+        if (!isRootEvent(event, session.id)) {
           // Sub-agent events do not replace the root summary, while real progress still advances the turn's clock.
           if (turnOpen) touchTurn(event.receivedAt);
         } else {
@@ -824,7 +834,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           }
         }
         if (activitySummary !== previousSummary) options.onActivityChanged?.();
-        const mapped = runtimeEvent(event);
+        const mapped = runtimeEvent(event, session.id);
         if (mapped !== undefined) onEvent(mapped);
       });
       const { onLog } = options;
@@ -848,8 +858,8 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
 
       return {
         id: session.id,
-        prompt: async (input) => promptResult(await session.prompt(input)),
-        deliverNow: async (input) => logSteered(input, deliverResult(await session.deliver(input, { when: "now" }))),
+        prompt: async (input, given) => promptResult(await session.prompt(input, given)),
+        deliverNow: async (input, given) => logSteered(input, deliverResult(await session.deliver(input, { when: "now", ...given }))),
         state() {
           const status = session.status().value;
           return status.kind === "idle" ? "idle" : status.phase === "compacting" ? "compacting" : "running";
@@ -864,6 +874,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
         },
         usageByModel: () => usageByModelOf(session.usage().value, session.model().value),
         contextTokens: () => wholeTokens(session.contextUsage().value?.tokens),
+        context: () => context,
         dispose: () => session.dispose(),
       };
     },

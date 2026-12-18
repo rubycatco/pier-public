@@ -36,7 +36,7 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 | Archive or unarchive a channel | Manage | way 3 |
 | Stop a Run | Runs, `pier runs stop` | way 3 |
 | Ask a Run a side question | Runs, `pier runs ask` | ask its agent in a message instead |
-| See or stop another agent's `pier bg` processes | Runs | ask that agent, or way 3 |
+| See or stop another agent's `pier bg` processes | Find related Tasks on the Board. Stop a process on the Runs page. | ask that agent, or way 3 |
 | Read another agent's memory | the agent's page | ask that agent |
 | Bring someone into a channel by mentioning them; `@all` | a message | an agent's mention only delivers; to add someone, an admin agent runs `pier channels add`; to reach several agents, give each a Task |
 | Change, hand on or reopen someone else's Task | the Task's page, `pier task` | ask its assignee, or way 3 |

@@ -54,7 +54,6 @@ export interface AgentWorkingStatus {
 export interface AgentLiveStatus {
   readonly working: AgentWorkingStatus | null;
   readonly usageLimit: CredentialLimitDto | null;
-  readonly pausedUntil: string | null;
 }
 
 export interface ChannelAgentEntry {
@@ -162,20 +161,18 @@ export function channelVisibilityCopy(kind: "channel" | "private"): {
 
 /**
  * Derives an agent's live runtime status from active Runs (`GET /api/runs`) and
- * the agent's credential limit / failure backoff fields on `/members`.
+ * the agent's credential limit on `/members`.
  * When an active Run's `conversation` is null (hidden from the caller), its label is simply `"Working"`.
  */
 export function deriveAgentLiveStatus({
   handle,
   usageLimit,
-  wakePausedUntil,
   runs,
   channelId,
   nowMs,
 }: {
   readonly handle: string;
   readonly usageLimit?: CredentialLimitDto | null | undefined;
-  readonly wakePausedUntil?: string | null | undefined;
   readonly runs: readonly RunDto[];
   readonly channelId?: string | undefined;
   readonly nowMs: number;
@@ -212,11 +209,7 @@ export function deriveAgentLiveStatus({
     }
   }
 
-  const pausedMs = wakePausedUntil == null ? Number.NaN : Date.parse(wakePausedUntil);
-  const pausedUntil =
-    wakePausedUntil != null && Number.isFinite(pausedMs) && pausedMs > nowMs ? wakePausedUntil : null;
-
-  return { working, usageLimit: activeLimit, pausedUntil };
+  return { working, usageLimit: activeLimit };
 }
 
 /**
@@ -264,7 +257,6 @@ export function partitionChannelMembers({
       status: deriveAgentLiveStatus({
         handle: member.handle,
         usageLimit: member.usage_limit,
-        wakePausedUntil: member.wake_paused_until,
         runs,
         channelId,
         nowMs,

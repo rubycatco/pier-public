@@ -52,7 +52,8 @@ import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } 
 import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "./runtime/runtimeSession.ts";
 import { pierVersions } from "./release/pierVersions.ts";
 import { DebugLog } from "./runs/debugLog.ts";
-import { IDLE_LIMIT_MS, startRunSupervisor, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
+import { IDLE_LIMIT_MS, type RunEvent, type RunSupervisorOptions } from "./runs/runSupervisor.ts";
+import { runInThisProcess, startRunProcesses, type RunProcessesOptions } from "./runs/host/runProcesses.ts";
 import { contextOfRuns } from "./runs/contextParts.ts";
 import { createMcpReader } from "./runs/mcpCalls.ts";
 import { readTranscript } from "./runs/transcripts.ts";
@@ -69,6 +70,8 @@ export interface DaemonOptions {
   readonly pierHome: string;
   /** Absolute path of the built CLI, `packages/cli/dist/pier.js`. */
   readonly cliEntry: string;
+  /** How each Run's own process is started (T-1138). Without `processEntry` (build.ts), as in tests, in this one. */
+  readonly runProcess?: Pick<RunProcessesOptions, "processEntry" | "driverModule" | "orphanLimitMs">;
   readonly version: string;
   /** The full commit it was built from, reported to the server beside the version. */
   readonly buildSha?: string | undefined;
@@ -103,7 +106,7 @@ export interface DaemonOptions {
 }
 
 export interface Daemon {
-  /** Runs an earlier daemon left behind, whose processes were killed when this one started. */
+  /** Runs an earlier daemon left that this one could not take over: what was left of them was ended. */
   readonly recoveredRunIds: readonly string[];
   /** Whether the daemon has a connection to the server now. */
   readonly connected: boolean;
@@ -111,7 +114,7 @@ export interface Daemon {
   readonly pause: RunnerPauseDto | undefined;
   /** Whether the daemon, paused, has nothing running and nothing on its way (`service/drainStatus.ts`). */
   quiet(): boolean;
-  /** Stops every Run, tells the server, and disconnects. */
+  /** Tells the server, leaves every Run running for the next daemon to take over, and disconnects. */
   close(): Promise<void>;
 }
 
@@ -193,14 +196,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   /**
    * Set while the server holds the runner paused: no work comes, and the daemon begins none of its own, such as
    * tidying memory, so that it comes to rest and `pier daemon upgrade` can stop it. Its standing is written to
-   * `runner/drain.json` for that command (service/drainStatus.ts).
-   *
-   * Under an upgrade's pause, once the whole daemon is quiet, it also stops its Runs while it is still connected
-   * (`released`), so that the server has their last turns and ends them as stopped before the daemon is stopped:
-   * their sessions are resumed by whichever version takes the next message. An owner's pause leaves them be.
+   * `runner/drain.json` for that command (service/drainStatus.ts). Neither pause stops a Run: each runs in a process
+   * of its own, which the next daemon takes over (T-1138).
    */
   // `reported`: the last `runner:drain` sent on this connection (service/drainStatus.ts).
-  let drain: { readonly pause: RunnerPauseDto; readonly timer: NodeJS.Timeout; released: "no" | "releasing" | "yes"; reported?: DrainReported | undefined } | undefined;
+  let drain: { readonly pause: RunnerPauseDto; readonly timer: NodeJS.Timeout; reported?: DrainReported | undefined } | undefined;
   let statusWrites: Promise<void> = Promise.resolve();
   const ownStartMark = startMarkOf(process.pid);
 
@@ -224,11 +224,18 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   // Each switchable runtime's sign-in, which a switch to another of the owner's accounts changes (runtimeAccounts.ts).
   const resetsSpent = (runtime: string): Promise<void> => resetsByRuntime.get(runtime) ?? Promise.resolve();
   const accounts = createRuntimeAccounts({ checks: signInChecks(usageNow), settled: resetsSpent, ...(options.accountsExec === undefined ? {} : { exec: options.accountsExec }) });
-  const supervisor = await startRunSupervisor({
+  // Before the link exists, a Run taken over from an earlier daemon may report: held until there is one to send by.
+  const early: [string, RunEvent][] = [];
+  const linkMade = Promise.withResolvers<void>();
+  const supervisor = await startRunProcesses({
     background,
     loginOf: accounts.gateOf,
-    debug: { log: debugLog, version: options.version },
+    version: options.version,
+    buildSha: options.buildSha,
+    debugLog,
+    ...options.runProcess, ...(options.runProcess?.processEntry === undefined ? { launch: runInThisProcess(options.loadDriver) } : {}),
     versions,
+    persisted: () => linkMade.promise.then(() => link.flushed()),
     serverUrl: options.serverUrl,
     runnerToken: options.runnerToken,
     pierHome: options.pierHome,
@@ -271,8 +278,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         runner_version: options.version,
         default_idle_stop_minutes: (options.idleLimitMs ?? IDLE_LIMIT_MS) / 60_000,
         active_run_ids: runIds,
-        // A delivery the server sent as the connection went never arrives. This is how the server learns of it.
-        received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
+        // A delivery the server sent as the connection went never arrives: what a Run's process or this daemon has.
+        received_through: Object.fromEntries(runIds.map((runId) => [runId, Math.max(receivedThrough.get(runId) ?? 0, supervisor.receivedThrough(runId))])),
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
@@ -282,9 +289,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       };
     },
     onFrame: handle,
+    outboxPath: join(options.pierHome, "outbox.json"),
     ...options.link,
   });
   linked = true;
+  linkMade.resolve();
+  // Sent before the first announcement: the server reads what the Runs did before it is told which are here.
+  for (const [runId, event] of early.splice(0)) report(runId, event);
 
   function sendRunEvent(
     run: {
@@ -373,6 +384,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   machineReport.unref();
 
   function report(runId: string, event: RunEvent): void {
+    if (!linked) return void early.push([runId, event]);
     switch (event.kind) {
       case "turn_began":
         // Kept and sent again like the turn's end, so that the server hears of the two in the order they happened.
@@ -538,13 +550,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     link.send({ type: "workspace:settled", task_ref: frame.task_ref, path: frame.path, ...settled }, { keep: true });
   }
 
-  /** Answers with what this machine kept of the Run; a transcript it cannot read is answered as empty, so no one waits. */
+  /** Answers with what this machine kept of the Run, and how full its context is (T-1174); an unreadable transcript as empty, so no one waits. */
   async function sendLogs(frame: RunLogsRequestFrame): Promise<void> {
     const found = await readTranscript(options.pierHome, frame.run_id, frame.after).catch((error: unknown) => {
       console.error(`Reading the transcript of Run ${frame.run_id} failed:`, error);
       return { first: 0, entries: [], total: 0 };
     });
-    link.send({ type: "run:logs", request_id: frame.request_id, ...found });
+    link.send({ type: "run:logs", request_id: frame.request_id, ...found, context: supervisor.context(frame.run_id) });
   }
 
   /** What the Runs' transcripts record, by part (T-586); one this machine cannot read is left out, so no one waits. */
@@ -686,11 +698,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     });
   }
 
-  /** What keeps the daemon from being quiet: its Runs' own business, frames still being handled, requests in hand. */
+  /** What keeps the daemon from being quiet: what it has in hand, and under an owner's pause its Runs' business (T-1138). */
   function standing() {
     const busy = supervisor.busy();
-    const quiet = busy.length === 0 && workByRun.size === 0 && inFlight.sideQuestions === 0 && inFlight.limitResets === 0 && inFlight.settles === 0 && inFlight.accounts === 0;
-    return { busy, quiet };
+    const inHand = workByRun.size > 0 || inFlight.sideQuestions > 0 || inFlight.limitResets > 0 || inFlight.settles > 0 || inFlight.accounts > 0;
+    return { busy, quiet: !inHand && (drain?.pause.by === "upgrade" || busy.length === 0) };
   }
 
   function writeStanding(): void {
@@ -699,8 +711,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       .then(async () => {
         if (pause === undefined || drain?.pause !== pause) return;
         const { busy, quiet } = standing();
-        // Connected: what the server sent before the connection dropped is handled first, as it comes again.
-        if (quiet && pause.by === "upgrade" && drain.released === "no" && link.connected) release(drain);
         const drainFrame = link.connected ? drainReport(drain, busy, quiet, Date.now()) : undefined;
         if (drainFrame !== undefined) link.send(drainFrame);
         await writeDrainStatus(options.pierHome, {
@@ -709,25 +719,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
           start_mark: (await ownStartMark) ?? null,
           written_at: Date.now(),
           quiet,
-          released: drain.released === "yes",
+          keeps_runs: true,
           busy: busy.map((run) => ({ run_id: run.runId, agent: run.handle, task: run.taskRef ?? null, why: run.why })),
           in_flight: { frames: workByRun.size, side_questions: inFlight.sideQuestions, limit_resets: inFlight.limitResets, settles: inFlight.settles, accounts: inFlight.accounts },
         });
       })
       .catch((error: unknown) => console.error("Writing how the daemon stands while it drains failed.", error));
-  }
-
-  /** Stops every Run, quiet as they are, and says so once they are stopped; their `run:stopped` are kept until sent. */
-  function release(held: NonNullable<typeof drain>): void {
-    held.released = "releasing";
-    const runIds = supervisor.activity().map((run) => run.runId);
-    if (runIds.length > 0) console.info(`At rest for an upgrade: stopping ${runIds.length} Run(s), whose sessions the next version resumes.`);
-    void Promise.allSettled(runIds.map((runId) => supervisor.stop(runId, "requested"))).then(() => {
-      if (drain === held) {
-        held.released = "yes";
-        writeStanding();
-      }
-    });
   }
 
   /** The server paused the runner: everything it gave was sent before this, and nothing more comes until it is resumed. */
@@ -738,7 +735,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     supervisor.setDraining(true);
     const timer = setInterval(writeStanding, DRAIN_STATUS_EVERY_MS);
     timer.unref();
-    drain = { pause, timer, released: "no" };
+    drain = { pause, timer };
     writeStanding();
   }
 
@@ -756,6 +753,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       case "runner:welcome": {
         // A deployment always drops the connection: what the server runs is asked again on each one.
         versions.refresh();
+        supervisor.welcomed();
         // Says on each connection whether the runner is paused: a pause lifted while the daemon was away is over.
         // A new connection is told how the daemon drains again.
         if (drain !== undefined) drain.reported = undefined;
@@ -889,10 +887,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         for (const state of reportedRuns.values()) clearThrottle(state);
         link.send({ type: "runner:draining" });
         await Promise.allSettled(workByRun.values());
+        // Until the link is closed, what the server sends still goes to the Runs, whose processes go on (T-1138).
+        await link.close();
+        await Promise.allSettled(workByRun.values());
         await supervisor.close();
         // Background processes outlive the daemon on purpose; the next one picks them up.
         await background.close();
-        await link.close();
         await statusWrites;
         await removeDrainStatus(options.pierHome);
       })();

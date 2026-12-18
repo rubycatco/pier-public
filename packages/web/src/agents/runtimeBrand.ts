@@ -32,7 +32,7 @@ const toSvgDataUri = (svg: string): string => `data:image/svg+xml,${encodeURICom
 const claudeUri = toSvgDataUri(claudeSvg);
 const antigravityUri = toSvgDataUri(antigravitySvg);
 const piUri = toSvgDataUri(piSvg);
-// Its own blue reads on light and dark backgrounds (OAR), so one asset serves both themes.
+// Its own blue reads on light and dark backgrounds (OAR), so one asset serves both modes.
 const minimaxCodeUri = toSvgDataUri(minimaxCodeSvg);
 
 const RUNTIME_BRAND_ICONS = {

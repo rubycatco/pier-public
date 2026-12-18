@@ -1,8 +1,11 @@
+import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   useCallback,
+  useEffect,
   useLayoutEffect,
   useMemo,
   useRef,
+  useState,
   useSyncExternalStore,
   type ClipboardEvent,
   type DragEvent,
@@ -15,6 +18,8 @@ import { canSubmitDraft, draftContent, type Upload } from "../messages/draftFile
 import { EMPTY_DRAFT } from "../messages/drafts.ts";
 import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
+import { PREVIEW_QUERY, PREVIEW_SETTLE_MS, previewKey, recipientsLine } from "../messages/sendPreview.ts";
+import type { HeldPreview } from "../messages/sendPreviewQuery.ts";
 import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
 import { hashForTarget } from "../routeHash.ts";
 import { AttachButton } from "./Attachments.tsx";
@@ -33,6 +38,8 @@ export interface ComposerProps {
   readonly ariaLabel?: string | undefined;
   /** The conversation files attached here are uploaded to. */
   readonly target: string;
+  /** Where the message goes, when not `target`: a reply in a thread, whose files go to its channel. */
+  readonly sendTarget?: string | undefined;
   /** In a direct message: the other side's handle, told before sending when it is an archived agent (T-239). */
   readonly dmWith?: string | undefined;
   /** Where an unsent draft is remembered; `target` unless the conversation is a thread that uploads to its channel. */
@@ -47,6 +54,34 @@ export interface ComposerProps {
 }
 
 const noopSubscribe = (): (() => void) => () => {};
+
+/** `value` once it has stayed the same for `ms`. */
+function useSettled<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
+
+/** Whom a draft is for is asked about this: its key, and where it goes and what it says as that key was worked out. */
+interface PreviewAsk {
+  readonly key: string;
+  readonly target: string;
+  readonly content: string;
+}
+
+/**
+ * The ask once the names in the draft have held still for `ms`. It keeps the text from when its key last changed, which
+ * names the same handles as the key: asked again while newer names wait to settle, it asks about the draft its key is for.
+ */
+function useSettledAsk(target: string, content: string, ms: number): PreviewAsk | undefined {
+  const key = previewKey(target, content);
+  const [asked, setAsked] = useState<PreviewAsk | undefined>(key === undefined ? undefined : { key, target, content });
+  if (asked?.key !== key) setAsked(key === undefined ? undefined : { key, target, content });
+  return useSettled(asked, ms);
+}
 
 function copyDraftText(text: string): void {
   if (navigator.clipboard?.writeText === undefined) {
@@ -66,6 +101,7 @@ export function Composer({
   hint,
   ariaLabel,
   target,
+  sendTarget,
   dmWith,
   draftKey,
   draftLabel,
@@ -134,6 +170,25 @@ export function Composer({
           })),
     [draftHandles, channel, me.handle, channelActors.data, allActors.data, dmWith, text],
   );
+
+  // Whom the draft is for, asked once the names in it have stopped changing (messages/sendPreview.ts), and asked again
+  // when something happens where it goes (timelineStore.ts). Only the answer for the draft as it is now is shown.
+  // What Send submits (drafts.beginSend): the text with its files' links, trimmed.
+  const previewTarget = sendTarget ?? target;
+  const outgoing = draftContent(draft).trim();
+  const askKey = previewKey(previewTarget, outgoing);
+  const settled = useSettledAsk(previewTarget, outgoing, PREVIEW_SETTLE_MS);
+  const preview = useQuery({
+    queryKey: [PREVIEW_QUERY, settled?.key],
+    queryFn:
+      settled === undefined
+        ? skipToken
+        : async (): Promise<HeldPreview> => ({ key: settled.key, response: await api.previewSend(settled.target, settled.content) }),
+    enabled: canSend && me.kind === "human",
+    retry: false,
+  });
+  const recipients =
+    askKey === undefined || preview.isError || preview.data?.key !== askKey ? undefined : recipientsLine(preview.data.response, { dmWith });
 
   const upload: Upload = async (file, options) => {
     try {
@@ -247,6 +302,19 @@ export function Composer({
           }`}
         >
           {notice.text}
+        </p>
+      )}
+      {recipients !== undefined && (
+        <p
+          role="status"
+          data-send-preview={recipients.tone}
+          className={
+            recipients.tone === "amber"
+              ? "mb-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium break-words text-amber-950 ring-1 ring-amber-600/25 ring-inset dark:bg-amber-950/50 dark:text-amber-100 dark:ring-amber-400/25"
+              : "mb-1 truncate px-1 text-xs text-ink-500 dark:text-ink-400"
+          }
+        >
+          {recipients.text}
         </p>
       )}
       <div className="relative">

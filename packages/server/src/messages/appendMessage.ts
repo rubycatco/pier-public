@@ -14,6 +14,8 @@ import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { conversations, messages } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
+import { recordObligations } from "../obligations/record.ts";
+import { quietly } from "../obligations/settle.ts";
 
 export type Message = typeof messages.$inferSelect;
 
@@ -26,7 +28,8 @@ export type NewMessage = Omit<typeof messages.$inferInsert, "id" | "convSeq" | "
   Required<Pick<typeof messages.$inferInsert, "countsUnread" | "breaksFreshness">>;
 
 /**
- * Appends a message and gives it the conversation's next `conv_seq`.
+ * Appends a message and gives it the conversation's next `conv_seq`, and records whom it calls on
+ * (obligations/record.ts), in the same transaction.
  *
  * The conversation lock is held until the caller's transaction commits, so no
  * reader ever sees sequence n + 1 before n: a client that fetches "everything
@@ -55,5 +58,6 @@ export async function appendMessage(tx: DbTx, message: NewMessage): Promise<Mess
   if (stored === undefined) {
     throw new Error("INSERT ... RETURNING produced no row");
   }
+  await quietly(tx, "message", (savepoint) => recordObligations(savepoint, stored));
   return stored;
 }

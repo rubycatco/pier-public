@@ -15,7 +15,6 @@ import { channelKey, dmKey, docKey, taskKey } from "./recentPlaces.ts";
 import {
   ACTIVITY_HASH,
   BOARD_HASH,
-  DEBUG_HASH,
   DOCS_HASH,
   hashForDoc,
   hashForSearch,
@@ -62,6 +61,7 @@ type ListedChannel = Pick<ChannelsResponse["channels"][number], "id" | "kind" | 
 export interface PaletteSources {
   /** The signed-in actor, left out of the direct messages. */
   readonly meId: string;
+  readonly showShortcuts: boolean;
   readonly channels: readonly ListedChannel[];
   readonly actors: readonly Pick<ActorDto, "id" | "handle" | "kind" | "display_name" | "archived_at">[];
   readonly tasks: readonly Pick<TaskDto, "ref" | "title" | "status">[];
@@ -81,7 +81,6 @@ const PAGES: readonly PaletteItem[] = [
   page("saved", "Saved", SAVED_HASH, ["G", "S"], ["bookmarks"]),
   page("search", "Search", SEARCH_HASH, ["/"], ["find"]),
   page("runs", "Runs", RUNS_HASH, ["G", "R"], ["agents at work"]),
-  page("debug", "Debug", DEBUG_HASH, undefined, ["wake traces"]),
   page("manage", "Manage", MANAGE_HASH, undefined, ["computers", "agents", "channels"]),
   page("settings", "Settings", SETTINGS_HASH, undefined, ["preferences", "time zone", "avatar", "notifications", "chime", "idle"]),
 ];
@@ -183,7 +182,8 @@ export function paletteItems(sources: PaletteSources): readonly PaletteItem[] {
     seenTasks.add(ref);
     return true;
   });
-  return [...PAGES, ...ACTIONS, ...channels, ...dms, ...tasks.map(taskItem), ...sources.docs.map(docItem)];
+  const actions = sources.showShortcuts ? ACTIONS : ACTIONS.filter((item) => item.id !== "action:shortcuts");
+  return [...PAGES, ...actions, ...channels, ...dms, ...tasks.map(taskItem), ...sources.docs.map(docItem)];
 }
 
 /** Lower-cases and folds width and compatibility forms, so `ＴＡＳＫ` finds `task`. */

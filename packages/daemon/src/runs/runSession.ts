@@ -22,165 +22,28 @@
  * It does not kill processes or talk to the server; `runSupervisor.ts` does both.
  */
 
-import type { RunDeliverFrame, RunLogEntry } from "@pier/shared/protocol";
+import { randomUUID } from "node:crypto";
 
-import type { SessionGuides, GuideState } from "../guide/sessionGuides.ts";
 import { BUSY } from "../service/drainStatus.ts";
-import type { AgentMemory, NoteOutcome } from "../memory/agentMemory.ts";
-import type { ReleaseBlock, RunReleases } from "../release/sessionReleases.ts";
-import type { LoginGate } from "../runtime/loginGate.ts";
+import type { NoteOutcome } from "../memory/agentMemory.ts";
+import type { ReleaseBlock } from "../release/sessionReleases.ts";
 import {
   addModelUsage,
   addUsage,
   NO_USAGE,
   ResumeTargetMissingError,
   RuntimeRefusedError,
+  type ContextReading,
+  type InputOptions,
   type InputResult,
-  type McpServerEntry,
   type ModelUsage,
   type RunUsage,
-  type RuntimeDriver,
   type RuntimeEvent,
   type RuntimeSession,
   type TurnOutcome,
 } from "../runtime/runtimeSession.ts";
-
-export interface RunSessionOptions {
-  readonly driver: RuntimeDriver;
-  readonly cwd: string;
-  /** More directories the session may work in, such as the agent's own beside a Task's worktree. */
-  readonly additionalDirectories?: readonly string[];
-  /** Said once above the first input this Run gives a turn, such as where the session works and why. */
-  readonly startNote?: string;
-  /**
-   * Told the id of each session the Run opens, and again when a runtime gives a session it continues a new one.
-   * Awaited before the session is given input; a failure is logged, not fatal.
-   */
-  readonly onSessionNamed?: (sessionId: string) => Promise<void>;
-  readonly env: Readonly<Record<string, string | null>>;
-  readonly systemPrompt: string;
-  readonly model?: string;
-  readonly effort?: string;
-  /** The runtime session of an earlier Run to continue. */
-  readonly resume?: string;
-  /** The server's entry for a remote MCP server the Run may call (`Delivery.mcp`), as a session is given it. */
-  readonly mcpEntry?: (connection: string) => McpServerEntry;
-  /** The gate of the runtime's sign-in, where Pier may switch it: sessions are opened through it. */
-  readonly login?: LoginGate;
-  /** The agent's memory: shown to the session, and brought up to date around each of its turns. */
-  readonly memory?: AgentMemory;
-  /** Which version of its channel's guide each session has been shown. Absent: no guide is shown. */
-  readonly guides?: SessionGuides;
-  /** Which versions of Pier each session has been told. Absent: none are told. */
-  readonly releases?: RunReleases;
-  /**
-   * When the session has been at rest this long after a turn that ended well, and its agent's memory is
-   * due to be tidied or its MEMORY.md to be shortened, it is given a turn for that. The wait lets whatever was waiting for the session
-   * arrive first. Absent: never; a Task's session is not asked, its context is the Task.
-   */
-  readonly tidyMemoryAfterRestMs?: number;
-  /**
-   * Report `idle_limit` once the session has been quiet this long after its last turn: no turn running, no
-   * input on its way in or held, no task of the runtime's (a background command, a subagent) unfinished.
-   * Absent: never.
-   */
-  readonly idleLimitMs?: number;
-  readonly onEvent: (event: RunSessionEvent) => void;
-  /** The transcript of every session the Run opens, in order. */
-  readonly onLog?: (entry: RunLogEntry) => void;
-  /** Told whenever the root agent's one-line summary changes during an open turn. */
-  readonly onActivityChanged?: () => void;
-  /** `<pierHome>/worktrees/<T-n>` for a Task's session. */
-  readonly worktreesRoot?: string;
-  /** The Run's own non-DM conversation target (such as `#dev` or `T-27`), when known. */
-  readonly visibleTarget?: () => string | undefined;
-  /** `T-42` when the session serves a Task. */
-  readonly taskRef?: string;
-}
-
-export type RunSessionEvent =
-  /**
-   * A turn ended. `usage` is the Run's total so far, over every session it has opened. `deliveredThrough` is the
-   * number of the last numbered delivery that this turn or one before it was given; 0 when none was.
-   * `contextTokens` is how large the context of `sessionId` is now, null when the runtime cannot say; `endedAt`
-   * when the turn ended, in epoch milliseconds.
-   */
-  | {
-      readonly kind: "turn_ended";
-      readonly outcome: TurnOutcome;
-      readonly sessionId: string;
-      readonly usage: RunUsage;
-      /** The parts of `usage` that a model the runtime named spent. */
-      readonly usageByModel?: readonly ModelUsage[];
-      /** The model the runtime last named for the Run's session. */
-      readonly model?: string;
-      readonly deliveredThrough: number;
-      /** The number its `turn_began` carried; absent when no turn was reported as begun. */
-      readonly turnSeq?: number;
-      readonly contextTokens: number | null;
-      readonly endedAt: number;
-      /** The session was opened on a sign-in the machine has since switched from: the turn was on that account. */
-      readonly accountSwitched?: true;
-    }
-  /**
-   * A turn began: with input from the server or the daemon, or the runtime went straight on with what it had queued.
-   * Always reported before that turn's end. The server may not know of it otherwise, such as for a notice.
-   */
-  | { readonly kind: "turn_began"; readonly turnSeq: number }
-  /**
-   * Messages of the server's that were held during a compaction were refused when they were handed over.
-   * The server counts them as given to the Run, and they were not: the Run cannot go on.
-   */
-  | { readonly kind: "delivery_refused" }
-  /** The runtime could not be given the input, even after one new session. The Run cannot go on. */
-  | {
-      readonly kind: "start_failed";
-      readonly code: string;
-      readonly reason: string;
-      readonly usage: RunUsage;
-      readonly usageByModel?: readonly ModelUsage[];
-      readonly model?: string;
-    }
-  | { readonly kind: "idle_limit" };
-
-export interface Delivery {
-  readonly text: string;
-  /** A person addressed the agent directly. Never collapsed into an earlier notice. */
-  readonly urgent: boolean;
-  /** The server's number for a delivery of messages, larger on each later one. A notice has none. */
-  readonly deliverySeq?: number;
-  /**
-   * Called once a turn has the text: at once when it starts a turn or joins the running one, at the end of the
-   * running turn when the runtime put it in its queue for after that, and when it is handed over at last when it
-   * was held. Never for a delivery that was folded or refused.
-   */
-  readonly onGiven?: () => void;
-  /** The guide of the channel the delivery's conversation belongs to, as it stands; see `GuideState`. */
-  readonly guide?: GuideState;
-  /**
-   * The server would have the turn this delivery starts begin in a new session (`fresh_session`). Heeded only when the
-   * session is quiet; otherwise the delivery goes to it like any other.
-   */
-  readonly freshSession?: boolean;
-  /**
-   * The remote MCP servers the Run may call now, each with its tools. A session is opened with the entry for each; one
-   * open that has not read a tool it now may call is closed and continued before the turn, when it is quiet.
-   */
-  readonly mcp?: readonly McpCallable[];
-}
-
-export type DeliveryResult =
-  /** The text began a new turn. */
-  | "started_turn"
-  /** The text entered the running turn, or the runtime's queue for after it. */
-  | "added_to_turn"
-  /** Not sent: the agent already has a notice it has not acted on. The messages stay unread on the server. */
-  | "folded"
-  /** Kept until the runtime finishes compacting, then sent. */
-  | "held"
-  /** The runtime refused the text. For a new turn, `start_failed` was reported. */
-  | "refused"
-  | "closed";
+import type { Delivery, DeliveryResult, McpCallable, RunSessionOptions } from "./runSessionTypes.ts";
+import { TurnAccounts } from "./turnAccounts.ts";
 
 interface OpenSession {
   readonly session: RuntimeSession;
@@ -202,7 +65,6 @@ interface OpenSession {
   readonly login: number;
 }
 
-type McpCallable = NonNullable<RunDeliverFrame["mcp"]>[number];
 /** Whether `now` names a tool that `then` did not: one more to call, never one fewer, which the server refuses by itself. */
 const hasNewTool = (now: readonly McpCallable[], then: readonly McpCallable[]): boolean =>
   now.some(({ name, tools }) => tools.some((tool) => then.find((each) => each.name === name)?.tools.includes(tool) !== true));
@@ -215,6 +77,18 @@ const RUNTIME_EXITED: TurnOutcome = {
   failure: "runtime_exited",
   reason: "The runtime's process ended before the turn did.",
 };
+
+/**
+ * How long the end of a turn that may have left input for the next is held, to see whether the runtime begins a turn of
+ * its own with it. Claude Code begins one within milliseconds; one that comes later is counted as if the input was run.
+ */
+export const WENT_ON_WITHIN_MS = 1_000;
+
+/** What the runtime reported, as it is taken up: in the order it came. */
+type Reported =
+  | { readonly kind: "ended"; readonly open: OpenSession; readonly outcome: TurnOutcome; readonly endedAt: number; readonly inputIds?: readonly string[] }
+  | { readonly kind: "began"; readonly open: OpenSession }
+  | { readonly kind: "exited"; readonly open: OpenSession };
 
 export class RunSession {
   readonly #options: RunSessionOptions;
@@ -233,10 +107,8 @@ export class RunSession {
   #modelOfEarlierSessions: string | undefined;
   #unreadNoticePending = false;
   #held: Delivery[] = [];
-  /** The number of the last delivery the runtime took. */
-  #takenThrough = 0;
-  /** The number of the last delivery that the turn now open, or one before it, was given. Later ones wait for the next turn. */
-  #deliveredThrough = 0;
+  /** Which turn each numbered delivery the runtime took belongs to. */
+  readonly #accounts = new TurnAccounts();
   /** Input is being handed to the runtime, and which turn it goes to is not known yet. */
   #handingOver = false;
   /** What to call when the running turn ends: the runtime has queued input for the turn after it. */
@@ -245,8 +117,10 @@ export class RunSession {
   #turnReportedOpen = false;
   /** The number of the last turn reported as begun, counted on across every session the Run opens. */
   #turnSeq = 0;
-  /** Turns whose end the runtime reported meanwhile. */
-  #endedDuringHandOver: { readonly open: OpenSession; readonly outcome: TurnOutcome; readonly endedAt: number }[] = [];
+  /** What the runtime reported meanwhile, taken up in order once it is known where the input went. */
+  #reportedDuringHandOver: Reported[] = [];
+  /** The end of a turn that may have left input for a turn the runtime begins itself, until that is known. */
+  #endHeld: { readonly end: Extract<Reported, { kind: "ended" }>; readonly timer: NodeJS.Timeout } | undefined;
   #idleTimer: NodeJS.Timeout | undefined;
   #tidyTimer: NodeJS.Timeout | undefined;
   #closed = false;
@@ -265,14 +139,15 @@ export class RunSession {
 
   /**
    * Whether a turn is running, when the Run last showed a sign of life (a
-   * delivery handed over, or anything reported by the runtime), and what its
-   * root agent is doing right now in an open turn.
+   * delivery handed over, or anything reported by the runtime), what its
+   * root agent is doing right now in an open turn, and how full its context is.
    */
   get activity(): {
     readonly atWork: boolean;
     readonly lastActivityAt: number;
     readonly summary: string | null;
     readonly lastRuntimeEventAt: number | null;
+    readonly context: ContextReading | null;
   } {
     const open = this.#open;
     const live = open !== null && !open.exited;
@@ -283,6 +158,7 @@ export class RunSession {
       lastActivityAt: Math.max(this.#lastDeliveryAt, live ? open.session.lastActivityAt() : 0),
       summary: current?.summary ?? null,
       lastRuntimeEventAt: current?.lastEventAt ?? null,
+      context: live ? (open.session.context?.() ?? null) : null,
     };
   }
 
@@ -333,6 +209,7 @@ export class RunSession {
 
   /** What keeps a session that runs no turn from being quiet. */
   #busyBetweenTurns(live: OpenSession | null): string | undefined {
+    if (this.#endHeld !== undefined) return BUSY.turn;
     if (this.#workPending > 0 || this.#handingOver) return BUSY.inputOnItsWay;
     if (this.#held.length > 0 || this.#givenAfterTurn.length > 0) return BUSY.inputWaits;
     if (live !== null && live.session.unfinishedTasks() > 0) return BUSY.background;
@@ -347,6 +224,7 @@ export class RunSession {
   /** Ends the session. Later deliveries answer `closed`. */
   close(): Promise<void> {
     return this.#inOrder(async () => {
+      this.#releaseEnd({ wentOn: false });
       this.#closed = true;
       this.#held = [];
       clearTimeout(this.#idleTimer);
@@ -367,6 +245,8 @@ export class RunSession {
   async #deliver(delivery: Delivery): Promise<DeliveryResult> {
     const { text, urgent } = delivery;
     if (this.#closed) return "closed";
+    // Reported first, and nothing it may have left for the next turn is counted as run: what it was given waits on.
+    this.#releaseEnd({ wentOn: false });
     if (delivery.mcp !== undefined) this.#mcp = delivery.mcp;
     this.#lastDeliveryAt = Date.now();
     // What a busy session is to be shown above the input is worked out first: nothing may be awaited between reading
@@ -390,53 +270,59 @@ export class RunSession {
     }
     const open = busy;
     const input = this.#withAbove(above.text, text);
-    const result = await this.#handOver(above.delivery, { toIdleSession: false }, () => open.session.deliverNow(input));
+    const result = await this.#handOver(above.delivery, { open, toIdleSession: false }, (given) => open.session.deliverNow(input, given));
     if (!result.accepted) {
       if (!urgent) this.#unreadNoticePending = false;
       return "refused";
     }
-    if (result.landed === "new_turn") this.#turnBegan(open);
     return "added_to_turn";
   }
 
   /**
-   * Hands input to the runtime and records which turn was given it. The runtime may report a turn's end before
-   * it says where the input landed. Such an end is passed on afterwards, when it is known whether that turn
-   * was given the input.
+   * Hands input to the runtime, named so that a turn's end can say whether it ran it, and records where it went. The
+   * runtime may report a turn's end, a turn it began, or its exit before it says where the input landed: those are
+   * taken up afterwards, in the order they came, with the turn this input began among them.
    */
   async #handOver(
     { deliverySeq = 0, onGiven }: Delivery,
-    { toIdleSession }: { readonly toIdleSession: boolean },
-    give: () => Promise<InputResult>,
+    { open, toIdleSession }: { readonly open: OpenSession; readonly toIdleSession: boolean },
+    give: (options: InputOptions) => Promise<InputResult>,
   ): Promise<InputResult> {
+    const inputId = randomUUID();
     this.#handingOver = true;
     let result: InputResult | undefined;
     try {
-      result = await give();
+      result = await give({ inputId });
       return result;
     } finally {
       this.#handingOver = false;
-      const ended = this.#endedDuringHandOver.splice(0);
+      const reported = this.#reportedDuringHandOver.splice(0);
       if (result?.accepted === true) {
-        // Meant for a running turn, it began one of its own: that turn had just ended, and its end comes first, without this input.
-        const before = result.landed === "new_turn" && !toIdleSession ? ended.shift() : undefined;
-        if (before !== undefined) this.#turnEnded(before.open, before.outcome, before.endedAt);
-        // Before the ends that follow: those are of the turn this input began.
-        if (result.landed === "new_turn") this.#reportTurnBegan();
-        this.#took(deliverySeq, { inOpenTurn: result.landed !== "queued" });
+        this.#accounts.took(deliverySeq, inputId, result.landed);
         if (onGiven !== undefined && result.landed === "queued") this.#givenAfterTurn.push(onGiven);
         else onGiven?.();
+        // The turn it began: in an idle session, before whatever the runtime reported meanwhile. Meant for a running
+        // turn, after that turn's end: the turn had just ended.
+        const at = toIdleSession ? 0 : reported.findIndex((each) => each.kind === "ended") + 1;
+        if (result.landed === "new_turn") reported.splice(at, 0, { kind: "began", open });
       }
-      for (const end of ended) this.#turnEnded(end.open, end.outcome, end.endedAt);
+      this.#takeUp(reported);
     }
   }
 
-  /** The runtime took a delivery: into the turn now open, or into its queue for the turn after that one. */
-  #took(deliverySeq: number, { inOpenTurn }: { readonly inOpenTurn: boolean }): void {
-    const nothingWaited = this.#deliveredThrough === this.#takenThrough;
-    this.#takenThrough = Math.max(this.#takenThrough, deliverySeq);
-    // One number cannot say "this one, and not the one before it": while an earlier delivery waits, so does this.
-    if (inOpenTurn && nothingWaited) this.#deliveredThrough = this.#takenThrough;
+  /**
+   * What the runtime reported, in order. Whether it went on after a turn's end is what it reported next; after the last
+   * thing it reported, its state now says.
+   */
+  #takeUp(reported: readonly Reported[]): void {
+    for (const [index, each] of reported.entries()) {
+      if (each.kind === "began") this.#began(each.open);
+      else if (each.kind === "exited") this.#exited(each.open);
+      else {
+        const next = reported[index + 1];
+        this.#turnEnded(each, next === undefined ? !each.open.exited && each.open.session.state() !== "idle" : next.kind === "began");
+      }
+    }
   }
 
   async #startTurn(delivery: Delivery): Promise<DeliveryResult> {
@@ -467,14 +353,14 @@ export class RunSession {
         // so that the server ends the Run and gives its messages to a later one.
         return this.#startFailed("input_failed", error instanceof Error ? error.message : String(error));
       }
-      if (result.accepted) {
-        this.#turnBegan(open);
-        return "started_turn";
-      }
+      if (result.accepted) return "started_turn";
       // The session is fine and busy: someone else's turn. Nothing a new session would change.
       if (!result.reopenMayHelp) return "refused";
       refusal = result;
-      if (attempt === "first") await this.#disposeOpenSession();
+      // Not left for a new session while it holds input it has not run, which would be lost: the Run fails instead,
+      // and the server gives that input again.
+      if (attempt === "first" && !this.#accounts.waiting) await this.#disposeOpenSession();
+      else break;
     }
     return this.#startFailed(refusal?.code ?? "refused", refusal?.reason ?? "The runtime refused the input.");
   }
@@ -501,9 +387,13 @@ export class RunSession {
     return login !== undefined && open.login !== login.generation();
   }
 
-  /** Nothing of the session's would be lost by closing it: no turn, no input waiting for it, no task of the runtime's. */
+  /**
+   * Nothing of the session's would be lost by closing it: no turn, no input waiting for it (held, or taken by the
+   * runtime for a turn it has not yet run), no task of the runtime's.
+   */
   #isQuiet(open: OpenSession): boolean {
-    return open.session.state() === "idle" && this.#held.length === 0 && this.#givenAfterTurn.length === 0 && open.session.unfinishedTasks() === 0;
+    const waits = this.#held.length > 0 || this.#givenAfterTurn.length > 0 || this.#accounts.waiting;
+    return open.session.state() === "idle" && !waits && open.session.unfinishedTasks() === 0;
   }
 
   /**
@@ -522,7 +412,7 @@ export class RunSession {
 ${withAbove}`;
     // From here on the runtime may have the input, whatever happens next.
     if (handOver !== undefined) handOver.reached = true;
-    const result = await this.#handOver(above.delivery, { toIdleSession: true }, () => open.session.prompt(input));
+    const result = await this.#handOver(above.delivery, { open, toIdleSession: true }, (given) => open.session.prompt(input, given));
     if (result.accepted) {
       open.awaitsFirstInput = false;
       open.memorySeenAs = open.session.id;
@@ -574,6 +464,7 @@ ${withAbove}`;
    */
   async #tidyMemoryAtRest(open: OpenSession): Promise<void> {
     const { memory } = this.#options;
+    this.#releaseEnd({ wentOn: false });
     const atRest =
       !this.#closed && !this.#draining && open === this.#open && !open.exited && open.session.state() === "idle" && this.#held.length === 0 && !this.#onEarlierLogin(open);
     if (memory === undefined || !atRest) return;
@@ -597,7 +488,6 @@ ${withAbove}`;
       return;
     }
     this.#lastDeliveryAt = Date.now();
-    this.#turnBegan(open);
   }
 
   #startFailed(code: string, reason: string): DeliveryResult {
@@ -672,6 +562,8 @@ ${withAbove}`;
     const open = this.#open;
     if (open === null) return;
     this.#open = null;
+    // What it took and did not run, no turn of the next session runs: never counted as run.
+    this.#accounts.dropped();
     this.#usageOfEarlierSessions = addUsage(this.#usageOfEarlierSessions, open.session.usage() ?? NO_USAGE);
     const byModel = open.session.usageByModel?.() ?? [];
     this.#usageByModelOfEarlierSessions = addModelUsage(this.#usageByModelOfEarlierSessions, byModel);
@@ -679,30 +571,36 @@ ${withAbove}`;
     await open.session.dispose();
   }
 
-  #turnBegan(open: OpenSession): void {
-    if (open.exited) {
-      // The process ended before this turn could be recorded as begun; no `turn_ended` will come for it.
-      this.#turnEnded(open, RUNTIME_EXITED);
-    } else {
-      open.turnOpen = open.session.state() !== "idle";
-    }
+  /** A turn began, the runtime's own or one Pier began: what the runtime held for its next turn is this one's. */
+  #began(open: OpenSession): void {
+    // The turn before it ended, and the runtime went on: what it may have left for the next turn is this one's.
+    this.#releaseEnd({ wentOn: true });
+    if (open.turnOpen || open.exited) return;
+    open.turnOpen = true;
+    this.#accounts.began();
+    this.#reportTurnBegan();
+  }
+
+  /** The runtime's process ended. A turn it ran fails; so does input it held for a turn, which nothing will run now. */
+  #exited(open: OpenSession): void {
+    open.exited = true;
+    this.#releaseEnd({ wentOn: false });
+    if (open.turnOpen) this.#turnEnded({ kind: "ended", open, outcome: RUNTIME_EXITED, endedAt: Date.now() }, false);
+    else if (this.#accounts.waiting) this.#reportEnd(open, RUNTIME_EXITED, Date.now(), false);
   }
 
   #onRuntimeEvent(open: OpenSession, event: RuntimeEvent): void {
     // A session that was replaced or closed may still report; its Run has moved on.
     if (open !== this.#open) return;
-    switch (event.kind) {
-      case "turn_ended":
-        this.#turnEnded(open, event.outcome);
-        break;
-      case "exited":
-        open.exited = true;
-        if (open.turnOpen) this.#turnEnded(open, RUNTIME_EXITED);
-        break;
-      case "compaction_ended":
-        this.#sendHeld();
-        break;
-    }
+    if (event.kind === "compaction_ended") return this.#sendHeld();
+    const reported: Reported =
+      event.kind === "turn_ended"
+        ? { kind: "ended", open, outcome: event.outcome, endedAt: Date.now(), ...(event.inputIds === undefined ? {} : { inputIds: event.inputIds }) }
+        : event.kind === "turn_began"
+          ? { kind: "began", open }
+          : { kind: "exited", open };
+    if (this.#handingOver) this.#reportedDuringHandOver.push(reported);
+    else this.#takeUp([reported]);
   }
 
   /** The Run's usage so far, whole and by model, as its events report it. */
@@ -729,30 +627,59 @@ ${withAbove}`;
     if (this.activity.summary !== null) this.#options.onActivityChanged?.();
   }
 
-  #turnEnded(open: OpenSession, outcome: TurnOutcome, endedAt = Date.now()): void {
-    if (this.#handingOver) {
-      this.#endedDuringHandOver.push({ open, outcome, endedAt });
+  /**
+   * A turn ended, and the runtime went on to another or not. It settles what it ran. Input handed into it that it may
+   * have left for the next turn (`TurnAccounts`) is the next turn's when the runtime went on. When it is at rest after a
+   * turn that ended well, its end is held a while to see whether it begins a turn of its own; the end of a turn that
+   * went wrong is reported at once.
+   */
+  #turnEnded(end: Extract<Reported, { kind: "ended" }>, wentOn: boolean): void {
+    const { open, outcome, inputIds } = end;
+    // A turn ran after the one held: the runtime went on.
+    this.#releaseEnd({ wentOn: true });
+    // One that ran unseen still ran what waited for it.
+    if (!open.turnOpen) this.#accounts.began();
+    open.turnOpen = false;
+    this.#accounts.ended(inputIds);
+    if (this.#accounts.unsure && !wentOn && !open.exited && outcome.kind === "completed") {
+      const timer = setTimeout(() => this.#releaseEnd({ wentOn: false, rested: true }), WENT_ON_WITHIN_MS);
+      timer.unref();
+      this.#endHeld = { end, timer };
       return;
     }
-    // A runtime that goes straight on with what it had queued is in its next turn already: that one is open now.
-    open.turnOpen = !open.exited && open.session.state() !== "idle";
+    this.#accounts.resolveUnsure(wentOn ? "next" : "settled");
+    this.#reportEnd(open, outcome, end.endedAt, wentOn);
+  }
+
+  /**
+   * Reports the end that was held. Input it may have left for the next turn counts as run only when the runtime has
+   * rested since; otherwise it waits for the next turn, which the runtime began (`wentOn`) or Pier is about to begin.
+   */
+  #releaseEnd({ wentOn, rested = false }: { readonly wentOn: boolean; readonly rested?: boolean }): void {
+    const held = this.#endHeld;
+    if (held === undefined) return;
+    this.#endHeld = undefined;
+    clearTimeout(held.timer);
+    this.#accounts.resolveUnsure(rested ? "settled" : "next");
+    this.#reportEnd(held.end.open, held.end.outcome, held.end.endedAt, wentOn);
+  }
+
+  #reportEnd(open: OpenSession, outcome: TurnOutcome, endedAt: number, wentOn: boolean): void {
     this.#unreadNoticePending = false;
-    // At rest, every delivery the runtime took has had its turn. Otherwise one that waited is in the turn that follows.
-    if (open.exited || open.session.state() === "idle") this.#deliveredThrough = this.#takenThrough;
     this.#options.onEvent({
       kind: "turn_ended",
       outcome,
       sessionId: open.session.id,
       ...this.#spending(),
-      deliveredThrough: this.#deliveredThrough,
+      deliveredThrough: this.#accounts.through,
       ...(this.#turnReportedOpen ? { turnSeq: this.#turnSeq } : {}),
       contextTokens: open.session.contextTokens?.() ?? null,
       endedAt,
       ...(this.#onEarlierLogin(open) ? { accountSwitched: true as const } : {}),
     });
     this.#turnReportedOpen = false;
-    if (open.turnOpen) this.#reportTurnBegan();
-    this.#deliveredThrough = this.#takenThrough;
+    // A runtime that goes straight on with what it had queued is in its next turn already: that one is open now.
+    if (wentOn) this.#began(open);
     // What the runtime had queued is the next turn's input. A process that ended runs nothing more.
     const given = this.#givenAfterTurn.splice(0);
     if (!open.exited) for (const tell of given) tell();

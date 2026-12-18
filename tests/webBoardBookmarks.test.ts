@@ -1,5 +1,5 @@
 /**
- * WebKit checks for the Board's bookmarks on a desktop screen (T-420): To do, Backlog and Closed fold into tabs at the
+ * WebKit checks for the Board's bookmarks on a desktop screen (T-420): Backlog and Closed fold into tabs at the
  * top corner, a tab pulled out is an ordinary list under the work for the keyboard and Escape, what a person pulls out is kept and
  * what a deep link or a new Task shows is not, and the Board says where matching Tasks went when only tabs hold them.
  */
@@ -57,7 +57,7 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         await page.reload({ waitUntil: "networkidle" });
         const closedTab = tab(page, /^Closed 12\b.*1 with unread messages/);
         await closedTab.waitFor();
-        expect(await tab(page, /^To do 0/).count()).toBe(1);
+        expect(await tab(page, /^To do 0/).count()).toBe(0);
         expect(await tab(page, /^Backlog 1/).getAttribute("aria-expanded")).toBe("false");
         expect(await page.locator("main header").getByRole("button", { name: /Backlog/ }).count()).toBe(1);
         await card(page, underWay.ref).waitFor();
@@ -155,12 +155,12 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         await page.getByText("No Task matches these filters.").waitFor();
         await page.getByRole("button", { name: "Reset" }).click();
 
-        expect(await tab(page, /^To do 0/).getAttribute("aria-expanded")).toBe("false");
+        expect(await column(page, "todo").count()).toBe(0);
         await page.locator("main header").getByRole("button", { name: "New Task" }).click();
         await page.getByRole("dialog", { name: "New Task" }).locator('input[aria-label="Title of the new Task"]').fill("Made just now");
         await page.keyboard.press("Enter");
         await page.locator("section[aria-labelledby='board-column-todo'] li").filter({ hasText: "Made just now" }).waitFor();
-        expect(await column(page, "todo").getByRole("button", { name: "Fold To do" }).count()).toBe(1);
+        expect(await column(page, "todo").getByRole("button", { name: "Fold To do" }).count()).toBe(0);
       } finally {
         await context.close();
       }

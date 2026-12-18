@@ -3,15 +3,18 @@ import { describe, expect, it } from "vitest";
 import type { MessageDto, MessageTraceResponse, ReceiptDto, RunDto, WakeTraceDto } from "@pier/shared/protocol";
 
 import {
+  broadcastDecision,
   buildReceiptDetails,
   candidateRuns,
   describeReceiptAvatars,
   formatInlineReceiptTitle,
   latestOwnReceiptMessageId,
+  needsBroadcastTrace,
   ownMessageReceipts,
   receiptAvatars,
   runsThinkingOn,
   thinkingInThread,
+  unansweredBroadcast,
 } from "./receipts.ts";
 
 const ME = "actor-marlow";
@@ -127,6 +130,60 @@ function delivery(
 const traceOf = (...traces: WakeTraceDto[]): MessageTraceResponse => ({
   message: { id: "msg-7", conversation_id: "conv-1", conv_seq: 7 },
   traces,
+});
+
+describe("a chat that woke nobody (T-1101)", () => {
+  const sent = chatMessage(7);
+  const at = Date.parse(sent.created_at);
+  const broadcast: WakeTraceDto = {
+    ...delivery("unused", "unused", { step: "broadcast_unread_only" }),
+    run_id: null, agent_handle: null, delivery_seq: null,
+  };
+  const notice = delivery("busy", "pick", { step: "inbox_notice" });
+
+  it("considers only the owner's latest unanswered chat, even after an event or server announcement", () => {
+    const previous = chatMessage(6, { receipts: [receipt("pick", "read")] });
+    expect(unansweredBroadcast([], ME)).toBeUndefined();
+    expect(unansweredBroadcast([previous, sent, chatMessage(8, { kind: "event" }), chatMessage(9, { byServer: true })], ME)).toBe(sent);
+    expect(unansweredBroadcast([sent, chatMessage(8, { senderId: OTHER_HUMAN })], ME)).toBeUndefined();
+    expect(unansweredBroadcast([sent], OTHER_HUMAN)).toBeUndefined();
+    expect(unansweredBroadcast([sent, chatMessage(8, { receipts: [] })], ME)?.conv_seq).toBe(8);
+    for (const state of ["pending", "received", "read"] as const) {
+      const forwarded = chatMessage(8, { receipts: [receipt("task-owner", state)] });
+      expect(unansweredBroadcast([sent, forwarded], ME)).toBeUndefined();
+    }
+  });
+
+  it("waits for this message's own decision and stops refreshing once it arrives or the message grows old", () => {
+    for (const missing of [undefined, traceOf(), traceOf(notice), traceOf({ ...broadcast, source_message_ids: ["msg-8"] })]) {
+      expect(broadcastDecision(sent.id, missing)).toBe("unknown");
+      expect(needsBroadcastTrace(sent, missing, at + 500)).toBe(true);
+    }
+    expect(broadcastDecision("msg-8", traceOf(broadcast))).toBe("unknown");
+    expect(needsBroadcastTrace(sent, undefined, at + 86_400_000)).toBe(true);
+    expect(needsBroadcastTrace(sent, traceOf(), at + 86_400_000)).toBe(false);
+    for (const confirmed of [traceOf(broadcast), traceOf(notice, broadcast), traceOf(broadcast, notice)]) {
+      expect(broadcastDecision(sent.id, confirmed)).toBe("noWake");
+      expect(needsBroadcastTrace(sent, confirmed, at + 500)).toBe(false);
+    }
+  });
+
+  it("defers to a queued wake or actual delivery, including a Task's, regardless of trace order", () => {
+    for (const step of ["waiting", "run_started", "delivered", "received"] as const) {
+      const linked = { ...delivery("r", "pick", { step, sources: ["event", sent.id] }), conversation_id: "workroom" };
+      for (const actual of [traceOf(linked), traceOf(broadcast, linked), traceOf(linked, broadcast)]) {
+        expect(broadcastDecision(sent.id, actual)).toBe("other");
+        expect(needsBroadcastTrace(sent, actual, at)).toBe(false);
+      }
+    }
+  });
+
+  it("keeps only the thinking avatar under the earlier message without losing any receipt details", () => {
+    const previous = [receipt("max", "pending"), receipt("pick", "received"), receipt("tibo", "read"), receipt("qi", "received")];
+    expect(receiptAvatars(previous, new Map([["tibo", "live"]]), true).map((avatar) => avatar.runId)).toEqual(["live"]);
+    expect(receiptAvatars(previous, new Map(), true)).toEqual([]);
+    expect(buildReceiptDetails(previous)).toHaveLength(4);
+  });
 });
 
 describe("candidateRuns", () => {

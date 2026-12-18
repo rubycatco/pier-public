@@ -947,7 +947,6 @@ describe("who is in a channel", () => {
             watching: false,
             description: null,
             runtime: "claude",
-            wake_paused_until: null,
             usage_limit: null,
           },
           { handle: named.handle, kind: "human", display_name: "Someone Else", role: "member", avatar_seed: null },
@@ -1189,7 +1188,6 @@ describe("an agent's details", () => {
       runtime: "claude",
       model: "opus",
       runner_name: `laptop-${workspace.owner.handle}`,
-      wake_paused_until: null,
     });
     expect(details.body.runs).toEqual([]);
     expect(details.body.usage.all_time).toEqual({ runs: 0, input_new: 0, cache_read: 0, cache_write: 0, output: 0 });
@@ -1255,18 +1253,6 @@ describe("an agent's details", () => {
 
     expect(await whereFor(workspace.owner)).toMatchObject({ id: secret.id, target: `#${secret.name}` });
     expect(await whereFor(outsider)).toBeNull();
-  });
-
-  it("say until when an agent whose Runs kept failing is not woken, and nothing once that is over", async () => {
-    const workspace = await seed();
-    const until = new Date(Date.now() + HOUR_MS);
-    const pausedUntil = async () => (await api.agent(workspace.owner, workspace.agent.handle)).body.agent.wake_paused_until;
-
-    await database.db.update(actorsTable).set({ wakeBackoffUntil: until }).where(eq(actorsTable.id, workspace.agentId));
-    expect(await pausedUntil()).toBe(until.toISOString());
-
-    await database.db.update(actorsTable).set({ wakeBackoffUntil: ago(HOUR_MS) }).where(eq(actorsTable.id, workspace.agentId));
-    expect(await pausedUntil()).toBeNull();
   });
 
   it("are refused for a person, for nobody, and for what is no handle", async () => {

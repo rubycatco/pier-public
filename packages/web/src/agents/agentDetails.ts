@@ -38,13 +38,12 @@ export interface AgentHealthSummary {
   readonly setupNotice: string | null;
   readonly runnerState: AgentRunnerState | null;
   readonly runnerNotice: string | null;
-  readonly activePausedUntil: string | null;
   readonly activeUsageLimit: CredentialLimitDto | null;
 }
 
 /**
  * Derives an agent's top-level readiness badge and actionable alert copy from its configuration,
- * active failure backoff or credential limit, live work snapshot, and its computer's state.
+ * active credential limit, live work snapshot, and its computer's state.
  */
 export function describeAgentHealth({
   agent,
@@ -56,7 +55,6 @@ export function describeAgentHealth({
   readonly agent: {
     readonly runtime: string | null;
     readonly runner_name: string | null;
-    readonly wake_paused_until: string | null;
     readonly usage_limit?: CredentialLimitDto | null | undefined;
   };
   readonly atWorkCount?: number | undefined;
@@ -64,12 +62,6 @@ export function describeAgentHealth({
   readonly runner?: Pick<RunnerDto, "name" | "online" | "connected_at" | "speaks" | "pause" | "accepts_work"> | undefined;
   readonly nowMs?: number | undefined;
 }): AgentHealthSummary {
-  const pausedMs = agent.wake_paused_until === null ? Number.NaN : Date.parse(agent.wake_paused_until);
-  const activePausedUntil =
-    agent.wake_paused_until !== null && Number.isFinite(pausedMs) && pausedMs > nowMs
-      ? agent.wake_paused_until
-      : null;
-
   let activeUsageLimit: CredentialLimitDto | null = null;
   if (agent.usage_limit != null) {
     const untilMs = Date.parse(agent.usage_limit.until);
@@ -124,9 +116,6 @@ export function describeAgentHealth({
   } else if (setupNotice !== null) {
     label = "Setup needed";
     tone = "amber";
-  } else if (activePausedUntil !== null) {
-    label = "Paused";
-    tone = "amber";
   } else if (activeUsageLimit !== null) {
     label = activeUsageLimit.failure === "rate_limited" ? "Rate limited" : "Usage limit";
     tone = "amber";
@@ -154,7 +143,6 @@ export function describeAgentHealth({
     setupNotice,
     runnerState,
     runnerNotice,
-    activePausedUntil,
     activeUsageLimit,
   };
 }

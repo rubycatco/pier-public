@@ -8,8 +8,7 @@ import type { ReactNode, Ref } from "react";
 import type { AgentDetailsResponse, RunnerDto } from "@pier/shared/protocol";
 
 import { runtimeName, type AgentRunnerState } from "../agents/agentDetails.ts";
-import { hashForDebug } from "../routes.ts";
-import { formatTime, LINK, OUTLINE_BUTTON, RuntimeIcon } from "./bits.tsx";
+import { formatTime, OUTLINE_BUTTON, RuntimeIcon } from "./bits.tsx";
 import { AgentSettingsForm, PANE_FORM_GRID } from "./AgentSettingsForm.tsx";
 import { useManagedAgents, useSession } from "./session.ts";
 
@@ -37,7 +36,6 @@ export function AgentConfiguration({
   runnerState,
   runners,
   editing,
-  hidden,
   onEditingChange,
 }: {
     readonly ref?: Ref<HTMLElement> | undefined;
@@ -46,8 +44,6 @@ export function AgentConfiguration({
     readonly runnerState: AgentRunnerState | null;
     readonly runners: readonly RunnerDto[] | undefined;
     readonly editing: boolean;
-    /** Whether the pane is hidden behind another: its form then leaves Escape to what is shown. */
-    readonly hidden: boolean;
     onEditingChange(editing: boolean): void;
 }) {
   const canEdit = useCanEditAgent(agent);
@@ -61,9 +57,6 @@ export function AgentConfiguration({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2 className={SECTION_HEADING}>Configuration</h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          <a className={LINK} href={hashForDebug({ agent: agent.handle })}>
-            Wake traces
-          </a>
           {canEdit && !open && (
             <button
               type="button"
@@ -85,7 +78,7 @@ export function AgentConfiguration({
           runners={runners}
           grid={PANE_FORM_GRID}
           className="mt-3 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-950/60"
-          escapeLayer={!hidden}
+          escapeLayer
           onSaved={() => onEditingChange(false)}
           onCancel={() => onEditingChange(false)}
         />

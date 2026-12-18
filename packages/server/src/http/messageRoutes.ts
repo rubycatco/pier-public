@@ -1,13 +1,13 @@
 /**
- * Messages and the conversations they are in: reading and sending them, their receipts, watching and pinning a
- * conversation, its threads, and marking it or the whole inbox read.
+ * Messages and the conversations they are in: reading and sending them, whom a draft would be for, their receipts,
+ * watching and pinning a conversation, its threads, and marking it or the whole inbox read.
  *
  * These routes come after the `/api/*` sign-in, so each has an actor.
  */
 
 import type { Hono } from "hono";
 
-import { markAllReadBodySchema, parseWith, pinChannelBodySchema, receiptsQuerySchema, watchBodySchema } from "@pier/shared/core";
+import { markAllReadBodySchema, parseWith, pinChannelBodySchema, receiptsQuerySchema, sendPreviewBodySchema, watchBodySchema } from "@pier/shared/core";
 import { SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, type WatchResponse } from "@pier/shared/protocol";
 
 import { setWatching } from "../conversations/attention.ts";
@@ -16,6 +16,8 @@ import { markAllRead, markRead } from "../conversations/markRead.ts";
 import { setConversationPinned } from "../conversations/pins.ts";
 import { messageTransaction } from "../db/asyncCommit.ts";
 import type { DbPool } from "../db/client.ts";
+import { retryWhenReportMoves } from "../messages/passToTask.ts";
+import { previewSend } from "../messages/previewSend.ts";
 import { readMessages } from "../messages/readMessages.ts";
 import { readReceipts, type ReceiptChanges } from "../messages/receipts.ts";
 import { sendMessage } from "../messages/sendMessage.ts";
@@ -27,7 +29,7 @@ import { jsonBody, parseSeenCursor, parseSeenParentFrom, valid, type Env } from 
 
 export function serveMessages(
   app: Hono<Env>,
-  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, notWokenBy }: {
+  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy }: {
     readonly db: DbPool;
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onReceiptsChanged: AppDependencies["onReceiptsChanged"];
@@ -35,6 +37,7 @@ export function serveMessages(
     readonly onDocChanged: AppDependencies["onDocChanged"];
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
+    readonly onReachChanged: AppDependencies["onReachChanged"];
     /** `not_woken` for an answer: see `createApp`. */
     readonly notWokenBy: DocsRoutesOptions["notWokenBy"];
   },
@@ -56,11 +59,19 @@ export function serveMessages(
     return c.json(await readReceipts(db, c.var.actor, c.req.param("target"), query));
   });
 
+  // Whom a person's draft would be for, were it sent now: the send itself, rolled back (messages/previewSend.ts).
+  app.post("/api/conversations/:target/messages/preview", async (c) => {
+    const { content } = valid(parseWith(sendPreviewBodySchema, await jsonBody(c.req)));
+    return c.json(await previewSend(db, c.var.actor, c.req.param("target"), content));
+  });
+
   // Anyone for themselves, an owner for any agent, an admin agent for another in a channel: setWatching decides.
   app.post("/api/conversations/:target/watch", async (c) => {
     const { handle, on } = valid(parseWith(watchBodySchema, await jsonBody(c.req)));
-    const { event, ...watch } = await db.transaction((tx) => setWatching(tx, c.var.actor, { target: c.req.param("target"), handle, on }));
-    if (event !== undefined) onMessageSent?.(event);
+    const { event, conversationId, ...watch } = await db.transaction((tx) => setWatching(tx, c.var.actor, { target: c.req.param("target"), handle, on }));
+    // The event recorded tells the pages; without one, they are told it changed, so what a draft there says is asked again.
+    if (event === undefined) onReachChanged?.(conversationId);
+    else onMessageSent?.(event);
     return c.json(watch satisfies WatchResponse);
   });
   app.post("/api/conversations/:target/pin", async (c) => {
@@ -104,17 +115,20 @@ export function serveMessages(
     const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
     const parentSeenFrom = parseSeenParentFrom(c.req.header(SEEN_PARENT_FROM_SEQ_HEADER));
     const changes: ReceiptChanges = new Set();
-    const { joinEvent, ...result } = await messageTransaction(db, async (tx) => {
+    // Sent again from the start when a Task reported in the thread meanwhile (messages/passToTask.ts).
+    const { joinEvent, passedEvent, ...result } = await retryWhenReportMoves(() => messageTransaction(db, async (tx) => {
       const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen, { parentSeenFrom, changes });
       // A message sent again was answered for the first time it was sent.
       if (sent.replayed) return sent;
       const followers = await followersNotWoken(tx, sent.message.id);
       return { ...sent, ...(await notWokenBy(tx, [sent.message.id])), ...(followers === undefined ? {} : { not_woken_followers: followers }) };
-    }, { durable: (sent) => sent.joinEvent !== undefined }); // Putting someone in a channel changes who sees it.
+    }, { durable: (sent) => sent.joinEvent !== undefined })); // Putting someone in a channel changes who sees it.
     if (!result.replayed) onMessageSent?.(result.message);
     tellReceipts(changes);
     // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.
     if (joinEvent !== undefined) onMessageSent?.(joinEvent);
+    // The reply passed to the Task reporting in the thread, in that Task's workroom.
+    if (passedEvent !== undefined) onMessageSent?.(passedEvent);
     return c.json(result, result.replayed ? 200 : 201);
   });
 }

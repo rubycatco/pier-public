@@ -20,7 +20,7 @@ describeWeb("Workspace detail panels", () => {
       await signIn(page);
       const panel = page.locator("[data-side-pane]");
       const mainWidth = () => page.locator("main header").first().evaluate((element) => element.clientWidth);
-      for (const [path, attribute] of [["board", "data-task-card"], ["activity", "data-activity-target"]] as const) {
+      for (const [path, attribute] of [["board", "data-task-open"], ["activity", "data-activity-target"]] as const) {
         const base = `${server.url}/#/${path}`;
         await page.goto(base);
         const options = page.locator(`a[${attribute}^="T-"]`);

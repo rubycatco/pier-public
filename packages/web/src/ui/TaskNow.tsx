@@ -6,7 +6,7 @@
 import { parseRef } from "@pier/shared/protocol";
 
 import { hashForRef } from "../routeHash.ts";
-import { flowDuration } from "../tasks/flow.ts";
+import { flowDuration, heldUpNow } from "../tasks/flow.ts";
 import { handsOf, type Hands } from "../tasks/flowHands.ts";
 import { CHIP, Icon, LINK, TONE } from "./bits.tsx";
 import { HandleAvatar, TONE_FILL, TONE_SURFACE, ToneDot, useIsAgent, type MapTone } from "./mapBits.tsx";
@@ -74,6 +74,7 @@ export function TaskNow({ taskRef, inSidebar = false }: { readonly taskRef: stri
   const hands = handsOf(data, now, isAgent);
   const origin = data.origin === null ? undefined : parseRef(data.origin);
   const originHash = origin === undefined ? undefined : hashForRef(origin, me.handle);
+  const heldUp = heldUpNow(data);
   return (
     <div className="@container">
       <section
@@ -107,10 +108,10 @@ export function TaskNow({ taskRef, inSidebar = false }: { readonly taskRef: stri
               </span>
             )}
             <span>made {at(hands.start)}</span>
-            {data.current.needs.length > 0 && (
+            {heldUp.length > 0 && (
               <span>
                 · needs first{" "}
-                {data.current.needs.map((needed, index) => (
+                {heldUp.map((needed, index) => (
                   <span key={needed.ref}>
                     {index > 0 && ", "}
                     <TaskLink taskRef={needed.ref} className={LINK}>{needed.ref}</TaskLink>

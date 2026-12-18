@@ -54,6 +54,33 @@ const loadSharp = () =>
     return sharp;
   }));
 
+/** Types whose size in pixels is kept on upload: the raster pictures a page shows in place. An SVG is a drawing, left to the browser. */
+export const SIZED_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "image/gif", "image/webp", "image/avif"]);
+
+/** A picture's size in pixels, as it is shown. */
+export interface PictureSize {
+  readonly width: number;
+  readonly height: number;
+}
+
+/**
+ * The size the picture at `path` is shown at, turned upright and one frame of an animation, read from its header
+ * without decoding it (T-1133), so that a page can keep its place before it loads. Undefined for a type that is not
+ * sized, a picture the library cannot read, and one larger than a preview would decode.
+ */
+export async function pictureSize(path: string, mime: string): Promise<PictureSize | undefined> {
+  if (!SIZED_TYPES.has(mime)) return undefined;
+  try {
+    const sharp = await loadSharp();
+    const { width, height } = (await sharp(path, { limitInputPixels: MAX_INPUT_PIXELS }).metadata()).autoOrient;
+    const sized = Number.isSafeInteger(width) && Number.isSafeInteger(height) && width > 0 && height > 0;
+    return sized && width * height <= MAX_INPUT_PIXELS ? { width, height } : undefined;
+  } catch (error) {
+    console.error(`No size for an upload of ${mime}: ${error instanceof Error ? error.message : String(error)}`);
+    return undefined;
+  }
+}
+
 /**
  * Writes a WebP of the picture at `input`, at most PREVIEW_EDGE on its longer side and turned upright, to `output`.
  * Answers false, writing nothing, for an animated picture: a still of its first frame would stand in for it.

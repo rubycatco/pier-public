@@ -23,6 +23,7 @@ const GONE = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
 
 const sources: PaletteSources = {
   meId: ME,
+  showShortcuts: true,
   channels: [
     { id: DEV, kind: "channel", name: "dev", target: "#dev", archived_at: null, former_names: ["engineering"] },
     { id: DEVOPS, kind: "channel", name: "devops", target: "#devops", archived_at: null },
@@ -81,13 +82,19 @@ describe("palette entries", () => {
     expect(items.find((item) => item.id === `dm:${ALICE}`)).toMatchObject({ detail: "爱丽丝", run: { go: "#/dm/alice" } });
   });
 
+  it("leaves keyboard help out of the list and search results on a touch-only device", () => {
+    const touch = paletteItems({ ...sources, showShortcuts: false });
+    expect(touch).toEqual(items.filter((item) => item.id !== "action:shortcuts"));
+    expect(paletteSections(touch, "help", [])[0]?.items.map((item) => item.id)).not.toContain("action:shortcuts");
+  });
+
   it("shows Recent, then Go to and Actions, with nothing typed", () => {
     const sections = paletteSections(items, "", [`channel:${DEV}`, "task:T-425", "task:T-999", `channel:${OLD}`, `dm:${KEEL}`], `channel:${DEV}`);
     expect(sections.map((section) => section.title)).toEqual(["Recent", "Go to", "Actions"]);
     // The place on screen is left out; a Task the lists no longer hold still opens by ref; an archived channel does not.
     expect(sections[0]?.items.map((item) => item.id)).toEqual(["task:T-425", "task:T-999", `dm:${KEEL}`]);
     expect(sections[0]?.items[1]).toMatchObject({ label: "T-999", run: { go: "#/t/T-999" } });
-    expect(labels(sections[1]?.items ?? [])).toEqual(["Activity", "Board", "Today", "Docs", "Saved", "Search", "Runs", "Debug", "Manage", "Settings"]);
+    expect(labels(sections[1]?.items ?? [])).toEqual(["Activity", "Board", "Today", "Docs", "Saved", "Search", "Runs", "Manage", "Settings"]);
     expect(sections[1]?.items[1]?.keys).toEqual(["G", "B"]);
     expect(labels(sections[2]?.items ?? [])).toEqual([
       "New Task",
@@ -153,8 +160,7 @@ describe("ranking a query", () => {
   it("puts places opened lately first within a tier, then pages, actions, channels, people, Tasks, Docs", () => {
     expect(labels(ranked("#de")).slice(0, 2)).toEqual(["#dev", "#devops"]);
     expect(labels(ranked("#de", [`channel:${DEVOPS}`])).slice(0, 2)).toEqual(["#devops", "#dev"]);
-    // A page and a channel that match as well: the page first.
-    expect(labels(ranked("de")).slice(0, 2)).toEqual(["Debug", "#dev"]);
+    expect(labels(ranked("de")).slice(0, 2)).toEqual(["#dev", "#devops"]);
     expect(ranked("doc").map((item) => item.kind).slice(0, 3)).toEqual(["page", "action", "action"]);
   });
 

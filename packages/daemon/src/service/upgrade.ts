@@ -9,13 +9,16 @@
  *     too old to write one, from the server: none of its Runs left open (each closed on its own as it came to rest)
  *     and nothing in hand, for a while. At most `waitMs`; past that, say what is still open, lift the pause, and
  *     change nothing.
- *     At rest, a daemon that drains stops its Runs while it is still connected, and the server ends them as stopped,
- *     which leaves their sessions to be resumed. At most `stopMs`; past that, say what the server holds open, lift
- *     the pause, and change nothing: the old daemon was never stopped.
+ *     A daemon whose Runs run in processes of their own (`keeps_runs`, T-1138) is quiet once it has handed on all it
+ *     was given, whatever its Runs are doing: they go on, and the next daemon takes them over.
+ *     At rest, an older daemon that drains stops its Runs while it is still connected, and the server ends them as
+ *     stopped, which leaves their sessions to be resumed. At most `stopMs`; past that, say what the server holds
+ *     open, lift the pause, and change nothing: the old daemon was never stopped.
  *  4. Stop the old daemon (launchd), or ask whoever started it to, and wait for the server to see it go. When it went
  *     with anything still open on the server (it was killed, or is too old to stop its Runs first and they did not
  *     end within `stopMs`), the new version is not started: the old one is, and the pause is lifted once the
- *     server has a `runner:ready` from it again. One that does not come back leaves the computer paused.
+ *     server has a `runner:ready` from it again. One that does not come back leaves the computer paused. The Runs
+ *     of a daemon that keeps them stay open on the server: the new version reports them as its own.
  *  5. Point `current` at the new version and start the service. The pause holds meanwhile.
  *  6. Once the server has a `runner:ready` newer than the old daemon's last, from this version and commit, while
  *     this upgrade's pause still holds, lift the pause. When none comes in time, point `current` back, start the
@@ -181,9 +184,12 @@ const describeBusy = (status: DrainStatus): string[] => {
   return lines;
 };
 
-/** What the server still holds open of the old daemon's: Runs not yet ended, side questions and resets not yet answered. */
-const leftOpen = (seen: RunnerSelfResponse): string[] => [
-  ...seen.runs.map((run) => `@${run.agent}${run.task === null ? "" : ` on ${run.task}`} (Run ${run.id}): ${run.at_work ? "in a turn" : "not ended"} on the server`),
+/**
+ * What the server still holds open of the old daemon's: Runs not yet ended (unless the next daemon takes them over),
+ * side questions and resets not yet answered.
+ */
+const leftOpen = (seen: RunnerSelfResponse, keepsRuns = false): string[] => [
+  ...(keepsRuns ? [] : seen.runs).map((run) => `@${run.agent}${run.task === null ? "" : ` on ${run.task}`} (Run ${run.id}): ${run.at_work ? "in a turn" : "not ended"} on the server`),
   ...(seen.in_flight.side_questions > 0 ? [`${seen.in_flight.side_questions} side question(s) not yet answered`] : []),
   ...(seen.in_flight.limit_resets > 0 ? [`${seen.in_flight.limit_resets} limit reset(s) not yet answered`] : []),
 ];
@@ -291,6 +297,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     let quietFromServerSince: number | undefined;
     let lastBusy: string[] = [];
     let released = false;
+    let keepsRuns = false;
     /** The server's last answer: what step 4 starts from. */
     let gone: RunnerSelfResponse | undefined;
     for (;;) {
@@ -311,6 +318,7 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
           // A daemon that writes no `released` stops no Runs before it goes: the server is asked after it went.
           if (seen.runner.online && status.quiet && status.released !== false) {
             released = status.released === true;
+            keepsRuns = status.keeps_runs === true;
             break;
           }
         } else if (seen.runner.online) {
@@ -386,12 +394,12 @@ export async function upgrade(ports: UpgradePorts, limits: UpgradeLimits = UPGRA
     // A daemon that closes says its Runs stopped as it goes; one that was killed says nothing, and what it left
     // the server cannot be told by a new version: the old one comes back instead.
     const endedBy = clock.now() + limits.stopMs;
-    while (leftOpen(gone).length > 0 && clock.now() < endedBy) {
+    while (leftOpen(gone, keepsRuns).length > 0 && clock.now() < endedBy) {
       await clock.sleep(limits.pollMs);
       gone = (await look()) ?? gone;
     }
     baseline = gone.runner.connected_at;
-    const open = leftOpen(gone);
+    const open = leftOpen(gone, keepsRuns);
     if (open.length > 0) {
       print(`The old daemon went with these still open on the server, so ${report.version} is not started:\n  ${open.join("\n  ")}`);
       const reconnected = await bringBack(ports, { from, previous, service, old, baseline, limits, pointBack: false });

@@ -1,0 +1,157 @@
+import { describe, expect, it } from "vitest";
+
+import type { QueuedWakeDto, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
+import { ballOf } from "./ball.ts";
+import { arrangeBoard, cardFor, type TaskCard } from "./board.ts";
+import { boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources } from "./boardDecisions.ts";
+import { describeTaskActivity } from "../runs/activity.ts";
+import { boardOverview } from "./boardOverview.ts";
+import { arrangeDesk } from "./desk.ts";
+
+const at = "2026-12-01T10:00:00Z";
+const now = Date.parse(at);
+const task = (n: number, overrides: Partial<TaskDto> = {}): TaskDto => ({
+  id: String(n), ref: `T-${n}`, title: `Task ${n}`, status: "waiting", waiting_on: "answer",
+  waiting_note: "Which release?", waiting_for: "tao", waiting_for_kind: "human", waiting_event_id: `event-${n}`,
+  waiting_since: at, decisions: [], assignee: "sam", created_by: "tao", home: null,
+  workroom_conversation_id: `room-${n}`, origin_message_id: null, labels: {}, result: null, depends_on: [],
+  blocked: false, workspaces: [], watched_prs: [], created_at: at, updated_at: at, ...overrides,
+});
+
+describe("Board decisions", () => {
+  const items = boardDecisions({ messages: [], requests: [1, 2, 3].map((n) => cardFor(task(n), [], [], [], "tao")) });
+  const selected = decisionCursor(items, undefined, "T-2");
+
+  it("follows the reader when the queue changes and advances only when the selected item leaves", () => {
+    expect(decisionCursor(items, selected)).toBe(selected);
+    expect(decisionCursor(items.slice(1), selected)).toMatchObject({ id: "T-2", index: 0, askedAgain: false });
+    expect(decisionCursor(items.filter((item) => item.id !== "T-2"), selected)?.id).toBe("T-3");
+    expect(decisionCursor(items.slice(0, 1), selected)?.id).toBe("T-1");
+    expect(decisionCursor([], selected)).toBeUndefined();
+  });
+
+  it("keeps a replacement question selected and labels it until the reader moves", () => {
+    const updated = items.map((item) => item.id === "T-2" ? { ...item, request: "event-4" } : item).toReversed();
+    const cursor = decisionCursor(updated, selected);
+    expect(cursor).toMatchObject({ id: "T-2", request: "event-4", askedAgain: true });
+    expect(decisionCursor(updated, cursor)).toBe(cursor);
+    expect(decisionCursor(updated, cursor, "T-1")?.askedAgain).toBe(false);
+  });
+
+  it("reads cited instructions one level deeper, including references in options, without inventing PR status", () => {
+    const request = task(1, {
+      waiting_note: "See T-1:29 and T-1:29.",
+      waiting_options: [{ text: "Use the default", detail: "D-5 §2" }],
+      watched_prs: [{ pr: "Example/repo#42", last_event_at: at }],
+      merged_prs: [{ repo: "Example/deploy", number: 2, url: "https://github.com/Example/deploy/pull/2", merge_commit: "abc", deployed: false }],
+    });
+    const direct = requestSources(request, "tao");
+    expect(direct.map(({ key }) => key)).toEqual(["T-1:29", "D-5 §2"]);
+    const all = nestedSources(direct, ["T-1:29 T-1:22 https://github.com/example/repo/pull/42 https://github.com/example/other/pull/3"], "T-1", "tao");
+    expect(all.map(({ key }) => key)).toEqual(["T-1:29", "D-5 §2", "T-1:22", "example/repo#42", "example/other#3"]);
+    expect(decisionPrs(request, all, undefined).map(({ pr, state }) => [pr, state])).toEqual([
+      ["Example/repo#42", "open"], ["example/other#3", undefined], ["Example/deploy#2", "merged"],
+    ]);
+    expect(nestedSources(all, [Array.from({ length: 20 }, (_, i) => `D-${i + 1}`).join(" ")], "T-1", "tao")).toHaveLength(12);
+  });
+});
+
+it("shows each open Task once and distinguishes a handoff, a return, a PR and unplanned work", () => {
+  const free = { waiting_on: null, waiting_for: null, waiting_for_kind: null, waiting_note: null };
+  const open = [
+    task(1, { waiting_note: "Merge PR #52 (https://github.com/example/export_jobs/pull/52)? This raises the limit to 500 rows.\nMore detail here." }),
+    task(2, { waiting_for: "linus", waiting_for_kind: "agent" }),
+    task(3, { ...free, status: "in_progress", watched_prs: [{ pr: "example/repo#42", last_event_at: at }] }),
+    task(4, { waiting_later_until: "2026-12-01T10:45:00Z" }),
+    task(5, { ...free, status: "todo", assignee: null }),
+    task(6, { ...free, waiting_on: "external", waiting_note: "Look for a reply." }),
+    task(7, { ...free, status: "in_progress" }),
+  ];
+  const columns = arrangeBoard({ open, now, closed: [], inbox: [], agents: new Set(["sam", "linus"]), viewerKind: "human", me: "tao", queued: [], runs: [], wakes: [] });
+  const ball = (card: TaskCard) => ballOf(card, { now, zone: "UTC" });
+  const desk = arrangeDesk(columns, ball);
+  const groups = boardOverview(desk, columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC" });
+  const rows = groups.flatMap((group) => group.rows.map((row) => ({ ...row, group: group.id })));
+  expect(rows).toHaveLength(open.length);
+  const row = (ref: string) => rows.find(({ card }) => card.task.ref === ref);
+  expect(row("T-1")).toMatchObject({ group: "requests", who: "sam", status: "Answer", note: "Merge example/export_jobs#52? This raises the limit to 500 rows." });
+  expect(row("T-2")).toMatchObject({ group: "waiting", who: "linus", status: "Which release?", statusTitle: "sam asked: Which release?" });
+  expect(row("T-3")).toMatchObject({ group: "upcoming", status: "PR #42 · CI/review", note: "Merge once checks and review pass" });
+  expect(row("T-4")).toMatchObject({ group: "upcoming", status: "Back 10:45", note: "Which release?" });
+  expect(row("T-5")).toMatchObject({ group: "todo", who: null, status: "No owner yet", since: "<1m" });
+  expect(row("T-6")).toMatchObject({ group: "upcoming", status: "Waiting outside Pier", note: "Look for a reply." });
+  expect(row("T-7")).toMatchObject({ group: "nobody", who: "sam", status: "Nothing set to bring it back" });
+  expect(boardDecisions(desk).map(({ id }) => id)).toEqual(["T-1"]);
+});
+
+const unasked = { waiting_on: null, waiting_for: null, waiting_for_kind: null, waiting_note: null };
+const minutesAgo = (n: number) => new Date(now - n * 60_000).toISOString();
+const run = (n: number, agent: string, fields: Partial<RunDto> = {}): RunDto => ({
+  id: `run-${n}-${agent}`, agent_handle: agent, runner_id: "r", runner_name: "mini", runtime: "claude", for_task: true, status: "running",
+  conversation: { id: `room-${n}`, kind: "task", name: null, target: `T-${n}` } as RunDto["conversation"], started_at: minutesAgo(12),
+  side_question: { available: true }, activity: "Running pnpm test", last_activity_at: minutesAgo(0), ...fields,
+});
+const overview = (open: TaskDto[], runs: RunDto[], queued: QueuedWakeDto[] = []) => {
+  const columns = arrangeBoard({ open, now, closed: [], inbox: [], agents: new Set(["sam", "linus", "keel"]), viewerKind: "human", me: "tao", queued, runs, wakes: [] });
+  const runOf = (card: TaskCard) => describeTaskActivity(card.task, runs, now);
+  const ball = (card: TaskCard) => ballOf(card, { now, zone: "UTC", activity: runOf(card)?.summary ?? null });
+  const groups = boardOverview(arrangeDesk(columns, ball), columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC", runOf });
+  const rows = groups.flatMap((group) => group.rows.map((row) => ({ ...row, group: group.id })));
+  return (ref: string) => rows.find(({ card }) => card.task.ref === ref)!;
+};
+
+const home = (id: string) => ({ id, kind: "channel", name: id, target: `#${id}` }) as unknown as TaskDto["home"];
+
+describe("overview lines", () => {
+  // T-1137 on 2026-12-18: a Task handed to another agent at work took a layout of its own, with two names in the owner's place.
+  it("gives a Task handed to an agent at work the same cells as any working line, naming one agent", () => {
+    const asked = task(1, { assignee: "sam", waiting_for: "keel", waiting_for_kind: "agent", waiting_by: "sam", waiting_since: minutesAgo(3) });
+    const plain = task(2, { ...unasked, status: "in_progress" });
+    const line = overview([asked, plain], [run(1, "keel", { activity: "Thinking…" }), run(2, "sam")]);
+    const cells = (ref: string) => {
+      const { group, who, status, tone, since, note } = line(ref);
+      return { group, who: typeof who, status: typeof status, tone, since: typeof since, note };
+    };
+    expect(cells("T-1")).toEqual(cells("T-2"));
+    expect(line("T-1")).toMatchObject({ group: "running", who: "keel", status: "Answering sam · Thinking…", since: "12m", sinceTitle: "At work for 12m" });
+    expect(line("T-2")).toMatchObject({ group: "running", who: "sam", status: "Running pnpm test", since: "12m" });
+  });
+
+  it("names the agent asked while it is not at work, and who asked it", () => {
+    const asked = task(1, { assignee: "sam", waiting_for: "keel", waiting_for_kind: "agent", waiting_by: "sam", waiting_since: minutesAgo(3) });
+    const line = overview([asked], [run(1, "sam", { activity: "Thinking…" })]);
+    expect(line("T-1")).toMatchObject({ group: "waiting", who: "keel", status: "Which release?", statusTitle: "sam asked: Which release?", since: "3m" });
+  });
+
+  it("says when a Run at work has gone quiet, and when a Run cannot start for a failure", () => {
+    const quiet = task(1, { ...unasked, status: "in_progress" });
+    const failing = task(2, { ...unasked, status: "in_progress" });
+    const wait = (n: number, reason: QueuedWakeDto["reason"]): QueuedWakeDto => ({
+      agent_handle: "sam", reason, since: minutesAgo(5), until: null, runner_name: "mini", held_by: [],
+      conversation: { id: `room-${n}`, kind: "task", name: null, target: `T-${n}` },
+    } as unknown as QueuedWakeDto);
+    const line = overview([quiet, failing], [run(1, "sam", { last_activity_at: minutesAgo(7) })], [wait(2, "backoff")]);
+    expect(line("T-1")).toMatchObject({ status: "No activity for 7 min", tone: "quiet", statusTitle: "Running pnpm test · no activity for 7 min" });
+    expect(line("T-2")).toMatchObject({ group: "waiting", status: "Retrying after a failure", tone: "failed" });
+  });
+
+  it("keeps the PR a Task waits on in its line when a return is set", () => {
+    const watching = task(1, { ...unasked, status: "in_progress", watched_prs: [{ pr: "example/repo#42", last_event_at: minutesAgo(30) }] });
+    const columns = arrangeBoard({
+      open: [watching], now, closed: [], inbox: [], agents: new Set(["sam"]), viewerKind: "human", me: "tao", queued: [], runs: [],
+      wakes: [{ number: 1, agent_handle: "sam", conversation: { id: "room-1", kind: "task", name: null, target: "T-1" }, due_at: "2026-12-01T12:00:00Z", reason: "Check the review", created_at: at, every: null }] as unknown as WakeDto[],
+    });
+    const ball = (card: TaskCard) => ballOf(card, { now, zone: "UTC" });
+    const [line] = boardOverview(arrangeDesk(columns, ball), [], undefined, ball, { now, zone: "UTC" }).flatMap(({ rows }) => rows);
+    expect(line).toMatchObject({ status: "Back 12:00", note: "PR #42 · CI/review · Check the review", since: "30m" });
+  });
+
+  it("names each line's Home only when the lines come from more than one", () => {
+    expect(overview([task(1, { ...unasked, status: "in_progress", home: null })], [run(1, "sam")])("T-1").home).toBeUndefined();
+    const one = [task(1, { ...unasked, status: "in_progress", home: home("pier") }), task(2, { ...unasked, status: "in_progress", home: home("pier") })];
+    expect(overview(one, [run(1, "sam"), run(2, "sam")])("T-1").home).toBeUndefined();
+    const two = [one[0]!, task(2, { ...unasked, status: "in_progress", home: home("money") })];
+    const line = overview(two, [run(1, "sam"), run(2, "sam")]);
+    expect([line("T-1").home, line("T-2").home]).toEqual(["#pier", "#money"]);
+  });
+});

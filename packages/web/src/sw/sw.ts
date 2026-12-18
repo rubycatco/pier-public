@@ -9,7 +9,6 @@ import { registerPushHandlers, type PushServiceWorkerScope } from "./pushHooks.t
 import {
   activateShellCache,
   classifyShellRequest,
-  createNavigationSourceLog,
   installShellCache,
   respondToShellFetch,
   type ShellCacheStorage,
@@ -24,14 +23,13 @@ interface ExtendableEventLike {
 
 interface FetchEventLike extends ExtendableEventLike {
   readonly request: Request;
-  readonly resultingClientId?: string;
   respondWith(response: Promise<Response> | Response): void;
 }
 
 interface MessageEventLike {
   readonly data: unknown;
   readonly ports?: readonly MessagePort[];
-  readonly source?: { readonly id?: string; postMessage(message: unknown): void } | null;
+  readonly source?: { postMessage(message: unknown): void } | null;
 }
 
 interface ServiceWorkerScopeLike extends PushServiceWorkerScope {
@@ -49,7 +47,6 @@ const sw = globalThis as unknown as ServiceWorkerScopeLike;
 const version = typeof PIER_SW_VERSION === "string" ? PIER_SW_VERSION : "dev";
 const manifest = Array.isArray(PIER_SW_MANIFEST) ? PIER_SW_MANIFEST : [];
 const precachedPaths = new Set<string>(manifest);
-const navigationSources = createNavigationSourceLog();
 
 sw.addEventListener("install", (event: ExtendableEventLike) => {
   event.waitUntil(
@@ -81,7 +78,6 @@ sw.addEventListener("fetch", (event: FetchEventLike) => {
       caches: sw.caches,
       fetchFn: fetch.bind(globalThis),
       version,
-      onNavigationSource: (source) => navigationSources.record(event.resultingClientId ?? "", source, Date.now()),
     }),
   );
 });
@@ -95,10 +91,6 @@ sw.addEventListener("message", (event: MessageEventLike) => {
     const reply = { type: "pier:sw:version", version };
     event.ports?.[0]?.postMessage(reply);
     event.source?.postMessage(reply);
-  } else if (type === "pier:sw:shell-source") {
-    // Answers only on the port: the page's startup timing asks once and waits there (T-579).
-    const source = navigationSources.lookup(event.source?.id ?? "", Date.now()) ?? "unknown";
-    event.ports?.[0]?.postMessage({ type: "pier:sw:shell-source", source });
   }
 });
 

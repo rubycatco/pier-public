@@ -53,6 +53,9 @@ import {
   MCP_CALL_REFUSALS,
   MCP_CONNECTIONS,
   MCP_GRANT_REVOCATIONS,
+  OBLIGATION_KINDS,
+  OBLIGATION_REASONS,
+  OBLIGATION_SETTLEMENTS,
   WAKE_TRACE_STEPS,
   type MachineDiskDto,
   type MachineMemoryDto,
@@ -186,7 +189,7 @@ export const actors = pgTable(
     description: text("description"),
     /** Optional custom seed for deterministic pixel avatars; null derives from `handle`. */
     avatarSeed: text("avatar_seed"),
-    // Wake circuit breaker, kept in Postgres so a server restart cannot reset it.
+    // Left over from when failures were counted for the whole agent (T-1076): nothing reads or writes these three.
     consecutiveFailures: integer("consecutive_failures").notNull().default(0),
     wakeBackoffUntil: timestamp("wake_backoff_until", { withTimezone: true }),
     poisonMessageId: uuid("poison_message_id"),
@@ -528,9 +531,11 @@ export const runs = pgTable(
      * Set on a Run that failed with a turn in flight: how far into its conversation that turn had been given.
      * Until the agent's `last_delivered_seq` there reaches it, the turn is to be done again, whatever the agent
      * read meanwhile: a turn that ends well or Pier giving up moves it there. Cleared when the Task the Run
-     * was for is closed, put on hold or goes to someone else.
+     * was for goes to someone else, or is closed or put on hold or back from that.
      */
     retryThrough: integer("retry_through"),
+    /** Set with `retry_through` when the failure counts (runs/failures.ts): the turn is not done again before this. */
+    retryAt: timestamp("retry_at", { withTimezone: true }),
   },
   (table) => [
     check("runs_status_check", isOneOf(table.status, RUN_STATUSES)),
@@ -880,6 +885,59 @@ export const runtimeUsageSnapshots = pgTable(
 );
 
 /**
+ * Who owes whom a response (T-1136; `@pier/shared/protocol`'s obligations.ts says what each value means): one row per
+ * actor a message calls on, written in the transaction that stores the message (obligations/record.ts) and settled by
+ * a response, a handover or the end of what it was for. For now only recorded, and compared each pass with the wakes
+ * worked out from `read_states` (obligations/shadow.ts): nothing decides anything from it yet. `debtor_id`, `task_id`
+ * and the Run columns carry no foreign key: rows are written in transactions that may hold those rows' locks, and
+ * checking a key would take a lock on them out of order (docs/DESIGN.md §6 item 2). Settled rows are kept 30 days.
+ */
+export const obligations = pgTable(
+  "obligations",
+  {
+    id: id(),
+    /** Who owes the response: an agent, or a person asked a question. */
+    debtorId: uuid("debtor_id").notNull(),
+    /** Where it is owed: for a Task's question or change, its workroom. */
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    /** The Task it is owed for, when it is owed as whoever has the Task or is asked by it. */
+    taskId: uuid("task_id"),
+    /** The message that calls on the debtor, and its `conv_seq`. */
+    causeId: uuid("cause_id")
+      .notNull()
+      .references(() => messages.id, { onDelete: "cascade" }),
+    causeSeq: bigint("cause_seq", { mode: "number" }).notNull(),
+    kind: text("kind", { enum: OBLIGATION_KINDS }).notNull(),
+    reason: text("reason", { enum: OBLIGATION_REASONS }).notNull(),
+    /** The cause's `wake_depth`: how many hops of agents waking agents lie between it and a person's message. */
+    depth: integer("depth").notNull(),
+    createdAt: createdAt(),
+    /** For a question: when a turn of the debtor's was first given it, and which Run's. */
+    givenAt: timestamp("given_at", { withTimezone: true }),
+    givenRunId: uuid("given_run_id"),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    settledHow: text("settled_how", { enum: OBLIGATION_SETTLEMENTS }),
+    /** The Run whose turn or answer settled it, when one did. */
+    settledRunId: uuid("settled_run_id"),
+  },
+  (table) => [
+    check("obligations_kind_check", isOneOf(table.kind, OBLIGATION_KINDS)),
+    check("obligations_reason_check", isOneOf(table.reason, OBLIGATION_REASONS)),
+    check("obligations_settled_how_check", sql`${table.settledHow} IS NULL OR ${isOneOf(table.settledHow, OBLIGATION_SETTLEMENTS)}`),
+    check("obligations_settled_check", sql`(${table.settledAt} IS NULL) = (${table.settledHow} IS NULL)`),
+    // A message calls on each actor once: a send replayed with its idempotency key makes no second row.
+    unique("uq_obligations_debtor_cause").on(table.debtorId, table.causeId),
+    // What is still owed, by whom and where: every pass reads it.
+    index("idx_obligations_open").on(table.debtorId, table.conversationId, table.causeSeq).where(sql`${table.settledAt} IS NULL`),
+    index("idx_obligations_open_task").on(table.taskId).where(sql`${table.settledAt} IS NULL AND ${table.taskId} IS NOT NULL`),
+    index("idx_obligations_cause").on(table.causeId),
+    index("idx_obligations_settled").on(table.settledAt).where(sql`${table.settledAt} IS NOT NULL`),
+  ],
+);
+
+/**
  * One thing that happened to what needs an agent, for an owner to look at (T-18; `@pier/shared/protocol`'s
  * traces.ts says what each step means). Written after the change it tells of took effect, and never read by a
  * decision: what needs an agent is worked out anew each pass. Kept for a week.
@@ -1177,10 +1235,14 @@ export const attachments = pgTable(
       .notNull()
       .references(() => actors.id),
     createdAt: createdAt(),
+    /** A picture's size as shown, read on upload (attachments/preview.ts `pictureSize`); both null when not known. */
+    width: integer("width"),
+    height: integer("height"),
   },
   (table) => [
     check("attachments_size_check", sql`${table.sizeBytes} >= 0`),
     check("attachments_storage_key_check", sql`${table.storageKey} ~ '^[0-9a-f]{64}$'`),
+    check("attachments_dimensions_check", sql`(${table.width} IS NULL AND ${table.height} IS NULL) OR (${table.width} IS NOT NULL AND ${table.height} IS NOT NULL AND ${table.width} > 0 AND ${table.height} > 0)`),
   ],
 );
 

@@ -1,11 +1,14 @@
 import { describeScheduledTaskWake, type TaskCard } from "../tasks/board.ts";
 import { backLaterWhen } from "../tasks/backLaterWhen.ts";
+import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts";
+import { ProcessHint } from "./BoardBackground.tsx";
 import { formatTime } from "./bits.tsx";
 import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
 
 /** A Task under Back later: what it is, whose it is, and when it comes back, with every planned return on hover. */
-function BackLaterRow({ card, now, displayTimeZone, onSelectCard }: {
+function BackLaterRow({ card, now, background, displayTimeZone, onSelectCard }: {
+  readonly background: RowBackground | undefined;
   readonly card: TaskCard;
   readonly now: number;
   readonly displayTimeZone: string;
@@ -36,6 +39,7 @@ function BackLaterRow({ card, now, displayTimeZone, onSelectCard }: {
           {backLaterWhen(first, now, displayTimeZone)}
         </time>
       )}
+      {background && <div className="min-w-0 basis-full"><ProcessHint row={background} taskRef={task.ref} /></div>}
     </li>
   );
 }
@@ -70,7 +74,8 @@ export function LaterFold({ cards, now, onSelectCard }: { readonly cards: readon
 }
 
 /** Tasks that wait only for their own next return (D-166 ②), folded, the soonest back first. */
-export function BackLaterFold({ cards, now, displayTimeZone, onSelectCard }: {
+export function BackLaterFold({ cards, now, background, displayTimeZone, onSelectCard }: {
+  readonly background: BoardBackground | undefined;
   readonly cards: readonly TaskCard[];
   readonly now: number;
   readonly displayTimeZone: string;
@@ -81,7 +86,7 @@ export function BackLaterFold({ cards, now, displayTimeZone, onSelectCard }: {
     <LaterFoldSlot count={cards.length} title="Back later" className="mt-2 shrink-0">
       <ul aria-label="Back later" className="mt-1 max-h-60 divide-y divide-ink-200/75 overflow-y-auto rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900">
         {cards.map((card) => (
-          <BackLaterRow key={card.task.id} card={card} now={now} displayTimeZone={displayTimeZone} onSelectCard={onSelectCard} />
+          <BackLaterRow key={card.task.id} card={card} background={background?.byTask.get(card.task.ref)} now={now} displayTimeZone={displayTimeZone} onSelectCard={onSelectCard} />
         ))}
       </ul>
     </LaterFoldSlot>

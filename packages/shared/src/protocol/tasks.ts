@@ -339,7 +339,7 @@ export interface TaskDto {
   readonly result: TaskResult | null;
   /** Ascending by number. */
   readonly depends_on: readonly TaskLinkDto[];
-  /** A Task it depends on is not done. Derived each time it is read, never stored. */
+  /** A Task it depends on is not done and holds it up (`heldUpBy`: never closed or waiting). Derived on read, never stored. */
   readonly blocked: boolean;
   /** Where its code is worked on, one worktree per repository. */
   readonly workspaces: readonly TaskWorkspaceDto[];

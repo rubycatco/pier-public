@@ -95,28 +95,42 @@ describe("messages from before", () => {
   it("are added at the start, and say whether still more came before them", () => {
     const opened = fromNewestPage(page(7, 9));
 
-    const some = withEarlier(opened, messages(4, 6));
+    const some = withEarlier(opened, page(4, 6));
     expect([seqs(some), some.hasEarlier]).toEqual([[4, 5, 6, 7, 8, 9], true]);
 
-    const all = withEarlier(some, messages(1, 3));
+    const all = withEarlier(some, page(1, 3));
     expect([seqs(all), all.hasEarlier]).toEqual([[1, 2, 3, 4, 5, 6, 7, 8, 9], false]);
   });
 
-  it("are added once when the same page is fetched twice", () => {
-    const some = withEarlier(fromNewestPage(page(7, 9)), messages(4, 6));
+  it("keeps both pages of image sizes and only the summaries of newly prepended messages", () => {
+    const summary = { seq: 7, target: "#general:7", replies: 3 };
+    const older = { seq: 6, target: "#general:6", replies: 5 };
+    const first = { width: 300, height: 600 };
+    const second = { width: 800, height: 400 };
+    const opened = fromNewestPage({ ...page(7, 9), thread_summaries: [summary], image_sizes: { second } });
+    const both = withEarlier(opened, {
+      ...page(4, 7), thread_summaries: [{ ...summary, replies: 2 }, older], image_sizes: { first },
+    });
+    expect(both.thread_summaries).toEqual([older, summary]);
+    expect(both.image_sizes).toEqual({ first, second });
+    expect(withEarlier(both, page(1, 3)).thread_summaries).toBe(both.thread_summaries);
+  });
 
-    expect(seqs(withEarlier(some, messages(4, 6)))).toEqual([4, 5, 6, 7, 8, 9]);
-    expect(seqs(withEarlier(some, messages(2, 5)))).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+  it("are added once when the same page is fetched twice", () => {
+    const some = withEarlier(fromNewestPage(page(7, 9)), page(4, 6));
+
+    expect(seqs(withEarlier(some, page(4, 6)))).toEqual([4, 5, 6, 7, 8, 9]);
+    expect(seqs(withEarlier(some, page(2, 5)))).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
   });
 
   it("are not added across a gap", () => {
     const opened = fromNewestPage(page(7, 9));
 
-    expect(withEarlier(opened, messages(2, 4))).toBe(opened);
+    expect(withEarlier(opened, page(2, 4))).toBe(opened);
   });
 
   it("end the search when the page is empty", () => {
-    expect(withEarlier(fromNewestPage(page(7, 9)), [])).toMatchObject({ hasEarlier: false });
+    expect(withEarlier(fromNewestPage(page(7, 9)), page(1, 0))).toMatchObject({ hasEarlier: false });
   });
 });
 
@@ -165,7 +179,7 @@ describe("where new begins", () => {
     expect(firstNewSeq(exact50, ME)).toBe(51);
 
     // Loading the earlier page (`1..50`) exposes the true boundary between `22` and `23`: `New` now lands on `23`.
-    const loadedToBoundary = withEarlier(truncated78, messages(1, 50));
+    const loadedToBoundary = withEarlier(truncated78, page(1, 50));
     expect(hasEarlierUnread(loadedToBoundary)).toBe(false);
     expect(firstNewSeq(loadedToBoundary, ME, { maxSeq: 100 })).toBe(23);
   });
@@ -183,12 +197,12 @@ describe("where new begins", () => {
     expect(canAutoMarkSeen(afterWakeCancel, ME, openedLastSeq, 22)).toBe(false);
 
     // 1. Loading earlier messages through `readSeqAtOpen + 1` unlocks auto-mark-seen.
-    const loadedAllUnread = withEarlier(truncated78, messages(1, 50));
+    const loadedAllUnread = withEarlier(truncated78, page(1, 50));
     expect(canAutoMarkSeen(loadedAllUnread, ME, openedLastSeq, 22)).toBe(true);
 
     // 2. Clicking `Mark all read` (`acknowledgedReadSeq = 100`) unlocks auto-mark-seen and suppresses stale `New` lines on later history loads.
     expect(canAutoMarkSeen(truncated78, ME, openedLastSeq, 100)).toBe(true);
-    expect(firstNewSeq(withEarlier(truncated78, messages(1, 50)), ME, { maxSeq: openedLastSeq, readThroughSeq: 100 })).toBeUndefined();
+    expect(firstNewSeq(withEarlier(truncated78, page(1, 50)), ME, { maxSeq: openedLastSeq, readThroughSeq: 100 })).toBeUndefined();
 
     // 3. Actively sending a new chat message (`conv_seq = 101 > openedLastSeq`) advances the effective baseline and unlocks auto-mark-seen.
     const afterOwnChat = withLater(truncated78, [message(101, { sender_id: ME, kind: "chat" }), message(102)]);

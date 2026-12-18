@@ -42,6 +42,16 @@ describe("Task form drafts across sidebar card switches", () => {
     expect(store.get("T-99")).toBe(EMPTY_TASK_FORM_DRAFT);
   });
 
+  it("keeps a new draft when an earlier submission returns on the same Task", () => {
+    const store = createTaskFormDraftStore();
+    store.chooseDecision("T-7", "approve", "second");
+    store.writeNote("T-7", "Wait for review.", "second");
+    store.clearDecision("T-7", "first");
+    expect(activeDecisionFor(store.get("T-7"), "second", true)).toEqual({ choice: "approve", note: "Wait for review." });
+    store.clearDecision("T-7", "second");
+    expect(store.get("T-7")).toBe(EMPTY_TASK_FORM_DRAFT);
+  });
+
   it("keeps typed text when collapsed with Esc, drops stale drafts when a new waiting request arrives, and clears on submit or sign-out", () => {
     const store = createTaskFormDraftStore();
     store.chooseDecision("T-12", "answer", "evt-1");

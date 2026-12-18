@@ -5,6 +5,7 @@
  * Nothing here is stored or guessed: no Task is taken to mean the goal is reached (that is the Doc's status line).
  */
 
+import { heldUpBy } from "./heldUp.ts";
 import type { TaskDto, TaskStatus, TaskWaitingOn } from "./tasks.ts";
 
 /** How the rows are grouped, in the order they are shown. */
@@ -30,7 +31,7 @@ export interface OutcomeRow {
   readonly group: OutcomeGroup;
   /** Whom it waits on now, and for what. */
   readonly waits?: { readonly who: string | null; readonly on: TaskWaitingOn; readonly since: string | null; readonly note: string | null } | undefined;
-  /** The Tasks it needs first that are not done. */
+  /** The Tasks it needs first that are not done, while they hold it up (`heldUpBy`): none while it waits. */
   readonly heldUpBy: readonly string[];
   readonly prs: readonly OutcomePr[];
   /** Every approval or refusal, the newest last. */
@@ -96,7 +97,7 @@ export function outcomeSummary(tasks: readonly TaskDto[], me: string, truncated 
       task,
       group: outcomeGroupOf(task, me),
       ...(waiting ? { waits: { who: task.waiting_for, on: task.waiting_on ?? "answer", since: task.waiting_since, note: task.waiting_note } } : {}),
-      heldUpBy: task.status === "done" || task.status === "canceled" ? [] : task.depends_on.filter((link) => link.status !== "done").map((link) => link.ref),
+      heldUpBy: heldUpBy(task).map((link) => link.ref),
       prs: prsOf(task, repos.size > 1),
       decisions: task.decisions,
     };

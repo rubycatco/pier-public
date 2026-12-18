@@ -390,6 +390,18 @@ describe("Doc folders", () => {
     expect([...openDocFolders(new Map([["pier/ops", true]]), null)]).toEqual(["pier/ops"]);
   });
 
+  it("starts a small tree with every folder open, and keeps a folder the reader closed closed", () => {
+    const tree = buildDocFolderTree(docs, { home: "all", status: "active" });
+    const all = [...openDocFolders(new Map(), undefined, tree)];
+    expect(all).toContain("pier");
+    expect([...openDocFolders(new Map([["pier", false]]), undefined, tree)]).not.toContain("pier");
+    const many = buildDocFolderTree(
+      Array.from({ length: 13 }, (_, index) => ({ ...docs[0]!, id: `many-${index}`, folder: `f${index}` })),
+      { home: "all", status: "active" },
+    );
+    expect([...openDocFolders(new Map(), undefined, many)]).toEqual([]);
+  });
+
   it("suggests every folder and those above them, and makes breadcrumbs", () => {
     expect(knownDocFolders(docs)).toEqual(["pier", "pier/design", "pier/release", "pierx", "plans"]);
     expect(docFolderCrumbs("pier/release")).toEqual([

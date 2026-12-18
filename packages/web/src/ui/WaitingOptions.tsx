@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/protocol";
 
+import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { optionLabel } from "../tasks/waitingOptions.ts";
 import { Icon, OUTLINE_BUTTON, PRIMARY_BUTTON } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
@@ -37,7 +38,7 @@ export function WaitingOptionButtons({
           ? await api.answerTask(task.ref, { answer: option.text, ...asked })
           : await api.decideTask(task.ref, option.decision === "approved" ? "approve" : "decline", { note: option.text, ...asked });
       queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], changed);
-      taskDrafts.clearDecision(task.ref);
+      taskDrafts.clearDecision(task.ref, requestKeyForTask(task));
       void queries.invalidateQueries({ queryKey: ["tasks"] });
       void queries.invalidateQueries({ queryKey: ["inbox"] });
     } catch (error) {

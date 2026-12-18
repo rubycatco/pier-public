@@ -65,7 +65,6 @@ export interface ChannelDetailsPaneProps {
   readonly threadInboxBySeq?: ReadonlyMap<number, InboxEntry> | undefined;
   readonly threadRunsBySeq?: ReadonlyMap<number, ThreadWorkingSummary> | undefined;
   readonly maximized: boolean;
-  readonly hidden?: boolean;
   readonly onOpenThread?: ((seq: number, opener?: HTMLElement | null) => void) | undefined;
   onOpenTask(taskRef: string, opener?: HTMLElement | null): void;
   onToggleMaximize(): void;
@@ -89,7 +88,6 @@ export function ChannelDetailsPane({
   threadInboxBySeq,
   threadRunsBySeq,
   maximized,
-  hidden = false,
   onOpenThread,
   onOpenTask,
   onToggleMaximize,
@@ -176,7 +174,6 @@ export function ChannelDetailsPane({
       maximizeLabel="Maximize channel details"
       restoreLabel="Restore channel details width"
       closeLabel="Close channel details"
-      hidden={hidden}
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >

@@ -19,8 +19,9 @@ const refresh = (queries: ReturnType<typeof useQueryClient>) => {
  * "Later" on an item waiting on the reader (T-687): a menu of three spans. The item moves under Later and comes back,
  * with a notification, when the span is over or when something new there needs the reader.
  */
-export function LaterMenu({ target, name, className = "" }: {
+export function LaterMenu({ target, name, className = "", iconOnly = false }: {
   readonly target: LaterTarget;
+  readonly iconOnly?: boolean;
   /** What is put off, for the button's accessible name: `T-12`, `#general`. */
   readonly name: string;
   readonly className?: string;
@@ -41,14 +42,14 @@ export function LaterMenu({ target, name, className = "" }: {
   return (
     <Menu.Root>
       <Menu.Trigger
-        aria-label={`Later: put off ${name}`}
+        aria-label={iconOnly ? `Remind me later about ${name}` : `Later: put off ${name}`}
         title="Remind me later"
         disabled={busy}
         data-later-menu={name}
         className={`${QUIET_BUTTON} relative h-7 shrink-0 gap-1 px-1.5 text-xs data-popup-open:bg-ink-100 dark:data-popup-open:bg-ink-800 ${className}`}
       >
         <Icon name="clock" className="size-3.5" />
-        <span className="max-[420px]:sr-only">Later</span>
+        {!iconOnly && <span className="max-[420px]:sr-only">Later</span>}
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="z-50 outline-none" sideOffset={4} align="end">

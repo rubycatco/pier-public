@@ -47,6 +47,15 @@ export function isImeComposing(event: KeyEventLike, composing = false): boolean 
   return composing || event.isComposing === true || event.key === "Process" || event.keyCode === 229;
 }
 
+/** Touch keyboards also send key events while editing. Look for navigation, modifiers or a key outside a field. */
+export function indicatesHardwareKeyboard(
+  event: KeyEventLike & { readonly isTrusted: boolean; readonly code: string },
+  options: { readonly composing: boolean; readonly editableTarget: boolean },
+): boolean {
+  if (!event.isTrusted || options.composing) return false;
+  return Boolean(event.metaKey || event.ctrlKey || event.altKey || event.key === "Tab" || (event.code && !options.editableTarget));
+}
+
 export interface CompositionTracker {
   onCompositionStart(): void;
   onCompositionEnd(): void;
@@ -165,7 +174,7 @@ export function enterKeyAction(event: KeyEventLike, options: EnterKeyOptions): E
 /**
  * Visual layering for `Escape` dismissal:
  * - `"overlay"` (tier 2): transient inner forms (`TaskDecisionForm`, Task closing note, `AskPanel`,
- *   link-revoke confirmation) and top-level floating inspection overlays (`MessageTracePane`).
+ *   link-revoke confirmation).
  * - `"pane"` (tier 1): right-hand sidebars (`Thread`, `TaskPane`, `ChannelDetailsPane`, DM `AgentDetails`)
  *   and full-area Doc public preview.
  *

@@ -1,6 +1,6 @@
 /**
  * What needs an agent but got no Run in the last pass, and why: a full machine,
- * a pause after failures, a machine that is away, and the like. Without this a
+ * a wait after a failure there, a machine that is away, and the like. Without this a
  * message that wakes nobody looks the same as one nobody noticed.
  *
  * Kept in memory only and replaced whole by every pass, so it is never older
@@ -22,7 +22,7 @@ export type WaitCause =
   | { readonly reason: "runner_offline"; readonly runnerId: string }
   /** Its machine is connected but paused (runnerPause.ts): by an owner, or by an upgrade of its daemon. */
   | { readonly reason: "runner_paused"; readonly runnerId: string; readonly by: RunnerPauseDto["by"] }
-  /** Its Runs kept failing; it is tried again at `until`. */
+  /** Its last Run in the conversation failed; it is tried again at `until`. */
   | { readonly reason: "backoff"; readonly until: Date }
   /** The account of its runtime on its machine waits for a limit. */
   | { readonly reason: "usage_limit"; readonly runnerId: string; readonly runtime: string }

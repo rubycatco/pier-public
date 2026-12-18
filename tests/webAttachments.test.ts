@@ -1,13 +1,109 @@
 import { expect } from "vitest";
 
-import type { ReadMessagesResponse } from "../packages/shared/src/protocol/index.ts";
+import type { AttachmentResponse, ReadMessagesResponse, SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+import type { WebStack } from "./web/stack.ts";
 import { buildSolidPng } from "./web/png.ts";
 
 /** A picture fetched as its smaller copy, to show it in place (T-822). */
 const isPreview = (url: string) => new URL(url).searchParams.get("preview") === "1";
 
+async function uploadChart(web: WebStack, name: string) {
+  const query = new URLSearchParams({ to: `#${name}`, name: "chart.png" });
+  const response = await fetch(`${web.server.url}/api/attachments?${query}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${web.workspace.owner.token}`, "content-type": "image/png" },
+    body: new Uint8Array(buildSolidPng(800, 400)),
+  });
+  expect(response.status).toBe(201);
+  return (await response.json() as AttachmentResponse).attachment;
+}
+
 describeWeb("Chat attachments", () => {
+  it("reserves the picture before its bytes arrive and fetches distant images only on scroll", async ({ web }) => {
+    const name = "image-scroll";
+    await web.api("POST", "/api/channels", { name, private: false, members: [] });
+    const path = `/api/conversations/%23${name}/messages`;
+    const post = (content: string) => web.api("POST", path, { content });
+    const far = await uploadChart(web, name);
+    const near = await uploadChart(web, name);
+    await post(far.markdown);
+    for (let i = 0; i < 20; i++) await post(`Scroll past message ${i} to see the previous chart.
+
+Another paragraph.`);
+    await post(near.markdown);
+    await post("After the chart.");
+    await web.api("GET", path);
+
+    const context = await web.browser.newContext({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block",
+    });
+    const gate = Promise.withResolvers<void>();
+    try {
+      const page = await context.newPage();
+      await web.signIn(page);
+      const requested: string[] = [];
+      await page.route("**/api/attachments/*/chart.png?*", async (route) => {
+        requested.push(new URL(route.request().url()).pathname);
+        await gate.promise;
+        await route.continue();
+      });
+      await page.goto(`${web.server.url}/#/c/${name}`);
+      const box = page.locator("[data-message-scroller]");
+      await expect.poll(() => requested).toEqual([near.path]);
+      const chart = box.locator("button[data-sized-image]").last();
+      const before = await chart.boundingBox();
+      expect(before!.height).toBeCloseTo(before!.width / 2, 0);
+      const height = await box.evaluate((el) => el.scrollHeight);
+      gate.resolve();
+      await chart.locator("img").waitFor();
+      await chart.locator("img").evaluate("img => img.decode()");
+      expect(await chart.boundingBox()).toEqual(before);
+      expect(await box.evaluate((el) => el.scrollHeight)).toBe(height);
+      expect(requested).toEqual([near.path]);
+      await box.evaluate((el) => { el.scrollTop = 0; });
+      await expect.poll(() => requested).toEqual([near.path, far.path]);
+      await box.locator("button[data-sized-image]").first().locator("img").waitFor();
+    } finally {
+      gate.resolve();
+      await context.close();
+    }
+  }, 45_000);
+
+  it("reserves space for both the starting picture and a reply picture before either downloads", async ({ web }) => {
+    const name = "image-thread";
+    await web.api("POST", "/api/channels", { name, private: false, members: [] });
+    const root = await uploadChart(web, name);
+    const reply = await uploadChart(web, name);
+    const { message } = await web.api<SendMessageResponse>("POST", `/api/conversations/%23${name}/messages`, { content: root.markdown });
+    await web.api("POST", `/api/conversations/%23${name}%3A${message.conv_seq}/messages`, { content: reply.markdown });
+    const context = await web.browser.newContext({ serviceWorkers: "block" });
+    const gate = Promise.withResolvers<void>();
+    try {
+      const page = await context.newPage();
+      await web.signIn(page);
+      await page.route("**/api/attachments/*/chart.png?*", async (route) => {
+        await gate.promise;
+        await route.continue();
+      });
+      await page.goto(`${web.server.url}/#/c/${name}%3A${message.conv_seq}`);
+      const thread = page.locator("[data-message-scroller]:has([data-thread-root-card])");
+      const charts = thread.locator("button[data-sized-image]");
+      await thread.waitFor();
+      await expect.poll(() => charts.count()).toBe(2);
+      const heights = () => charts.evaluateAll((buttons) => buttons.map((button) => button.getBoundingClientRect().height));
+      const before = await heights();
+      expect(Math.min(...before)).toBeGreaterThan(0);
+      gate.resolve();
+      await expect.poll(() => charts.locator("img").count()).toBe(2);
+      await charts.locator("img").evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
+      expect(await heights()).toEqual(before);
+    } finally {
+      gate.resolve();
+      await context.close();
+    }
+  });
+
   it("retries just the failed upload, restores the draft, and sends ordered Markdown for the same conversation", async ({ web }) => {
     const context = await web.browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
     try {

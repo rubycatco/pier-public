@@ -8,7 +8,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
-  actorRow,
   createActor,
   joinConversation,
   messagesOf,
@@ -276,19 +275,20 @@ describe("a Run whose runtime stops reporting", () => {
       [workspace.agent.handle, "event", "Run failed (its daemon stopped reporting). Pier will try again in 1 s."],
       [workspace.agent.handle, "chat", "seen 1; on it"],
     ]);
-    expect(await actorRow(stack.database.db, workspace.agentId)).toMatchObject({ consecutiveFailures: 0, wakeBackoffUntil: null });
+    expect(all.map((run) => run.retryAt !== null)).toEqual([true, false]);
   });
 });
 
 describe("a daemon that is restarted while its agent is at work", () => {
-  it("ends the Run without holding it against the agent, and the agent is woken again by the new daemon", async () => {
+  it("leaves the turn running, and the new daemon takes the Run over, whose answer comes once (T-1138)", async () => {
     let turns = 0;
+    let finish: (() => void) | undefined;
     stack = await startStack({
       agent: async (agent) => {
         turns += 1;
-        // The first turn is still running when the daemon shuts down.
-        if (turns === 1) await new Promise((resolve) => agent.turn.signal.addEventListener("abort", resolve));
-        else await answering(agent);
+        // The turn is still running when the daemon shuts down, and ends once the next daemon has taken it over.
+        await new Promise<void>((resolve) => (finish = resolve));
+        await answering(agent);
       },
     });
     const { workspace } = stack;
@@ -296,15 +296,16 @@ describe("a daemon that is restarted while its agent is at work", () => {
     await stack.asOwner("send", stack.channel, `@${workspace.agent.handle} long job`);
     await eventually(async () => (turns === 1 ? true : undefined), "the first turn to begin");
     await stack.restartDaemon();
+    finish?.();
     const found = await untilChat(2);
     await untilQuiet();
 
-    expect((await allRuns()).map((run) => run.status)).toEqual(["stopped", "idle"]);
+    expect(turns).toBe(1);
+    expect((await allRuns()).map((run) => [run.status, run.retryAt])).toEqual([["idle", null]]);
     expect(found.map((message) => [message.sender, message.kind, message.content])).toEqual([
       [workspace.owner.handle, "chat", `@${workspace.agent.handle} long job`],
       [workspace.agent.handle, "chat", "seen 1; on it"],
     ]);
-    expect(await actorRow(stack.database.db, workspace.agentId)).toMatchObject({ consecutiveFailures: 0, wakeBackoffUntil: null });
   });
 });
 
@@ -592,15 +593,15 @@ describe("a Run's transcript", () => {
     expect(refused?.code).toBe(1);
     expect(refused?.stderr).toMatch(/Only the owner, or an agent the owner made an admin, can read a Run's transcript/);
 
-    // The daemon keeps it on its machine, past its own restart, which ended the runtime; from entry 1 on leaves out the input.
+    // The daemon keeps it on its machine, past its own restart, which the Run outlives (T-1138); from entry 1 on leaves out the input.
     await stack.restartDaemon();
     const later = await eventually(async () => {
       const read = await stack.asOwner("runs", "logs", runId, "--after", "1", "--json");
       return read.code === 0 ? (JSON.parse(read.stdout) as { first: number; entries: { kind: string }[]; total: number }) : undefined;
     }, "the restarted daemon to answer");
     expect(later.first).toBe(1);
-    expect(later.entries.map((entry) => entry.kind)).toEqual(["reasoning", "text", "tool", "turn_ended", "exited"]);
-    expect(later.total).toBe(6);
+    expect(later.entries.map((entry) => entry.kind)).toEqual(["reasoning", "text", "tool", "turn_ended"]);
+    expect(later.total).toBe(5);
 
     // Without the daemon, the server has nothing to show.
     await stack.daemon.close();

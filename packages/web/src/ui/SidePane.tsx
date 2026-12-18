@@ -6,39 +6,28 @@ import {
   useState,
   useSyncExternalStore,
   type CSSProperties,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 
-import type { EscapeLayerTier } from "../keyboard.ts";
 import {
-  draggedSidePaneWidth,
+  clampSidePaneWidth,
   maxDockedSidePaneWidth,
   maxSidePaneWidth,
   MIN_SIDE_PANE_WIDTH,
   resolveSidePaneWidth,
+  SIDE_PANE_KEY_STEP,
   sidePaneMainClass,
   sidePaneSectionClass,
   sidePaneWidthStore,
-  steppedSidePaneWidth,
 } from "../sidePane.ts";
 import { BackLink, HEADER, Icon, ICON_BUTTON, PAGE_TITLE } from "./bits.tsx";
 import { MoreMenu, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { ResizeHandle } from "./ResizeHandle.tsx";
 
 export { sidePaneMainClass };
-
-interface ActiveDrag {
-  readonly pointerId: number;
-  readonly startX: number;
-  readonly startWidth: number;
-  readonly containerWidth: number;
-  moved: boolean;
-  exitedMaximize: boolean;
-}
 
 export interface SidePaneProps {
   readonly ariaLabel: string;
@@ -59,10 +48,6 @@ export interface SidePaneProps {
   readonly maximizeLabel: string;
   readonly restoreLabel: string;
   readonly closeLabel: string;
-  /** Kept mounted while another floating pane (such as a message debug trace) temporarily takes its place. */
-  readonly hidden?: boolean;
-  /** Layer tier in the workspace Escape stack (`"overlay"` for trace panes stacked above another sidebar). */
-  readonly escapeTier?: EscapeLayerTier;
   onToggleMaximize(): void;
   onClose(): void;
   readonly children: ReactNode;
@@ -88,8 +73,6 @@ export function SidePane({
   maximizeLabel,
   restoreLabel,
   closeLabel,
-  hidden = false,
-  escapeTier = "pane",
   onToggleMaximize,
   onClose,
   children,
@@ -98,11 +81,9 @@ export function SidePane({
   const { docked, setDocked } = usePane();
   const customWidth = useSyncExternalStore(subscribeWidth, getWidthSnapshot);
   const paneRef = useRef<HTMLElement>(null);
-  const dragRef = useRef<ActiveDrag | undefined>(undefined);
-  const [dragging, setDragging] = useState(false);
   const [containerWidth, setContainerWidth] = useState(0);
 
-  useEscapeLayer(!hidden, onClose, escapeTier);
+  useEscapeLayer(true, onClose);
 
   const measureContainer = useCallback(() => {
     const parent = paneRef.current?.parentElement;
@@ -111,105 +92,20 @@ export function SidePane({
     }
   }, []);
 
-  useLayoutEffect(() => {
-    if (!hidden) measureContainer();
-  }, [hidden, measureContainer]);
+  useLayoutEffect(measureContainer, [measureContainer]);
 
   useEffect(() => {
-    if (hidden) return;
     const parent = paneRef.current?.parentElement;
     if (parent === null || parent === undefined || typeof ResizeObserver === "undefined") return;
     const observer = new ResizeObserver(() => setContainerWidth(parent.clientWidth));
     observer.observe(parent);
     return () => observer.disconnect();
-  }, [hidden]);
-
-  useEffect(() => {
-    if (!dragging) return;
-    const previousCursor = document.body.style.cursor;
-    const previousUserSelect = document.body.style.userSelect;
-    document.body.style.cursor = "col-resize";
-    document.body.style.userSelect = "none";
-    return () => {
-      document.body.style.cursor = previousCursor;
-      document.body.style.userSelect = previousUserSelect;
-    };
-  }, [dragging]);
-
-  // Once a drag has moved the handle away, WebKit looks for something to drag where the press began: a link of the page
-  // the pane uncovered there would start a drag of its own, and the resize would stop halfway (T-1049).
-  useEffect(() => {
-    const keepResizing = (event: DragEvent): void => {
-      if (dragRef.current !== undefined) event.preventDefault();
-    };
-    window.addEventListener("dragstart", keepResizing, true);
-    return () => window.removeEventListener("dragstart", keepResizing, true);
   }, []);
 
   const maxWidth = maximized ? maxSidePaneWidth(containerWidth) : maxDockedSidePaneWidth(containerWidth);
   const effectiveWidth = resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth });
 
-  const onHandlePointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    if (event.button !== 0) return;
-    const liveContainerWidth = paneRef.current?.parentElement?.clientWidth ?? containerWidth;
-    const livePaneWidth =
-      paneRef.current?.getBoundingClientRect().width ??
-      resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth: liveContainerWidth });
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startWidth: Math.round(livePaneWidth),
-      containerWidth: liveContainerWidth,
-      moved: false,
-      exitedMaximize: false,
-    };
-    event.currentTarget.setPointerCapture(event.pointerId);
-  };
-
-  const onHandlePointerMove = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const drag = dragRef.current;
-    if (drag === undefined || drag.pointerId !== event.pointerId) return;
-    if (!drag.moved && event.clientX === drag.startX) return;
-    if (!drag.moved) {
-      drag.moved = true;
-      setDragging(true);
-    }
-    const next = draggedSidePaneWidth(drag.startWidth, drag.startX, event.clientX, drag.containerWidth);
-    sidePaneWidthStore.set(next);
-    if (maximized && !drag.exitedMaximize) {
-      drag.exitedMaximize = true;
-      onToggleMaximize();
-    }
-  };
-
-  const endDrag = (event: ReactPointerEvent<HTMLDivElement>): void => {
-    const drag = dragRef.current;
-    if (drag === undefined || drag.pointerId !== event.pointerId) return;
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
-    dragRef.current = undefined;
-    setDragging(false);
-  };
-
-  const onHandleDoubleClick = (): void => {
-    dragRef.current = undefined;
-    setDragging(false);
-    sidePaneWidthStore.reset();
-    if (maximized) onToggleMaximize();
-  };
-
-  const onHandleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>): void => {
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
-    const liveContainerWidth = paneRef.current?.parentElement?.clientWidth ?? containerWidth;
-    const current = resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth: liveContainerWidth });
-    const next = steppedSidePaneWidth(current, event.key, liveContainerWidth);
-    if (next === undefined) return;
-    event.preventDefault();
-    event.stopPropagation();
-    sidePaneWidthStore.set(next);
-    if (maximized) onToggleMaximize();
-  };
+  const liveContainerWidth = (): number => paneRef.current?.parentElement?.clientWidth ?? containerWidth;
 
   const customStyle: CSSProperties | undefined =
     !maximized && customWidth !== undefined
@@ -223,34 +119,27 @@ export function SidePane({
       data-side-pane={maximized ? "maximized" : docked ? "docked" : "floating"}
       aria-label={ariaLabel}
       style={customStyle}
-      className={`${sidePaneSectionClass({ docked, hidden, maximized, hasCustomWidth: customWidth !== undefined })} ${className}`}
+      className={`${sidePaneSectionClass({ docked, maximized, hasCustomWidth: customWidth !== undefined })} ${className}`}
     >
-      <div
-        role="separator"
-        tabIndex={0}
-        aria-label="Resize side panel"
-        aria-orientation="vertical"
-        aria-valuemin={MIN_SIDE_PANE_WIDTH}
-        aria-valuemax={maxWidth}
-        aria-valuenow={effectiveWidth}
-        title="Drag to resize; double-click to reset width"
-        onPointerDown={onHandlePointerDown}
-        onPointerMove={onHandlePointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onDoubleClick={onHandleDoubleClick}
-        onKeyDown={onHandleKeyDown}
-        className="group/resize absolute inset-y-0 -left-1.5 z-10 w-3 cursor-col-resize touch-none select-none focus-visible:outline-none max-lg:hidden"
-      >
-        <span
-          aria-hidden="true"
-          className={`pointer-events-none absolute inset-y-0 left-[5px] w-0.5 transition-colors ${
-            dragging
-              ? "bg-signal-500"
-              : "bg-transparent group-hover/resize:bg-signal-500/80 group-focus-visible/resize:bg-signal-500"
-          }`}
-        />
-      </div>
+      <ResizeHandle
+        label="Resize side panel"
+        grows="left"
+        value={effectiveWidth}
+        min={MIN_SIDE_PANE_WIDTH}
+        max={maxWidth}
+        step={SIDE_PANE_KEY_STEP}
+        measure={() => paneRef.current?.getBoundingClientRect().width ?? effectiveWidth}
+        // Resizing a maximized panel restores it at the new width, once per drag.
+        onStart={() => {
+          if (maximized) onToggleMaximize();
+        }}
+        onResize={(width) => sidePaneWidthStore.set(clampSidePaneWidth(width, liveContainerWidth()))}
+        onReset={() => {
+          sidePaneWidthStore.reset();
+          if (maximized) onToggleMaximize();
+        }}
+        className="absolute inset-y-0 -left-1.5 max-lg:hidden"
+      />
       <header className={`${HEADER} max-sm:flex-nowrap`}>
         {backHref !== undefined ? (
           <BackLink href={backHref} label={backLabel} until="lg" className={PHONE_TAP} onClick={(event) => {

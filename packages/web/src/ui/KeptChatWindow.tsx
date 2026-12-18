@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 
 import { Minus, SquareArrowOutUpRight } from "lucide-react";
 import { chatPlacement, chatUnread, chatView, type KeptChat } from "../messages/keptChat.ts";
-import { paneHref, traceHash } from "../paneRoute.ts";
+import { paneHref } from "../paneRoute.ts";
 import { hashForTarget, isPlainLeftClick, navigateHash, placeFromHash } from "../routes.ts";
 import { Avatar, Icon, ICON_BUTTON, PAGE_TITLE } from "./bits.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
@@ -14,7 +14,7 @@ import { useActors, useChannels, useDesktopSidebarLayout, useInbox, useLocationH
 type Placement = ReturnType<typeof chatPlacement>;
 const modalSelector = '[role="dialog"][aria-modal="true"]:not([data-closed])';
 
-/** Watch the actual panel edges, including a custom width, a split, a trace and a Doc's own comments. */
+/** Watch the actual panel edges, including a custom width, a split and a Doc's own comments. */
 function usePlacement(hash: string) {
   const [layout, setLayout] = useState<Placement>();
   useLayoutEffect(() => {
@@ -184,15 +184,7 @@ export function KeptChatWindow({ chat, change, setCover, children }: {
     return !desktop && slot ? createPortal(button, slot) : button;
   }
 
-  const controls = {
-    ...pane, trace: undefined, floating: false, show,
-    inspect(message, where, trigger) {
-      if (pane.open || full || !paneHref(pane.base, hashForTarget(target))) {
-        const id = typeof message === "string" ? message : message.id;
-        window.open(traceHash(hashForTarget(target), id), "_blank", "noopener");
-      } else pane.inspect(message, where, trigger);
-    },
-  } satisfies typeof pane;
+  const controls = { ...pane, floating: false, show };
   const content = (
     <section
       data-kept-chat tabIndex={-1} ref={panel} aria-label={`Kept chat with ${label}`}

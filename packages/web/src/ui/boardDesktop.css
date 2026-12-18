@@ -1,0 +1,71 @@
+/* Keep the three columns on scoped Boards aligned with the headings when the pane leaves enough room. */
+.board-request-head > span[aria-hidden] { display: none; }
+
+.board-requests {
+  border-block: 1px solid light-dark(var(--color-ink-200), var(--color-ink-700));
+  > li + li { border-top: 1px solid light-dark(var(--color-ink-200), var(--color-ink-700)); }
+}
+[data-waiting-requests] + .board-requests { border-top: 0; }
+
+.board-request {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: .375rem;
+  padding: .625rem .1875rem;
+  overflow-wrap: anywhere;
+
+  .board-request-title { font-size: .875rem; line-height: 1.35; }
+  &[data-urgent] .board-request-title { font-size: 1rem; }
+  [data-task-stage] { margin-top: .25rem; }
+}
+
+.board-request-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .1875rem .375rem;
+  margin-top: .1875rem;
+  font-size: .71875rem;
+  line-height: 1.0625rem;
+
+  [data-later-menu] { width: 1.5rem; height: 1.375rem; padding: 0; }
+  .board-unread { display: inline-flex; align-items: center; gap: .1875rem; }
+}
+
+.board-request [data-board-prompt] {
+  line-height: 1.125rem;
+  .markdown { line-height: inherit; }
+  a[data-pier-ref] { display: inline-block; max-width: 100%; vertical-align: top; }
+}
+
+.board-replies {
+  min-width: 0;
+  gap: .375rem;
+  button { max-width: 100%; }
+  button > span[aria-hidden] { white-space: nowrap; }
+}
+
+.board-folds {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .375rem 1rem;
+  details { margin: 0; max-width: 100%; }
+  details[open] { flex-basis: 100%; }
+  summary { width: fit-content; max-width: 100%; }
+}
+
+/* A floating pane keeps the desk wide. A pinned pane can narrow it to 320px on the same screen. */
+@container desk (width >= 45rem) {
+  .board-request-head, .board-request {
+    display: grid;
+    align-items: center;
+    grid-template-columns: minmax(0, 31fr) minmax(0, 44fr) minmax(0, 25fr);
+    column-gap: 1.125rem;
+    padding-inline: .1875rem;
+  }
+  .board-request-head > span[aria-hidden] { display: block; }
+  .board-request {
+    padding-block: .375rem;
+    .board-request-title { font-size: .84375rem; line-height: 1.125rem; }
+  }
+}

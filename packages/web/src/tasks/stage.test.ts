@@ -112,7 +112,12 @@ describe("taskStage", () => {
       merged_prs: [merged(502, { while_open: true }), merged(505, { while_open: true })],
       depends_on: [{ ref: "T-910", title: "Release", status: "in_progress" }],
     });
-    expect(line(waiting)).toBe("Claimed ✓ → Merged #502 #505 ✓ → Waiting outside Pier (now): 等待 T-910 发布，再确认头像上线。 · needs T-910 first, 3h → Done");
+    // A waiting Task is on its wait, not held up by what it needs first (T-1150); the note itself names T-910.
+    expect(line(waiting)).toBe("Claimed ✓ → Merged #502 #505 ✓ → Waiting outside Pier (now): 等待 T-910 发布，再确认头像上线。, 3h → Done");
+    // Back at work with T-910 still not done, T-910 holds it up again.
+    expect(line({ ...waiting, status: "in_progress", waiting_on: null, waiting_note: null, waiting_since: null })).toBe(
+      "Claimed ✓ → Merged #502 #505 ✓ → Working (now): needs T-910 first → Done",
+    );
     // T-909:34: the Task it needed is done, so that goes; it still waits until the agent says otherwise.
     expect(line({ ...waiting, depends_on: [{ ref: "T-910", title: "Release", status: "done" }] })).toBe(
       "Claimed ✓ → Merged #502 #505 ✓ → Waiting outside Pier (now): 等待 T-910 发布，再确认头像上线。, 3h → Done",

@@ -1,14 +1,24 @@
 /**
- * Reply previews under the messages of a channel or a direct conversation (T-655). `/threads` itself stays light (counts,
- * last reply time, repliers) and is fetched again on any new message anywhere; the previews come from
- * `/threads?previews=<seq>,…` only for the threads under messages that are loaded, at most 50 at a time, and only
- * again for a thread whose count or last reply time has changed since. A message elsewhere costs no preview. A Task
- * that ended after the last reply is part of the preview (T-1051), so entries other than replies count too.
+ * A channel page brings its own reply previews. Live changes and the channel details pane still use the
+ * lighter list of threads. Fetch just the changed previews from `/threads?previews=…`, in groups of 50.
  */
 
 import type { MessageDto, TaskReportDto, ThreadReplyPreview, ThreadsResponse } from "@pier/shared/protocol";
 
 import { stillEnded, type KnownTasks } from "./taskReports.ts";
+
+/** A page can arrive after a live refresh or before it. The larger entry count wins either way. */
+export function pageThreads(summaries: ThreadsResponse["threads"] | undefined, live?: ThreadsResponse | null) {
+  const listed = new Map(live?.threads.map((thread) => [thread.seq, thread]));
+  const previews = new Map<number, CachedPreview>();
+  for (const summary of summaries ?? []) {
+    const { seq } = summary;
+    const current = listed.get(seq);
+    if (!current || current.replies < summary.replies) listed.set(seq, summary);
+    previews.set(seq, { stamp: previewStamp(summary), replies: summary.latest_replies ?? [], report: summary.latest_report });
+  }
+  return { listed, previews };
+}
 
 /** `?previews=` takes at most this many message numbers. */
 export const MAX_PREVIEW_BATCH = 50;

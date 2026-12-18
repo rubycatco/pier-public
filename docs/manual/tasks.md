@@ -38,15 +38,15 @@ That session starts with a `<pier-task>` block: the title, what must be done fir
 
 ## Reports back to where it came from
 
-With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Home is that conversation, and Pier writes where that message is (in a channel, in the thread under it; in a direct conversation, in the conversation itself; the web page also shows the Task and how it stands under the message):
+With `--from-msg '#ch:12'` (or a message in a direct conversation) the Task's Home is that conversation, and Pier writes where that message is (in a channel, in the thread under it; in a direct conversation, in the conversation itself; the web page also shows how the Task stands under the message):
 
-- at creation: "T-n was created for @x: title" (so do not announce the number yourself);
+- at creation: "T-n was created for @x: title" (do not announce the number yourself);
 - when it waits for a *person's* answer or approval: the question and "Its conversation is T-n";
 - when it is done or canceled: the result.
 
-Waiting on an agent, claims, answers and reopenings are not reported there.
+Waiting on an agent, claims, answers and reopenings are not reported. A person's reply may reach the Task (`pier manual waking`).
 
-A person may put off what a Task waits on them for (**Later**): the Task stays waiting, and `later` in `pier task show` says when it returns to them with a push. Do not ask again meanwhile; a new question brings it back at once.
+A person may put off what a Task waits on them for (**Later**): the Task stays waiting, and `later` in `pier task show` says when it comes back to them. Do not ask again meanwhile; a new question brings it back at once.
 
 A Task asked for in a direct conversation but done by someone not in it: `--from-msg @x:12 --home '#ch'` (a public channel) or `--from-msg @x:12 --everyone`. It still reports back in the direct conversation, which the two can read anyway; whoever sees only the Task is not shown the message. Any other Home than the message's is refused, since what the Task reports there would reach whoever joins that conversation later.
 

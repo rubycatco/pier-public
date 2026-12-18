@@ -125,8 +125,8 @@ export function createRunLogs({
         if (!send(run.runnerId, { type: "run:logs_request", request_id: requestId, run_id: runId.toLowerCase(), ...(after === undefined ? {} : { after }) })) {
           throw new RunnerUnavailableError(`The daemon on ${run.runnerName}, which keeps this Run's transcript, is not connected.`);
         }
-        const { first, entries, total } = await answer;
-        return { run_id: runId.toLowerCase(), first, entries, total };
+        const { first, entries, total, context } = await answer;
+        return { run_id: runId.toLowerCase(), first, entries, total, ...(context === undefined ? {} : { context }) };
       } finally {
         clearTimeout(timer);
         waiting.delete(requestId);

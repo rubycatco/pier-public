@@ -48,7 +48,7 @@ export type WakeTraceStep = (typeof WAKE_TRACE_STEPS)[number];
  * - `no_runner`: it has no runtime or no machine set.
  * - `runner_offline`: its machine is not connected, or is draining.
  * - `runner_paused`: its machine is connected but paused, by an owner or for an upgrade (`detail.by`).
- * - `backoff`: its Runs kept failing; `detail.until` says when it is tried again.
+ * - `backoff`: its last Run in the conversation failed; `detail.until` says when it is tried again.
  * - `usage_limit`: the account of its runtime on its machine waits for a limit.
  * - `no_slot`, `no_task_slot`: as many Runs as the machine allows are at work (for Tasks: as many as allowed for Tasks).
  * - `busy`: its one Run outside its Tasks is at work in another conversation.

@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
-import { groupTaskView, parseTaskView, TASK_VIEW_LANGUAGE, TASK_VIEW_LIMIT, type TaskDto, type TaskView } from "@pier/shared/protocol";
+import { groupTaskView, parseTaskView, TASK_VIEW_LIMIT, type TaskDto, type TaskView } from "@pier/shared/protocol";
 
 import { hashForTarget, navigateHash } from "../routes.ts";
 import { cardFor } from "../tasks/board.ts";
@@ -10,15 +10,14 @@ import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
 import { PaneContext, widePaneLayout } from "../ui/PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, useSession } from "../ui/session.ts";
 import { useLiveWork } from "../ui/useLiveWork.ts";
-import { blockSource, type MarkdownNode } from "./diagram.ts";
 
 /**
- * A Doc's `pier-view` block (T-705, a trial; `taskView.ts` in the shared protocol) shown as the Tasks it selects,
+ * A `pier-view` block (T-705, a trial; `taskView.ts` in the shared protocol) shown as the Tasks it selects,
  * live, in Board cards that answer nothing: a Task is answered on its own page. What is wrong with the block, or
  * that nothing matches, is said under its source. Notes go after the code, never before it: text before the code
  * in the block would shift every quote of its source (`docSelection.ts`). `code` is the block as code.
  */
-function TaskViewFigure({ source, code }: { readonly source: string; readonly code: ReactNode }) {
+export function TaskViewFigure({ source, code }: { readonly source: string; readonly code: ReactNode }) {
   const parsed = useMemo(() => parseTaskView(source), [source]);
   const [showSource, setShowSource] = useState(false);
   if (!parsed.ok) return <Noted code={code} note={parsed.message} tone="error" />;
@@ -131,16 +130,4 @@ function Groups({ view, tasks, truncated }: { readonly view: TaskView; readonly 
       {truncated && <p className="mt-1 text-xs text-ink-500 dark:text-ink-300">Only the {TASK_VIEW_LIMIT} newest matching Tasks are shown.</p>}
     </div>
   );
-}
-
-/**
- * A Doc's `pier-view` block shown as its Tasks, or undefined for any other block (`DocReadingOptions.richBlock`).
- * Only a fence at the first column of its line makes a view: one in a quote or a list item is code, as `pier doc show`
- * reads it (`taskViewBlocks`).
- */
-export function taskViewFor(node: MarkdownNode | undefined, code: ReactNode): ReactNode | undefined {
-  const { position } = (node ?? {}) as { readonly position?: { readonly start?: { readonly column?: number } } };
-  if (position?.start?.column !== 1) return undefined;
-  const source = blockSource(node, TASK_VIEW_LANGUAGE);
-  return source === undefined ? undefined : <TaskViewFigure key={source} source={source} code={code} />;
 }

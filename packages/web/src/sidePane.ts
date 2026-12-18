@@ -1,8 +1,9 @@
 /**
- * Sizing, layout classes, keyboard/pointer resize math, and `localStorage`
- * persistence for the right-hand `SidePane` shared by channel threads, Task
- * workrooms, channel details, and message wake-trace timelines.
+ * Sizing, layout classes and the saved width of the right-hand `SidePane` shared by channel threads, Task
+ * workrooms and channel details. Dragging and storage are shared with other panes (`paneResize.ts`).
  */
+
+import { createWidthStore } from "./paneResize.ts";
 
 export const SIDE_PANE_WIDTH_STORAGE_KEY = "pier.sidePaneWidth";
 
@@ -24,12 +25,10 @@ const FLOATING_CAP = 600;
 /** Maximized overlay width of `SidePane` as a fraction of the main workspace container. */
 export const MAX_SIDE_PANE_RATIO = 0.9;
 
-/** Width adjustment per `ArrowLeft` or `ArrowRight` key press on the resize handle, in CSS pixels. */
+/** Width adjustment per `ArrowLeft` (wider) or `ArrowRight` (narrower) key press on the resize handle, in CSS pixels. */
 export const SIDE_PANE_KEY_STEP = 32;
 
 const MAX_STORED_SIDE_PANE_WIDTH = 10_000;
-
-export type SidePaneStorage = Pick<Storage, "getItem" | "setItem" | "removeItem">;
 
 /**
  * Classes for the primary workspace pane alongside (or, when maximized, underneath)
@@ -42,16 +41,13 @@ export const sidePaneMainClass = (open: boolean): string => (!open ? "flex flex-
 /** Desktop panels float by default. Only a deliberate split takes space from the main column. */
 export function sidePaneSectionClass({
   docked = false,
-  hidden = false,
   maximized,
   hasCustomWidth,
 }: {
   readonly docked?: boolean;
-  readonly hidden?: boolean | undefined;
   readonly maximized: boolean;
   readonly hasCustomWidth: boolean;
 }): string {
-  const visibility = hidden ? "hidden" : "flex";
   const base =
     "min-h-0 min-w-0 w-full flex-1 flex-col bg-ink-50 outline-none focus-visible:outline-none max-lg:max-w-full max-lg:overflow-x-hidden lg:flex-none lg:border-l lg:border-ink-200 dark:bg-ink-900 lg:dark:border-ink-800";
   const overlay =
@@ -60,7 +56,7 @@ export function sidePaneSectionClass({
     : hasCustomWidth ? "lg:w-[var(--side-pane-width)] lg:min-w-80 lg:max-w-[min(90%,calc(100%-20rem))]"
     : docked ? "lg:w-[42%] lg:min-w-80 lg:max-w-[min(34rem,calc(100%-20rem))]"
     : "lg:w-[46%] lg:min-w-80 lg:max-w-[min(600px,calc(100%-20rem))]";
-  return `${visibility} ${base} ${docked && !maximized ? "lg:relative" : overlay} ${width}`;
+  return `flex ${base} ${docked && !maximized ? "lg:relative" : overlay} ${width}`;
 }
 
 /** Maximized overlay pixel width of `SidePane` (90% of `containerWidth`, at least 320px). */
@@ -115,126 +111,9 @@ export function resolveSidePaneWidth({
   return defaultSidePaneWidth(containerWidth, docked);
 }
 
-/**
- * Width resulting from dragging the left-edge resize handle from `startX` to `currentX`.
- * Because the pane is anchored on the right, dragging left (`currentX < startX`) widens it.
- */
-export function draggedSidePaneWidth(
-  startWidth: number,
-  startX: number,
-  currentX: number,
-  containerWidth: number,
-): number {
-  return clampSidePaneWidth(startWidth + (startX - currentX), containerWidth);
-}
-
-/**
- * Width resulting from pressing `ArrowLeft` (widen by 32px) or `ArrowRight` (narrow by 32px)
- * while the left-edge resize handle is focused, or `undefined` for unrelated keys.
- */
-export function steppedSidePaneWidth(
-  currentWidth: number,
-  key: string,
-  containerWidth: number,
-): number | undefined {
-  if (key === "ArrowLeft") return clampSidePaneWidth(currentWidth + SIDE_PANE_KEY_STEP, containerWidth);
-  if (key === "ArrowRight") return clampSidePaneWidth(currentWidth - SIDE_PANE_KEY_STEP, containerWidth);
-  return undefined;
-}
-
-function defaultStorage(): SidePaneStorage | undefined {
-  try {
-    return globalThis.localStorage;
-  } catch {
-    return undefined;
-  }
-}
-
-function parseStoredWidth(raw: string | null): number | undefined {
-  if (raw === null || raw.trim() === "") return undefined;
-  const parsed = Number(raw);
-  if (!Number.isFinite(parsed) || parsed <= 0) return undefined;
-  return Math.min(MAX_STORED_SIDE_PANE_WIDTH, Math.max(MIN_SIDE_PANE_WIDTH, Math.round(parsed)));
-}
-
-/** Reads the saved `SidePane` pixel width from `localStorage`, returning `undefined` when unset or unavailable. */
-export function loadSidePaneWidth(storage: SidePaneStorage | undefined = defaultStorage()): number | undefined {
-  if (storage === undefined) return undefined;
-  try {
-    return parseStoredWidth(storage.getItem(SIDE_PANE_WIDTH_STORAGE_KEY));
-  } catch {
-    return undefined;
-  }
-}
-
-/** Writes the user's chosen `SidePane` pixel width to `localStorage`, ignoring storage errors. */
-export function saveSidePaneWidth(
-  width: number,
-  storage: SidePaneStorage | undefined = defaultStorage(),
-): void {
-  if (!Number.isFinite(width) || storage === undefined) return;
-  const normalized = Math.min(MAX_STORED_SIDE_PANE_WIDTH, Math.max(MIN_SIDE_PANE_WIDTH, Math.round(width)));
-  try {
-    storage.setItem(SIDE_PANE_WIDTH_STORAGE_KEY, String(normalized));
-  } catch {
-    // Private browsing or quota exhaustion still keeps the in-memory width for the current session.
-  }
-}
-
-/** Removes any custom `SidePane` width from `localStorage` so the pane returns to its default width. */
-export function clearSidePaneWidth(storage: SidePaneStorage | undefined = defaultStorage()): void {
-  if (storage === undefined) return;
-  try {
-    storage.removeItem(SIDE_PANE_WIDTH_STORAGE_KEY);
-  } catch {
-    // Ignore storage access failures.
-  }
-}
-
-export interface SidePaneWidthStore {
-  get(): number | undefined;
-  set(width: number): void;
-  reset(): void;
-  subscribe(listener: () => void): () => void;
-}
-
-/**
- * Shared store keeping the custom `SidePane` width synchronized across threads,
- * Tasks, and debug timelines while persisting changes to `localStorage`.
- */
-export function createSidePaneWidthStore(
-  storage: SidePaneStorage | undefined = defaultStorage(),
-): SidePaneWidthStore {
-  let width = loadSidePaneWidth(storage);
-  const listeners = new Set<() => void>();
-
-  const notify = (): void => {
-    for (const listener of listeners) listener();
-  };
-
-  return {
-    get: () => width,
-    set(next) {
-      if (!Number.isFinite(next)) return;
-      const normalized = Math.min(MAX_STORED_SIDE_PANE_WIDTH, Math.max(MIN_SIDE_PANE_WIDTH, Math.round(next)));
-      saveSidePaneWidth(normalized, storage);
-      if (normalized === width) return;
-      width = normalized;
-      notify();
-    },
-    reset() {
-      clearSidePaneWidth(storage);
-      if (width === undefined) return;
-      width = undefined;
-      notify();
-    },
-    subscribe(listener) {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
-      };
-    },
-  };
-}
-
-export const sidePaneWidthStore = createSidePaneWidthStore();
+/** The chosen `SidePane` width, shared by threads, Tasks and details, saved in `localStorage`. */
+export const sidePaneWidthStore = createWidthStore({
+  key: SIDE_PANE_WIDTH_STORAGE_KEY,
+  min: MIN_SIDE_PANE_WIDTH,
+  max: MAX_STORED_SIDE_PANE_WIDTH,
+});

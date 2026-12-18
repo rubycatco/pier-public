@@ -292,6 +292,14 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     first: z.number().int().min(0),
     entries: z.array(runLogEntrySchema).max(100_000),
     total: z.number().int().min(0),
+    context: z
+      .object({
+        tokens: z.number().int().min(0).nullable(),
+        window: z.number().int().min(1),
+        at: z.iso.datetime({ offset: true }),
+        this_turn: z.boolean(),
+      })
+      .optional(),
   }),
   pingSchema,
   pongSchema,

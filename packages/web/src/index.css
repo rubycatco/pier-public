@@ -1,59 +1,47 @@
 @import "tailwindcss";
 @import "./ui/channelPhone.css";
 
-/*
- * Pier’s Callsign mark spells P in Morse code. The first dot serves as the beacon.
- * Coral calls for attention. Violet marks work in progress. All three fonts are self-hosted.
- */
-@theme {
-  --font-sans:
-    "Nunito Sans Variable", ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
-    "Noto Sans CJK SC", sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+@theme static {
   --font-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-serif: "Fraunces Variable", "Iowan Old Style", Georgia, "Songti SC", "Noto Serif CJK SC", serif;
-  /* As --font-sans, but Han characters always take simplified Chinese forms, whatever the system's languages. */
-  --font-reading:
-    "Nunito Sans Variable", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei",
-    ui-sans-serif, system-ui, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   --font-reading-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
+  --font-sans: Inter, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-reading: Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: var(--font-sans);
+  --font-weight-medium: 545;
+  --font-weight-semibold: 650;
+  --font-weight-bold: 710;
 
-  --font-weight-medium: 595;
-  --font-weight-semibold: 735;
-  --font-weight-bold: 800;
-
-  /* Plum ink on warm paper. */
-  --color-ink-50: #fbf9fa;
-  --color-ink-100: #f5eef1;
-  --color-ink-200: #e8dfe4;
-  --color-ink-300: #cfc1ca;
-  --color-ink-400: #806676;
-  --color-ink-500: #735d6b;
-  --color-ink-600: #5e4859;
-  --color-ink-700: #4f394a;
-  --color-ink-800: #3d303d;
-  --color-ink-900: #271f2a;
-  --color-ink-950: #1b151f;
-
-  --color-signal-50: #ffe4e4;
-  --color-signal-100: #ffd2d7;
-  --color-signal-200: #ffb0b2;
-  --color-signal-300: #ff9c9f;
-  --color-signal-400: #ff8389;
-  --color-signal-500: #e34558;
-  --color-signal-600: #cf3049;
-  --color-signal-700: #b32140;
-  --color-signal-800: #911837;
-  --color-signal-900: #7f1f3d;
-  --color-signal-950: #752838;
-  --color-working: #7340a1;
-  --color-brand: #4b213d;
-  --color-beacon: #ef4552;
-
-  --radius-sm: 0.3125rem;
-  --radius-md: 0.5rem;
-  --radius-lg: 0.75rem;
-  --radius-xl: 0.875rem;
-  --radius-2xl: 1rem;
+  --color-ink-50: #f3f9fd;
+  --color-ink-100: #dcecf7;
+  --color-ink-200: #c6dce9;
+  --color-ink-300: #9fbad0;
+  --color-ink-400: #536e84;
+  --color-ink-500: #4e667c;
+  --color-ink-600: #3c5872;
+  --color-ink-700: #334e68;
+  --color-ink-800: #233f57;
+  --color-ink-900: #192f44;
+  --color-ink-950: #102c45;
+  --color-signal-50: #deefff;
+  --color-signal-100: #c6e6ff;
+  --color-signal-200: #ade7ff;
+  --color-signal-300: #8dd5ff;
+  --color-signal-400: #62c5ff;
+  --color-signal-500: #117abb;
+  --color-signal-600: #0d669f;
+  --color-signal-700: #0b5488;
+  --color-signal-800: #0a486e;
+  --color-signal-900: #073955;
+  --color-signal-950: #06304d;
+  --color-brand: #102f4b;
+  --color-working: #7758bb;
+  --color-beacon: #ee573c;
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 5px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
+  /* Tailwind bakes these shadows into utilities for controls and the composer. */
   --shadow-xs: 0 1px 0 0 rgb(44 26 42 / 0.05);
   --shadow-sm: 0 1px 2px 0 rgb(44 26 42 / 0.06), 0 1px 0 0 rgb(44 26 42 / 0.04);
 }
@@ -108,19 +96,22 @@
   ::highlight(doc-pending-quote) {
     background: color-mix(in oklab, var(--color-signal-500) 25%, transparent);
   }
+  /* Passages that open comments quote (DocPage), marked in the text; the one being read is filled. */
+  ::highlight(doc-comment-quote) {
+    background: color-mix(in oklab, var(--color-signal-500) 9%, transparent);
+    text-decoration: underline 2px color-mix(in oklab, var(--color-signal-500) 55%, transparent);
+    text-underline-offset: 4px;
+  }
+  ::highlight(doc-comment-quote-active) {
+    background: color-mix(in oklab, var(--color-signal-500) 24%, transparent);
+    text-decoration: underline 2px var(--color-signal-500);
+    text-underline-offset: 4px;
+  }
   * {
     scrollbar-width: thin;
     scrollbar-color: var(--color-ink-300) transparent;
   }
   @media (prefers-color-scheme: dark) {
-    :root {
-      /* Time stamps and other secondary text can use either midtone on both surfaces. */
-      --color-ink-400: #c4b1bd;
-      --color-ink-500: #b29bad;
-      --color-working: #ceabff;
-      --color-brand: #ffe9e0;
-      --color-beacon: #ff868b;
-    }
     * {
       scrollbar-color: var(--color-ink-700) transparent;
     }
@@ -410,16 +401,23 @@
 .markdown .chat-images > button:hover::after {
   box-shadow: inset 0 0 0 2px var(--color-ink-400);
 }
+.markdown [data-sized-image] {
+  position: relative;
+}
+.markdown [data-sized-image] img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.markdown .chat-images > button { --image-height: 232px; }
+.markdown .chat-images > button:only-child { --image-height: min(340px, 44dvh); }
+.markdown .chat-images-row > button { --image-height: 154px; }
 .markdown .chat-images img {
   border: 0;
   border-radius: 0;
-  max-height: 232px;
-}
-.markdown .chat-images > button:only-child img {
-  max-height: min(340px, 44dvh);
-}
-.markdown .chat-images-row img {
-  max-height: 154px;
+  max-height: var(--image-height);
 }
 .markdown .chat-images:last-child {
   margin-bottom: 0;
@@ -490,17 +488,17 @@
   @apply block h-full w-full border-0;
 }
 
-/* A Doc's pier-view block (T-705, a trial): its Board cards keep the Board's look inside the Doc's prose. */
+/* A pier-view block (T-705, a trial): its Board cards keep the Board's look inside any prose, a Doc's or a message's. */
 .task-view {
   @apply max-w-full min-w-0;
 }
 .markdown ul.task-view-list {
   @apply list-none pl-0;
 }
-.doc-prose .markdown .task-view-list > li + li {
+.markdown .task-view .task-view-list > li + li {
   margin-top: 0;
 }
-.doc-prose .markdown .task-view h3.task-view-title {
+.markdown .task-view h3.task-view-title {
   @apply mt-0 text-sm leading-[34px];
 }
 .markdown .task-view a[data-task-card] {
@@ -536,25 +534,31 @@
   }
 }
 
-/* The masthead and body share a measure of up to 48 Han characters at 17px. */
+/* The masthead and body share a measure of about 40 Han characters at 17px: long enough for mixed English, short enough to find the next line. */
 .doc-prose {
-  @apply mx-auto max-w-[51rem] font-reading text-[1.0625rem] leading-[1.68];
+  @apply mx-auto max-w-[43rem] font-reading text-[1.0625rem] leading-[1.8] text-ink-800 dark:text-ink-200;
   text-autospace: normal;
 }
 .doc-prose .markdown {
   line-height: inherit;
 }
 .doc-prose .markdown > * + * {
-  margin-top: 0.75rem;
+  margin-top: 1em;
 }
 .doc-prose .markdown li + li {
-  margin-top: 0.3em;
+  margin-top: 0.5em;
+}
+.doc-prose .markdown li::marker {
+  @apply text-ink-400 dark:text-ink-500;
+}
+.doc-prose .markdown strong {
+  @apply font-semibold text-ink-950 dark:text-ink-50;
 }
 .doc-prose .markdown :is(h1, h2, h3) {
-  @apply mt-6 leading-[1.4] font-semibold;
+  @apply mt-8 leading-[1.4] font-semibold text-ink-950 dark:text-ink-50;
 }
 .doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * {
-  margin-top: 0.5em;
+  margin-top: 0.6em;
 }
 .doc-prose .markdown > :first-child {
   margin-top: 0;
@@ -563,13 +567,39 @@
   @apply mt-2.5 md:mt-3.5;
 }
 .doc-prose .markdown h1 {
-  @apply text-2xl sm:text-[1.75rem];
+  @apply text-[1.5rem] leading-[1.3] tracking-[-0.01em] text-balance sm:text-[2rem];
 }
-.doc-prose .markdown h2 {
-  @apply text-[1.1875rem] sm:text-[1.3rem];
+/* The Doc's own title: a rule below it hands over to the text. */
+.doc-prose .markdown > h1:first-child {
+  @apply border-b border-ink-200 pb-4 dark:border-ink-800;
+}
+.doc-prose .markdown > h1:first-child + * {
+  margin-top: 1.25rem;
+}
+/* With room beside the text, a block's comment marks sit in the margin level with its first line, so they never break a line. */
+@container doc-reader (min-width: 52rem) {
+  /* A table cell keeps its marks inside it: beside it is the next column. */
+  .doc-prose [data-doc-block]:not(td, th):has(> [data-doc-comment-badges]) {
+    position: relative;
+  }
+  .doc-prose [data-doc-block]:not(td, th) > [data-doc-comment-badges] {
+    position: absolute;
+    top: 0.3em;
+    left: calc(100% + 0.75rem);
+    margin-left: 0;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+/* Each section starts on a hairline, with room above it, so the structure shows while scrolling. */
+.doc-prose .markdown > h2 {
+  @apply mt-12 border-t border-ink-200 pt-6 text-[1.25rem] sm:text-[1.375rem] dark:border-ink-800;
+}
+.doc-prose .markdown > h1 + h2 {
+  @apply border-t-0 pt-0;
 }
 .doc-prose .markdown h3 {
-  @apply text-[1.125rem];
+  @apply mt-8 text-[1.125rem];
 }
 /*
  * Opening status / conclusion / next-step summary callouts (either the very first block
@@ -602,7 +632,7 @@
 
 @media screen {
   .doc-prose .markdown :not(pre) > code {
-    @apply bg-ink-50 px-[3px] py-px text-[0.84em] ring-0 dark:bg-ink-800/60;
+    @apply mx-[0.1em] rounded-[3px] bg-ink-100/80 px-[0.3em] py-[0.1em] text-[0.8em] text-ink-900 ring-0 dark:bg-ink-800/80 dark:text-ink-100;
     overflow-wrap: anywhere;
   }
   .doc-prose .markdown :not(pre) > code[data-doc-hash] {
@@ -682,253 +712,6 @@ th[data-doc-highlighted="true"] {
   }
   .doc-editor .cm-cursor {
     @apply border-ink-100;
-  }
-}
-
-/*
- * Agent pixel avatars ("Harbour Critters", style A-1): warm paper stamp tiles in light mode,
- * harbour night tiles in dark mode. Kept in lockstep with `AVATAR_PALETTES` in @pier/shared/protocol.
- */
-[data-avatar-palette] {
-  --avatar-ink: #171c24;
-  --avatar-frame: #1e242e;
-  --avatar-white: #ffffff;
-  --avatar-leaf: #458752;
-}
-[data-avatar-palette="sky"] {
-  --avatar-bg: #e5ecf0;
-  --avatar-primary: #235d7e;
-  --avatar-shade: #163f57;
-  --avatar-cream: #f8f5ec;
-  --avatar-accent: #e3622b;
-  --avatar-blush: #d97a73;
-}
-[data-avatar-palette="orange"] {
-  --avatar-bg: #f3e8e2;
-  --avatar-primary: #b8552a;
-  --avatar-shade: #873b1a;
-  --avatar-cream: #faf6ee;
-  --avatar-accent: #297478;
-  --avatar-blush: #e0897b;
-}
-[data-avatar-palette="emerald"] {
-  --avatar-bg: #e5eee8;
-  --avatar-primary: #277355;
-  --avatar-shade: #194f3a;
-  --avatar-cream: #f8f6ee;
-  --avatar-accent: #d98a2b;
-  --avatar-blush: #d9847c;
-}
-[data-avatar-palette="amber"] {
-  --avatar-bg: #f3ede0;
-  --avatar-primary: #b87822;
-  --avatar-shade: #855413;
-  --avatar-cream: #faf7f0;
-  --avatar-accent: #235d7e;
-  --avatar-blush: #d97c6c;
-}
-[data-avatar-palette="rose"] {
-  --avatar-bg: #f2e6e8;
-  --avatar-primary: #a33e52;
-  --avatar-shade: #732838;
-  --avatar-cream: #faf5f0;
-  --avatar-accent: #d9952b;
-  --avatar-blush: #e88e97;
-}
-[data-avatar-palette="teal"] {
-  --avatar-bg: #e3efef;
-  --avatar-primary: #247a80;
-  --avatar-shade: #165357;
-  --avatar-cream: #f7f6ee;
-  --avatar-accent: #e3622b;
-  --avatar-blush: #d97e75;
-}
-[data-avatar-palette="lime"] {
-  --avatar-bg: #eceee3;
-  --avatar-primary: #5e7d32;
-  --avatar-shade: #415920;
-  --avatar-cream: #f8f6ee;
-  --avatar-accent: #d6613a;
-  --avatar-blush: #d98278;
-}
-[data-avatar-palette="stone"] {
-  --avatar-bg: #eae9e4;
-  --avatar-primary: #535c6b;
-  --avatar-shade: #383f4a;
-  --avatar-cream: #f8f6f0;
-  --avatar-accent: #e3622b;
-  --avatar-blush: #d8827c;
-}
-
-/*
- * Human pixel avatars ("Porthole Crew", style H-1a): deep signal-flag circular badges in light mode,
- * lifted mid-deep harbour grounds in dark mode. Kept in lockstep with `HUMAN_AVATAR_PALETTES` in @pier/shared/protocol.
- */
-[data-human-avatar-palette] {
-  --human-avatar-skin: #f6e5cf;
-  --human-avatar-skin-shade: #dbb794;
-  --human-avatar-hair: #1a202a;
-  --human-avatar-hair-hi: #475264;
-  --human-avatar-glasses-rim: #5c6a7d;
-  --human-avatar-ink: #151a22;
-  --human-avatar-cream: #faf6ee;
-  --human-avatar-coat-trim: rgba(250, 246, 238, 0.45);
-}
-[data-human-avatar-palette="sky"] {
-  --human-avatar-bg: #235d7e;
-  --human-avatar-accent: #e3622b;
-  --human-avatar-blush: #d97a73;
-  --human-avatar-coat: #163f57;
-}
-[data-human-avatar-palette="orange"] {
-  --human-avatar-bg: #b8552a;
-  --human-avatar-accent: #297478;
-  --human-avatar-blush: #e0897b;
-  --human-avatar-coat: #873b1a;
-}
-[data-human-avatar-palette="emerald"] {
-  --human-avatar-bg: #277355;
-  --human-avatar-accent: #d98a2b;
-  --human-avatar-blush: #d9847c;
-  --human-avatar-coat: #194f3a;
-}
-[data-human-avatar-palette="amber"] {
-  --human-avatar-bg: #b87822;
-  --human-avatar-accent: #235d7e;
-  --human-avatar-blush: #d97c6c;
-  --human-avatar-coat: #855413;
-}
-[data-human-avatar-palette="rose"] {
-  --human-avatar-bg: #a33e52;
-  --human-avatar-accent: #d9952b;
-  --human-avatar-blush: #e88e97;
-  --human-avatar-coat: #732838;
-}
-[data-human-avatar-palette="teal"] {
-  --human-avatar-bg: #247a80;
-  --human-avatar-accent: #e3622b;
-  --human-avatar-blush: #d97e75;
-  --human-avatar-coat: #165357;
-}
-[data-human-avatar-palette="lime"] {
-  --human-avatar-bg: #5e7d32;
-  --human-avatar-accent: #d6613a;
-  --human-avatar-blush: #d98278;
-  --human-avatar-coat: #415920;
-}
-[data-human-avatar-palette="stone"] {
-  --human-avatar-bg: #535c6b;
-  --human-avatar-accent: #e3622b;
-  --human-avatar-blush: #d8827c;
-  --human-avatar-coat: #383f4a;
-}
-
-@media (prefers-color-scheme: dark) {
-  [data-avatar-palette] {
-    --avatar-leaf: #5ca86b;
-  }
-  [data-avatar-palette="sky"] {
-    --avatar-bg: #1c2832;
-    --avatar-primary: #4b8fb8;
-    --avatar-shade: #2a5c7c;
-    --avatar-blush: #e28a83;
-  }
-  [data-avatar-palette="orange"] {
-    --avatar-bg: #2f221e;
-    --avatar-primary: #dc7a4e;
-    --avatar-shade: #9e4924;
-    --avatar-accent: #3b969b;
-    --avatar-blush: #e8988b;
-  }
-  [data-avatar-palette="emerald"] {
-    --avatar-bg: #1b2b25;
-    --avatar-primary: #4ca882;
-    --avatar-shade: #276d51;
-    --avatar-accent: #e69c3e;
-    --avatar-blush: #e2918a;
-  }
-  [data-avatar-palette="amber"] {
-    --avatar-bg: #2e261c;
-    --avatar-primary: #dca046;
-    --avatar-shade: #9e671c;
-    --avatar-accent: #4b8fb8;
-    --avatar-blush: #e48c7d;
-  }
-  [data-avatar-palette="rose"] {
-    --avatar-bg: #2e2024;
-    --avatar-primary: #d4697e;
-    --avatar-shade: #913548;
-    --avatar-accent: #e3a33c;
-    --avatar-blush: #f09ea6;
-  }
-  [data-avatar-palette="teal"] {
-    --avatar-bg: #1a2b2d;
-    --avatar-primary: #4ba8ae;
-    --avatar-shade: #246f75;
-    --avatar-blush: #e48d84;
-  }
-  [data-avatar-palette="lime"] {
-    --avatar-bg: #242a1e;
-    --avatar-primary: #8bb056;
-    --avatar-shade: #56732d;
-    --avatar-accent: #e3724b;
-    --avatar-blush: #e49087;
-  }
-  [data-avatar-palette="stone"] {
-    --avatar-bg: #23272f;
-    --avatar-primary: #8893a6;
-    --avatar-shade: #535c6b;
-    --avatar-blush: #e2908a;
-  }
-
-  [data-human-avatar-palette] {
-    --human-avatar-skin: #f2dcc2;
-    --human-avatar-skin-shade: #cba37d;
-  }
-  [data-human-avatar-palette="sky"] {
-    --human-avatar-bg: #2f6b91;
-    --human-avatar-blush: #e28a83;
-    --human-avatar-coat: #1c2832;
-  }
-  [data-human-avatar-palette="orange"] {
-    --human-avatar-bg: #b5562c;
-    --human-avatar-accent: #3b969b;
-    --human-avatar-blush: #e8988b;
-    --human-avatar-coat: #2f221e;
-  }
-  [data-human-avatar-palette="emerald"] {
-    --human-avatar-bg: #2b7a5b;
-    --human-avatar-accent: #e69c3e;
-    --human-avatar-blush: #e2918a;
-    --human-avatar-coat: #1b2b25;
-  }
-  [data-human-avatar-palette="amber"] {
-    --human-avatar-bg: #b57724;
-    --human-avatar-accent: #4b8fb8;
-    --human-avatar-blush: #e48c7d;
-    --human-avatar-coat: #2e261c;
-  }
-  [data-human-avatar-palette="rose"] {
-    --human-avatar-bg: #a84156;
-    --human-avatar-accent: #e3a33c;
-    --human-avatar-blush: #f09ea6;
-    --human-avatar-coat: #2e2024;
-  }
-  [data-human-avatar-palette="teal"] {
-    --human-avatar-bg: #277e85;
-    --human-avatar-blush: #e48d84;
-    --human-avatar-coat: #1a2b2d;
-  }
-  [data-human-avatar-palette="lime"] {
-    --human-avatar-bg: #638534;
-    --human-avatar-accent: #e3724b;
-    --human-avatar-blush: #e49087;
-    --human-avatar-coat: #242a1e;
-  }
-  [data-human-avatar-palette="stone"] {
-    --human-avatar-bg: #5f6a7d;
-    --human-avatar-blush: #e2908a;
-    --human-avatar-coat: #23272f;
   }
 }
 

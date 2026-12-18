@@ -43,6 +43,7 @@ import {
   isWorkroomOfTaskOf,
   needsAgent,
   isWatchedTopic,
+  PASSED_REPLY_KEY,
   readStateOf,
   taskWakeDepthLimit,
   type Retry,
@@ -128,6 +129,8 @@ interface Row {
   readonly everyWake: boolean;
   /** A person's new message in a channel the agent watches. */
   readonly watchedTopic: boolean;
+  /** For the event that carries a person's reply in a thread into the workroom of the Task reporting there: the reply. */
+  readonly passedReply: string | null;
 }
 
 const counted = (count: number, noun: string): string => `${count} ${count === 1 ? noun : `${noun}s`}`;
@@ -182,6 +185,7 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
       ownWake: sql<boolean>`${isOwnWake(agentId)}`,
       everyWake: sql<boolean>`${isOwnEveryWake(agentId)}`,
       watchedTopic: sql<boolean>`${isWatchedTopic(agentId)}`,
+      passedReply: sql<string | null>`CASE WHEN ${messages.kind} = 'event' THEN ${messages.metadata} ->> ${PASSED_REPLY_KEY} END`,
     })
     .from(messages)
     .innerJoin(actors, eq(actors.id, messages.senderId))
@@ -294,7 +298,8 @@ export async function composeDelivery(
   const result = {
     wakeDepth: causes.length === 0 ? 0 : Math.min(...causes.map((row) => row.wakeDepth)),
     fromHuman: causes.some((row) => row.senderKind === "human"),
-    causes: causes.map((row) => row.id),
+    // A reply carried into the workroom is answered too, so that what became of it can be looked up from it (passToTask.ts).
+    causes: causes.flatMap((row) => (row.passedReply === null ? [row.id] : [row.id, row.passedReply])),
     guide: await guideSnapshotFor(db, agent.id, conversation.id),
     onlyEveryWakes: retry === undefined && causes.length > 0 && causes.every((row) => row.everyWake),
   };
@@ -434,17 +439,19 @@ function wokenBy(
         row.byServer
         ? "your Task's pull request"
         : "your own pier wake"
-      : conversation.ownTask
-        ? "your Task"
-        : conversation.asked
-          ? "a Task that waits for your answer"
-          : conversation.kind === "dm"
-            ? "a direct message"
-            : row.mentioned
-              ? "a mention"
-              : row.watchedTopic
-                ? `a person's new message in ${conversation.target}, which you watch`
-                : "a reply in a thread you take part in";
+      : row.passedReply !== null
+        ? "a person's reply where your Task reports"
+        : conversation.ownTask
+          ? "your Task"
+          : conversation.asked
+            ? "a Task that waits for your answer"
+            : conversation.kind === "dm"
+              ? "a direct message"
+              : row.mentioned
+                ? "a mention"
+                : row.watchedTopic
+                  ? `a person's new message in ${conversation.target}, which you watch`
+                  : "a reply in a thread you take part in";
   const all = new Set(causes.map(rule));
   // Being named in a thread is what makes the agent take part in it: the replies that came with the mention are no second reason.
   if (all.has("a mention")) all.delete("a reply in a thread you take part in");

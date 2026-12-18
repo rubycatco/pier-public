@@ -200,12 +200,10 @@ async function matchCurrentShell(caches: ShellCacheStorage, version: string): Pr
   }
 }
 
-class NavigationTimeoutError extends Error {}
-
 function raceNavigationTimeout(fetchPromise: Promise<Response>, timeoutMs: number): Promise<Response> {
   if (timeoutMs <= 0) return fetchPromise;
   return new Promise<Response>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new NavigationTimeoutError("Navigation network request timed out.")), timeoutMs);
+    const timer = setTimeout(() => reject(new Error("Navigation network request timed out.")), timeoutMs);
     fetchPromise.then(
       (response) => {
         clearTimeout(timer);
@@ -219,13 +217,6 @@ function raceNavigationTimeout(fetchPromise: Promise<Response>, timeoutMs: numbe
   });
 }
 
-/**
- * Where a page's HTML came from (T-579): this worker's cached shell served first (`cache`), the network, or
- * the cached shell after the network timed out, failed, or answered with a gateway error. `network_error` is
- * a failure with no cached shell to show.
- */
-export type ShellNavigationSource = "cache" | "network" | "cache_after_timeout" | "cache_after_error" | "cache_after_gateway" | "network_error";
-
 export interface RespondToShellFetchInput {
   readonly decision: Exclude<ShellRouteDecision, { readonly kind: "bypass" }>;
   readonly request: Request;
@@ -233,13 +224,11 @@ export interface RespondToShellFetchInput {
   readonly fetchFn: typeof fetch;
   readonly version: string;
   readonly navigationTimeoutMs?: number | undefined;
-  /** Told where a navigation's HTML came from. */
-  readonly onNavigationSource?: ((source: ShellNavigationSource) => void) | undefined;
 }
 
 /** Serves a classified static-shell or navigation request according to its caching policy. */
 export async function respondToShellFetch(input: RespondToShellFetchInput): Promise<Response> {
-  const { decision, request, caches, fetchFn, version, navigationTimeoutMs = DEFAULT_NAVIGATION_TIMEOUT_MS, onNavigationSource } = input;
+  const { decision, request, caches, fetchFn, version, navigationTimeoutMs = DEFAULT_NAVIGATION_TIMEOUT_MS } = input;
 
   if (decision.kind === "immutable_asset") {
     const cached = await matchAcrossRetainedShellCaches(caches, version, decision.pathname);
@@ -257,7 +246,6 @@ export async function respondToShellFetch(input: RespondToShellFetchInput): Prom
   if (decision.cacheFirst) {
     const cached = await matchCurrentShell(caches, version);
     if (cached !== undefined) {
-      onNavigationSource?.("cache");
       // Opens the connection the page's first API calls reuse; its HTML is not cached or shown.
       fetchFn(request).then(
         (response) => response.body?.cancel().catch(() => undefined),
@@ -269,47 +257,12 @@ export async function respondToShellFetch(input: RespondToShellFetchInput): Prom
 
   try {
     const networkResponse = await raceNavigationTimeout(fetchFn(request), navigationTimeoutMs);
-    if (!isGatewayUnavailable(networkResponse.status)) {
-      onNavigationSource?.("network");
-      return networkResponse;
-    }
+    if (!isGatewayUnavailable(networkResponse.status)) return networkResponse;
     const fallback = await matchAcrossRetainedShellCaches(caches, version, CANONICAL_SHELL_HTML);
-    onNavigationSource?.(fallback === undefined ? "network" : "cache_after_gateway");
     return fallback ?? networkResponse;
   } catch (error) {
     const fallback = await matchAcrossRetainedShellCaches(caches, version, CANONICAL_SHELL_HTML);
-    if (fallback !== undefined) {
-      onNavigationSource?.(error instanceof NavigationTimeoutError ? "cache_after_timeout" : "cache_after_error");
-      return fallback;
-    }
-    onNavigationSource?.("network_error");
+    if (fallback !== undefined) return fallback;
     throw error;
   }
-}
-
-/** How long the worker remembers where a navigation's HTML came from, for a page that asks without its client id. */
-export const NAVIGATION_SOURCE_TTL_MS = 60_000;
-const NAVIGATION_SOURCE_LIMIT = 20;
-
-/**
- * Remembers where recent navigations' HTML came from, by the id of the page (client) they created, so the
- * page can ask the worker later (T-579). A lookup with an unknown id falls back to the most recent navigation
- * within `NAVIGATION_SOURCE_TTL_MS`, for browsers that do not report `resultingClientId`.
- */
-export function createNavigationSourceLog() {
-  const byClient = new Map<string, ShellNavigationSource>();
-  let last: { readonly source: ShellNavigationSource; readonly at: number } | undefined;
-  return {
-    record(clientId: string, source: ShellNavigationSource, now: number): void {
-      last = { source, at: now };
-      if (clientId === "") return;
-      byClient.set(clientId, source);
-      if (byClient.size > NAVIGATION_SOURCE_LIMIT) byClient.delete(byClient.keys().next().value!);
-    },
-    lookup(clientId: string, now: number): ShellNavigationSource | undefined {
-      const known = byClient.get(clientId);
-      if (known !== undefined) return known;
-      return last !== undefined && now - last.at <= NAVIGATION_SOURCE_TTL_MS ? last.source : undefined;
-    },
-  };
 }

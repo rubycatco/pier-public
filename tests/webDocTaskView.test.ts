@@ -40,7 +40,7 @@ describeWeb("A pier-view block in a Doc", () => {
       "",
     ].join("\n");
     const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Views", content });
-    await api("POST", `/api/docs/${doc.ref}/comments`, { body: `As code here:\n\n${fence("group: home")}` });
+    await api("POST", `/api/docs/${doc.ref}/comments`, { body: `In a comment:\n\n${fence("group: home")}` });
     await api("POST", `/api/conversations/${encodeURIComponent(`#${channelName}`)}/messages`, { content: `In a message:\n\n${fence("group: assignee")}` });
 
     const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
@@ -98,9 +98,8 @@ describeWeb("A pier-view block in a Doc", () => {
       expect(await unmatched.count()).toBe(0);
       expect(await quoted.textContent()).toContain("grup: home");
 
-      // Only a Doc's body: its comments show the same kind of block as code.
-      await page.locator("#doc-comments pre code").getByText("group: home").waitFor();
-      expect(await page.locator("#doc-comments [data-task-view-block]").count()).toBe(0);
+      // Its comments show such a block as a view too (T-1177).
+      await page.locator("#doc-comments [data-task-view-block] [data-task-card]").first().waitFor();
 
       // A new Task shows without a reload, and so does an edit to the block.
       await make("Fix the header", { home: "#web" });
@@ -112,10 +111,9 @@ describeWeb("A pier-view block in a Doc", () => {
       await cards.filter({ hasText: "Choose the API version" }).click();
       await expect.poll(() => decodeURIComponent(page.url())).toContain(asked.ref);
 
-      // A message shows it as code too.
+      // So does a message.
       await page.goto(`${server.url}/#/c/${channelName}`);
-      await page.locator("pre code").getByText("group: assignee").waitFor();
-      expect(await page.locator("[data-task-view-block]").count()).toBe(0);
+      await page.locator("[data-message-scroller] [data-task-view-block] [data-task-card]").first().waitFor();
     } finally {
       await context.close();
     }

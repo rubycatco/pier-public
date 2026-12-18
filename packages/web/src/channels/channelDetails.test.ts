@@ -182,26 +182,22 @@ describe("agent live status and member partitioning", () => {
     ).toBeNull();
   });
 
-  it("keeps active usage limits and future failure pauses while ignoring expired ones", () => {
+  it("keeps active usage limits while ignoring expired ones", () => {
     const active = deriveAgentLiveStatus({
       handle: "pick",
       usageLimit: futureLimit,
-      wakePausedUntil: "2026-12-07T12:15:00.000Z",
       runs: [],
       nowMs: NOW_MS,
     });
     expect(active.usageLimit).toEqual(futureLimit);
-    expect(active.pausedUntil).toBe("2026-12-07T12:15:00.000Z");
 
     const expired = deriveAgentLiveStatus({
       handle: "pick",
       usageLimit: { ...futureLimit, until: "2026-12-07T11:59:00.000Z" },
-      wakePausedUntil: "2026-12-07T11:59:00.000Z",
       runs: [],
       nowMs: NOW_MS,
     });
     expect(expired.usageLimit).toBeNull();
-    expect(expired.pausedUntil).toBeNull();
   });
 
   it("splits joined members into Watching agents, On standby agents, and People with actor metadata fallback", () => {
@@ -217,7 +213,6 @@ describe("agent live status and member partitioning", () => {
         description: "Moderates #dev",
         avatar_seed: "pier:pick",
         usage_limit: futureLimit,
-        wake_paused_until: null,
       },
       {
         handle: "max",
@@ -264,7 +259,7 @@ describe("agent live status and member partitioning", () => {
       runtime: "claude",
       description: "Moderates #dev",
       avatarSeed: "pier:pick",
-      status: { working: null, usageLimit: futureLimit, pausedUntil: null },
+      status: { working: null, usageLimit: futureLimit },
     });
     expect(grouped.standbyAgents).toHaveLength(1);
     expect(grouped.standbyAgents[0]).toMatchObject({
@@ -273,7 +268,7 @@ describe("agent live status and member partitioning", () => {
       runtime: "antigravity",
       description: "Web UI specialist",
       avatarSeed: "pier:calico",
-      status: { working: { label: "Working on T-60", target: "T-60" }, usageLimit: null, pausedUntil: null },
+      status: { working: { label: "Working on T-60", target: "T-60" }, usageLimit: null },
     });
     expect(grouped.people).toEqual([{ handle: "marlow", displayName: "Ann Tam", avatarSeed: null }]);
   });

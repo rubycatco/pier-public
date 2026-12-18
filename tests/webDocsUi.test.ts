@@ -157,6 +157,10 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       expect(await d2StatusLine.textContent()).toMatch(/^Status: kept up \/ Conclusion: read this before/);
       expect((await d2StatusLine.boundingBox())?.height).toBeLessThan(24);
       expect(await page.locator(`main a[data-doc-row="${d1Ref}"] [data-doc-row-status-line]`).count()).toBe(0);
+      // T-1142: on a wide list each row marks its status before its title, and the times line up in one column.
+      expect(await page.locator(`main a[data-doc-row="${d1Ref}"] > div:first-child > [data-doc-status]`).isVisible()).toBe(true);
+      const dTimeX = async (row: string) => (await page.locator(`main a[data-doc-row="${row}"] time:visible`).boundingBox())?.x;
+      expect(await dTimeX(d1Ref)).toBe(await dTimeX(d2.ref));
 
       const newDocBtn = page.getByRole("button", { name: "New Doc" });
       await newDocBtn.click();
@@ -251,16 +255,18 @@ describeWeb("Polished Docs index and DocPage reading/commenting UX in WebKit", (
       })`);
       expect(strayDots).toEqual([]);
       // T-901: on a phone the number moves into the details, so the title starts at the row's left edge; the time sits
-      // at the right of the details' first line, and only a status that tells something shows (not `working`).
-      const mD2Title = await mPage.locator(`main a[data-doc-row="${d2.ref}"] > div:first-child > span:nth-child(2)`).boundingBox();
+      // at the right of the details' first line. T-1142: every row marks its status there, working ones too.
+      const mD2Title = await mPage.locator(`main a[data-doc-row="${d2.ref}"] [data-doc-row-title]`).boundingBox();
       expect((mD2Title?.x ?? 99) - (mD2Row?.x ?? 0)).toBeLessThanOrEqual(13);
       expect(await mPage.locator(`main a[data-doc-row="${d2.ref}"] [data-doc-row-details]`).textContent()).toContain(d2.ref);
       const mD1Row = mPage.locator(`main a[data-doc-row="${d1Ref}"]`);
-      const mD1Time = await mD1Row.locator("time").boundingBox();
+      const mD1Time = await mD1Row.locator("time:visible").boundingBox();
       const mD1Details = await mD1Row.locator("[data-doc-row-details]").boundingBox();
       expect(Math.abs((mD1Time?.y ?? 0) - (mD1Details?.y ?? 99))).toBeLessThanOrEqual(2);
-      expect(await mD1Row.textContent()).not.toContain("working");
-      expect(await mPage.locator(`main a[data-doc-row="${d2.ref}"]`).textContent()).toContain("settled");
+      const statusMark = (row: string) => mPage.locator(`main a[data-doc-row="${row}"] [data-doc-row-details] [data-doc-status]`);
+      expect(await statusMark(d1Ref).getAttribute("data-doc-status")).toBe("working");
+      expect(await statusMark(d2.ref).getAttribute("aria-label")).toBe("Settled");
+      expect(await statusMark(d2.ref).isVisible()).toBe(true);
       // T-355, T-901: search, Unread and Filter share a line, the status tabs the next; Filter opens the pickers between them.
       const mSearchBox = await mPage.getByRole("searchbox", { name: "Search Docs" }).boundingBox();
       const mFilter = mPage.getByRole("button", { name: "Filter", exact: true });

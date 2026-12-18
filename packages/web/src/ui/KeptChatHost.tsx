@@ -18,7 +18,7 @@ const ChatWindow = createLazyComponent(async () => (await import("./KeptChatWind
 function ChatBody({ chat }: { chat: KeptChat }) {
   // A first DM send resolves its id without discarding the mounted editor or the phone's Back entry.
   const [target] = useState(() => chatKey(chat));
-  const { show, inspect } = usePane();
+  const { show } = usePane();
   const { parent, unavailable } = chatView(chat, useChannels().data?.channels);
   // A standalone detail keeps using its UUID for both the query and its existing draft.
   useLookOnRefresh(chat.seq !== undefined && Boolean(chat.parentId && chat.between));
@@ -28,7 +28,7 @@ function ChatBody({ chat }: { chat: KeptChat }) {
       <TaskSidebarContext value={(ref, trigger) => show(hashForTarget(ref), trigger)}>
         <Thread
           channel={parent} channelId={chat.parentId} seq={chat.seq} isDm={parent.startsWith("@") || Boolean(chat.between)}
-          channelArchived={unavailable} lookOn={chat.between} keepListFocus onDebug={chat.between ? undefined : inspect}
+          channelArchived={unavailable} lookOn={chat.between} keepListFocus
         />
       </TaskSidebarContext>
     </SaveAllowedContext>

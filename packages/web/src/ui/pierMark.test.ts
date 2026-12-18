@@ -4,11 +4,10 @@ import { inflateSync } from "node:zlib";
 
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { CALLSIGN, SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
-import { PierMark, Wordmark } from "./bits.tsx";
-import { setTheme } from "../theme.ts";
+import { SMALL_CALLSIGN } from "../pwa/beaconFavicon.ts";
+import { Wordmark } from "./bits.tsx";
 
 interface DecodedPng {
   readonly width: number;
@@ -100,59 +99,18 @@ function decodePng(bytes: Uint8Array): DecodedPng {
   return { width, height, colorType, bytesPerPixel, rows };
 }
 
-/** These drawings are Letterpress's; Pixel Pier, the default, draws portraits and its own wordmark. */
-beforeAll(() => {
-  vi.stubGlobal("document", { documentElement: { dataset: {} } });
-  setTheme("letterpress");
-  vi.unstubAllGlobals();
-});
-
-describe("PierMark and static brand icons", () => {
-  it("spaces the rows farther apart on small marks and keeps the upper left dot clickable in both wordmarks", () => {
-    const markHtml = renderToStaticMarkup(createElement(PierMark));
-    expect(markHtml).toContain('viewBox="0 0 24 24"');
-    expect(markHtml).toContain(`d="${SMALL_CALLSIGN.path}"`);
-    expect(markHtml).toContain('fill="currentColor"');
-    expect(markHtml).toContain('<circle cx="4" cy="6" r="4"');
-    expect(markHtml).toContain('class="fill-beacon"');
-    expect(markHtml).not.toContain("clipPath");
-    expect(markHtml).not.toContain(" id=");
-
-    const sidebar = renderToStaticMarkup(createElement(Wordmark));
-    expect(sidebar).toContain(`d="${SMALL_CALLSIGN.path}"`);
-    expect(sidebar).toContain('<rect y="0" width="10" height="12" fill="transparent"');
-
-    const wordmarkHtml = renderToStaticMarkup(createElement(Wordmark, { large: true }));
-    expect(wordmarkHtml).toContain("Pier");
-    expect(wordmarkHtml).toContain("lowercase");
-    expect(wordmarkHtml).toContain('<circle cx="4" cy="7" r="4"');
-    expect(wordmarkHtml).toContain('<rect y="1" width="10" height="12" fill="transparent"');
-    expect(wordmarkHtml).toContain(`d="${CALLSIGN.path}"`);
-    expect(wordmarkHtml).not.toContain("clipPath");
-    expect(wordmarkHtml).not.toContain(" id=");
+describe("Wordmark and static brand icons", () => {
+  it("keeps the Morse beacon accessible in both wordmark sizes", () => {
+    for (const large of [false, true]) {
+      const html = renderToStaticMarkup(createElement(Wordmark, { large }));
+      expect(html).toContain('<button type="button"');
+      expect(html).toContain('aria-label="Flash Pier in Morse code"');
+      expect(html).toContain('data-beacon-phase="idle"');
+      expect(html).toContain(large ? "pixel-wordmark w-[138px]" : "pixel-wordmark w-[92px]");
+    }
   });
 
-  it("renders Morse beacon phases inside the 24x24 viewBox without clipPath or IDs", () => {
-    const onHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "on" }));
-    expect(onHtml).toContain('viewBox="0 0 24 24"');
-    expect(onHtml).toContain('data-beacon-phase="on"');
-    expect(onHtml).toContain('cx="4" cy="6" r="3.4" fill="none" stroke-width="1.2"');
-    expect(onHtml).toContain('class="fill-beacon"');
-    expect(onHtml).not.toContain("clipPath");
-    expect(onHtml).not.toContain(" id=");
-
-    const offHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "off" }));
-    expect(offHtml).toContain('data-beacon-phase="off"');
-    expect(offHtml).toContain("opacity-20");
-    expect(offHtml).not.toContain('cx="4" cy="6" r="3.4" fill="none" stroke-width="1.2"');
-
-    const ackHtml = renderToStaticMarkup(createElement(PierMark, { beaconPhase: "acknowledged" }));
-    expect(ackHtml).toContain('data-beacon-phase="acknowledged"');
-    expect(ackHtml).toContain('cx="4" cy="6" r="3.4" fill="none" stroke-width="1.2"');
-    expect(ackHtml).toContain('class="fill-beacon"');
-  });
-
-  it("keeps favicon.svg in lockstep with PierMark geometry on a 32x32 peach tile", () => {
+  it("keeps favicon.svg in sync with the tab beacon on a 32x32 peach tile", () => {
     const faviconPath = fileURLToPath(new URL("../../public/favicon.svg", import.meta.url));
     const faviconSvg = readFileSync(faviconPath, "utf8");
     expect(faviconSvg).toContain('viewBox="0 0 32 32"');

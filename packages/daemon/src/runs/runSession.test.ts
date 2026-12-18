@@ -26,7 +26,8 @@ import { fileMemory, type AgentMemory } from "../memory/agentMemory.ts";
 import { releasesForRun, sessionReleases, type SessionReleases } from "../release/sessionReleases.ts";
 import { fakeVersions } from "../release/testing.ts";
 import { changes } from "../testing.ts";
-import { IDLE_RECHECK_MS, RunSession, type Delivery, type RunSessionEvent, type RunSessionOptions } from "./runSession.ts";
+import { IDLE_RECHECK_MS, RunSession, WENT_ON_WITHIN_MS } from "./runSession.ts";
+import type { Delivery, RunSessionEvent, RunSessionOptions } from "./runSessionTypes.ts";
 
 const MEMORY = "# Memory\n\n- The owner prefers short answers.\n";
 const MEMORY_BLOCK = /^<memory-index file="[^"]*\/MEMORY\.md" [^>]*complete="true"[^>]*>\n# Memory\n\n- The owner prefers short answers\.\n<\/memory-index>\n\n/;
@@ -74,6 +75,8 @@ interface FakeSession {
   readonly options: OpenSessionOptions;
   readonly prompts: string[];
   readonly delivered: string[];
+  /** The id Pier gave each input it handed over, prompts and deliveries alike, in order. */
+  readonly inputIds: string[];
   state: SessionState;
   /** Tasks the runtime runs beside its turns that have not ended. */
   tasks: number;
@@ -108,6 +111,7 @@ function fake(
         options,
         prompts: [],
         delivered: [],
+        inputIds: [],
         state: "idle",
         tasks: 0,
         usage: null,
@@ -117,14 +121,16 @@ function fake(
       sessions.push(session);
       return {
         id: (newIdOnResume ? undefined : options.resume) ?? `conversation-${sessions.length}`,
-        async prompt(input) {
+        async prompt(input, given) {
           session.prompts.push(input);
+          session.inputIds.push(given?.inputId ?? "");
           const result = onPrompt(session, sessions);
           if (result.accepted) session.state = "running";
           return result;
         },
-        async deliverNow(input) {
+        async deliverNow(input, given) {
           session.delivered.push(input);
+          session.inputIds.push(given?.inputId ?? "");
           return session.onDeliverNow?.() ?? { accepted: true, landed: "running_turn" };
         },
         state: () => session.state,
@@ -304,6 +310,9 @@ function recordedMemory() {
     },
     async afterTurn(sessionId, endedWell = true) {
       calls.push(`afterTurn ${sessionId}${endedWell ? "" : " (ended badly)"}`);
+    },
+    async turnGoesOn(sessionId) {
+      calls.push(`turnGoesOn ${sessionId}`);
     },
     async takeMaintenance(sessionId) {
       calls.push("takeMaintenance");
@@ -865,9 +874,9 @@ describe("the numbered deliveries a turn was given", () => {
     expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began"]);
   });
 
-  it("include one the runtime had in its queue once the session is at rest: the runtime went on with it before it reported an end", async () => {
+  it("do not include one in the runtime's queue when the session is at rest after the turn: a later turn runs it (T-1180)", async () => {
     const runtime = fake();
-    const { session, events, until } = runSession(runtime.driver);
+    const { session, events, kinds, until } = runSession(runtime.driver);
     await session.deliver({ text: "first", urgent: true, deliverySeq: 1 });
     const [running] = runtime.sessions as [FakeSession];
     running.onDeliverNow = () => ({ accepted: true, landed: "queued" });
@@ -875,8 +884,15 @@ describe("the numbered deliveries a turn was given", () => {
 
     runtime.endTurn(running);
     await until("turn_ended");
+    expect(through(events)).toEqual([1]);
 
-    expect(through(events)).toEqual([2]);
+    // Codex and dsh take it from their own queue a moment later, in a turn they report with `turn_active`.
+    running.state = "running";
+    running.emit({ kind: "turn_began" });
+    runtime.endTurn(running);
+    await until("turn_ended", 2);
+    expect(through(events)).toEqual([1, 2]);
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
   });
 
   it("are counted one turn at a time when the runtime takes turn after turn out of its queue", async () => {
@@ -1313,6 +1329,254 @@ describe("a runtime whose process ends", () => {
     expect(runtime.sessions).toHaveLength(3);
     expect(first.prompts).toEqual([expect.stringContaining("first")]);
     expect(events.filter((event) => event.kind !== "turn_ended")).toEqual([]);
+  });
+});
+
+/** A Run whose turn began with delivery 7, and whose runtime took delivery 8 as it says. */
+async function eightTaken(landed: "running_turn" | "queued") {
+  const runtime = fake();
+  const run = runSession(runtime.driver);
+  await run.session.deliver({ text: "seven", urgent: true, deliverySeq: 7 });
+  const [running] = runtime.sessions as [FakeSession];
+  running.onDeliverNow = () => ({ accepted: true, landed });
+  expect(await run.session.deliver({ text: "eight", urgent: true, deliverySeq: 8 })).toBe("added_to_turn");
+  return { ...run, runtime, running };
+}
+/** The runtime ends the turn and is at rest, naming what the turn ran where it does. */
+const rests = (running: FakeSession, inputIds?: string[]) => {
+  running.state = "idle";
+  running.emit({ kind: "turn_ended", outcome: { kind: "completed" }, ...(inputIds === undefined ? {} : { inputIds }) });
+};
+/** The runtime begins a turn of its own, as Claude Code does with input that came as the model wrote its last reply. */
+const goesOn = (running: FakeSession) => {
+  running.state = "running";
+  running.emit({ kind: "turn_began" });
+};
+const ends = (events: readonly RunSessionEvent[]) =>
+  events.flatMap((event) => (event.kind !== "turn_ended" ? [] : [event.outcome.kind === "failed" ? event.outcome.failure : event.outcome.kind]));
+
+describe("a turn the runtime begins on its own (T-1180)", () => {
+  it("is reported as begun, and as failed when the process ends in it, with input handed into the turn before it as its own", async () => {
+    const { running, events, kinds, until } = await eightTaken("running_turn");
+    rests(running);
+    // Whether that turn ran 8 is not known yet.
+    expect(kinds).toEqual(["turn_began"]);
+    goesOn(running);
+    running.emit({ kind: "exited", code: 143 });
+    await until("turn_ended", 2);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
+    expect(ends(events)).toEqual(["completed", "runtime_exited"]);
+    // The server keeps 8 for the Run that tries again.
+    expect(through(events)[0]).toBe(7);
+    expect(events[1]).toMatchObject({ turnSeq: 2 });
+  });
+
+  it("settles at once what the runtime says the turn ran", async () => {
+    const { running, events, kinds } = await eightTaken("running_turn");
+    rests(running, running.inputIds);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended"]);
+    expect(through(events)).toEqual([8]);
+  });
+
+  it("leaves input the runtime does not name among what the turn ran to the turn it begins next", async () => {
+    const { running, events, until } = await eightTaken("running_turn");
+    const [seven, eight] = running.inputIds as [string, string];
+    rests(running, [seven]);
+    goesOn(running);
+    rests(running, [eight]);
+    await until("turn_ended", 2);
+
+    expect(through(events)).toEqual([7, 8]);
+  });
+
+  it("counts input handed into the turn as run by it once the runtime has rested a while after it", async () => {
+    vi.useFakeTimers();
+    const { running, events, kinds } = await eightTaken("running_turn");
+    rests(running);
+    await vi.advanceTimersByTimeAsync(WENT_ON_WITHIN_MS - 1);
+    expect(kinds).toEqual(["turn_began"]);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(through(events)).toEqual([8]);
+  });
+
+  it("is waited for no longer when a delivery comes: the end is reported first, and what may not have run waits on", async () => {
+    const { session, runtime, running, events, kinds, until } = await eightTaken("running_turn");
+    rests(running);
+    expect(await session.deliver({ text: "nine", urgent: true, deliverySeq: 9 })).toBe("started_turn");
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began"]);
+    runtime.endTurn(running);
+    await until("turn_ended", 2);
+
+    expect(through(events)).toEqual([7, 9]);
+  });
+
+  it("is not waited for after a turn that went wrong", async () => {
+    const { running, kinds } = await eightTaken("running_turn");
+    running.state = "idle";
+    running.emit({ kind: "turn_ended", outcome: { kind: "failed", failure: "unknown", reason: "no" } });
+
+    expect(kinds).toEqual(["turn_began", "turn_ended"]);
+  });
+
+  it("never makes queued input count as run by the turn before it, when a delivery comes first", async () => {
+    const { session, runtime, running, events, until } = await eightTaken("queued");
+    rests(running);
+    expect(through(events)).toEqual([7]);
+    expect(await session.deliver({ text: "nine", urgent: true, deliverySeq: 9 })).toBe("started_turn");
+    runtime.endTurn(running);
+    await until("turn_ended", 2);
+
+    expect(through(events)).toEqual([7, 9]);
+  });
+
+  it("never makes queued input count as run by the turn before it, when the runtime begins its turn only after the wait", async () => {
+    vi.useFakeTimers();
+    const { running, events, kinds, until } = await eightTaken("queued");
+    rests(running);
+    await vi.advanceTimersByTimeAsync(2 * WENT_ON_WITHIN_MS);
+    goesOn(running);
+    running.emit({ kind: "exited", code: 1 });
+    await until("turn_ended", 2);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
+    expect(ends(events)).toEqual(["completed", "runtime_exited"]);
+    expect(through(events)[0]).toBe(7);
+  });
+
+  it("fails when the process ends with queued input no turn took, so that the server gives it again", async () => {
+    const { running, events, kinds, until } = await eightTaken("queued");
+    rests(running);
+    running.emit({ kind: "exited", code: 1 });
+    await until("turn_ended", 2);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_ended"]);
+    expect(ends(events)).toEqual(["completed", "runtime_exited"]);
+    expect(through(events)[0]).toBe(7);
+    // No turn began for it.
+    expect(events[1]).not.toHaveProperty("turnSeq");
+  });
+
+  it("fails when the process ends right after the turn the input was handed into, before it is known which turn has it", async () => {
+    const { running, events, until } = await eightTaken("running_turn");
+    rests(running);
+    running.emit({ kind: "exited", code: 1 });
+    await until("turn_ended", 2);
+
+    expect(ends(events)).toEqual(["completed", "runtime_exited"]);
+    expect(through(events)[0]).toBe(7);
+  });
+
+  it("is reported with nothing the server sent, such as after a background task ended, and fails when the process ends in it", async () => {
+    const runtime = fake();
+    const { session, events, kinds, until } = runSession(runtime.driver);
+    await session.deliver({ text: "first", urgent: true, deliverySeq: 1 });
+    const [running] = runtime.sessions as [FakeSession];
+    runtime.endTurn(running);
+    await until("turn_ended");
+
+    goesOn(running);
+    running.emit({ kind: "exited", code: 1 });
+    await until("turn_ended", 2);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
+    expect(ends(events)).toEqual(["completed", "runtime_exited"]);
+  });
+
+  it("is reported once however often the runtime says a turn is at work", async () => {
+    const runtime = fake();
+    const { session, kinds } = runSession(runtime.driver);
+    await session.deliver({ text: "first", urgent: true, deliverySeq: 1 });
+    const [running] = runtime.sessions as [FakeSession];
+    running.emit({ kind: "turn_began" });
+    running.emit({ kind: "turn_began" });
+
+    expect(kinds).toEqual(["turn_began"]);
+  });
+
+  it("is taken up in the order the runtime reported it while input was handed over: a turn that began and ended meanwhile is kept", async () => {
+    const runtime = fake();
+    const { session, events, kinds, until } = runSession(runtime.driver);
+    await session.deliver({ text: "first", urgent: true, deliverySeq: 1 });
+    const [running] = runtime.sessions as [FakeSession];
+    running.onDeliverNow = () => {
+      rests(running);
+      goesOn(running);
+      rests(running);
+      return { accepted: true, landed: "running_turn" };
+    };
+    expect(await session.deliver({ text: "second", urgent: true, deliverySeq: 2 })).toBe("added_to_turn");
+    await until("turn_ended", 2);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
+    expect(through(events)).toEqual([1, 2]);
+  });
+
+  it("is reported as begun when the runtime began and ended it while it put input in its queue, and runs that input", async () => {
+    const runtime = fake();
+    const { session, events, kinds, until } = runSession(runtime.driver);
+    await session.deliver({ text: "first", urgent: true, deliverySeq: 1 });
+    const [running] = runtime.sessions as [FakeSession];
+    running.onDeliverNow = () => {
+      rests(running);
+      goesOn(running);
+      rests(running);
+      return { accepted: true, landed: "queued" };
+    };
+    expect(await session.deliver({ text: "second", urgent: true, deliverySeq: 2 })).toBe("added_to_turn");
+    await until("turn_ended", 2);
+
+    expect(kinds).toEqual(["turn_began", "turn_ended", "turn_began", "turn_ended"]);
+    expect(through(events)).toEqual([1, 2]);
+    expect(events[1]).toMatchObject({ turnSeq: 2 });
+  });
+});
+
+describe("a session that holds input it has not run yet (T-1180)", () => {
+  it("is not closed for a new one, which would never run that input, however much the delivery asks for one", async () => {
+    const { session, runtime, running, events, until } = await eightTaken("queued");
+    rests(running);
+    expect(await session.deliver({ text: "nine", urgent: true, deliverySeq: 9, freshSession: true })).toBe("started_turn");
+
+    expect(runtime.sessions).toHaveLength(1);
+    expect(running.disposed).toBe(false);
+    expect(running.prompts.at(-1)).toContain("nine");
+    runtime.endTurn(running);
+    await until("turn_ended", 2);
+    expect(through(events)).toEqual([7, 9]);
+  });
+
+  it("fails the Run when it will not take the next input, instead of leaving what it holds for a new session", async () => {
+    let refuse = false;
+    const runtime = fake(() => (refuse ? REFUSED : ACCEPTED));
+    const { session, events } = runSession(runtime.driver);
+    await session.deliver({ text: "seven", urgent: true, deliverySeq: 7 });
+    const [running] = runtime.sessions as [FakeSession];
+    running.onDeliverNow = () => ({ accepted: true, landed: "queued" });
+    await session.deliver({ text: "eight", urgent: true, deliverySeq: 8 });
+    rests(running);
+    refuse = true;
+
+    expect(await session.deliver({ text: "nine", urgent: true, deliverySeq: 9 })).toBe("refused");
+    expect(runtime.sessions).toHaveLength(1);
+    expect(running.disposed).toBe(false);
+    expect(events.at(-1)).toMatchObject({ kind: "start_failed", code: "runtime_refused" });
+    expect(through(events)).toEqual([7]);
+  });
+
+  it("never has that input counted as run by a turn of the session that follows it once its process ended", async () => {
+    const { session, runtime, running, events, until } = await eightTaken("queued");
+    rests(running);
+    running.emit({ kind: "exited", code: 1 });
+    await until("turn_ended", 2);
+    expect(await session.deliver({ text: "nine", urgent: true, deliverySeq: 9 })).toBe("started_turn");
+    runtime.endTurn(runtime.sessions[1] as FakeSession);
+    await until("turn_ended", 3);
+
+    expect(ends(events)).toEqual(["completed", "runtime_exited", "completed"]);
+    expect(through(events)).toEqual([7, 7, 7]);
   });
 });
 

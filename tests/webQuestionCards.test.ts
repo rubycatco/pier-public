@@ -205,10 +205,18 @@ describeWeb("a card of several questions (T-473)", () => {
       const detailed = page.getByRole("button", { name: "Answer: Deploy now (Also restarts production)" }).first();
       expect(await detailed.innerText()).toContain("Also restarts production");
 
-      // Where there is no room for the card, a button opens the Task to its card, not to an empty answer box.
+      // Selecting the request opens the card directly on the Board.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: "Answer 2 questions…" }).click();
-      await page.locator(`[data-question-card="${two}"]`).first().waitFor();
+      await page.locator(`[data-task-card="${two}"]`).click();
+      const questions = page.locator(`[data-question-card="${two}"]`).first();
+      await questions.waitFor();
+      const port = questions.getByRole("radio", { name: "8080" });
+      const otherPort = questions.getByRole("radio", { name: "3000" });
+      expect((await port.boundingBox())!.y).toBeLessThan((await otherPort.boundingBox())!.y);
+      await port.click();
+      expect(await port.getAttribute("aria-checked")).toBe("true");
+      expect(await page.getByText("Preset replies send immediately.").count()).toBe(0);
+      expect(await questions.getByRole("button", { name: "Send answers" }).isVisible()).toBe(true);
       expect(await page.getByRole("textbox", { name: "Answer" }).count()).toBe(0);
     } finally {
       await context.close();

@@ -127,6 +127,15 @@ export interface BackgroundOutputResponse extends BackgroundOutput {
   readonly log_path: string | null;
 }
 
+/** Where the process started, even after its Run is gone from the live list. */
+export interface BackgroundOrigin {
+  readonly target: string;
+  /** The channel or direct conversation, or null for a workroom or Doc with no Home. */
+  readonly home_id: string | null;
+  /** The Task itself in a workroom, or all visible Tasks made from a thread's root or replies. */
+  readonly tasks: readonly { readonly ref: string; readonly title: string }[];
+}
+
 /**
  * A background process as the conversation it was started in shows it, in `RunsResponse.background`. Says neither its
  * command nor its output. With `end` null it runs, or when its machine is not `online`, ran when last heard of.
@@ -137,6 +146,8 @@ export interface ConversationBackgroundDto {
   readonly agent_handle: string;
   readonly runner_name: string;
   readonly conversation_id: string;
+  /** Absent on servers before the Board showed background processes (T-1069). */
+  readonly origin?: BackgroundOrigin | undefined;
   readonly started_at: string;
   readonly end: BackgroundEnd | null;
   /** Whether its machine is connected, and so its output can be read. */

@@ -9,7 +9,7 @@
 
 import { MAX_RECEIPTS_SPAN, type ConversationDto, type MessageDto, type ReadMessagesResponse, type ReceiptDto } from "@pier/shared/protocol";
 
-export interface Timeline {
+export interface Timeline extends Pick<ReadMessagesResponse, "thread_summaries" | "image_sizes"> {
   /** Undefined for a direct conversation nobody has written in yet: it exists from its first message. */
   readonly conversation: ConversationDto | undefined;
   /** Ascending by `conv_seq`, without gaps. */
@@ -31,6 +31,8 @@ export function fromNewestPage(page: ReadMessagesResponse): Timeline {
   return {
     conversation: page.conversation,
     messages: page.messages,
+    thread_summaries: page.thread_summaries,
+    image_sizes: page.image_sizes,
     hasEarlier: (page.messages.at(0)?.conv_seq ?? 1) > 1,
     readSeqAtOpen: page.last_read_seq,
   };
@@ -69,21 +71,27 @@ export function withLater(
 }
 
 /** Adds the page that ends where the timeline begins. */
-export function withEarlier(
-  timeline: Timeline,
-  page: readonly MessageDto[],
-  conversation?: ConversationDto,
-): Timeline {
+export function withEarlier(timeline: Timeline, page: ReadMessagesResponse): Timeline {
+  const { conversation, messages, thread_summaries, image_sizes } = page;
   const nextConversation = conversationChanged(timeline.conversation, conversation) ? conversation : timeline.conversation;
   const first = firstSeq(timeline);
-  const earlier = timeline.messages.length === 0 ? page : page.filter((message) => message.conv_seq < first);
+  const earlier = timeline.messages.length === 0 ? messages : messages.filter((message) => message.conv_seq < first);
   const newFirst = earlier.at(0);
   // Nothing before the first message held: the page was wrong about there being more.
   if (newFirst === undefined) return { ...timeline, conversation: nextConversation, hasEarlier: false };
   if (timeline.messages.length > 0 && earlier.at(-1)?.conv_seq !== first - 1) {
     return nextConversation === timeline.conversation ? timeline : { ...timeline, conversation: nextConversation };
   }
-  return { ...timeline, conversation: nextConversation, messages: [...earlier, ...timeline.messages], hasEarlier: newFirst.conv_seq > 1 };
+  return {
+    ...timeline,
+    conversation: nextConversation,
+    messages: [...earlier, ...timeline.messages],
+    hasEarlier: newFirst.conv_seq > 1,
+    thread_summaries: thread_summaries === undefined ? timeline.thread_summaries : [
+      ...thread_summaries.filter(({ seq }) => first === 0 || seq < first), ...(timeline.thread_summaries ?? []),
+    ],
+    image_sizes: image_sizes === undefined ? timeline.image_sizes : { ...image_sizes, ...timeline.image_sizes },
+  };
 }
 
 /** True when `message` carries receipts and at least one recipient has not yet reached `read`. */
@@ -93,13 +101,14 @@ export function canReceiptsAdvance(message: Pick<MessageDto, "receipts">): boole
 
 /**
  * The stretches of `conv_seq` to ask about for the receipts that can still change: those of messages with a
- * recipient who has not read them. A message has receipts from when it is sent, or never, and read is final.
+ * recipient who has not read them. Include the one message whose missing receipts the page is checking
+ * before telling the sender it woke nobody (T-1101). Read is final.
  * Each stretch is at most `MAX_RECEIPTS_SPAN` long, and starts at such a message.
  */
-export function receiptSpans(timeline: Timeline): { readonly from: number; readonly to: number }[] {
+export function receiptSpans(timeline: Timeline, check?: MessageDto): { readonly from: number; readonly to: number }[] {
   const spans: { from: number; to: number }[] = [];
   for (const message of timeline.messages) {
-    if (!canReceiptsAdvance(message)) continue;
+    if (message !== check && !canReceiptsAdvance(message)) continue;
     const last = spans.at(-1);
     if (last !== undefined && message.conv_seq - last.from < MAX_RECEIPTS_SPAN) last.to = message.conv_seq;
     else spans.push({ from: message.conv_seq, to: message.conv_seq });
@@ -114,7 +123,7 @@ const RANK: Readonly<Record<ReceiptDto["state"], number>> = { pending: 0, receiv
  * that was overtaken by a later one never takes a recipient back.
  */
 function furthest(held: readonly ReceiptDto[] | undefined, fetched: readonly ReceiptDto[]): readonly ReceiptDto[] {
-  if (held === undefined) return fetched;
+  if (held === undefined || held.length === 0) return fetched;
   return held.map((receipt) => {
     const other = fetched.find((each) => each.actor_id === receipt.actor_id);
     return other !== undefined && RANK[other.state] > RANK[receipt.state] ? other : receipt;

@@ -20,7 +20,7 @@ import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
-import type { ContextInputPart, RunContextPartsDto, RunMcpReading } from "./usage.ts";
+import type { ContextInputPart, RunContextPartsDto, RunContextReading, RunMcpReading } from "./usage.ts";
 
 export const DAEMON_CONNECT_PATH = "/daemon/connect";
 
@@ -660,6 +660,8 @@ export interface RunLogsFrame {
   readonly entries: readonly RunLogEntry[];
   /** How many entries the transcript has. */
   readonly total: number;
+  /** Given while the Run's session is open on the machine and its runtime has reported how full the context is. */
+  readonly context?: RunContextReading | undefined;
 }
 
 /**

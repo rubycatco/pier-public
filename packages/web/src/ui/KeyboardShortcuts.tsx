@@ -16,6 +16,7 @@ import {
   createCompositionTracker,
   createEscapeStack,
   createGoSequence,
+  indicatesHardwareKeyboard,
   isApplePlatform,
   isCommandPaletteKey,
   isEditableTarget,
@@ -36,6 +37,9 @@ import {
 import { navigateHash, placeFromHash, SEARCH_HASH } from "../routes.ts";
 import { GROUP_LABEL } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
+
+const ShowShortcuts = createContext(true);
+export const useShowShortcuts = () => useContext(ShowShortcuts);
 
 const EscapeStackContext = createContext<EscapeStack | undefined>(undefined);
 
@@ -142,6 +146,16 @@ export function KeyboardShortcutsProvider({
   children,
 }: KeyboardShortcutsProviderProps) {
   const stack = useMemo(() => createEscapeStack(), []);
+  // A tablet may add a trackpad or use a keyboard alone. Keep shortcuts active even before the first key.
+  const [touchOnly] = useState(() => matchMedia("(pointer: coarse) and (not (any-pointer: fine))"));
+  const [touch, setTouch] = useState(touchOnly.matches);
+  const [usedKeyboard, setUsedKeyboard] = useState(false);
+  useEffect(() => {
+    const sync = () => setTouch(touchOnly.matches);
+    touchOnly.addEventListener("change", sync);
+    sync();
+    return () => touchOnly.removeEventListener("change", sync);
+  }, [touchOnly]);
   const openRef = useRef(shortcutsOpen);
   openRef.current = shortcutsOpen;
   const setOpenRef = useRef(onSetShortcutsOpen);
@@ -165,6 +179,11 @@ export function KeyboardShortcutsProvider({
 
     const onKeyDown = (event: KeyboardEvent): void => {
       const composingNow = composition.isComposingKey(event);
+      const keyTarget = event.target instanceof Element ? event.target : document.activeElement;
+      const inField = isEditableTarget(keyTarget);
+      if (touchOnly.matches && indicatesHardwareKeyboard(event, { composing: composingNow, editableTarget: inField })) {
+        setUsedKeyboard(true);
+      }
       // The one global key that also works in text fields. Another dialog on screen keeps it, to keep one modal at a time.
       if (isCommandPaletteKey(event, { apple, composing: composingNow })) {
         if (paletteOpenRef.current) {
@@ -185,8 +204,6 @@ export function KeyboardShortcutsProvider({
         return;
       }
 
-      const keyTarget = event.target instanceof Element ? event.target : document.activeElement;
-      const inField = isEditableTarget(keyTarget);
       const keyOptions = {
         editableTarget: inField,
         composing: composingNow,
@@ -267,9 +284,13 @@ export function KeyboardShortcutsProvider({
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [stack]);
+  }, [stack, touchOnly]);
 
-  return <EscapeStackContext value={stack}>{children}</EscapeStackContext>;
+  return (
+    <EscapeStackContext value={stack}>
+      <ShowShortcuts value={!touch || usedKeyboard}>{children}</ShowShortcuts>
+    </EscapeStackContext>
+  );
 }
 
 const MODIFIER_KEYS = new Set(["Shift", "⌘", "Ctrl", "Alt", "⌥"]);

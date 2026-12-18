@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 
-import { taskNumberOf, type MessageDto } from "@pier/shared/protocol";
+import { taskNumberOf } from "@pier/shared/protocol";
 
 import { actorCalled } from "../agents/firstHandles.ts";
 import { ApiError } from "../api/client.ts";
@@ -16,7 +16,6 @@ import {
 } from "../messages/threadSignals.ts";
 import { detailParent, streamAddress } from "../messages/keptChat.ts";
 import { threadInboxBySeq as threadInboxBySeqOf } from "../messages/threadInbox.ts";
-import { loadedThreads } from "../messages/threadPreviews.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import {
   addSent,
@@ -73,8 +72,8 @@ import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
 import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
-import { Thread, threadsKey } from "./Thread.tsx";
-import { useThreadPreviews } from "./useThreadPreviews.ts";
+import { Thread } from "./Thread.tsx";
+import { useChannelThreads } from "./useThreadPreviews.ts";
 
 const report = (error: unknown): void => console.error("Updating the conversation failed:", error);
 
@@ -152,7 +151,7 @@ function Stream({
     staleTime: Infinity,
     gcTime: 0,
   });
-  const { trace, open, show, close, inspect, maximized, setMaximized } = usePane();
+  const { open, show, close, maximized, setMaximized } = usePane();
   const isTask = taskNumberOf(target) !== undefined;
   const standaloneTask = useTask(target, isTask).data?.task;
   const resolved = useMemo(
@@ -225,7 +224,7 @@ function Stream({
   const notAnAgent = dmTarget !== undefined && actorList !== undefined && direct?.kind !== "agent";
   const activeChannelDetails = dmTarget === undefined && openDetails && !notFoundChannel;
   const activeAgentDetails = dmTarget !== undefined && openDetails && !notAnAgent;
-  const hasRightPane = !asDetail && open && (!openDetails || activeChannelDetails || activeAgentDetails || trace !== undefined);
+  const hasRightPane = !asDetail && open && (!openDetails || activeChannelDetails || activeAgentDetails);
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
   const channelAttention = canOpenChannelDetails ? formatChannelAttentionCounts(channelInfo) : null;
@@ -233,18 +232,15 @@ function Stream({
   const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
 
-  const threadList = useQuery({
-    queryKey: threadsKey(addressTarget),
-    queryFn: () => api.threads(addressTarget),
+  const { threadList, listedThreads, threadPreviews } = useChannelThreads({
+    target,
+    address: addressTarget,
     enabled: supportsThreads,
+    timeline: timeline.data,
+    details: activeChannelDetails,
+    open: openThread,
   });
   const threadInboxEntries = useThreadInbox().data?.entries;
-  const listedThreads = useMemo(
-    () => new Map(threadList.data?.threads.map((thread) => [thread.seq, thread])),
-    [threadList.data],
-  );
-  const previewedThreads = useMemo(() => loadedThreads(listedThreads, timeline.data?.messages ?? []), [listedThreads, timeline.data]);
-  const threadPreviews = useThreadPreviews(supportsThreads ? addressTarget : undefined, previewedThreads);
   const threadInboxBySeq = useMemo(
     () => threadInboxBySeqOf(threadInboxEntries, threadParent),
     [threadParent, threadInboxEntries],
@@ -263,10 +259,10 @@ function Stream({
         ? summarizeChannelHeaderUnreadThreads(
             threadParent,
             threadInboxBySeq,
-            trace === undefined ? openThread : undefined,
+            openThread,
           )
         : null,
-    [threadParent, threadInboxBySeq, openThread, trace],
+    [threadParent, threadInboxBySeq, openThread],
   );
   const openThreadCounts = useMemo(() => {
     if ((!isChannel && !isDm) || openThread === undefined) return undefined;
@@ -329,7 +325,7 @@ function Stream({
                   inbox: (seq: number) => threadInboxBySeq.get(seq),
                   working: (seq: number) => threadRunsBySeq.get(seq),
                 }),
-            open: trace === undefined ? openThread : undefined,
+            open: openThread,
             // A direct conversation has no threads (T-669): nothing starts one, and one kept from before only opens.
             readOnly: readOnly || isDm,
             href: (seq) => {
@@ -369,7 +365,6 @@ function Stream({
       threadInboxBySeq,
       threadRunsBySeq,
       openThread,
-      trace,
     ],
   );
   const working = runs.filter((run) => run.status !== "idle" && run.conversation?.id === conversationId);
@@ -424,10 +419,6 @@ function Stream({
     }
   };
 
-  const onDebugStream = useCallback(
-    (message: MessageDto, opener?: HTMLElement | null) => inspect(message, channelLabel, opener),
-    [inspect, channelLabel],
-  );
   const onOpenChannelTask = useCallback(
     (ref: string, opener?: HTMLElement | null) => show(hashForTarget(ref), opener, asDetail),
     [show, asDetail],
@@ -677,9 +668,6 @@ function Stream({
                     welcome={channelWelcome}
                     top={isTask && compactViewport ? <LazyTaskOverviewSlot taskRef={target} /> : undefined}
                     locateRequest={locateRequest}
-                    // What a message led to is traced only where the owner is one of those who see it.
-                    onDebug={between === undefined ? onDebugStream : undefined}
-                    debugMessageId={trace}
                   />
                   <AboveComposer conversationId={timeline.data.conversation?.id} target={addressTarget} readOnly={readOnly} />
                   {between !== undefined ? (
@@ -751,11 +739,8 @@ function Stream({
               focusReply={focusReply}
               counts={openThreadCounts}
               maximized={maximized}
-              hidden={trace !== undefined}
               keepListFocus={asDetail}
               onLocateRoot={asDetail ? undefined : () => void locateMessageInChannel(openThread)}
-              onDebug={between === undefined ? inspect : undefined}
-              debugMessageId={trace}
               onToggleMaximize={() => setMaximized((now) => !now)}
               onClose={close}
             />
@@ -770,13 +755,12 @@ function Stream({
           kind={channelKind}
           channelInfo={channelInfo}
           listedThreads={threadList.data?.threads}
-          threadsLoading={threadList.isLoading}
+          threadsLoading={threadList.isFetching}
           threadsError={threadList.error}
           timelineMessages={timeline.data?.messages}
           threadInboxBySeq={threadInboxBySeq}
           threadRunsBySeq={threadRunsBySeq}
           maximized={maximized}
-          hidden={trace !== undefined}
           onOpenThread={threadSidebar?.openThread}
           onOpenTask={onOpenChannelTask}
           onToggleMaximize={() => setMaximized((now) => !now)}
@@ -789,7 +773,6 @@ function Stream({
           handle={agent?.handle ?? target.slice(1)}
           actor={agent}
           maximized={maximized}
-          hidden={trace !== undefined}
           onToggleMaximize={() => setMaximized((now) => !now)}
           onClose={close}
         />

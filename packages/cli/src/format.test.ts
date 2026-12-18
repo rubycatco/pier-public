@@ -757,7 +757,7 @@ describe("what pier runs says of what waits for a Run (T-11)", () => {
       "",
       "Waiting for a Run:",
       "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  no slot for Tasks is free on mini (at work: @pick in T-9, @pick in a conversation you cannot see)",
-      "@max    queued  (a conversation you cannot see)  since 2026-12-06 13:54 UTC  its Runs kept failing; it is tried again at 2026-12-06 14:10 UTC",
+      "@max    queued  (a conversation you cannot see)  since 2026-12-06 13:54 UTC  its last Run here failed; it is tried again at 2026-12-06 14:10 UTC",
       "@tibo   queued  in @marlow                       since 2026-12-06 13:54 UTC  its Run is at work in T-9 and comes here when that turn ends",
       "@scout  queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is not connected",
       "@pick   queued  in T-8                           since 2026-12-06 13:54 UTC  the machine mini is paused while its daemon is upgraded and takes no new work until the pause is lifted",

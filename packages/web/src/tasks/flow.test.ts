@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskFlowNodeDto, TaskFlowResponse } from "@pier/shared/protocol";
 
-import { describeNode, describeNow, flowDuration, formatSpan, groupFlow, spanOf, stretchLabel, timeByHolder } from "./flow.ts";
+import { describeNode, describeNow, flowDuration, formatSpan, groupFlow, heldUpNow, spanOf, stretchLabel, timeByHolder } from "./flow.ts";
 import { flowTime } from "./flowTime.ts";
 import { TURN_HISTORY_MS, type TurnHistory } from "./flowTurns.ts";
 
@@ -216,6 +216,12 @@ describe("a Task that waits", () => {
       },
     ],
   };
+
+  it("does not say it needs a Task first while it waits on its request; back in progress, it does again (T-1150)", () => {
+    expect(heldUpNow(waiting)).toEqual([]);
+    expect(heldUpNow({ ...waiting, status: "in_progress" }).map((needed) => needed.ref)).toEqual(["T-3"]);
+    expect(heldUpNow({ ...waiting, status: "done" })).toEqual([]);
+  });
 
   it("says whom it waits for and for how long so far", () => {
     const now = t0 + 400 * MIN;

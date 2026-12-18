@@ -6,14 +6,14 @@
  * `orchestrator.ts`'s job.
  */
 
-import { and, asc, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type AnyColumn } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type AnyColumn } from "drizzle-orm";
 
 import { ACTIVE_RUN_STATUSES, type DeliveredMessages, type ModelUsageDto, type RunStatus, type TokenUsage } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, messages, readStates, runs, runTurnUsage, type PendingDelivery, type SessionStart } from "../db/schema.ts";
-import { appendMessage } from "../messages/appendMessage.ts";
+import { readStates, runs, runTurnUsage, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { markReadThrough, type ReceiptChanges } from "../messages/receipts.ts";
+import { settleGiven } from "../obligations/settle.ts";
 import { countsOfReport, modelTokensOfReport } from "../usage/wire.ts";
 
 export type PendingDeliveries = Readonly<Record<string, PendingDelivery>>;
@@ -95,8 +95,10 @@ export async function acknowledgeDeliveries(
   tx: DbTx,
   agentId: string,
   pending: PendingDeliveries,
-  options: { readonly markRead: boolean; readonly receipts?: ReceiptChanges },
+  options: { readonly markRead: boolean; readonly receipts?: ReceiptChanges; readonly runId?: string },
 ): Promise<void> {
+  // What the turn was given it is done with, as the record of who owes a response says too (obligations/settle.ts).
+  await settleGiven(tx, agentId, pending, options.runId);
   for (const [conversationId, { delivered, read }] of Object.entries(pending)) {
     const readStretch = options.markRead ? read : undefined;
     const [state] = await tx
@@ -440,110 +442,13 @@ export async function keepForRetry(tx: DbTx, run: EndedRun, reason: string): Pro
 }
 
 /**
- * The Task is no longer to be worked on by whoever had it: it was closed, put away, set waiting or given to
- * someone else. The failed turns of its Runs are not done again, even if it comes back to them later; what
- * happened meanwhile wakes its assignee anew. In the transaction that changes the Task.
+ * The Task went to someone else, or stopped or started being worked on: closed, put away or set waiting, or back
+ * from that. The turns of its Runs that failed before are not done again, nor do their failures count (failures.ts);
+ * what happened meanwhile wakes its assignee anew. In the transaction that changes the Task.
  */
 export async function dropRetriesOfTask(tx: DbTx, taskId: string): Promise<void> {
   await tx
     .update(runs)
     .set({ retryThrough: null })
     .where(and(eq(runs.taskId, taskId), isNotNull(runs.retryThrough)));
-}
-
-export interface FailurePolicy {
-  /** Wait after the first failure; doubled for each one after it. */
-  readonly backoffBaseMs: number;
-  readonly backoffMaxMs: number;
-  /** After this many failures in a row, the messages that keep failing are given up on. */
-  readonly giveUpAfterFailures: number;
-}
-
-/**
- * A turn of the agent ended well: the breaker closes.
- */
-export async function recordSuccess(tx: DbTx, agentId: string): Promise<void> {
-  await tx
-    .update(actors)
-    .set({ consecutiveFailures: 0, wakeBackoffUntil: null, poisonMessageId: null })
-    .where(and(eq(actors.id, agentId), gt(actors.consecutiveFailures, 0)));
-}
-
-/**
- * A Run failed with a turn in flight. The agent is not woken again until a
- * wait that doubles with each failure in a row has passed. The turn is done
- * again then (`keepForRetry`), until `giveUpAfterFailures`: after that
- * they count as given, so one message that always fails cannot wake the agent
- * forever. The conversation is told at the first failure and when Pier gives up;
- * resolves to whether it was told this time.
- */
-export async function recordFailure(
-  tx: DbTx,
-  run: EndedRun,
-  reason: string,
-  policy: FailurePolicy,
-  now: Date,
-): Promise<boolean> {
-  const [agent] = await tx
-    .update(actors)
-    .set({ consecutiveFailures: sql`${actors.consecutiveFailures} + 1` })
-    .where(eq(actors.id, run.agentId))
-    .returning({ failures: actors.consecutiveFailures });
-  if (agent === undefined) return false;
-
-  const why = shortReason(reason);
-  const waitMs = Math.min(policy.backoffBaseMs * 2 ** Math.min(agent.failures - 1, 30), policy.backoffMaxMs);
-  const givenUp = agent.failures >= policy.giveUpAfterFailures;
-  let poisonMessageId: string | null = null;
-  let notice: string | undefined;
-
-  if (givenUp) {
-    const here = run.pending[run.targetConversationId];
-    if (here !== undefined) {
-      const [oldest] = await tx
-        .select({ id: messages.id })
-        .from(messages)
-        .leftJoin(
-          readStates,
-          and(
-            eq(readStates.actorId, run.agentId),
-            eq(readStates.targetKind, "conv"),
-            eq(readStates.targetId, messages.conversationId),
-          ),
-        )
-        .where(
-          and(
-            eq(messages.conversationId, run.targetConversationId),
-            lte(messages.convSeq, here.delivered),
-            sql`${messages.convSeq} > coalesce(${readStates.lastDeliveredSeq}, 0)`,
-          ),
-        )
-        .orderBy(asc(messages.convSeq))
-        .limit(1);
-      poisonMessageId = oldest?.id ?? null;
-    }
-    await acknowledgeDeliveries(tx, run.agentId, run.pending, { markRead: false });
-    notice = `Run failed ${agent.failures} times in a row (${why}). Pier has stopped retrying${
-      here === undefined ? "" : ` the messages up to [${here.delivered}] here`
-    }; a new message starts a new attempt.`;
-  } else if (agent.failures === 1) {
-    notice = `Run failed (${why}). Pier will try again in ${Math.ceil(waitMs / 1_000)} s.`;
-  }
-
-  await tx
-    .update(actors)
-    .set({ wakeBackoffUntil: new Date(now.getTime() + waitMs), ...(givenUp ? { poisonMessageId } : {}) })
-    .where(eq(actors.id, run.agentId));
-
-  if (notice === undefined) return false;
-  await appendMessage(tx, {
-    conversationId: run.targetConversationId,
-    senderId: run.agentId,
-    kind: "event",
-    content: notice,
-    // The owner should see it; it is not something another agent must have read before posting.
-    countsUnread: true,
-    breaksFreshness: false,
-  });
-  return true;
 }

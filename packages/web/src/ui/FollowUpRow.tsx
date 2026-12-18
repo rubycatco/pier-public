@@ -15,12 +15,11 @@ const QUIET_TEXT = "text-ink-500 dark:text-ink-400";
 const SEQ = "font-mono text-[11px] whitespace-nowrap tabular-nums";
 
 /** The time at the right is when the reminder was canceled. A separate outcome keeps its jump. */
-export function CanceledReminder({ reminder, message, expanded, toggle, disabled, menu }: {
+export function CanceledReminder({ reminder, message, expanded, toggle, menu }: {
   readonly reminder: NonNullable<ReturnType<typeof canceledReminder>>;
   readonly message: MessageDto;
   readonly expanded: boolean;
   readonly toggle: () => void;
-  readonly disabled: boolean;
   readonly menu: ReactNode;
 }) {
   const { start, outcome, absorbed, backs } = reminder;
@@ -28,7 +27,7 @@ export function CanceledReminder({ reminder, message, expanded, toggle, disabled
   const canceled = <>Canceled at <MessageTime at={outcome.at} /></>;
   return (
     <>
-      <ChannelActivityButton icon="clock" at={outcome.at} expanded={expanded} toggle={toggle} disabled={disabled}>
+      <ChannelActivityButton icon="clock" at={outcome.at} expanded={expanded} toggle={toggle}>
         <span>{outcome.handle}</span> canceled the {start.every ? "recurring" : due} reminder
       </ChannelActivityButton>
       {expanded && (

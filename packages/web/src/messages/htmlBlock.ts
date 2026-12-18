@@ -1,6 +1,7 @@
 /**
  * HTML blocks in a Doc (T-692): a fenced block marked `html`, in the body of a
- * Doc read in the app, is shown as the page it describes instead of as code.
+ * Doc read in the app, is shown as the page it describes instead of as code
+ * (which blocks: `richBlock.ts`).
  * Anyone may have written it, so it is shown in a frame that is none of this
  * page and can do nothing but be looked at (docs/DESIGN.md §6):
  *
@@ -23,13 +24,6 @@
  * contents, which loads nothing, and the result is written into the frame's
  * document as text, after the app's own head.
  */
-
-import { blockSource, type MarkdownNode } from "./diagram.ts";
-
-/** The source of the HTML block a `pre` element holds, or undefined when it holds other code. */
-export function htmlBlockSource(pre: MarkdownNode | undefined): string | undefined {
-  return blockSource(pre, "html");
-}
 
 /** What the frame may load: nothing by address, styles written in it, and pictures written into it as `data:`. */
 export const HTML_FRAME_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";

@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -288,5 +291,88 @@ describe("closing the link", () => {
     await sleep(200);
 
     expect(server.connections).toEqual([]);
+  });
+});
+
+async function home(): Promise<string> {
+  const directory = await mkdtemp(join(tmpdir(), "pier-outbox-"));
+  cleanups.push(() => rm(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+describe("what is kept for the next daemon (T-1138)", () => {
+  const turnEnd = { type: "run:turn_end", run_id: RUN_ID, outcome: "ok", usage: USAGE } as const;
+  const stopped = { type: "run:stopped", run_id: RUN_ID, reason: "requested", usage: USAGE } as const;
+
+  it("is written as it is kept, also once closed, and sent first by the next daemon's link, before it announces itself", async () => {
+    const outboxPath = join(await home(), "outbox.json");
+    const { server, link } = await linked({ outboxPath });
+    await server.until(() => server.frames().length === 1);
+    link.send(turnEnd, { keep: true, repeatAs: `turn_end ${RUN_ID}` });
+    await link.close();
+    // Closed: nothing more is sent, but what is kept goes to the next daemon.
+    link.send(stopped, { keep: true, repeatAs: `stopped ${RUN_ID}` });
+    await link.flushed();
+    expect(server.frames().map((frame) => frame.type)).toEqual(["runner:ready", "run:turn_end"]);
+
+    const next = await linked({ outboxPath, ready: () => ready([]) });
+    await next.server.until(() => next.server.frames().length === 3);
+    expect(next.server.frames()).toEqual([turnEnd, stopped, ready([])]);
+  });
+
+  it("is no longer written once the server confirmed it", async () => {
+    const outboxPath = join(await home(), "outbox.json");
+    const { server, link } = await linked({ outboxPath });
+    await server.until(() => server.frames().length === 1);
+    link.send(turnEnd, { keep: true, repeatAs: `turn_end ${RUN_ID}` });
+    await link.flushed();
+    expect(JSON.parse(await readFile(outboxPath, "utf8"))).toMatchObject({ frames: [{ frame: turnEnd }] });
+
+    // A welcome confirms what was sent before the announcement it answers: the frame is sent again on a new connection first.
+    server.drop();
+    await server.until(() => server.frames().filter((frame) => frame.type === "runner:ready").length === 2);
+    server.send({ type: "runner:welcome", live_run_ids: [RUN_ID] });
+    await vi.waitFor(async () => expect(JSON.parse(await readFile(outboxPath, "utf8"))).toMatchObject({ frames: [] }));
+  });
+
+  it("is not said to be kept while it cannot be written, and is written once it can", async () => {
+    const directory = join(await home(), "not yet");
+    const outboxPath = join(directory, "outbox.json");
+    const { link } = await linked({ outboxPath });
+    // Closed, so that what is kept goes to the file alone.
+    await link.close();
+    link.send(turnEnd, { keep: true, repeatAs: `turn_end ${RUN_ID}` });
+    await expect(link.flushed()).rejects.toThrow(/ENOENT/);
+    await expect(link.flushed()).rejects.toThrow(/ENOENT/);
+
+    await mkdir(directory);
+    await link.flushed();
+    expect(JSON.parse(await readFile(outboxPath, "utf8"))).toMatchObject({ frames: [{ frame: turnEnd }] });
+  });
+
+  it("is not sent by a daemon paired anew, which has another runner token, and names no token", async () => {
+    const outboxPath = join(await home(), "outbox.json");
+    const { link } = await linked({ outboxPath });
+    await link.close();
+    link.send(turnEnd, { keep: true, repeatAs: `turn_end ${RUN_ID}` });
+    await link.flushed();
+    expect(await readFile(outboxPath, "utf8")).not.toContain("pier_rnr_the-daemons-own");
+
+    const warned = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const anew = await linked({ outboxPath, runnerToken: "pier_rnr_paired-anew" });
+    await anew.server.until(() => anew.server.frames().length === 1);
+    await sleep(100);
+    expect(anew.server.frames()).toEqual([ready()]);
+    expect(warned).toHaveBeenCalledWith(`${outboxPath} was kept for another runner token; it is not sent.`);
+  });
+
+  it("is nothing when the file is missing or cannot be read", async () => {
+    const directory = await home();
+    await writeFile(join(directory, "broken.json"), "{ not json");
+    for (const outboxPath of [join(directory, "missing.json"), join(directory, "broken.json")]) {
+      const { server } = await linked({ outboxPath });
+      await server.until(() => server.frames().length === 1);
+      expect(server.frames()).toEqual([ready()]);
+    }
   });
 });

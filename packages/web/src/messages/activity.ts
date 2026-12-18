@@ -288,10 +288,11 @@ export function parseJoinEvent(content: string): ParsedJoinEvent | undefined {
   };
 }
 
-/** Only the notices written by runLifecycle.ts say whether Pier will retry this turn. */
+/** Only the notices written by runs/failures.ts say whether Pier will retry this turn; the last form is from before T-1076. */
 function runFailure(content: string): EventEntry["failure"] {
   if (!content.startsWith("Run failed ")) return undefined;
   if (/^Run failed \([\s\S]*\)\. Pier will try again in \d+ s\.$/.test(content)) return "retrying";
+  if (/^Run failed \d+ times in a row, so Pier stopped\. Mention @\S+ here to try again\. /.test(content)) return "stopped";
   if (/^Run failed \d+ times in a row \([\s\S]*\)\. Pier has stopped retrying(?: the messages up to \[\d+\] here)?; a new message starts a new attempt\.$/.test(content)) {
     return "stopped";
   }

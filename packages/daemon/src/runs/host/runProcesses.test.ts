@@ -1,0 +1,337 @@
+import { spawn, type ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer, type Server, type Socket } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { BackgroundProcesses } from "../../background/backgroundProcesses.ts";
+import { fileMemory, type AgentMemory } from "../../memory/agentMemory.ts";
+import type { RunEvent } from "../runSupervisor.ts";
+import { runnerDigest } from "../../link/runnerDigest.ts";
+import { HOST_PROTOCOLS, line, readMessages, type FromProcess, type ToProcess } from "./hostProtocol.ts";
+import { processRecordPath, unsentPath } from "./runProcess.ts";
+import { endRunProcesses, startRunProcesses, type RunProcesses, type RunProcessesOptions } from "./runProcesses.ts";
+
+const RUN_ID = "5e000000-0000-4000-8000-0000000000a1";
+const NEXT_RUN_ID = "5e000000-0000-4000-8000-0000000000a2";
+const SERVER_URL = "http://127.0.0.1:1";
+const RUNNER_TOKEN = "pier_rnr_example";
+const SECRET = "a-secret-of-the-process";
+const USAGE = { input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+
+let home: string;
+/** The Runs' processes left behind, in the order the daemon before recorded them. */
+let leftProcesses: { readonly runId: string; readonly server: Server; readonly sockets: Set<Socket> }[] = [];
+/** Connections to the process that closed, by either side. */
+let disconnected = 0;
+/** What a test started as a Run's escaped process, killed after it whatever happened. */
+const escapes: ChildProcess[] = [];
+
+/** A process the Run started and left behind, which carries its id; `ignoringTerm` takes a sweep's grace period. */
+function escapedProcess(ignoringTerm = false): ChildProcess {
+  const script = `${ignoringTerm ? "process.on('SIGTERM', () => {}); " : ""}setInterval(() => {}, 1000)`;
+  const child = spawn(process.execPath, ["-e", script], { env: { ...process.env, PIER_RUN_ID: RUN_ID }, stdio: "ignore" });
+  escapes.push(child);
+  return child;
+}
+const ended = (child: ChildProcess): boolean => child.exitCode !== null || child.signalCode !== null;
+let processes: RunProcesses | undefined;
+
+beforeEach(async () => {
+  home = await mkdtemp(join(tmpdir(), "pier-run-processes-"));
+  disconnected = 0;
+});
+afterEach(async () => {
+  for (const child of escapes.splice(0)) child.kill("SIGKILL");
+  await processes?.close();
+  processes = undefined;
+  await goAway();
+  await rm(home, { recursive: true, force: true });
+});
+
+/** A Run's process left by a daemon before, which answers the next one's hello with `answer`. */
+async function leftBehind(answer: (socket: Socket) => void, runId = RUN_ID): Promise<ToProcess[]> {
+  const heard: ToProcess[] = [];
+  const sockets = new Set<Socket>();
+  const server = createServer((socket) => {
+    sockets.add(socket);
+    readMessages<ToProcess>(
+      socket,
+      (message) => {
+        heard.push(message);
+        if (message.type === "hello" && message.secret === SECRET) answer(socket);
+      },
+      () => socket.destroy(),
+    );
+    socket.on("error", () => undefined);
+    socket.on("close", () => (disconnected += 1));
+  });
+  leftProcesses.push({ runId, server, sockets });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("The process listens on no port.");
+  await mkdir(join(home, "runs", runId), { recursive: true });
+  const record = { run_id: runId, pid: process.pid, port: address.port, secret: SECRET, protocols: HOST_PROTOCOLS, version: "test" };
+  await writeFile(processRecordPath(home, runId), JSON.stringify(record));
+  await writeFile(join(home, "active-runs.json"), JSON.stringify({ run_ids: leftProcesses.map((left) => left.runId) }));
+  return heard;
+}
+
+/** The processes go: they close their connections and listen no more. */
+async function goAway(): Promise<void> {
+  for (const { server, sockets } of leftProcesses.splice(0)) {
+    for (const socket of sockets) socket.destroy();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+/** Takes over what was left, with `events` collecting what the Runs reported. */
+async function takeOver(events: RunEvent[], options: Partial<RunProcessesOptions> = {}): Promise<RunProcesses> {
+  processes = await startRunProcesses({
+    serverUrl: SERVER_URL,
+    runnerToken: RUNNER_TOKEN,
+    pierHome: home,
+    cliEntry: join(home, "pier.js"),
+    version: "test",
+    onEvent: (runId, event) => {
+      if (runId === RUN_ID) events.push(event);
+    },
+    persisted: () => Promise.resolve(),
+    launch: () => {
+      throw new Error("This test starts no Run.");
+    },
+    ...options,
+  });
+  return processes;
+}
+
+const given = (deliverySeq: number): RunEvent => ({ kind: "given", messageIds: [`m${deliverySeq}`], deliverySeq });
+type Hello = Extract<FromProcess, { type: "hello" }>;
+const hello = (
+  events: Hello["events"],
+  {
+    runId = RUN_ID,
+    taskRef,
+    runnerToken = RUNNER_TOKEN,
+    started = true,
+    atWork,
+    memoryTurns,
+  }: { runId?: string; taskRef?: string; runnerToken?: string; started?: boolean; atWork?: boolean; memoryTurns?: Hello["memory_turns"] } = {},
+): FromProcess => ({
+  type: "hello",
+  protocol: 1,
+  run_id: runId,
+  version: "test",
+  handle: "ada",
+  ...(taskRef === undefined ? {} : { task_ref: taskRef }),
+  runtime: "claude",
+  server_url: SERVER_URL,
+  runner: runnerDigest(runnerToken),
+  state: {
+    started,
+    receivedThrough: 1,
+    ...(atWork === undefined ? {} : { activity: { atWork, lastActivityAt: 0, summary: null, lastRuntimeEventAt: null } }),
+  },
+  events,
+  ...(memoryTurns === undefined ? {} : { memory_turns: memoryTurns }),
+});
+const leftRunIds = async (): Promise<unknown> => (JSON.parse(await readFile(join(home, "active-runs.json"), "utf8")) as { run_ids: unknown }).run_ids;
+const failed: RunEvent = { kind: "stopped", reason: "failed", usage: USAGE };
+
+describe("a daemon taking over a Run's process (T-1138)", () => {
+  it("hears what the process says right after its hello, in the same packet or split across two", async () => {
+    const heard = await leftBehind((socket) => {
+      const state = line({ type: "state", state: { started: true, receivedThrough: 2 } });
+      // All at once, as TCP may hand them over: the hello, a call it still waits on, a report, half a message.
+      socket.write(
+        line(hello([{ seq: 1, event: given(1) }])) +
+          line({ type: "call", id: 7, call: { kind: "debug_record", runId: RUN_ID, code: "E1" } }) +
+          line({ type: "event", seq: 2, event: given(2) }) +
+          state.slice(0, 10),
+      );
+      setTimeout(() => socket.write(state.slice(10)), 50);
+    });
+    const events: RunEvent[] = [];
+    const taken = await takeOver(events);
+
+    expect(taken.recoveredRunIds).toEqual([]);
+    await vi.waitFor(() => expect(taken.receivedThrough(RUN_ID)).toBe(2));
+    expect(events).toEqual([given(1), given(2)]);
+    await vi.waitFor(() => {
+      expect(heard).toContainEqual({ type: "answer", id: 7, ok: true, value: null });
+      expect(heard).toContainEqual({ type: "ack", through: 2 });
+    });
+    // Not paused here, whatever the daemon before said.
+    expect(heard).toContainEqual({ type: "draining", on: false });
+  });
+
+  it("acknowledges no report whose frame could not be kept, so that the process keeps it", async () => {
+    const heard = await leftBehind((socket) => socket.write(line(hello([{ seq: 1, event: given(1) }]))));
+    const events: RunEvent[] = [];
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await takeOver(events, { persisted: () => Promise.reject(new Error("The disk is full.")) });
+
+    await vi.waitFor(() => expect(events).toEqual([given(1)]));
+    await sleep(200);
+    expect(heard.filter((message) => message.type === "ack")).toEqual([]);
+  });
+
+  it("starts the next Run of a Task whose Run stopped itself only once its process has gone", async () => {
+    const stopped: RunEvent = { kind: "stopped", reason: "idle", usage: USAGE };
+    await leftBehind((socket) => socket.write(line(hello([], { taskRef: "T-9" })) + line({ type: "event", seq: 1, event: stopped })));
+    const events: RunEvent[] = [];
+    const launched = vi.fn(() => {
+      throw new Error("launched");
+    });
+    const taken = await takeOver(events, { launch: launched });
+    await vi.waitFor(() => expect(events).toEqual([stopped]));
+
+    // The server heard of the stop and gives the Task to a new Run at once.
+    const started = taken
+      .start({ runId: NEXT_RUN_ID, runtime: "claude", handle: "ada", agentDir: join(home, "agents", "ada"), taskRef: "T-9" })
+      .then(
+        () => "started",
+        (error: unknown) => (error instanceof Error ? error.message : String(error)),
+      );
+    await sleep(300);
+    expect(launched).not.toHaveBeenCalled();
+
+    await goAway();
+    expect(await started).toBe("launched");
+    expect(launched).toHaveBeenCalledOnce();
+  });
+
+  it("starts the next Run of a Task whose process went only once what it left is swept, also after a stop", async () => {
+    // What the Run started and left behind, which takes the sweep's grace period to end.
+    const escaped = escapedProcess(true);
+    await leftBehind((socket) => socket.write(line(hello([], { taskRef: "T-9", atWork: true }))));
+    const order: string[] = [];
+    const taken = await takeOver([], {
+      killGraceMs: 600,
+      onEvent: (_runId, event) => order.push(event.kind),
+      launch: () => {
+        order.push("launched");
+        throw new Error("launched");
+      },
+    });
+    expect(taken.activity().map((each) => each.runId)).toEqual([RUN_ID]);
+
+    // It crashes; the server, which fenced it meanwhile, stops it and gives the Task to a new Run.
+    await goAway();
+    await vi.waitFor(() => expect(taken.activity()).toEqual([]), { timeout: 5_000, interval: 5 });
+    await taken.stop(RUN_ID, "fenced");
+    await taken
+      .start({ runId: NEXT_RUN_ID, runtime: "claude", handle: "ada", agentDir: join(home, "agents", "ada"), taskRef: "T-9" })
+      .catch(() => undefined);
+    expect(order).toEqual(["stopped", "launched"]);
+    await vi.waitFor(() => expect(ended(escaped)).toBe(true));
+  });
+
+  it("answers what a Run asked before it closes, and leaves what is asked later to the next daemon", async () => {
+    let socketOfRun: Socket | undefined;
+    const heard = await leftBehind((socket) => {
+      socketOfRun = socket;
+      socket.write(line(hello([])) + line({ type: "call", id: 3, call: { kind: "bg_start", request: { name: "serve", agentHandle: "ada", runId: RUN_ID, command: ["serve"], cwd: home } } }));
+    });
+    let recorded!: () => void;
+    const background = {
+      start: vi.fn(() => new Promise((resolve) => (recorded = () => resolve({ id: "bg-1" })))),
+    } as unknown as BackgroundProcesses;
+    const taken = await takeOver([], { background });
+    await vi.waitFor(() => expect(background.start).toHaveBeenCalledOnce());
+
+    let closed = false;
+    const closing = taken.close().then(() => (closed = true));
+    socketOfRun?.write(line({ type: "call", id: 4, call: { kind: "debug_record", runId: RUN_ID, code: "E1" } }));
+    await sleep(100);
+    expect(closed).toBe(false);
+
+    recorded();
+    await closing;
+    await vi.waitFor(() => expect(disconnected).toBe(1));
+    expect(heard.filter((message) => message.type === "answer")).toEqual([{ type: "answer", id: 3, ok: true, value: { id: "bg-1" } }]);
+  });
+
+  it("sweeps on uninstalling what a Run left running, also when its own process had gone", async () => {
+    const escaped = escapedProcess();
+    // The Run's process went with no daemon to sweep what it started: only its id is left.
+    await writeFile(join(home, "active-runs.json"), JSON.stringify({ run_ids: [RUN_ID] }));
+    await vi.waitFor(() => expect(escaped.pid).toBeDefined());
+
+    expect(await endRunProcesses(home, 100)).toBe(0);
+    await vi.waitFor(() => expect(ended(escaped)).toBe(true), { timeout: 3_000 });
+  });
+
+  it("ends a Run of another pairing, and sends nothing of it, not even the reports in its hello", async () => {
+    const heard = await leftBehind((socket) => socket.write(line(hello([{ seq: 1, event: given(1) }], { runnerToken: "pier_rnr_paired-before" }))));
+    const events: RunEvent[] = [];
+    const taken = await takeOver(events);
+
+    expect(taken.recoveredRunIds).toEqual([]);
+    expect(events).toEqual([]);
+    expect(taken.activity()).toEqual([]);
+    expect(heard.filter((message) => message.type !== "hello")).toEqual([]);
+    await vi.waitFor(() => expect(disconnected).toBe(1));
+    expect(existsSync(join(home, "runs", RUN_ID))).toBe(false);
+    expect(await leftRunIds()).toEqual([]);
+  });
+
+  it("ends a Run that was still starting when the daemon before went, before it says which Runs it has", async () => {
+    await leftBehind((socket) => socket.write(line(hello([], { taskRef: "T-9", started: false }))));
+    const events: RunEvent[] = [];
+    const taken = await takeOver(events);
+
+    // Ended before `startRunProcesses` settles, which is before the daemon announces itself.
+    expect(taken.recoveredRunIds).toEqual([RUN_ID]);
+    expect(events).toEqual([failed]);
+    expect(taken.activity()).toEqual([]);
+    await vi.waitFor(() => expect(disconnected).toBe(1));
+  });
+
+  it("tells the agent's memory of every turn under way in the Runs it takes over before it serves any memory call", async () => {
+    const directory = join(home, "agents", "ada");
+    // The first Run's session ended its turn as the daemon before went; in the second Run, the agent's other session
+    // is in a turn that began then, and goes on. That process answers last.
+    await leftBehind((socket) =>
+      socket.write(line(hello([])) + line({ type: "call", id: 1, call: { kind: "memory", handle: "ada", directory, method: "afterTurn", args: ["first", true] } })),
+    );
+    await leftBehind((socket) => {
+      const turns = [{ handle: "ada", directory, session_id: "second", tidying: true }];
+      setTimeout(() => socket.write(line(hello([], { runId: NEXT_RUN_ID, memoryTurns: turns }))), 100);
+    }, NEXT_RUN_ID);
+    const asked: string[] = [];
+    const memory: AgentMemory = {
+      ...fileMemory(directory),
+      afterTurn: async (sessionId) => {
+        asked.push(`afterTurn ${sessionId}`);
+      },
+      turnGoesOn: async (sessionId, tidying) => {
+        asked.push(`turnGoesOn ${sessionId}${tidying ? ", a tidy" : ""}`);
+      },
+    };
+    await takeOver([], { openMemory: () => memory });
+
+    // Else the first session's turn would count as one alone, and what the second wrote meanwhile as the first's.
+    await vi.waitFor(() => expect(asked).toEqual(["turnGoesOn second, a tidy", "afterTurn first"]));
+  });
+
+  it.each([
+    ["sends what a process that went left unsent, when it worked for this runner", RUNNER_TOKEN, [given(1), failed]],
+    ["sends nothing a process of another pairing left unsent", "pier_rnr_paired-before", []],
+  ] as const)("%s", async (_name, runnerToken, expected) => {
+    await leftBehind(() => undefined);
+    await goAway();
+    await writeFile(unsentPath(home, RUN_ID), JSON.stringify({ runner: runnerDigest(runnerToken), events: [given(1)] }));
+    vi.spyOn(console, "info").mockImplementation(() => undefined);
+    const events: RunEvent[] = [];
+    await takeOver(events);
+
+    expect(events).toEqual(expected);
+    await vi.waitFor(async () => expect(await leftRunIds()).toEqual([]));
+    expect(existsSync(join(home, "runs", RUN_ID))).toBe(false);
+  });
+});

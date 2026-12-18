@@ -34,20 +34,19 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-753: `runner:ready` names the Runs whose start is still being handled.
   // T-1055: background processes that ended, and the end of one's log when asked; both live in background/backgroundProcesses.ts.
   "packages/daemon/src/daemon.ts": 903,
-  // T-649: a session opened before a switch to another account is held from new turns and continued on the new one.
-  // T-737: why a session is busy comes from service/drainStatus.ts, which reports it by kind.
-  "packages/daemon/src/runs/runSession.ts": 823,
   // T-217: the kimi and dsh runtimes, and DeepSeek Harness told to upload no session log.
   // T-586: counts an input's parts where the transcript writes it, before it is cut (runs/contextParts.ts).
   // T-603: a transcript's tool entry keeps the MCP server the runtime named.
   // T-602: a session is given the MCP servers it was opened with, where the runtime takes them.
-  "packages/daemon/src/runtime/oarAdapter.ts": 902,
+  // T-1138: a Run's runtime starts in a sandbox that keeps its signals in (#590); with T-1174's context popup (#589), each within 902 alone.
+  // T-1180: which events are a session's own, and what they mean to Pier, moved to runtime/oarEvents.ts.
+  "packages/daemon/src/runtime/oarAdapter.ts": 882,
   // T-217: setAgentRuntime, sharing moveAgent's locking and refusal of an agent at work.
   // T-239: `archived_at` in the owner's list of agents; archiving lives in actors/agentArchive.ts.
   // T-402: refusing the reserved handle `all`; what it means lives in shared protocol/mentions.ts.
   // T-737: a paused runner's `drain`, as its daemon last said.
   // T-747: The agent list includes saved portraits, including those of archived agents.
-  "packages/server/src/admin.ts": 922,
+  "packages/server/src/admin.ts": 920,
   // T-228: `docs.folder` and the check on its shape; what a folder is lives in shared protocol/docs.ts.
   // T-239: `actors.archived_at` and the check that only an agent has one.
   // T-410: the `saved_messages` table; saving lives in server/src/saved/.
@@ -62,7 +61,10 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-849: the lease of the primary of several servers (`server_leader`).
   // T-887: the GitHub webhook secret made on the Manage page (`github_webhook_secret`).
   // T-1027: the partial index of requests in messages; what they are lives in server/src/messages/ownerRequests.ts.
-  "packages/server/src/db/schema.ts": 1389,
+  // T-1076: `runs.retry_at`; what it means lives in server/src/runs/failures.ts.
+  // T-1133: a picture's `attachments.width` and `height`; reading them lives in server/src/attachments/preview.ts.
+  // T-1136: `obligations`, who owes whom a response; writing and settling them live in server/src/obligations/.
+  "packages/server/src/db/schema.ts": 1451,
   // T-666: the hooks that draw ```mermaid blocks; drawing and checking them live in server/src/docs/publicDiagram.ts.
   // T-702: the cases that draw a Doc reference; finding and resolving them live in server/src/docs/publicDocRefs.ts.
   "packages/server/src/docs/publicMarkdown.ts": 1289,
@@ -77,15 +79,17 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-737: an upgrade's announcing and stopping of busy Task Runs, in its queue; the rules live in runs/upgradeInterrupt.ts.
   // T-752: run:start keys a renamed agent by its first handle, read with the agent under the Run's lock.
   // T-1012: a pass also checks in on open Tasks nothing would bring their agent back to (tasks/checkIn.ts).
-  "packages/server/src/runs/orchestrator.ts": 1646,
-  "packages/shared/src/protocol/avatar.ts": 1309,
+  // T-1097: notices and the record of a message that wakes nobody leave out a reply passed to a Task (messages/passToTask.ts).
+  // T-1136: a pass may also compare who owes a response with these wakes (obligations/shadow.ts).
+  "packages/server/src/runs/orchestrator.ts": 1656,
   // T-649: the account frames in the unions, and `account_switched` on `run:turn_end`; they live in runtimeAccounts.ts.
   // T-737: `runner:drain` and `DRAIN_REPORT_FEATURE`.
   // T-752: `run:start.current_handle`, and what `agent_handle` keys on a runner.
   // T-874: `PrStatusDto.feedback`, and what a request says was said of it; the feedback itself lives in prFeedback.ts.
   // T-1055: what is said of background processes moved to background.ts.
-  "packages/shared/src/protocol/daemonFrames.ts": 805,
-  "packages/web/src/manage/manageView.ts": 866,
+  // T-1174: `run:logs.context`; the reading's type lives in usage.ts.
+  "packages/shared/src/protocol/daemonFrames.ts": 807,
+  "packages/web/src/manage/manageView.ts": 842,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.
   // T-410: `saved` among the places a phone's "More" menu holds.
@@ -95,7 +99,8 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-721: the new comment moved to DocCommentComposer.tsx and DocSelectionComments.tsx, so the cap came down.
   // T-897: a New Task from the Doc (DocNewTask.tsx) is wired in with four lines.
   // T-928: the import of the avatar shown with a comment's author.
-  "packages/web/src/ui/DocPage.tsx": 1793,
+  // The comment a reader opened from its mark stays marked in the text and the pane (T-1127); the marking itself is in useCommentPassageMarks.ts.
+  "packages/web/src/ui/DocPage.tsx": 1805,
   "packages/web/src/ui/DocPublicPreview.tsx": 850,
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.

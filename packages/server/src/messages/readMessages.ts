@@ -6,12 +6,15 @@ import type { MessageDto, PublishBlockDto, ReadMessagesResponse } from "@pier/sh
 import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, isThreadParent, parseTarget, threadParentOf, type Target } from "../conversations/access.ts";
+import { linkedPictureSizes } from "../attachments/attachments.ts";
+import { threadSummaries } from "../conversations/listThreads.ts";
 import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { messages } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { publishBlocksFor } from "../docs/publishBlocks.ts";
 import { refsWithRead } from "../refs/withRead.ts";
+import { settleRead } from "../obligations/settle.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { selectMessages, toMessageDto, type MessageRow } from "./queries.ts";
 import { firstToWake, isServedBy } from "./readElsewhere.ts";
@@ -76,8 +79,13 @@ export async function readMessages(
   const last = page.at(-1);
   const continuesFromCursor = first !== undefined && last !== undefined && first.convSeq <= cursor + 1;
   // Asked for after the page, so that a Task given to the agent on it is one this sees as the agent's.
-  const upTo = query.peek === "true" || looksOn ? 0 : await sessionReadsUpTo(tx, reader, conversation.id, page);
+  const session = query.peek === "true" || looksOn ? { upTo: 0, own: false } : await sessionReadsUpTo(tx, reader, conversation.id, page);
+  const upTo = session.upTo;
   const through = Math.min(last?.convSeq ?? 0, upTo);
+  // Read by the Run serving it there, what is on the page is done with; read anywhere else, it is still owed (obligations/settle.ts).
+  if (session.own && reader.run !== undefined && first !== undefined) {
+    await settleRead(tx, reader.id, reader.run.id, conversation.id, { from: first.convSeq, through });
+  }
 
   const readThrough =
     continuesFromCursor && through > cursor ? await advanceReadCursor(tx, reader.id, conversation, through) : cursor;
@@ -93,6 +101,14 @@ export async function readMessages(
   }
 
   const refs = query.refs === undefined ? undefined : await refsWithRead(tx, reader, conversation, query.refs);
+  // What the web page draws under the page's messages, read with them (T-1133): only the threads under this page.
+  const summaries =
+    query.include_previews !== "true"
+      ? undefined
+      : isThreadParent(conversation.kind)
+        ? await threadSummaries(tx, conversation, page.filter((row) => (row.threadReplies ?? 0) > 0).map((row) => row.convSeq))
+        : [];
+  const imageSizes = query.include_previews === "true" ? await linkedPictureSizes(tx, reader, page.map((row) => row.content)) : undefined;
 
   return {
     conversation: {
@@ -109,6 +125,8 @@ export async function readMessages(
     // Whoever only looks on has nothing unread there: nothing in it was meant for them.
     last_read_seq: looksOn ? Math.max(conversation.lastSeq, last?.convSeq ?? 0) : readThrough,
     ...(refs === undefined ? {} : { refs }),
+    ...(summaries === undefined ? {} : { thread_summaries: summaries }),
+    ...(imageSizes === undefined ? {} : { image_sizes: imageSizes }),
   };
 }
 
@@ -122,15 +140,22 @@ export async function readMessages(
  * wake the agent for there: a person's, which it read while busy with something else (T-1075), or a `pier wake` of the
  * agent's that no turn was given yet (`firstToWake`).
  */
-async function sessionReadsUpTo(tx: DbTx, reader: Actor, conversationId: string, page: readonly MessageRow[]): Promise<number> {
-  if (reader.run === undefined) return Number.POSITIVE_INFINITY;
+async function sessionReadsUpTo(
+  tx: DbTx,
+  reader: Actor,
+  conversationId: string,
+  page: readonly MessageRow[],
+): Promise<{ readonly upTo: number; readonly own: boolean }> {
+  if (reader.run === undefined) return { upTo: Number.POSITIVE_INFINITY, own: false };
   // Moving the cursor, marking receipts and keeping where references were shown are writes for the Run: only while it lives.
   const run = await holdRunLive(tx, reader.run.id);
-  if (!(await isServedBy(tx, reader.id, run, conversationId))) return 0;
+  if (!(await isServedBy(tx, reader.id, run, conversationId))) return { upTo: 0, own: false };
   const [first, last] = [page.at(0), page.at(-1)];
-  if (run.taskId !== null || run.targetConversationId === conversationId || first === undefined || last === undefined) return Number.POSITIVE_INFINITY;
+  // The conversation the Run is for: its Task's workroom, or where it was started.
+  const own = run.taskId !== null || run.targetConversationId === conversationId;
+  if (own || first === undefined || last === undefined) return { upTo: Number.POSITIVE_INFINITY, own };
   const toWake = await firstToWake(tx, reader.id, conversationId, { after: first.convSeq - 1, before: last.convSeq + 1 });
-  return toWake === undefined ? Number.POSITIVE_INFINITY : toWake - 1;
+  return { upTo: toWake === undefined ? Number.POSITIVE_INFINITY : toWake - 1, own: false };
 }
 
 /**

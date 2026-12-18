@@ -33,6 +33,6 @@ export async function stopRunAsked(tx: DbTx, actor: Actor, runId: string, now = 
 
   const ended = await endRun(tx, runId.toLowerCase(), "stopped", now);
   if (ended === undefined) throw new RunNotFoundError(runId);
-  await acknowledgeDeliveries(tx, ended.agentId, ended.pending, { markRead: false });
+  await acknowledgeDeliveries(tx, ended.agentId, ended.pending, { markRead: false, runId: ended.id });
   return ended;
 }

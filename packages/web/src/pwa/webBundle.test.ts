@@ -112,7 +112,7 @@ describe("vendor chunk classification", () => {
 
   it("identifies cross-route shared app UI modules without capturing entry-only or page-only modules", () => {
     expect(isSharedAppUiModule("/repo/packages/web/src/mobileSidebar.ts")).toBe(true);
-    expect(isSharedAppUiModule("/repo/packages/web/src/sync/queryRefresh.ts")).toBe(true);
+    expect(isSharedAppUiModule("/repo/packages/web/src/sync/queryRefresh.ts")).toBe(false);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/SidePane.tsx")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/LazySlot.tsx")).toBe(true);
     expect(isSharedAppUiModule("C:\\repo\\packages\\shared\\src\\protocol\\tldr.ts")).toBe(true);
@@ -178,14 +178,13 @@ describe("HTML and Service Worker manifest parsers and budget checks", () => {
         maxPrecachedFontBytes: 120_000,
       },
     );
-    expect(violations).toHaveLength(8);
+    expect(violations).toHaveLength(7);
     expect(violations.some((line) => line.includes("Entry script"))).toBe(true);
     expect(violations.some((line) => line.includes("Precompressed entry script"))).toBe(true);
     expect(violations.some((line) => line.includes("Initial channel-page JS"))).toBe(true);
     expect(violations.some((line) => line.includes("Precompressed initial channel-page JS"))).toBe(true);
     expect(violations.some((line) => line.includes("expected 5"))).toBe(true);
     expect(violations.some((line) => line.includes("Non-Latin font"))).toBe(true);
-    expect(violations.some((line) => line.includes("Unused Fraunces italic"))).toBe(true);
     expect(violations.some((line) => line.includes("precached fonts total"))).toBe(true);
   });
 });

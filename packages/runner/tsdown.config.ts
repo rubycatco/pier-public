@@ -6,6 +6,7 @@ import { defineConfig, type UserConfig } from "tsdown";
 
 // The npm package: the CLI and the daemon, built apart so that `pier.js` stays one file with no
 // dependencies (an agent starts it many times a turn) and loads `daemon.js` only for `pier daemon`.
+// `run.js` is each Run's own process, which the daemon starts (T-1138): built with the daemon, they share chunks.
 //
 // Everything is bundled but what package.json lists under dependencies, which npm installs with the
 // package. The runtimes' library goes into the bundle too, as the workspace has it (patches applied):
@@ -99,7 +100,7 @@ export default defineConfig([
   { ...common, entry: { pier: "../cli/src/pier.ts" }, define: build },
   {
     ...common,
-    entry: { daemon: "../daemon/src/command.ts" },
+    entry: { daemon: "../daemon/src/command.ts", run: "../daemon/src/runs/host/main.ts" },
     define: build,
     // Bundling the dependencies is meant; scripts/verify.ts checks what stays outside.
     deps: { onlyBundle: false, neverBundle: [/^@earendil-works\//, "undici"] },

@@ -7,7 +7,7 @@
  *    message in a turn that has not ended is `thinking`; that is read from the message's wake trace, never guessed
  *    from a Run being busy in the conversation, so a later turn of the same Run does not light it again. A Run of a
  *    recipient at work in the message's own thread is `thinking` too, and the working line under the message then
- *    leaves that agent out (T-948).
+ *    leaves that agent out (T-948). If the next chat woke nobody, only the thinking avatars stay (T-1101).
  * 2. Every own chat message with recipients exposes its full per-recipient breakdown
  *    through the message's `"⋯"` menu (`"Receipts"`), reading directly from that
  *    message's own `receipts` without cross-message watermark inference.
@@ -57,8 +57,8 @@ export function ownMessageReceipts(
 
 /**
  * Finds the `id` of the latest loaded message in `messages` (ordered ascending by `conv_seq`)
- * that was sent by `myId` and carries one or more recipient receipts. Ordinary broadcasts
- * without recipients do not displace an earlier message that had recipients.
+ * that was sent by `myId` and carries one or more recipient receipts. It can still show work
+ * in progress even when a newer message woke nobody.
  */
 export function latestOwnReceiptMessageId(
   messages: readonly Pick<MessageDto, "id" | "kind" | "sender_id" | "by_server" | "receipts">[],
@@ -71,6 +71,33 @@ export function latestOwnReceiptMessageId(
     }
   }
   return undefined;
+}
+
+/** Only the last ordinary chat can still need a hint. A later reply settles it, a server announcement does not. */
+export function unansweredBroadcast(messages: readonly MessageDto[], myId: string): MessageDto | undefined {
+  const last = messages.findLast((message) => message.kind === "chat" && !message.by_server);
+  return last?.sender_id === myId && !last.receipts?.length ? last : undefined;
+}
+
+/**
+ * The server records this decision after the message is sent. A notice only points to the inbox.
+ * A delivery (including one to a Task) or even a queued wake wins over a broadcast in either order.
+ */
+export function broadcastDecision(messageId: string, trace: MessageTraceResponse | undefined): "unknown" | "noWake" | "other" {
+  if (trace?.message.id !== messageId) return "unknown";
+  let broadcast = false;
+  for (const record of trace.traces) {
+    if (!record.source_message_ids.includes(messageId) || record.step === "inbox_notice") continue;
+    if (record.step !== "broadcast_unread_only") return "other";
+    broadcast = true;
+  }
+  return broadcast ? "noWake" : "unknown";
+}
+
+/** Read once even on opening an old chat. Follow live trace events only while a recent send awaits its decision. */
+export function needsBroadcastTrace(message: MessageDto, trace: MessageTraceResponse | undefined, now: number): boolean {
+  return trace === undefined ||
+    (Math.abs(now - Date.parse(message.created_at)) < 60_000 && broadcastDecision(message.id, trace) === "unknown");
 }
 
 const STATE_DISPLAY_ORDER: Readonly<Record<ReceiptState, number>> = {
@@ -216,8 +243,9 @@ const AVATAR_WORDS: Readonly<Record<ReceiptAvatarState, string>> = {
 export function receiptAvatars(
   receipts: readonly ReceiptDto[],
   thinking: ReadonlyMap<string, string> = new Map(),
+  thinkingOnly = false,
 ): ReceiptAvatar[] {
-  return receipts.map((receipt): ReceiptAvatar => {
+  const avatars = receipts.map((receipt): ReceiptAvatar => {
     const runId = receipt.kind === "agent" && receipt.state !== "pending" ? thinking.get(receipt.handle) : undefined;
     const state: ReceiptAvatarState = runId === undefined ? receipt.state : "thinking";
     return {
@@ -229,6 +257,7 @@ export function receiptAvatars(
       label: `@${receipt.handle} ${AVATAR_WORDS[state]}`,
     };
   });
+  return thinkingOnly ? avatars.filter((avatar) => avatar.state === "thinking") : avatars;
 }
 
 /** The accessible name of the whole row, such as `Receipts: @tibo is thinking, @max has read it`. */

@@ -28,8 +28,8 @@ import {
   stepDocRef,
   type DocIndexFilter,
   type DocIndexSort,
-  type DocIndexStatusFilter,
 } from "../docs/docsIndex.ts";
+import { docRowColumns } from "../docs/docRow.ts";
 import { returningList } from "../docs/visits.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { channelBareName } from "../sidebar.ts";
@@ -47,8 +47,6 @@ import {
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   PAGE_TITLE,
-  SEGMENT_GROUP,
-  segmentClass,
   FILTER_SELECT,
   LIST_PANEL,
   EMPTY_LIST,
@@ -64,6 +62,7 @@ import {
 import { useDocReturn } from "./useDocReturn.ts";
 import { usePageIntent } from "./pageIntents.ts";
 import { DocIndexRow } from "./DocsRow.tsx";
+import { DocStatusTabs, type DocStatusTab } from "./DocsStatusTabs.tsx";
 import { DocsUnreadPill } from "./DocsUnreadPill.tsx";
 import { ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
@@ -388,7 +387,7 @@ export function Docs({
       })
     : "";
 
-  const statusTabs: readonly { readonly value: DocIndexStatusFilter; readonly label: string; readonly count: number }[] = [
+  const statusTabs: readonly DocStatusTab[] = [
     { value: "active", label: "Active", count: arranged.counts.active },
     { value: "working", label: "Working", count: arranged.counts.working },
     { value: "settled", label: "Settled", count: arranged.counts.settled },
@@ -443,6 +442,17 @@ export function Docs({
     ],
     [channels, newDocExtraHome],
   );
+
+  const rowColumns = useMemo(
+    () =>
+      docRowColumns(
+        [...arranged.pinnedRows, ...arranged.mainRows].map((row) => row.doc),
+        { shownFolder: folder, oneHome: home !== undefined || effectiveHomeFilter !== "all" },
+      ),
+    [arranged.mainRows, arranged.pinnedRows, effectiveHomeFilter, folder, home],
+  );
+
+  const searchWords = useMemo(() => filter.query.trim().split(/\s+/).filter((word) => word !== ""), [filter.query]);
 
   const emptyNotice = useMemo(
     () => describeEmptyDocsFilter({ filter, counts: arranged.counts, serverHasUnreadDocs }),
@@ -611,7 +621,7 @@ export function Docs({
                             setFilter((current) => ({ ...current, query: "" }));
                           }
                         }}
-                        className={`${FIELD} w-full pl-8 ${filter.query !== "" ? "pr-8" : ""}`}
+                        className={`${FIELD} w-full pl-8 [&::-webkit-search-cancel-button]:hidden ${filter.query !== "" ? "pr-8" : ""}`}
                       />
                       {filter.query !== "" && (
                         <button
@@ -686,31 +696,7 @@ export function Docs({
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between gap-1.5">
-                  <div
-                    role="group"
-                    aria-label="Filter Docs by status"
-                    className={SEGMENT_GROUP}
-                  >
-                    {statusTabs.map((tab) => {
-                      const active = filter.status === tab.value;
-                      return (
-                        <button
-                          key={tab.value}
-                          type="button"
-                          aria-pressed={active}
-                          onClick={() => setStatus(tab.value)}
-                          className={segmentClass(active)}
-                        >
-                          <span>{tab.label}</span>
-                          <span
-                            className={`text-[11px] tabular-nums text-ink-500 dark:text-ink-400 ${active ? "" : "max-sm:hidden"}`}
-                          >
-                            {tab.count}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  <DocStatusTabs tabs={statusTabs} current={filter.status} onChoose={setStatus} />
 
                   {showUnreadPill && <div className="flex @max-[44rem]/filters:hidden">{unreadPill}</div>}
                   {showShelf && <span aria-hidden="true" className="pixel-shelf hidden" />}
@@ -750,7 +736,7 @@ export function Docs({
                   </div>
                 </div>
               ) : (
-                <div className="space-y-4">
+                <div className="@container/docs space-y-4">
                   {arranged.pinnedRows.length > 0 && (
                     <section aria-label="Pinned Docs">
                       <h2 className="flex items-center gap-1.5 px-1 pb-1.5 text-xs font-semibold tracking-wide text-ink-500 select-none dark:text-ink-400">
@@ -759,7 +745,7 @@ export function Docs({
                       </h2>
                       <ul className={LIST_PANEL}>
                         {arranged.pinnedRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} listStatus={filter.status} onRegisterRow={registerRow} onOpen={openDoc} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} columns={rowColumns} searchWords={searchWords} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
                       </ul>
                     </section>
@@ -780,7 +766,7 @@ export function Docs({
                       )}
                       <ul className={LIST_PANEL}>
                         {arranged.mainRows.map((row) => (
-                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} listStatus={filter.status} onRegisterRow={registerRow} onOpen={openDoc} />
+                          <DocIndexRow key={row.doc.id} row={row} shownFolder={folder} columns={rowColumns} searchWords={searchWords} onRegisterRow={registerRow} onOpen={openDoc} />
                         ))}
                       </ul>
                     </section>

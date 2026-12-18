@@ -128,8 +128,9 @@ export function packageNameFromModuleId(moduleId: string): string | null {
  * and lazy-loaded routes/panels. Grouping them into a dedicated chunk with
  * `includeDependenciesRecursively: false` ensures no lazy route imports from `index-*.js`,
  * so editing `Conversation` or one lazy page never invalidates unrelated lazy chunks.
- * Keep tasks/mergedPrs.ts with the session's timeline logic. Forcing it into shared-ui
- * creates a cycle that reads the board filters before the session initializes them.
+ * Leave session dependencies (queryRefresh, receipts, taskReports, threadInbox and mergedPrs)
+ * to the bundler. Pulling any of them into shared-ui creates a cycle that can read the session's
+ * routes and board filters before they initialize.
  */
 const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/shared/src/protocol/tldr.ts",
@@ -146,25 +147,21 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/listEnd.ts",
   "packages/web/src/messages/messageRef.ts",
   "packages/web/src/messages/ownerRequests.ts",
-  "packages/web/src/messages/receipts.ts",
   "packages/web/src/messages/refExcerpt.ts",
   "packages/web/src/messages/sendAttempt.ts",
+  "packages/web/src/messages/sendPreview.ts",
   "packages/web/src/messages/stayAtEnd.ts",
-  "packages/web/src/messages/taskReports.ts",
-  "packages/web/src/messages/threadInbox.ts",
   "packages/web/src/messages/threadPreviews.ts",
   "packages/web/src/messages/tldrFold.ts",
   "packages/web/src/mobileSidebar.ts",
+  "packages/web/src/paneResize.ts",
   "packages/web/src/paneRoute.ts",
-  "packages/web/src/pwa/bootTiming.ts",
   "packages/web/src/pwa/lazyChunk.ts",
   "packages/web/src/recentPlaces.ts",
   "packages/web/src/saved/saved.ts",
   "packages/web/src/sidePane.ts",
-  "packages/web/src/sync/queryRefresh.ts",
   "packages/web/src/tasks/taskFormDrafts.ts",
   "packages/web/src/tasks/waitingOptions.ts",
-  "packages/web/src/theme.ts",
   "packages/web/src/twoFactor.ts",
   "packages/web/src/usage/conversationUsage.ts",
   "packages/web/src/ui/AboveComposer.tsx",
@@ -177,6 +174,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/LazyLater.tsx",
   "packages/web/src/ui/LazyPanels.tsx",
   "packages/web/src/ui/LazySlot.tsx",
+  "packages/web/src/ui/longReplyPaint.ts",
   "packages/web/src/ui/Mentions.tsx",
   "packages/web/src/ui/MessageBody.tsx",
   "packages/web/src/ui/MessageList.tsx",
@@ -184,6 +182,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/ReceiptAvatars.tsx",
   "packages/web/src/ui/References.tsx",
   "packages/web/src/ui/RequestCard.tsx",
+  "packages/web/src/ui/ResizeHandle.tsx",
   "packages/web/src/ui/ReplyBar.tsx",
   "packages/web/src/ui/SecondFactorInput.tsx",
   "packages/web/src/ui/Segmented.tsx",
@@ -342,9 +341,6 @@ export function evaluateBundleBudget(
     fontBytes += font.bytes;
     if (!LATIN_WOFF2_ASSET.test(font.path)) {
       violations.push(`Non-Latin font entered SW precache manifest: ${font.path}.`);
-    }
-    if (/fraunces-[a-z-]+-(?:\d+|wght)-italic-/i.test(font.path)) {
-      violations.push(`Unused Fraunces italic font entered SW precache manifest: ${font.path}.`);
     }
   }
 

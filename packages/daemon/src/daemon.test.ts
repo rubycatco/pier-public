@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +17,7 @@ import { fileMemory } from "./memory/agentMemory.ts";
 import type { RuntimeDriver } from "./runtime/runtimeSession.ts";
 import { pierSystemPrompt } from "./runs/systemPrompt.ts";
 import { heldTurns, scriptedDriver } from "./runtime/testing.ts";
+import { endRunsInThisProcess } from "./runs/host/runProcesses.ts";
 import { readDrainStatus, type DrainStatus } from "./service/drainStatus.ts";
 import { ensureTaskWorktree } from "./workspaces/taskWorktree.ts";
 import { GIT_ENV, git, makeRepository } from "./workspaces/testing.ts";
@@ -37,6 +39,8 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   for (const cleanup of cleanups.splice(0).toReversed()) await cleanup();
+  // A daemon that closes leaves its Runs running for the next one (T-1138).
+  await endRunsInThisProcess();
   await server.close();
   await rm(home, { recursive: true, force: true });
   vi.restoreAllMocks();
@@ -193,6 +197,30 @@ onThisPlatform("a Run the server starts", () => {
     for (const count of ["input_new", "cache_read", "cache_write", "output"] as const) {
       expect(Number.isInteger(ended?.usage[count]) && (ended?.usage[count] ?? -1) >= 0).toBe(true);
     }
+  });
+
+  it("answers a request for a Run's transcript with how full its open session's context is, and when the runtime said (T-1174)", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver);
+    start();
+    deliver("look around");
+    (await runtime.untilTurn(1)).say("looking");
+    server.send({ type: "run:logs_request", request_id: "before", run_id: RUN_ID });
+    await untilSent("run:logs");
+    // The scripted runtime reports the context as a turn ends: nothing to say before that.
+    expect(sentOf("run:logs")[0]?.context).toBeUndefined();
+
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    server.send({ type: "run:logs_request", request_id: "after", run_id: RUN_ID });
+    server.send({ type: "run:logs_request", request_id: "elsewhere", run_id: OTHER_RUN_ID });
+    await untilSent("run:logs", 3);
+    const byRequest = new Map(sentOf("run:logs").map((frame) => [frame.request_id, frame]));
+    const turnEnd = sentOf("run:turn_end")[0];
+    expect(byRequest.get("after")?.context).toEqual({ tokens: turnEnd?.context_tokens, window: 200_000, at: expect.any(String), this_turn: true });
+    expect(Date.parse(byRequest.get("after")?.context?.at ?? "")).toBeLessThanOrEqual(Date.parse(turnEnd?.ended_at ?? ""));
+    expect(byRequest.get("elsewhere")).toEqual({ type: "run:logs", request_id: "elsewhere", first: 0, entries: [], total: 0 });
+    for (const frame of sentOf("run:logs")) expect(parseWith(daemonFrameSchema, frame).ok).toBe(true);
   });
 
   it("tells the server which messages a turn was given in full, once the runtime takes them", async () => {
@@ -488,19 +516,137 @@ onThisPlatform("stopping", () => {
     expect(sentOf("run:stopped")).toMatchObject([{ run_id: RUN_ID, reason: "fenced" }]);
   });
 
-  it("the daemon tells the server first, then stops its Runs and disconnects", async () => {
+  it("the daemon tells the server first and disconnects, leaving its Runs to the next daemon, which takes them over mid-turn", async () => {
     const runtime = heldTurns();
     const running = await daemon(runtime.driver);
     start();
-    deliver("work");
+    deliverNumbered(1, "work");
     await runtime.untilTurn(1);
+    await server.until(() => sentOf("run:turn_start").length > 0 && sentOf("run:event").length > 0);
 
     await running.close();
     await server.until(() => server.connections[0]?.socket.readyState === 3);
-
-    expect(server.frames().slice(1).map((frame) => frame.type)).toEqual(["run:turn_start", "run:event", "runner:draining", "run:stopped"]);
-    expect(sentOf("run:stopped")).toMatchObject([{ run_id: RUN_ID, reason: "requested" }]);
+    expect(server.frames().slice(1).map((frame) => frame.type)).toEqual(["run:turn_start", "run:event", "runner:draining"]);
     expect(running.connected).toBe(false);
+
+    const next = await daemon(runtime.driver);
+    await untilSent("runner:ready", 2);
+    expect(next.recoveredRunIds).toEqual([]);
+    expect(sentOf("runner:ready")[1]).toMatchObject({ active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 1 } });
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    // The turn went on where it was: not begun again, and ended once. Its start, which no welcome confirmed, is
+    // told again as it was.
+    expect(runtime.turns).toHaveLength(1);
+    expect(new Set(sentOf("run:turn_start").map((frame) => frame.turn_seq))).toEqual(new Set([1]));
+    expect(sentOf("run:turn_end")).toMatchObject([{ run_id: RUN_ID, outcome: "ok", delivered_through: 1 }]);
+    expect(sentOf("run:stopped")).toEqual([]);
+  });
+});
+
+/** The frames the daemon sent on its `index`th connection. */
+const framesOn = (index: number): DaemonFrame[] => server.connections[index]?.frames ?? [];
+
+onThisPlatform("a daemon that takes over from the one before (T-1138)", () => {
+  it("is told of a delivery that arrived as the one before closed, which its Run received", async () => {
+    const runtime = heldTurns();
+    const running = await daemon(runtime.driver);
+    start();
+    deliverNumbered(1, "the first");
+    await runtime.untilTurn(1);
+    deliverNumbered(2, "the second");
+    await running.close();
+
+    await daemon(runtime.driver);
+    await untilSent("runner:ready", 2);
+    expect(sentOf("runner:ready")[1]).toMatchObject({ active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 2 } });
+    runtime.finishTurn();
+    await server.until(() => sentOf("run:turn_end").some((frame) => frame.delivered_through === 2));
+  });
+
+  it("sends the end of a turn that ended while no daemon was there before it announces itself, once", async () => {
+    const runtime = heldTurns();
+    const running = await daemon(runtime.driver);
+    start();
+    deliverNumbered(1, "work");
+    await runtime.untilTurn(1);
+    await running.close();
+    runtime.finishTurn();
+    await sleep(100);
+
+    await daemon(runtime.driver);
+    await untilSent("runner:ready", 2);
+    // The first connection's frames were never confirmed by a welcome: kept for this daemon, and sent first.
+    const types = framesOn(1).map((frame) => frame.type);
+    expect(types.filter((type) => type !== "run:event")).toEqual(["run:turn_start", "run:turn_end", "runner:ready"]);
+    expect(sentOf("run:turn_end")).toHaveLength(1);
+
+    server.send({ type: "runner:welcome", live_run_ids: [RUN_ID] });
+    // The welcome has been handled by the time the daemon answers what was sent after it.
+    server.send({ type: "ping" });
+    await server.until(() => server.connections[1]?.pongs === 1);
+    server.drop();
+    await untilSent("runner:ready", 3);
+    // Confirmed, they are not sent again.
+    expect(framesOn(2).map((frame) => frame.type).filter((type) => type === "run:turn_end" || type === "run:turn_start")).toEqual([]);
+  });
+
+  it("ends a Run whose process stopped while no daemon was there, and sends what it left before announcing itself", async () => {
+    const runtime = heldTurns();
+    const running = await daemon(runtime.driver, { runProcess: { orphanLimitMs: 200 } });
+    start();
+    deliverNumbered(1, "work");
+    await runtime.untilTurn(1);
+    await running.close();
+    // No daemon for longer than the limit: the process stops its Run and leaves what it reported.
+    await sleep(800);
+
+    const next = await daemon(runtime.driver);
+    await untilSent("runner:ready", 2);
+    expect(next.recoveredRunIds).toEqual([RUN_ID]);
+    const types = framesOn(1).map((frame) => frame.type);
+    expect(types.indexOf("run:stopped")).toBeLessThan(types.indexOf("runner:ready"));
+    expect(sentOf("run:stopped")).toHaveLength(1);
+    expect(sentOf("runner:ready")[1]).toMatchObject({ active_run_ids: [] });
+  });
+
+  it("paired anew ends a Run that works for another runner, and sends its new server nothing of it", async () => {
+    const runtime = heldTurns();
+    const running = await daemon(runtime.driver);
+    start();
+    deliverNumbered(1, "work");
+    await runtime.untilTurn(1);
+    await running.close();
+    const sentBefore = server.frames().length;
+
+    const next = await daemon(runtime.driver, { runnerToken: "pier_rnr_paired-anew" });
+    await server.until(() => server.frames().slice(sentBefore).some((frame) => frame.type === "runner:ready"));
+    // The turn's end, too, would carry what one server's agent did to another.
+    runtime.finishTurn();
+    await sleep(500);
+    expect(server.frames().slice(sentBefore).filter((frame) => JSON.stringify(frame).includes(RUN_ID))).toEqual([]);
+    expect(next.recoveredRunIds).toEqual([]);
+    expect(existsSync(join(home, "runs", RUN_ID))).toBe(false);
+  });
+
+  it("of another version stops a Run it took over only once the turn has ended", async () => {
+    const runtime = heldTurns();
+    const running = await daemon(runtime.driver);
+    start();
+    deliverNumbered(1, "work");
+    await runtime.untilTurn(1);
+    await running.close();
+
+    await daemon(runtime.driver, { version: "1.2.4" });
+    await untilSent("runner:ready", 2);
+    expect(sentOf("runner:ready")[1]).toMatchObject({ active_run_ids: [RUN_ID] });
+    await sleep(300);
+    expect(sentOf("run:stopped")).toEqual([]);
+
+    runtime.finishTurn();
+    await untilSent("run:stopped");
+    expect(sentOf("run:turn_end")).toMatchObject([{ outcome: "ok" }]);
+    expect(sentOf("run:stopped")).toMatchObject([{ run_id: RUN_ID, reason: "requested" }]);
   });
 });
 
@@ -1241,7 +1387,7 @@ async function untilStanding(holds: (status: DrainStatus | undefined) => boolean
 
 
 onThisPlatform("a daemon whose runner is paused", () => {
-  it("waits for the turn that runs, says so for the upgrade, and is quiet once it ends; resumed, it says nothing more", async () => {
+  it("is quiet for an upgrade once it has handed on what it was given, while a turn runs on, and stops no Run; resumed, it says nothing more", async () => {
     const runtime = heldTurns();
     const running = await daemon(runtime.driver);
     start();
@@ -1249,31 +1395,29 @@ onThisPlatform("a daemon whose runner is paused", () => {
     await runtime.untilTurn(1);
 
     server.send({ type: "runner:paused", pause: PAUSE });
-    const busy = await untilStanding((status) => status !== undefined);
-    expect(busy).toMatchObject({
+    // The Run goes on in a process of its own, which the next daemon takes over (T-1138): quiet once the delivery
+    // is handed on.
+    const standing = await untilStanding((status) => status?.quiet === true);
+    expect(standing).toMatchObject({
       pause_id: "upgrade-1",
       pid: process.pid,
-      quiet: false,
+      quiet: true,
+      keeps_runs: true,
       busy: [{ run_id: RUN_ID, agent: "scout", task: null, why: expect.stringMatching(/turn|input/) }],
+      in_flight: { frames: 0, side_questions: 0, limit_resets: 0, settles: 0 },
     });
+    expect(standing?.released).toBeUndefined();
     expect(running.pause?.id).toBe("upgrade-1");
-    expect(running.quiet()).toBe(false);
-
-    expect(busy?.released).toBe(false);
+    expect(running.quiet()).toBe(true);
     // The server is told too, by kind only, so that a person sees what the computer waits for.
-    await server.until(() => sentOf("runner:drain").length > 0);
-    expect(sentOf("runner:drain")[0]).toEqual({ type: "runner:drain", pause_id: "upgrade-1", busy: [{ run_id: RUN_ID, why: expect.stringMatching(/^(turn|input)$/) }], quiet: false });
+    await server.until(() => sentOf("runner:drain").some((frame) => frame.quiet));
+    expect(sentOf("runner:drain").find((frame) => frame.quiet)).toEqual({ type: "runner:drain", pause_id: "upgrade-1", busy: [{ run_id: RUN_ID, why: expect.stringMatching(/^(turn|input)$/) }], quiet: true });
 
     runtime.finishTurn();
     await untilSent("run:turn_end");
-    // At rest for an upgrade, it stops the Run while still connected: the server has its last turn and ends it.
-    const released = await untilStanding((status) => status?.released === true);
-    expect(released).toMatchObject({ quiet: true, busy: [], in_flight: { frames: 0, side_questions: 0, limit_resets: 0, settles: 0 } });
-    expect(sentOf("run:stopped")).toMatchObject([{ run_id: RUN_ID, reason: "requested" }]);
-    const types = server.frames().map((frame) => frame.type);
-    expect(types.indexOf("run:turn_end")).toBeLessThan(types.indexOf("run:stopped"));
+    await sleep(1_200);
+    expect(sentOf("run:stopped")).toEqual([]);
     expect(running.connected).toBe(true);
-    expect(running.quiet()).toBe(true);
     await server.until(() => sentOf("runner:drain").some((frame) => frame.busy.length === 0 && frame.quiet));
 
     server.send({ type: "runner:resumed" });
@@ -1300,7 +1444,7 @@ onThisPlatform("a daemon whose runner is paused", () => {
     await untilSent("run:turn_end");
     await untilStanding((status) => status?.quiet === true);
     await sleep(1_500);
-    expect(await readDrainStatus(home)).toMatchObject({ quiet: true, released: false });
+    expect(await readDrainStatus(home)).toMatchObject({ quiet: true, keeps_runs: true });
     expect(sentOf("run:stopped")).toEqual([]);
   });
 
@@ -1407,7 +1551,7 @@ onThisPlatform("a switch of Claude's account, when the server asks for the owner
     };
     const running = await daemon(heldTurns().driver, { accountsExec: held });
     server.send({ type: "runner:paused", pause: PAUSE });
-    await untilStanding((status) => status?.released === true);
+    await untilStanding((status) => status?.quiet === true);
 
     server.send({ type: "runtime:account_request", request_id: "a-2", runtime: "claude", switch_to: "bob@example.com" });
     expect(await untilStanding((status) => status?.quiet === false)).toMatchObject({ in_flight: { accounts: 1 } });

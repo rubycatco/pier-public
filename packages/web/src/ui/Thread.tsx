@@ -30,6 +30,7 @@ import {
 } from "../messages/timelineStore.ts";
 import { threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
+import { threadsKey } from "./useThreadPreviews.ts";
 import {
   Avatar,
   ChannelIcon,
@@ -43,6 +44,7 @@ import {
   Working,
   PAGE_NOTICE,
 } from "./bits.tsx";
+import { ImageSizesContext } from "./Attachments.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
@@ -129,9 +131,6 @@ function ThreadParentSubtitle({
   );
 }
 
-/** Where the page keeps how many replies the threads under a channel's messages have. */
-export const threadsKey = (channel: string) => ["threads", channel] as const;
-
 export type ThreadProps = {
   /** Display parent conversation target the thread is in, such as `#general` or `@keel`. */
   readonly channel: string;
@@ -160,13 +159,9 @@ export type ThreadProps = {
   readonly focusReply?: number | undefined;
   /** Known reply counts from the channel's `/threads` summary, if loaded. */
   readonly counts?: ThreadReplyCounts | undefined;
-  /** Hidden while another floating pane (such as a message debug trace) temporarily takes its place. */
-  readonly hidden?: boolean;
   /** Activity uses the arrow keys to browse rows without moving focus into the reply box. */
   readonly keepListFocus?: boolean;
   readonly onLocateRoot?: (() => void) | undefined;
-  readonly onDebug?: ((message: MessageDto, conversationTarget: string, opener?: HTMLElement | null) => void) | undefined;
-  readonly debugMessageId?: string | undefined;
 } & (
   | { maximized: boolean; onToggleMaximize(): void; onClose(): void }
   | { maximized?: never; onToggleMaximize?: never; onClose?: never }
@@ -193,11 +188,8 @@ export function Thread({
   focusReply,
   counts,
   maximized,
-  hidden = false,
   keepListFocus = false,
   onLocateRoot,
-  onDebug,
-  debugMessageId,
   onToggleMaximize,
   onClose,
 }: ThreadProps) {
@@ -308,20 +300,6 @@ export function Thread({
 
   const missing = channelNotStarted || root.data === null;
   const failure = root.error ?? timeline.error ?? (channelId === undefined ? channelError : null);
-  const onDebugRoot = useMemo(
-    () =>
-      onDebug === undefined
-        ? undefined
-        : (message: MessageDto, opener?: HTMLElement | null): void => onDebug(message, channel, opener),
-    [onDebug, channel],
-  );
-  const onDebugReply = useMemo(
-    () =>
-      onDebug === undefined
-        ? undefined
-        : (message: MessageDto, opener?: HTMLElement | null): void => onDebug(message, addresses.actionTarget, opener),
-    [onDebug, addresses.actionTarget],
-  );
   const rootMessages = useMemo(
     () => (root.data === undefined || root.data === null ? [] : [root.data]),
     [root.data],
@@ -379,10 +357,8 @@ export function Thread({
           rootTarget={rootRefTarget}
           copyThreadHash={addresses.copyThreadHash}
           originTasks={rootTasksByOrigin.get(liveRootMessage.id)}
-          debugOpen={debugMessageId === liveRootMessage.id}
           receiptsOpen={rootReceiptsOpen}
           onLocateRoot={onLocateRoot}
-          onDebug={onDebugRoot}
           onReceipts={rootHasOwnReceipts ? onOpenRootReceipts : undefined}
         />
         {repliesHeading.kind === "divider" ? (
@@ -430,9 +406,7 @@ export function Thread({
         onSeen={onSeen}
         enclosingThreadHash={addresses.copyThreadHash}
         locateRequest={locateRequest}
-        head={head}
-        onDebug={onDebugReply}
-        debugMessageId={debugMessageId}
+        head={<ImageSizesContext value={liveRootMessage?.image_sizes}>{head}</ImageSizesContext>}
       />
       <AboveComposer conversationId={threadId} target={addresses.actionTarget} readOnly={readOnly} />
       {lookOn !== undefined ? (
@@ -457,6 +431,7 @@ export function Thread({
           action="Reply"
           ariaLabel="Reply…"
           target={addresses.channelAddress}
+          sendTarget={addresses.actionTarget}
           draftKey={addresses.draftKey}
           draftLabel={threadTarget(channel, seq)}
           legacyDraftKey={legacyThreadDraftKey}
@@ -545,7 +520,6 @@ export function Thread({
       maximizeLabel="Maximize thread"
       restoreLabel="Restore thread width"
       closeLabel="Close the thread"
-      hidden={hidden}
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
@@ -567,10 +541,8 @@ function RootMessage({
   rootTarget,
   copyThreadHash,
   originTasks,
-  debugOpen,
   receiptsOpen,
   onLocateRoot,
-  onDebug,
   onReceipts,
 }: {
   readonly message: MessageDto;
@@ -582,10 +554,8 @@ function RootMessage({
   readonly rootTarget: string;
   readonly copyThreadHash: string | undefined;
   readonly originTasks: readonly TaskDto[] | undefined;
-  readonly debugOpen: boolean;
   readonly receiptsOpen: boolean;
   readonly onLocateRoot: (() => void) | undefined;
-  readonly onDebug: ((message: MessageDto, opener?: HTMLElement | null) => void) | undefined;
   readonly onReceipts: ((message: MessageDto, opener?: HTMLElement | null) => void) | undefined;
 }) {
   const agent = sender?.kind === "agent";
@@ -604,9 +574,7 @@ function RootMessage({
   return (
     <div
       data-thread-root-card={message.conv_seq}
-      className={`group flex gap-2.5 border-b border-ink-200/80 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 ${
-        debugOpen ? "bg-signal-50/85 dark:bg-signal-950/35" : "bg-white dark:bg-ink-950/60"
-      }`}
+      className="group flex gap-2.5 border-b border-ink-200/80 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 bg-white dark:bg-ink-950/60"
     >
       <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
       <div className="min-w-0 flex-1">
@@ -640,8 +608,7 @@ function RootMessage({
       </div>
       <MessageMoreMenu
         message={message}
-        selected={debugOpen || receiptsOpen}
-        onDebug={onDebug}
+        selected={receiptsOpen}
         onReceipts={onReceipts}
         copyText={message.content}
         copyLink={copyThreadHash !== undefined ? { hash: copyThreadHash, label: "Copy thread link" } : undefined}

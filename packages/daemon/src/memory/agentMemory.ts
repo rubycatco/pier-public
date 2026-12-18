@@ -71,6 +71,12 @@ export interface AgentMemory {
    */
   afterTurn(sessionId: string, endedWell?: boolean): Promise<void>;
   /**
+   * A turn of the session began under the daemon before, which the session's Run outlived, and goes on under this
+   * one; `tidying` when the turn is a tidy the runtime took. Whatever ran alongside it then is not known here, so it
+   * counts as having run alongside another, as does any turn now under way.
+   */
+  turnGoesOn(sessionId: string, tidying: boolean): Promise<void>;
+  /**
    * The note that asks the agent to tidy its memory, or to shorten a MEMORY.md that has outgrown what a new
    * session is shown, when one is due; otherwise undefined. A tidy that is due comes first, and says what the
    * other would. Asking takes the note, for every session of the agent: ask only for a session that is at
@@ -97,6 +103,7 @@ export function fileMemory(directory: string): AgentMemory {
     updateBlockFor: () => Promise.resolve({ text: "", asOf: undefined }),
     markSeen: () => Promise.resolve(),
     afterTurn: () => Promise.resolve(),
+    turnGoesOn: () => Promise.resolve(),
     takeMaintenance: () => Promise.resolve(undefined),
   };
 }
@@ -442,6 +449,14 @@ export function gitMemory(options: GitMemoryOptions): AgentMemory {
         // Unless something came in or another session wrote here meanwhile: then it is shown all of it again, its own lines too.
         if (nothingCameIn && !(turn?.alongsideAnother ?? inTurn.size > 0)) await markSeen(sessionId);
         await exchangeWithRemote();
+      }),
+
+    turnGoesOn: (sessionId, tidyingNow) =>
+      inOrder(() => {
+        for (const other of inTurn.values()) other.alongsideAnother = true;
+        inTurn.set(sessionId, { alongsideAnother: true });
+        if (tidyingNow) tidying.add(sessionId);
+        return Promise.resolve();
       }),
 
     // In order with everything else: two sessions that come to rest at one moment are not both given a note.

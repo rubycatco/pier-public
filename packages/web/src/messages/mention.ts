@@ -481,7 +481,8 @@ export function archivedMentionNotice(
   const archived = allActors.filter((actor) => actor.kind === "agent" && actor.archived_at != null && namesOf(actor).some((name) => wanted.has(name)));
   if (archived.length === 0) return undefined;
   const who = formatHandleList(archived.map((actor) => actor.handle));
-  return { tone: "amber", text: `${who} ${archived.length === 1 ? "is" : "are"} archived: sending this wakes nobody.` };
+  // Only who is not woken: whoever else the message is for is said on the line under it (sendPreview.ts).
+  return { tone: "amber", text: `${who} ${archived.length === 1 ? "is archived: it" : "are archived: they"} will not be woken.` };
 }
 
 /** An actor's names: the handle it has, and those a renamed agent had, which still name it (`ActorDto.former_handles`). */

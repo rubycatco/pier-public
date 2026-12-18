@@ -29,7 +29,19 @@ Facts about the web client and its browser tests that CI or real devices enforce
 
 ## Look
 
+- If your team has a UI owner, assign them all UI work, including the interface for a larger feature.
+- Start by looking at a similar screen. Reuse `HEADER`, `PAGE_TITLE`, button presets such as `PRIMARY_BUTTON`, and `UnreadBadge` from `src/ui/bits.tsx`. When changing the layout, preserve the existing styles, including hover, focus, selected and disabled states.
+- Use theme variables from `src/index.css` (base) and `src/pixel/theme.css` (Pixel Pier) through Tailwind (`text-ink-900`) or CSS (`var(--color-ink-200)`). Keep `[data-theme=…]` selectors in theme stylesheets. Do not hard-code colors, define a separate palette or override shared controls in a page or component.
+- Take font sizes, line heights and spacing from the scales in `tests/styleScale.ts`. `tests/styleBoundaries.test.ts` checks classes, stylesheets and inline styles, and names the file, line and value it rejects:
+  - Font size: whole pixels from 10 to 18, and 20px (`text-xs` is 12px, `text-sm` 14px, otherwise `text-[13px]`).
+  - Line height: 1, 1.25, 1.35, 1.375, 1.5 and 1.625 (`leading-none` to `leading-relaxed`), or 16, 18, 20 and 24px (`leading-4`, `leading-[18px]`, `leading-5`, `leading-6`).
+  - Padding, margin and gap: 0, 1px, even pixels from 2 to 16, then 20, 24 and 32px (Tailwind's `0`, `px`, `0.5` to `4`, `5`, `6` and `8`). `auto` and a step plus the phone's safe-area inset also pass.
+  - To add a step, first try the neighboring steps on the page. If neither works, add the value to the scale in the same PR, say why in the PR, and get the UI reviewer's agreement there.
+- A page gives a shared control (a preset in `src/ui/bits.tsx` or `src/ui/kit.tsx`, `Select`, `SuggestInput`, `MoreMenu`) only its width, margin and placement. The same test rejects classes added to a preset that change its color, border, shadow, ring, padding, gap, type or opacity, also through a component that passes them on (`BackLink`, `MoreMenu`), such styles in its `style`, and stylesheet rules whose subject is a control: `button`, `input`, `[role=button]`, `[aria-pressed]`, or a class put on a preset. For another size or look, add a preset beside the others in `src/ui/bits.tsx`, named `…_BUTTON`, `…_FIELD` or `…_SELECT` so that the test checks it too.
+- `tests/styleExceptions.ts` lists what the page already had off the scales or on shared controls when the check came in. Only remove entries: delete an entry when its use goes away. The test also scans the target branch and rejects any value that is new, changed or used more often in a file, even when it is added to the list. A file moved with `git mv` keeps its entries.
 - No colored bar on the left edge (`border-l-*` in a color, `shadow-[inset_Npx_0_…]`) to mark a selected, unread, waiting or highlighted row or card: the owner reads it as generated-UI filler. Show the state with the surface (fill, a raised white row, a hairline ring), the weight or color of the text, an icon or a badge. A thin gray left rule stays for what is quoted or nested: Markdown block quotes, quoted replies, indented sub-lists.
+- Compare screenshots of the same scene before and after each UI change on desktop and phone, in Pixel Pier’s light and dark modes. Capture the full viewport, including the desktop sidebar, navigation and neighboring content. Check that text weight, dividers, badges and buttons fit the surrounding visual hierarchy. Add close-ups only as a supplement.
+- For screenshots with sample data, run `pnpm snap <route> --out <dir>` with a separate directory for each revision. For a Pier Task, upload the comparisons with `pier attach` and post the returned Markdown in the Task. Keep private workspace content out of public PRs.
 
 ## Tailwind v4
 

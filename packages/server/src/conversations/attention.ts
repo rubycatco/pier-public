@@ -62,7 +62,8 @@ const adminInChannelsOnly = (): ForbiddenError =>
   new ForbiddenError("An admin agent changes what another agent watches in a channel, not in a thread: the agent follows a thread itself.");
 
 /** The answer to it, and its record in the channel when it was done for another agent and changed something. */
-export type WatchChange = WatchResponse & { readonly event?: MessageDto | undefined };
+/** What setWatching did: the answer, the conversation it was done in, and the event a change done for another recorded there. */
+export type WatchChange = WatchResponse & { readonly conversationId: string; readonly event?: MessageDto | undefined };
 
 /**
  * Starts or stops an agent watching a channel, or an actor following a thread. Of a channel, only an agent that is in
@@ -140,7 +141,7 @@ export async function setWatching(
       forAnother && nowWatching !== wasWatching
         ? await recordChannelChange(tx, caller, conversation.id, nowWatching ? `set @${subject.handle} to watch ${name}` : `set @${subject.handle} to standby in ${name}`, wakeDepth)
         : undefined;
-    return { target: conversation.target, handle: subject.handle, watching: nowWatching, event };
+    return { target: conversation.target, handle: subject.handle, watching: nowWatching, conversationId: conversation.id, event };
   }
 
   if (conversation.kind !== "thread") {
@@ -165,7 +166,7 @@ export async function setWatching(
   const told = perReader
     ? ((await findConversation(tx, caller.id, { type: "id", id: conversation.id }))?.target ?? (await immutableThreadTarget(tx, conversation.id)))
     : conversation.target;
-  return { target: told, handle: subject.handle, watching: state?.following ?? false };
+  return { target: told, handle: subject.handle, watching: state?.following ?? false, conversationId: conversation.id };
 }
 
 /** `<parent id>:<seq>` for a thread: what names it for whoever sees it, however its parent is called. */

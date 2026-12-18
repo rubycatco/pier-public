@@ -12,6 +12,8 @@ export class LoginGate {
   #openingDone: (() => void)[] = [];
   /** Set while a switch is under way, and settled when it is over. */
   #switching: Promise<void> | undefined;
+  readonly #moves = new Set<() => unknown>();
+  #told: Promise<unknown> = Promise.resolve();
 
   /** The generation of the sign-in a session opened now would start with. */
   generation(): number {
@@ -31,6 +33,17 @@ export class LoginGate {
     }
   }
 
+  /** Calls `listener` each time the generation moves on; `told` waits for what it returns. Returns how to stop. */
+  onMove(listener: () => unknown): () => void {
+    this.#moves.add(listener);
+    return () => this.#moves.delete(listener);
+  }
+
+  /** Settles once every listener has had the last move: a switch says how it went only then. */
+  told(): Promise<unknown> {
+    return this.#told;
+  }
+
   /**
    * Runs a switch once every switch before it is over and the sessions being opened have opened; no session is opened
    * meanwhile. `moved` moves the generation on, and is called by the work once the sign-in may have changed, before
@@ -46,6 +59,7 @@ export class LoginGate {
       if (this.#opening > 0) await new Promise<void>((resolve) => this.#openingDone.push(resolve));
       return await work(() => {
         this.#generation += 1;
+        this.#told = Promise.allSettled([...this.#moves].map((listener) => listener()));
       });
     } finally {
       this.#switching = undefined;
@@ -53,3 +67,6 @@ export class LoginGate {
     }
   }
 }
+
+/** What a Run's session needs of a gate: the daemon's own, or one reached from a Run's process (T-1138). */
+export type SignInGate = Pick<LoginGate, "generation" | "open">;

@@ -44,6 +44,8 @@ export interface PierVersionsOptions {
   readonly serverUrl: string;
   readonly runnerToken: string;
   readonly daemon: DaemonRelease;
+  /** What the server runs, as known already: a Run's process is told it by the daemon that starts it (T-1138). */
+  readonly server?: ServerRelease | null | undefined;
   /** How long a question that found no answer is not asked again. */
   readonly retryAfterMs?: number;
   readonly fetch?: typeof fetch;
@@ -111,7 +113,8 @@ export function pierVersions(options: PierVersionsOptions): PierVersions {
     }
   };
 
-  let server: Question<ServerRelease | null> | undefined;
+  let server: Question<ServerRelease | null> | undefined =
+    options.server === undefined ? undefined : { askedAt: now(), answer: { state: "known", value: options.server } };
   const refresh = (): void => {
     server = ask(askServer());
   };

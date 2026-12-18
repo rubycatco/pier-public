@@ -60,9 +60,8 @@ describeWeb("Later on what waits on you (T-687)", () => {
         expect([seen.task.status, typeof seen.task.waiting_later_until]).toEqual(["waiting", "string"]);
 
         await page.goto(`${server.url}/#/board`);
-        const board = page.locator("#board-column-requests-list");
-        await board.locator("[data-later-fold] summary").click();
-        expect(await board.locator("[data-later-target]").count()).toBe(2);
+        const board = page.locator("#board-column-upcoming-list");
+        await expect.poll(() => board.locator("[data-later-target]").count()).toBe(3);
         await shot("3-board");
 
         // Come due: back in Waiting on you, each with its one reminder (no device here, so counted as such).

@@ -1,7 +1,6 @@
 @import "./icons.css" (forced-colors: none);
 @import "./portraits.css";
 
-/* Only the device that chooses Pixel Pier needs Inter and the harbor. */
 @font-face {
   font-family: Inter;
   src: url("./inter-variable.woff2") format("woff2");
@@ -9,63 +8,14 @@
   font-display: swap;
 }
 
-/* Give each choice its own mark even when the other theme is active. */
-.theme-sample {
-  width: 24px;
-  height: 24px;
-  flex: none;
-  background: url("./cat.svg") center / contain no-repeat;
-}
-.theme-sample[data-sample="letterpress"] {
-  background-image: url("/favicon.svg");
-}
-
 html[data-theme="pixel-pier"] {
-  --font-sans: Inter, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-reading: Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-serif: var(--font-sans);
-  --font-weight-medium: 545;
-  --font-weight-semibold: 650;
-  --font-weight-bold: 710;
-
-  --color-ink-50: #f3f9fd;
-  --color-ink-100: #dcecf7;
-  --color-ink-200: #c6dce9;
-  --color-ink-300: #9fbad0;
-  --color-ink-400: #536e84;
-  --color-ink-500: #4e667c;
-  --color-ink-600: #3c5872;
-  --color-ink-700: #334e68;
-  --color-ink-800: #233f57;
-  --color-ink-900: #192f44;
-  --color-ink-950: #102c45;
-  --color-signal-50: #deefff;
-  --color-signal-100: #c6e6ff;
-  --color-signal-200: #ade7ff;
-  --color-signal-300: #8dd5ff;
-  --color-signal-400: #62c5ff;
-  --color-signal-500: #117abb;
-  --color-signal-600: #0d669f;
-  --color-signal-700: #0b5488;
-  --color-signal-800: #0a486e;
-  --color-signal-900: #073955;
-  --color-signal-950: #06304d;
-  --color-brand: #102f4b;
-  --color-working: #7758bb;
-  --color-beacon: #ee573c;
   --sidebar: #e5f3fb;
   --active-row: #155487;
   --welcome: #e7f5ff;
+  --welcome-shadow: 0 2px 0 #163f5c22;
   --alert-bg: #ffded0;
   --alert-text: #9f321c;
   --thread-rule: #96c8e4;
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 5px;
-  --radius-xl: 6px;
-  --radius-2xl: 8px;
-  --shadow-xs: 0 2px 0 #163f5c22;
-  --shadow-sm: 0 2px 0 #163f5c30;
 
   /* The worker does not precache Inter. Wait for the workspace because WebKit will not retry an offline font request. */
   &:not(:has(main)) {
@@ -97,8 +47,7 @@ html[data-theme="pixel-pier"] {
     --alert-bg: #663331;
     --alert-text: #ffcfb9;
     --thread-rule: #37577d;
-    --shadow-xs: 0 2px 0 #030a1888;
-    --shadow-sm: 0 2px 0 #030a1899;
+    --welcome-shadow: 0 2px 0 #030a1888;
   }
 }
 
@@ -144,8 +93,6 @@ html[data-theme="pixel-pier"] {
   .chat-stream time { font-family: var(--font-mono); }
 
   [data-pier-mark] { background: url("./cat.svg") center / contain no-repeat; }
-  [data-pier-mark] > * { display: none; }
-  [data-human-avatar-palette] { border-radius: 28%; }
 
   nav:has(.sidebar-sections), .sidebar-sections > section > h2 { background-color: var(--sidebar); }
   [data-sidebar-row] { border-radius: 3px; }
@@ -175,7 +122,7 @@ html[data-theme="pixel-pier"] {
 
   [data-channel-welcome] {
     background-color: var(--welcome);
-    box-shadow: var(--shadow-xs);
+    box-shadow: var(--welcome-shadow);
   }
   [data-channel-welcome] > div:first-child > span[aria-hidden] {
     background: var(--active-row);
@@ -374,13 +321,12 @@ html[data-theme="pixel-pier"] {
     & [data-mobile-bottom-nav] {
       background: #f6fafd;
       [data-tab-indicator] {
-        inset: 1px auto auto;
+        inset: calc(3px + min(var(--safe-bottom), 2px)) auto auto;
         width: 42px;
-        height: 22px;
+        height: 20px;
         border-radius: 12px;
         background: var(--color-signal-50);
       }
-      [data-tab-indicator] + span { position: relative; }
       @media (prefers-color-scheme: dark) {
         background: var(--color-ink-900);
         [data-tab-indicator] { background: #1b4262; }

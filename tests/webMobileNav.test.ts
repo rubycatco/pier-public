@@ -138,11 +138,12 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       expect(await sidebar.locator('a[href="#/docs"]').isVisible()).toBe(false);
       await assertMobileFit("Explicit #/ conversation list");
 
-      // 4. More menu includes Runs (with live count), Debug, and Manage.
+      // 4. More menu includes Runs (with live count) and Manage.
       await bottomNav.getByRole("button", { name: /^More\b/ }).click();
       await page.getByRole("menu").waitFor();
       await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
-      await page.getByRole("menuitem", { name: "Debug", exact: true }).waitFor();
+      expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
+      expect(await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).count()).toBe(0);
       await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
       await page.keyboard.press("Escape");
 
@@ -175,6 +176,22 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       await expect
         .poll(async () => bottomNav.locator('a[data-mobile-nav="board"]').getAttribute("aria-label"))
         .toContain("1 item needs your attention");
+      // A badge must not move the icon away from its label, even when several tabs have counts.
+      const tabs = bottomNav.locator("[data-mobile-nav]");
+      expect(await tabs.count()).toBe(5);
+      const offsets = await tabs.evaluateAll((buttons) => buttons.map((button) => {
+        const icon = button.querySelector("svg")!.getBoundingClientRect();
+        const label = button.lastElementChild!.getBoundingClientRect();
+        return Math.abs(icon.x + icon.width / 2 - (label.x + label.width / 2));
+      }));
+      for (const offset of offsets) expect(offset).toBeLessThan(0.5);
+      const more = bottomNav.getByRole("button", { name: "More, 1 Run at work" });
+      expect(await more.innerText()).toBe("More");
+      await more.tap();
+      const runs = page.getByRole("menuitem", { name: /^Runs\b/ });
+      await runs.waitFor();
+      expect(await runs.innerText()).toContain("1 at work");
+      await page.keyboard.press("Escape");
       await assertMobileFit("Activity landing with live badges");
 
       // 6. Keyboard open (`data-keyboard-open="true"`) hides the bottom bar immediately.
@@ -205,7 +222,8 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       await dPage.waitForURL("**/#/c/aardvark");
       expect(await dPage.locator('nav[aria-label="Workspace"]').isVisible()).toBe(false);
       const dSidebar = dPage.locator('nav[aria-label="Conversations"]');
-      expect(await dSidebar.locator('a[href="#/activity"]').isVisible()).toBe(true);
+      expect(await dSidebar.locator('a[href="#/activity"]').count()).toBe(0);
+      expect(await dSidebar.locator('a[href="#/activity?kind=thread"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('a[href="#/board"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('a[href="#/docs"]').isVisible()).toBe(true);
       expect(await dSidebar.getByRole("button", { name: `@${workspace.owner.handle}` }).isVisible()).toBe(true);

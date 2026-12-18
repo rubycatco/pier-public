@@ -67,6 +67,8 @@ function world(
     interruptBlockedUntil?: number;
     /** From then on, one more Run is busy in a Task (it answered a side question before, say). */
     alsoBusyFrom?: number;
+    /** The old daemon's Runs run in processes of their own, which the next daemon takes over (T-1138). */
+    keepsRuns?: boolean;
   } = {},
 ) {
   let now = T0;
@@ -112,13 +114,13 @@ function world(
       alive = false;
       wentAt = now;
     }
-    if (wentAt !== undefined && now >= wentAt + (script.runsEndAfterMs ?? 0)) runs.length = 0;
+    if (wentAt !== undefined && script.keepsRuns !== true && now >= wentAt + (script.runsEndAfterMs ?? 0)) runs.length = 0;
     if (startedAt !== undefined && startedVersion !== undefined && connection === null) {
       const after = startedVersion === NEW ? script.newConnectsAfterMs : script.oldComesBack === false ? undefined : 5_000;
       if (after !== undefined && now >= startedAt + after) {
         connection = { version: startedVersion, sha: startedVersion === NEW ? NEW_SHA : OLD_SHA, at: now };
-        // Its `runner:ready` ends what the server still held of the daemon before it.
-        runs.length = 0;
+        // Its `runner:ready` ends what the server still held of the daemon before it, unless it took the Runs over.
+        if (script.keepsRuns !== true) runs.length = 0;
       }
     }
     if (script.ownerResumesAt !== undefined && now >= script.ownerResumesAt && pause?.by === "upgrade") {
@@ -196,6 +198,11 @@ function world(
       advance();
       if (script.drains === false || pause === null || !alive) return undefined;
       const busy = runs.filter((run) => run.atWork).map((run) => ({ run_id: run.id, agent: run.agent, task: null, why: "a turn is running" }));
+      if (script.keepsRuns === true) {
+        // Its Runs go on whatever they do: under an upgrade's pause it is quiet with nothing in hand.
+        const quiet = pause.by === "upgrade" || busy.length === 0;
+        return { pause_id: pause.id, pid: 42, start_mark: "Mon Dec  7 12:00:00 2026", written_at: now, quiet, keeps_runs: true, busy, in_flight: { frames: 0, side_questions: 0, limit_resets: 0, settles: 0 } };
+      }
       // At rest under an upgrade's pause, it stops its Runs while still connected.
       if (busy.length === 0 && pause.by === "upgrade") releasedAt ??= now;
       return {
@@ -343,6 +350,27 @@ describe("pier daemon upgrade", () => {
     // `current` moved only once the server had ended the old daemon's Runs.
     expect(machine.runsAtSwitch).toEqual([0]);
     expect(machine.pause).toBeNull();
+  });
+
+  it("stops a daemon that keeps its Runs while a turn runs, and lifts its pause once the new version, which takes them over, connected (T-1138)", async () => {
+    const machine = world({ keepsRuns: true, busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: 10_000 });
+
+    expect(await upgrade(machine.ports)).toEqual({ kind: "upgraded", from: OLD, to: NEW });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "resume"]);
+    // Neither the turn waited for, nor the Run ended: the computer took no work for seconds.
+    expect(machine.now).toBeLessThan(T0 + MINUTE);
+    expect(machine.runsAtSwitch).toEqual([1]);
+    expect(machine.pause).toBeNull();
+  });
+
+  it("goes back to the old version when the new one does not connect, which takes the Runs back, and lifts the pause once it has (T-1138)", async () => {
+    const machine = world({ keepsRuns: true, busyUntil: T0 + 60 * MINUTE, newConnectsAfterMs: undefined });
+
+    expect(await upgrade(machine.ports)).toMatchObject({ kind: "rolled_back", reconnected: true, restored: true });
+
+    expect(machine.events).toEqual(["pause", "stop service", `current ${NEW}`, `start ${NEW}`, "stop service", `current ${OLD}`, `start ${OLD}`, "resume"]);
+    expect(machine.message()).toBe(OLD);
   });
 
   it("changes nothing when the old version is still at work after the time it is given, and says what keeps it", async () => {

@@ -9,7 +9,7 @@
  * Task waits on a release.
  */
 
-import type { MessageDto, TaskDto } from "@pier/shared/protocol";
+import { heldUpBy, type MessageDto, type TaskDto } from "@pier/shared/protocol";
 
 import { parsePrEvent, prStates, type PrEvent } from "../messages/prEvents.ts";
 import { elapsed } from "./liveLabels.ts";
@@ -129,7 +129,7 @@ export function taskStage(task: TaskDto, options: { readonly now: number; readon
   const { now, me, events = [] } = options;
   const { merged, open, name } = namedPrs(task);
   const closed = task.status === "done" || task.status === "canceled";
-  const needs = closed ? [] : task.depends_on.filter((link) => link.status !== "done").map((link) => link.ref);
+  const needs = heldUpBy(task).map((link) => link.ref);
   const needsDetail = needs.length === 0 ? undefined : `needs ${needs.join(", ")} first`;
   const steps: StageStep[] = [];
 

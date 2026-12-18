@@ -134,16 +134,63 @@ export function unwrapShell(command: string): string {
   return inner.replaceAll(/\\(["\\$`\n])/g, "$1");
 }
 
+/** A tool's output as the page shows it: what the call printed, and what the runtime's wrapping around it said. */
+export interface ToolOutputView {
+  readonly text: string;
+  /** The exit code the runtime wrote into the output (`Exit code 1`, `Command exited with code 1.`), where it did. */
+  readonly exitCode?: number | undefined;
+  /** Set when the runtime kept only part of the output, saying how: `cut short by its runtime (35.7KB in all)`. */
+  readonly cut?: string | undefined;
+}
+
+/** The call an output came from, which tells the runtime's wrapping from what the call printed. */
+export interface ToolOutputOf {
+  /** The tool's name as the runtime gave it: `Bash`, `run_command`. */
+  readonly tool: string;
+  /** Whether the runtime counted the call as successful; undefined when it did not say. */
+  readonly ok?: boolean | undefined;
+}
+
+// Antigravity keeps a long output in a file of its own brain directory, and says so first.
+const AGY_CUT = /^The tool's output was truncated due to being too long\. You can find the full output in a file at file:\/\/\S*\/\.gemini\/antigravity\S*\n+Here is a preview with the middle of the output truncated:\n/;
+const AGY_EXIT = /^Command exited with code (-?\d+)\.(?:\n+Command output:\n?|\n*$)/;
+const CLAUDE_PERSISTED = /^<persisted-output>\nOutput too large \(([^)]+)\)\. Full output saved to: [^\n]+\n+Preview \([^)]*\):\n([\s\S]*?)(?:\n\.\.\.)?\n?<\/persisted-output>$/;
+const CLAUDE_EXIT = /^Exit code (-?\d+)(?:\n|$)/;
+
 /**
- * A tool's output without the runtime's own upkeep lines, which say nothing about the call: Claude Code ends a
- * shell call that changed directory with `Shell cwd was reset to <dir>`.
+ * A tool's output without the runtime's own wrapping, which says nothing the page does not show otherwise. Each
+ * wrapping is taken off only where its runtime puts it, so a call that prints the same words keeps them: Claude Code
+ * ends a shell call that changed directory with `Shell cwd was reset to <dir>`, wraps a long output in
+ * `<persisted-output>`, and has its `Bash` say `(Bash completed with no output)` or, for a call it counts as failed,
+ * start with `Exit code N`. Antigravity starts every `run_command` output with `Command exited with code N. Command
+ * output:`, and any long one with where its whole output is kept in its brain directory. The exit code and that the
+ * output was cut are kept apart from the text.
  */
-export function cleanToolOutput(output: string): string {
-  return output
+export function cleanToolOutput(output: string, call: ToolOutputOf): ToolOutputView {
+  let text = output
     .split("\n")
     .filter((line) => !/^Shell cwd was reset to \S/.test(line))
     .join("\n")
     .replace(/\s+$/, "");
+  let cut: string | undefined;
+  let exitCode: number | undefined;
+  const persisted = CLAUDE_PERSISTED.exec(text);
+  if (persisted !== null) {
+    cut = `cut short by its runtime (${persisted[1]} in all)`;
+    text = (persisted[2] ?? "").replace(/\s+$/, "");
+  }
+  const agyCut = AGY_CUT.exec(text);
+  if (agyCut !== null) {
+    cut = "middle left out by its runtime";
+    text = text.slice(agyCut[0].length);
+  }
+  const exit = call.tool === "run_command" ? AGY_EXIT.exec(text) : call.tool === "Bash" && call.ok === false ? CLAUDE_EXIT.exec(text) : null;
+  if (exit !== null) {
+    exitCode = Number(exit[1]);
+    text = text.slice(exit[0].length);
+  }
+  if (call.tool === "Bash" && text === "(Bash completed with no output)") text = "";
+  return { text, ...(exitCode === undefined ? {} : { exitCode }), ...(cut === undefined ? {} : { cut }) };
 }
 
 /** Whether `text` shows more than about `lines` lines in a narrow column, so it starts folded with a way to open it. */

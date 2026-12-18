@@ -5,7 +5,7 @@ import { BACKGROUND_OUTPUT_LIMITS, type BackgroundOutputResponse, type Conversat
 
 import { ApiError } from "../api/client.ts";
 import { backgroundStrip, isRunning, standingOf, type BackgroundTone } from "../runs/backgroundStrip.ts";
-import { formatTime } from "./bits.tsx";
+import { formatTime, QUIET_BUTTON } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, usePageVisible, useRuns, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
@@ -102,7 +102,7 @@ export function BackgroundStrip({ conversationId }: { readonly conversationId: s
         <span className="shrink-0 font-medium text-ink-500 dark:text-ink-400">{expanded ? "Hide" : more > 0 ? `+${more} more` : "Log"}</span>
       </button>
       {expanded && (
-        <ul id={listId} className="max-h-[45dvh] divide-y divide-ink-100 overflow-y-auto border-t border-ink-100 dark:divide-ink-900 dark:border-ink-800/80">
+        <ul id={listId} className="max-h-[45dvh] divide-y divide-ink-100 overflow-y-auto border-t border-ink-100 dark:divide-ink-800 dark:border-ink-800/80">
           {strip.ordered.map((process, index) => (
             <ProcessRow key={process.id} process={process} onScreen={onScreen} openFirst={index === 0} />
           ))}
@@ -124,11 +124,11 @@ function Standing({ process, onScreen, children }: { readonly process: Conversat
         <span className={`size-1.5 rounded-full ${DOT[tone]}`} />
       </span>
       <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-        <span className="flex min-h-5 min-w-0 max-w-full items-center gap-1.5">
+        <span className="flex min-h-5 min-w-0 max-w-full flex-wrap items-center gap-x-1.5">
           <span className="min-w-0 truncate font-medium text-ink-800 dark:text-ink-100" title={process.name}>
             {process.name}
           </span>
-          <Who handle={process.agent_handle} className="shrink-0 text-ink-500 dark:text-ink-400" />
+          <Who handle={process.agent_handle} className="max-w-full truncate text-ink-500 dark:text-ink-400" />
         </span>
         <span data-background-state className={`min-w-0 tabular-nums [overflow-wrap:anywhere] ${STANDING[tone]}`}>
           {running && <span className="sr-only">running for {text}</span>}
@@ -175,7 +175,7 @@ function ProcessRow({ process, onScreen, openFirst }: { readonly process: Conver
           aria-controls={open ? logId : undefined}
           aria-label={`${open ? "Hide" : "Show"} the log of ${process.name}`}
           onClick={() => setOpen((now) => !now)}
-          className="shrink-0 rounded-md px-1.5 py-1 font-medium text-ink-600 hover:bg-ink-100 dark:text-ink-300 dark:hover:bg-ink-800"
+          className={`${QUIET_BUTTON} -mr-2 shrink-0`}
         >
           {open ? "Hide log" : "Show log"}
         </button>
@@ -220,7 +220,7 @@ function Log({ id, process, onScreen }: { readonly id: string; readonly process:
         tabIndex={0}
         aria-label={`The end of the log of ${process.name}`}
         onScroll={({ currentTarget }) => setAtEnd(currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 8)}
-        className="mt-1.5 max-h-56 overflow-auto rounded-md bg-ink-50 px-2.5 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-700 dark:bg-ink-900 dark:text-ink-200"
+        className="mt-1.5 max-h-56 overflow-auto rounded-md bg-ink-50 px-2.5 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-700 ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:text-ink-200 dark:ring-ink-800"
       >
         {data.lines.join("\n")}
       </pre>

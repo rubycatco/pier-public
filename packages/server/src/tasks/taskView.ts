@@ -12,6 +12,7 @@ import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
+  heldUpBy,
   taskNumberOf,
   taskRef,
   type ConversationDto,
@@ -162,7 +163,7 @@ export async function findTasks(
       labels: row.labels,
       result: row.result,
       depends_on: dependsOn,
-      blocked: dependsOn.some((task) => task.status !== "done"),
+      blocked: heldUpBy({ status: row.status, depends_on: dependsOn }).length > 0,
       workspaces: workspaces.get(row.id) ?? [],
       merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.release),
       watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),

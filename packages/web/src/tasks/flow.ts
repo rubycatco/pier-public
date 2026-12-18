@@ -3,7 +3,15 @@
  * from `GET /api/tasks/:ref/flow`.
  */
 
-import type { TaskFlowChange, TaskFlowHolder, TaskFlowNodeDto, TaskFlowResponse, TaskFlowStretchDto } from "@pier/shared/protocol";
+import {
+  heldUpBy,
+  type TaskFlowChange,
+  type TaskFlowHolder,
+  type TaskFlowNodeDto,
+  type TaskFlowResponse,
+  type TaskFlowStretchDto,
+  type TaskLinkDto,
+} from "@pier/shared/protocol";
 
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
@@ -74,6 +82,10 @@ export function flowDuration(ms: number): string {
   const minutes = Math.floor(ms / MINUTE) % 60;
   return `${Math.floor(ms / HOUR)}h${minutes === 0 ? "" : ` ${minutes}m`}`;
 }
+
+/** What the Task needs first and holds it up now (`heldUpBy`): nothing once it is closed, nor while it waits. */
+export const heldUpNow = (flow: Pick<TaskFlowResponse, "status" | "current">): readonly TaskLinkDto[] =>
+  heldUpBy({ status: flow.status, depends_on: flow.current.needs });
 
 /** The current request has its own clock, even when the same person was asked twice. */
 export function describeNow(flow: TaskFlowResponse, now: number, viewer: string) {

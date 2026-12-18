@@ -42,7 +42,7 @@ function describeActionIndicator(indicator: SidebarActionIndicator): string | un
   } your attention`;
 }
 
-const TAB = "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden px-1 transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none";
+const TAB = "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden pt-[min(var(--safe-bottom),0.25rem)] transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none";
 
 function tabTone(open: boolean): string {
   if (open) return "font-bold text-signal-700 dark:text-signal-300";
@@ -71,11 +71,14 @@ function MobileTabContents({
   return (
     <>
       {open && <span data-tab-indicator aria-hidden="true" className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-signal-500" />}
-      <span aria-hidden="true" className="flex h-4 max-w-full items-center justify-center gap-1">
+      <span aria-hidden="true" className="@container/tab relative flex h-4 w-full items-center justify-center">
         <Icon name={sigil} className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
-        {children}
+        {/* Only the space before a wide count shrinks. The icon stays over the middle of its label. */}
+        <span className="absolute inset-x-0 -top-1 flex items-center before:w-[calc(50%+0.5rem)]">
+          {children}
+        </span>
       </span>
-      <span aria-hidden="true" className="max-w-full truncate text-[10px] leading-3">
+      <span aria-hidden="true" className="max-w-full truncate text-[11px] leading-3">
         {label}
       </span>
     </>
@@ -202,11 +205,11 @@ export function MobileBottomNav({
     channelsParts.push(channelsSummary.working);
   }
 
-  // On the Channels list the shortcut beside Threads already shows the count.
+  // Runs shows the live count inside More. Keep it in the trigger's accessible name as well.
   const showWork = place !== undefined && atWork.length > 0;
   const moreParts = ["More"];
   if (activeFooterPlace !== undefined) moreParts.push(activeFooterPlace.label);
-  if (showWork) moreParts.push(`${atWork.length} at work`);
+  if (showWork) moreParts.push(`${atWork.length} ${atWork.length === 1 ? "Run" : "Runs"} at work`);
 
   const moreOpen = activeTab === "more";
 
@@ -269,7 +272,6 @@ export function MobileBottomNav({
               {liveness !== "live" && (
                 <span className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
               )}
-              {showWork && <MobileCount tone="working" count={atWork.length} />}
               {liveness === "live" && atWork.length === 0 && undeployedSummary !== null && (
                 <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
               )}

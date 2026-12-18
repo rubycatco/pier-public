@@ -18,7 +18,13 @@
  *
  * A server that is restarting, or handing over to another of several, closes the connection with 1012 (Service
  * Restart), or refuses a new one with 503 while it hands over: the link reconnects at once and says nothing alarming.
+ *
+ * With `outboxPath`, what is kept is also written there (T-1138): a daemon that stops or dies before the server
+ * confirmed a frame leaves it for the next daemon, whose Runs went on meanwhile. The next sends it first.
  */
+
+import { readFileSync } from "node:fs";
+import { rename, writeFile } from "node:fs/promises";
 
 import WebSocket from "ws";
 
@@ -30,6 +36,8 @@ import {
   type RunnerReadyFrame,
   type ServerFrame,
 } from "@pier/shared/protocol";
+
+import { runnerDigest } from "./runnerDigest.ts";
 
 export interface ServerLinkOptions {
   /** Base URL of the Pier server, such as `http://127.0.0.1:3000`. */
@@ -43,6 +51,8 @@ export interface ServerLinkOptions {
   /** Wait before the first reconnection attempt; doubled after each failure, up to `reconnectMaxMs`. */
   readonly reconnectBaseMs?: number;
   readonly reconnectMaxMs?: number;
+  /** Where the frames still to be sent are kept for the next daemon, and read from at the start. */
+  readonly outboxPath?: string;
 }
 
 export interface ServerLink {
@@ -57,6 +67,8 @@ export interface ServerLink {
   send(frame: DaemonFrame, options?: { readonly keep: boolean; readonly repeatAs?: string; readonly keepUntil?: number }): void;
   /** Closes the link for good, after trying to send `last`. */
   close(last?: DaemonFrame): Promise<void>;
+  /** Settles once what is kept now is written to `outboxPath`, also after `close`; fails while it cannot be, and tries again. */
+  flushed(): Promise<void>;
 }
 
 /** Enough for every Run of a busy machine to end while the server is away, and for the ends of a long connection's latest Runs. */
@@ -73,6 +85,32 @@ interface KeptFrame {
 /** Whether a kept frame is still to be sent on a new connection. */
 const stillKept = (each: KeptFrame, now: number): boolean => !each.arrived || (each.keepUntil !== undefined && each.keepUntil > now);
 
+/** What an earlier daemon left to be sent; nothing when there is no such file or it cannot be read. */
+/** `outbox.json`: what is kept, with the runner it was kept for (`runnerDigest` of its token). */
+interface Outbox {
+  readonly runner: string;
+  readonly frames: readonly { frame: DaemonFrame; repeatAs?: string | null | undefined; keepUntil?: number | null | undefined }[];
+}
+
+/**
+ * What a daemon before kept for the same runner. A machine paired anew, with another token, sends nothing kept for
+ * the pairing before: it may carry what one server's agents said, such as a side question's answer, to another.
+ */
+function readOutbox(path: string | undefined, runner: string): KeptFrame[] {
+  if (path === undefined) return [];
+  let outbox: Partial<Outbox>;
+  try {
+    outbox = JSON.parse(readFileSync(path, "utf8")) as Partial<Outbox>;
+  } catch {
+    return [];
+  }
+  if (outbox.runner !== runner || !Array.isArray(outbox.frames)) {
+    if (outbox.runner !== undefined && outbox.runner !== runner) console.warn(`${path} was kept for another runner token; it is not sent.`);
+    return [];
+  }
+  return outbox.frames.map(({ frame, repeatAs, keepUntil }) => ({ frame, repeatAs: repeatAs ?? undefined, ...(keepUntil == null ? {} : { keepUntil }) }));
+}
+
 /** Service Restart's wait: short, and spread so that daemons do not all come back at once. */
 const restartWaitMs = (): number => 50 + 200 * Math.random();
 
@@ -87,7 +125,40 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
   url.protocol = url.protocol === "https:" ? "wss:" : "ws:";
 
   /** In the order they were sent. Those without `repeatAs` are here only while there is no connection. */
-  let kept: KeptFrame[] = [];
+  const runner = runnerDigest(options.runnerToken);
+  let kept: KeptFrame[] = readOutbox(options.outboxPath, runner);
+  /** Writes to `outboxPath`, one at a time, each with what is kept when it begins. Never rejects: see `unwritten`. */
+  let written: Promise<void> = Promise.resolve();
+  let writing = false;
+  let changed = false;
+  /** Why the last write failed, while what is kept is not on disk: `flushed` fails, and tries again, until one works. */
+  let unwritten: Error | undefined;
+  const keepWritten = (): void => {
+    if (options.outboxPath === undefined) return;
+    changed = true;
+    if (writing) return;
+    writing = true;
+    const path = options.outboxPath;
+    written = (async () => {
+      try {
+        while (changed) {
+          changed = false;
+          const now = Date.now();
+          const frames = kept.filter((each) => stillKept(each, now)).map(({ frame, repeatAs, keepUntil }) => ({ frame, repeatAs, keepUntil }));
+          const outbox: Outbox = { runner, frames };
+          await writeFile(`${path}.tmp`, `${JSON.stringify(outbox)}\n`, { mode: 0o600 });
+          await rename(`${path}.tmp`, path);
+        }
+        unwritten = undefined;
+      } catch (error) {
+        console.error(`Keeping the frames still to be sent in ${path} failed.`, error);
+        unwritten = error instanceof Error ? error : new Error(String(error));
+      } finally {
+        // At once, so that a frame kept from here on starts another write.
+        writing = false;
+      }
+    })();
+  };
   /** What was sent before this connection's announcement, and is known to have arrived once the server answers it. */
   let announcedAfter: ReadonlySet<KeptFrame> = new Set();
   let socket: WebSocket | undefined;
@@ -124,6 +195,7 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
       for (const { frame } of kept) transmit(frame);
       kept = kept.filter((each) => each.repeatAs !== undefined);
       announcedAfter = new Set(kept);
+      keepWritten();
       transmit(options.ready());
     });
     current.on("message", (data) => {
@@ -137,6 +209,7 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
         for (const each of announcedAfter) each.arrived = true;
         kept = kept.filter((each) => stillKept(each, Date.now()));
         announcedAfter = new Set();
+        keepWritten();
       }
       if (parsed.value.type === "ping") transmit({ type: "pong" });
       else if (parsed.value.type !== "pong") options.onFrame(parsed.value);
@@ -204,11 +277,24 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
     },
 
     send(frame, { keep, repeatAs, keepUntil } = { keep: false }) {
-      if (open) transmit(frame);
-      if (closed || (repeatAs === undefined && (open || !keep))) return;
+      if (closed) {
+        // Nothing more is sent: what is kept is only for the next daemon, in `outboxPath`.
+        if (!keep || options.outboxPath === undefined) return;
+      } else {
+        if (open) transmit(frame);
+        if (repeatAs === undefined && (open || !keep)) return;
+      }
       if (repeatAs !== undefined) kept = kept.filter((each) => each.repeatAs !== repeatAs);
       kept.push({ frame, repeatAs, keepUntil });
       if (kept.length > MAX_KEPT_FRAMES) kept.shift();
+      keepWritten();
+    },
+
+    flushed() {
+      if (unwritten !== undefined && !writing) keepWritten();
+      return written.then(() => {
+        if (unwritten !== undefined) throw unwritten;
+      });
     },
 
     close(last) {
@@ -216,14 +302,15 @@ export function connectToServer(options: ServerLinkOptions): ServerLink {
       clearInterval(heartbeat);
       clearTimeout(reconnectTimer);
       const current = socket;
-      if (current === undefined) return Promise.resolve();
-      return new Promise((resolve) => {
+      // Settles once what is kept is written, too.
+      if (current === undefined) return written;
+      return new Promise<void>((resolve) => {
         current.once("close", () => resolve());
         if (open && last !== undefined) transmit(last);
         current.close(1000);
         // A peer that never answers the close must not keep the daemon from exiting.
         setTimeout(() => current.terminate(), 2_000).unref();
-      });
+      }).then(() => written);
     },
   };
 }

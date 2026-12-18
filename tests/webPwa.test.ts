@@ -401,7 +401,6 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
             .getByRole("button", { name: `@${workspace.owner.handle}` })
             .click();
           await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
-          await page.getByRole("menuitem", { name: "Debug", exact: true }).waitFor();
           await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
           await page.keyboard.press("Escape");
         } else {
@@ -1044,11 +1043,12 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
 
       // Intercept the first send right after the real server stores it (201) through the active Service Worker
       // and drop the response before `api.send` receives it, simulating cellular loss mid-response.
+      // Only the send itself: the box also asks `…/messages/preview` whom the draft is for (T-1137).
       await page1.evaluate(`(() => {
         const originalFetch = window.fetch.bind(window);
         window.fetch = async (input, init) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-          if (init?.method === "POST" && url.includes("/messages") && typeof init.body === "string") {
+          if (init?.method === "POST" && new URL(url, location.href).pathname.endsWith("/messages") && typeof init.body === "string") {
             const parsed = JSON.parse(init.body);
             window.__firstAttemptKey = parsed.idempotency_key;
             const response = await originalFetch(input, init);
@@ -1081,7 +1081,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         const originalFetch = window.fetch.bind(window);
         window.fetch = async (input, init) => {
           const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
-          if (init?.method === "POST" && url.includes("/messages") && typeof init.body === "string") {
+          if (init?.method === "POST" && new URL(url, location.href).pathname.endsWith("/messages") && typeof init.body === "string") {
             window.__retriedKey = JSON.parse(init.body).idempotency_key;
             const response = await originalFetch(input, init);
             window.__retryStatus = response.status;

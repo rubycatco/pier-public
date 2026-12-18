@@ -47,6 +47,11 @@ export interface DrainStatus {
    * server to end its Runs after the daemon went).
    */
   readonly released?: boolean;
+  /**
+   * Its Runs run in processes of their own, which the next daemon takes over (T-1138): `quiet` says only that it has
+   * handed on all it was given, and stopping it cuts nothing short. Absent from an older daemon.
+   */
+  readonly keeps_runs?: boolean;
   readonly busy: readonly BusyRun[];
   /**
    * What the daemon still has in hand outside any Run's session: frames being handled, side questions, limit resets,

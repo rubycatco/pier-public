@@ -7,12 +7,6 @@ import { isDmThreadConversation } from "../routes.ts";
 export const STATIC_FAVICON_HREF = "/favicon.svg";
 
 /** The first dot in the Morse letter P (.--.) is the beacon. The path draws the other three symbols. */
-export const CALLSIGN = {
-  path: "M10 3H24V5Q24 11 18 11H10ZM14 13V21H0V19Q0 13 6 13ZM16 17a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
-  beaconY: 7,
-};
-
-/** The two rows sit farther apart in the sidebar and browser tabs. */
 export const SMALL_CALLSIGN = {
   path: "M10 2H24V4Q24 10 18 10H10ZM14 14V22H0V20Q0 14 6 14ZM16 18a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
   beaconY: 6,

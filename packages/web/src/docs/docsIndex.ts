@@ -217,13 +217,33 @@ export function docFolderTreeHas(tree: DocFolderTree, folder: string): boolean {
   return true;
 }
 
+/** A tree with at most this many folders in all starts with every folder open: the whole of it fits beside the list. */
+export const DOC_FOLDER_TREE_OPEN_LIMIT = 12;
+
+function folderPaths(nodes: readonly DocFolderNode[], into: string[] = []): string[] {
+  for (const node of nodes) {
+    into.push(node.path);
+    folderPaths(node.children, into);
+  }
+  return into;
+}
+
 /**
  * The folders of the tree that show open: those the reader opened, and the selected folder and those above it
  * unless the reader closed them. `turned` holds the reader's own choices, open (true) or closed (false), so
- * selecting a folder never closes one the reader opened.
+ * selecting a folder never closes one the reader opened. Given a `tree` of few folders, every folder with
+ * folders under it starts open too, so where each Doc lives shows at once.
  */
-export function openDocFolders(turned: ReadonlyMap<string, boolean>, selection: DocFolderSelection): ReadonlySet<string> {
+export function openDocFolders(
+  turned: ReadonlyMap<string, boolean>,
+  selection: DocFolderSelection,
+  tree?: DocFolderTree,
+): ReadonlySet<string> {
   const open = new Set<string>();
+  if (tree !== undefined) {
+    const paths = folderPaths(tree.nodes);
+    if (paths.length <= DOC_FOLDER_TREE_OPEN_LIMIT) for (const path of paths) if (turned.get(path) !== false) open.add(path);
+  }
   for (const [path, isOpen] of turned) if (isOpen) open.add(path);
   if (typeof selection === "string") {
     for (const crumb of docFolderCrumbs(selection)) if (turned.get(crumb.path) !== false) open.add(crumb.path);

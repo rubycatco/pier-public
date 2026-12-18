@@ -9,14 +9,16 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 
-import type { MessageDto, ReceiptDto, SendMessageResponse, TasksResponse } from "@pier/shared/protocol";
+import type { MeResponse, MessageDto, ReceiptDto, RunsResponse, SendMessageResponse, TasksResponse } from "@pier/shared/protocol";
 
-import { ApiError, type Api } from "../api/client.ts";
+import { ApiError, type Api, type PageQuery } from "../api/client.ts";
 import { threadOf } from "../routes.ts";
 import { docQueriesStaleAfter } from "../sync/docQueries.ts";
 import type { ChangeEvent } from "../sync/eventSocket.ts";
-import { queryRefresherOf, refreshActorQueries, type QueryRefresher } from "../sync/queryRefresh.ts";
+import { LIVE_RUNS, queryPrefix, queryRefresherOf, refreshActorQueries, type QueryRefresher } from "../sync/queryRefresh.ts";
 import { parseJoinEvent } from "./activity.ts";
+import { unansweredBroadcast } from "./receipts.ts";
+import { previewFollows, SEND_PREVIEW } from "./sendPreviewQuery.ts";
 
 import {
   canReceiptsAdvance,
@@ -53,12 +55,10 @@ export async function openThreadRoot(
   queries: QueryClient,
   channelTarget: string,
   seq: number,
-): Promise<MessageDto | null> {
+): Promise<(MessageDto & Pick<Timeline, "image_sizes">) | null> {
   const earlyBefore = new Map(earlyReceiptUpdates.get(queries));
-  let found =
-    (await api.messages(channelTarget, { after: seq - 1, limit: 1 })).messages.find(
-      (message) => message.conv_seq === seq,
-    ) ?? null;
+  const page = await timelinePage(api, channelTarget, { after: seq - 1, limit: 1 });
+  let found = page.messages.find((message) => message.conv_seq === seq) ?? null;
   if (found === null) return null;
 
   for (const query of queries.getQueryCache().findAll({ queryKey: ["timeline"] })) {
@@ -77,12 +77,22 @@ export async function openThreadRoot(
     const { receipts } = await api.receipts(found.conversation_id, found.conv_seq, found.conv_seq);
     found = withMessageReceipts(found, receipts);
   }
-  return found;
+  return { ...found, image_sizes: page.image_sizes };
+}
+
+/** Every conversation can have pictures. Older servers reject the preview flag, so retry the same bounds without it. */
+async function timelinePage(api: Api, target: string, page: PageQuery = { limit: PAGE_SIZE }) {
+  try {
+    return await api.messages(target, { ...page, includePreviews: true });
+  } catch (error) {
+    if (!(error instanceof ApiError && error.status === 400 && error.code === "INVALID_REQUEST")) throw error;
+    return api.messages(target, page);
+  }
 }
 
 export async function openTimeline(api: Api, target: string): Promise<Timeline> {
   try {
-    return fromNewestPage(await api.messages(target, { limit: PAGE_SIZE }));
+    return fromNewestPage(await timelinePage(api, target));
   } catch (error) {
     // A direct conversation exists from its first message, and a thread from its first reply.
     if ((target.startsWith("@") || threadOf(target) !== undefined) && error instanceof ApiError && error.code === "CONVERSATION_NOT_FOUND") {
@@ -189,7 +199,7 @@ export async function catchUp(api: Api, queries: QueryClient, target: string): P
     after = last.conv_seq;
   }
   const startingOver = (async () => {
-    const latest = fromNewestPage(await api.messages(fetchTarget, { limit: PAGE_SIZE }));
+    const latest = fromNewestPage(await timelinePage(api, fetchTarget));
     queries.setQueryData<Timeline>(key, (now) => {
       if (now === undefined) return now;
       if (lastSeq(latest) <= lastSeq(now)) return withLater(now, [], latest.conversation);
@@ -240,8 +250,11 @@ export async function refreshReceipts(api: Api, queries: QueryClient, target: st
   const held = queries.getQueryData<Timeline>(key);
   if (held === undefined) return;
   const fetchTarget = held.conversation?.id ?? target;
+  // A receipt update can supersede the hint even after the page has stopped listening for trace records.
+  const me = queries.getQueryData<MeResponse>(["me"])?.actor;
+  const check = me?.role === "owner" && me.kind === "human" ? unansweredBroadcast(held.messages, me.id) : undefined;
   await Promise.all(
-    receiptSpans(held).map(async ({ from, to }) => {
+    receiptSpans(held, check).map(async ({ from, to }) => {
       const { receipts } = await api.receipts(fetchTarget, from, to);
       queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withNewReceipts(now, receipts)));
       applyReceiptsToThreadRoots(queries, receipts);
@@ -293,8 +306,8 @@ export async function loadEarlier(api: Api, queries: QueryClient, target: string
   const fetchTarget = held.conversation?.id ?? target;
   // As in catching up: receipts that changed while the page was on its way are not on its messages.
   const receiptsBefore = receiptsAsked(queries, target);
-  const { conversation, messages } = await api.messages(fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
-  queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, messages, conversation)));
+  const page = await timelinePage(api, fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
+  queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, page)));
   if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
 }
 
@@ -315,9 +328,9 @@ export async function loadEarlierToUnread(
     const held = queries.getQueryData<Timeline>(key);
     if (held === undefined || !hasEarlierUnread(held)) break;
     const fetchTarget = held.conversation?.id ?? target;
-    const { conversation, messages } = await api.messages(fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
-    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, messages, conversation)));
-    if (messages.length < PAGE_SIZE) break;
+    const page = await timelinePage(api, fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
+    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, page)));
+    if (page.messages.length < PAGE_SIZE) break;
   }
   if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
 }
@@ -342,9 +355,9 @@ export async function loadEarlierToSeq(
     if (held === undefined || held.messages.length === 0) break;
     if (firstSeq(held) <= targetSeq || !held.hasEarlier) break;
     const fetchTarget = held.conversation?.id ?? target;
-    const { conversation, messages } = await api.messages(fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
-    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, messages, conversation)));
-    if (messages.length < PAGE_SIZE) break;
+    const page = await timelinePage(api, fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
+    queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, page)));
+    if (page.messages.length < PAGE_SIZE) break;
   }
   if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
   const finalHeld = queries.getQueryData<Timeline>(key);
@@ -462,17 +475,25 @@ export async function applyChange(
     // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
     // A conversation's usage too (T-586): a turn that ends, or a Run that stops, has spent more there.
     return refresher.refresh(
-      { queryKey: ["runs"] },
-      { queryKey: ["conversation-usage"] },
-      { queryKey: ["manage", "members"] },
-      { queryKey: ["manage", "runners"] },
-      { queryKey: ["manage", "agents"] },
+      queryPrefix("runs"),
+      queryPrefix("conversation-usage"),
+      queryPrefix("manage", "members"),
+      queryPrefix("manage", "runners"),
+      queryPrefix("manage", "agents"),
     );
   }
   // Every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary. A Task that is
   // approved, closed or handed on also gives or ends a grant to call a remote MCP server (T-602).
   if (event.type === "task:updated") {
-    return refresher.refresh({ queryKey: ["tasks"] }, { queryKey: ["inbox"] }, { queryKey: ["mcp-grants"] });
+    // A Task created in a thread or renamed changes the links on its background processes. Include a
+    // snapshot still on its way, without asking for Run history or making every Task update fetch Runs.
+    const live = queries.getQueryState<RunsResponse>(["runs"]);
+    return refresher.refresh(
+      queryPrefix("tasks"), queryPrefix("inbox"), queryPrefix("mcp-grants"),
+      // Whom a reply where a Task reports goes to follows the Task's state and who has it (T-1137).
+      queryPrefix(SEND_PREVIEW),
+      ...(live?.data?.background || live?.fetchStatus === "fetching" ? [LIVE_RUNS] : []),
+    );
   }
   // The Docs the page holds, listed or open, with their comments and publication, plus Doc rows on an open Activity
   // stream. When the event names the Doc, only its own and the lists (T-700). Not the public text a request to
@@ -481,16 +502,18 @@ export async function applyChange(
     return refresher.refresh(
       docQueriesStaleAfter(event.doc_ref),
       // What a request to publish Docs holds, and whether each one's draft is still the one asked about (T-735).
-      { queryKey: ["tasks", "waiting-action"] },
-      { queryKey: ["inbox", "activity"] },
+      queryPrefix("tasks", "waiting-action"),
+      queryPrefix("inbox", "activity"),
       // A Doc's text now may refer to more, or fewer, things than before (T-212).
-      { queryKey: ["refs"] },
+      queryPrefix("refs"),
     );
   }
-  if (event.type === "actors:updated") return refreshActorQueries(refresher);
+  // An agent archived, renamed or made is no longer, or now, among whom a draft is for (T-1137).
+  if (event.type === "actors:updated") return Promise.all([refreshActorQueries(refresher), refresher.refresh(queryPrefix(SEND_PREVIEW))]).then(() => undefined);
   if (event.type === "channels:updated") {
     return Promise.all([
-      refresher.refresh({ queryKey: ["channels"] }, { queryKey: ["inbox"] }, { queryKey: ["threads"] }),
+      // Who is in a channel decides whom a mention there reaches, and whom one adds to it (T-1137).
+      refresher.refresh(queryPrefix("channels"), queryPrefix("inbox"), queryPrefix("threads"), LIVE_RUNS, queryPrefix(SEND_PREVIEW), queryPrefix("actors", "in")),
       // Archiving or unarchiving a parent channel changes an open thread's effective `archived_at` without
       // writing a message into the thread itself; refresh open thread timelines so their read-only state updates.
       catchUpOpenTimelines(
@@ -505,13 +528,12 @@ export async function applyChange(
       ),
     ]).then(() => undefined);
   }
-  if (event.type === "inbox:updated") return refresher.refresh({ queryKey: ["inbox"] });
-  // An owner's wake trace views: the stream on `/debug` and any open message trace sidebar. And the details of a
-  // conversation's usage (T-676), whose timeline draws deliveries into a Run at work and its turns from these
-  // records: those come without a change of the Run's status. Not the badges, which only count Runs and spend.
+  if (event.type === "inbox:updated") return refresher.refresh(queryPrefix("inbox"));
+  // Refresh message receipts and conversation usage details. A delivery or a turn can arrive without
+  // changing the Run's status or the badges that count Runs and spend.
   if (event.type === "trace:new") {
     return refresher.refresh(
-      { queryKey: ["debug"] },
+      queryPrefix("debug"),
       { predicate: (query) => query.queryKey[0] === "conversation-usage" && query.queryKey[2] === "details" },
     );
   }
@@ -558,10 +580,10 @@ export async function applyChange(
       ?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id && task.waiting_later_until != null);
     await Promise.all([
       refresher.refresh(
-        ...(workroom ? [{ queryKey: ["tasks", "open"] }, { queryKey: ["tasks", "day"] }] : []),
+        ...(workroom ? [queryPrefix("tasks", "open"), queryPrefix("tasks", "day")] : []),
         ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
-        { queryKey: ["inbox"] },
+        queryPrefix("inbox"),
         // Channels and Docs are keyed by conversation id. A DM's id arrives with its first preview,
         // so a change during that first fetch must follow it up even if we cannot match the id yet.
         {
@@ -574,11 +596,14 @@ export async function applyChange(
           },
         },
         // A new message may refer to a Task, a Doc or a message whose "Mentioned in" is open (T-212, T-627).
-        { queryKey: ["refs"] },
+        queryPrefix("refs"),
         // The conversation may be a thread under a message of an open channel: its count of replies changed.
-        { queryKey: ["threads"] },
+        queryPrefix("threads"),
         // An agent's wake is set, called off and comes due with a line in its conversation.
-        { queryKey: ["wakes"] },
+        queryPrefix("wakes"),
+        // What is said where a draft goes may send it elsewhere: a Task reporting in the thread, an agent that starts
+        // following it or watching the channel (T-1137).
+        { queryKey: [SEND_PREVIEW], predicate: (query) => previewFollows(query.state.data, event.conversation_id) },
       ),
       catchUpOpenTimelines(
         api,

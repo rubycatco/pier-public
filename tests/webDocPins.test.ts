@@ -135,8 +135,8 @@ describeWeb("Personal Doc sidebar pins and foreground DocPage read confirmation 
       expect(mPinnedHeight).toBe(60);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
-      // Pure-pinned Doc stays out of `Activity`.
-      await dNav.locator('a[href="#/activity"]').click();
+      // Pure-pinned Doc stays out of `Activity`, which the desktop opens by address or `G A` since T-1206.
+      await dPage.evaluate('location.hash = "#/activity"');
       await dPage.getByRole("heading", { name: "Activity", exact: true }).waitFor();
       expect(await dPage.locator(`a[data-activity-target="${dailyDoc.ref}"]`).count()).toBe(0);
 

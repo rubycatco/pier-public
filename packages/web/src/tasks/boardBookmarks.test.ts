@@ -68,14 +68,14 @@ const ids = (columns: readonly BoardColumn[]): BoardColumnId[] => columns.map(({
 const none = new Set<BoardColumnId>();
 
 describe("Board bookmarks", () => {
-  it("folds To do, Backlog and Closed into tabs on a wide screen and opens selected columns on the right", () => {
+  it("keeps To do visible, folds Backlog and Closed into tabs on a wide screen and opens selected columns on the right", () => {
     const columns = board();
     const folded = layOutBoard(columns, "all", { wide: true, out: none });
-    expect(ids(folded.columns)).toEqual(["requests", "running", "waiting", "in_progress"]);
-    expect(ids(folded.bookmarks)).toEqual(["todo", "backlog", "closed"]);
-    expect(folded.bookmarks.map(({ cards }) => cards.length)).toEqual([1, 2, 1]);
+    expect(ids(folded.columns)).toEqual(["requests", "running", "waiting", "in_progress", "todo"]);
+    expect(ids(folded.bookmarks)).toEqual(["backlog", "closed"]);
+    expect(folded.bookmarks.map(({ cards }) => cards.length)).toEqual([2, 1]);
 
-    const out = new Set<BoardColumnId>(["closed", "todo"]);
+    const out = new Set<BoardColumnId>(["closed"]);
     expect(ids(layOutBoard(columns, "all", { wide: true, out }).columns)).toEqual([
       "requests",
       "running",
@@ -89,11 +89,11 @@ describe("Board bookmarks", () => {
   it("moves the keyboard only through what is on screen, in screen order", () => {
     const columns = board();
     const right = layOutBoard(columns, "all", { wide: true, out: new Set(["backlog"]) }).columns;
-    expect(stepBoardCard(right, "T-2", "right")).toBe("T-4");
+    expect(stepBoardCard(right, "T-2", "right")).toBe("T-3");
     expect(stepBoardCard(right, "T-4", "right")).toBeUndefined();
     expect(resolveBoardKeyTarget(right, undefined, "down")).toBe("T-1");
-    expect(stepBoardCard(right, "T-4", "left")).toBe("T-2");
-    expect(stepBoardCard(layOutBoard(columns, "all", { wide: true, out: none }).columns, "T-2", "right")).toBeUndefined();
+    expect(stepBoardCard(right, "T-4", "left")).toBe("T-3");
+    expect(stepBoardCard(layOutBoard(columns, "all", { wide: true, out: none }).columns, "T-3", "right")).toBeUndefined();
   });
 
   it("shows an empty column that was pulled out, and keeps the fixed columns in place whatever they hold", () => {
@@ -143,10 +143,10 @@ describe("Board bookmarks", () => {
   it("counts what is folded and what is unread in a tab", () => {
     const columns = board();
     const layout = layOutBoard(columns, "all", { wide: true, out: new Set(["closed"]) });
-    expect(foldedTaskCount(layout, new Set(["closed"]))).toBe(3);
+    expect(foldedTaskCount(layout, new Set(["closed"]))).toBe(2);
     const backlog = layout.bookmarks.find(({ id }) => id === "backlog");
     expect(backlog === undefined ? undefined : unreadInColumn(backlog)).toEqual({ tasks: 2, mentioned: true });
-    const todo = layout.bookmarks.find(({ id }) => id === "todo");
+    const todo = layout.columns.find(({ id }) => id === "todo");
     expect(todo === undefined ? undefined : unreadInColumn(todo)).toEqual({ tasks: 0, mentioned: false });
   });
 
@@ -158,10 +158,10 @@ describe("Board bookmarks", () => {
     expect(latestOut(state)).toBe("backlog");
     state = toggleBookmark(state, "backlog");
     expect(state).toEqual({ kept: ["closed"], out: ["closed"] });
-    state = toggleBookmark(state, "todo");
-    expect(state).toEqual({ kept: ["closed", "todo"], out: ["closed", "todo"] });
+    state = toggleBookmark(state, "backlog");
+    expect(state).toEqual({ kept: ["closed", "backlog"], out: ["closed", "backlog"] });
     state = toggleBookmark(state, "closed");
-    expect(state).toEqual({ kept: ["todo"], out: ["todo"] });
+    expect(state).toEqual({ kept: ["backlog"], out: ["backlog"] });
     expect(latestOut(initialBookmarks([]))).toBeUndefined();
   });
 
@@ -172,14 +172,14 @@ describe("Board bookmarks", () => {
       setItem: (key, value) => void items.set(key, value),
       removeItem: (key) => void items.delete(key),
     };
-    writeKeptBookmarks("actor-1", ["closed", "todo"], storage);
-    expect(readKeptBookmarks("actor-1", storage)).toEqual(["todo", "closed"]);
+    writeKeptBookmarks("actor-1", ["closed", "backlog"], storage);
+    expect(readKeptBookmarks("actor-1", storage)).toEqual(["backlog", "closed"]);
     expect(readKeptBookmarks("actor-2", storage)).toEqual([]);
     writeKeptBookmarks("actor-1", [], storage);
     expect(items.has(`${BOARD_BOOKMARKS_STORAGE_PREFIX}actor-1`)).toBe(false);
     items.set(`${BOARD_BOOKMARKS_STORAGE_PREFIX}actor-3`, "{not json");
     expect(readKeptBookmarks("actor-3", storage)).toEqual([]);
-    items.set(`${BOARD_BOOKMARKS_STORAGE_PREFIX}actor-4`, JSON.stringify(["running", "backlog"]));
+    items.set(`${BOARD_BOOKMARKS_STORAGE_PREFIX}actor-4`, JSON.stringify(["running", "todo", "backlog"]));
     expect(readKeptBookmarks("actor-4", storage)).toEqual(["backlog"]);
     expect(readKeptBookmarks("actor-1", undefined)).toEqual([]);
   });

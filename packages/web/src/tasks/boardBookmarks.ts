@@ -1,12 +1,12 @@
 /**
- * On wide screens, To do, Backlog and Closed open from the toolbar and fold from their heading or with Escape.
+ * On wide screens, Backlog and Closed open from the toolbar and fold from their heading or with Escape.
  * Only manual changes are kept per browser and actor. Opening or creating a Task can reveal a column temporarily.
- * On narrow screens To do and Closed stay in the row and Backlog has a toggle beside the filters.
+ * To do is always visible on the overview. Narrow screens offer the folded groups below the work.
  */
 
 import { visibleBoardColumns, type BoardColumn, type BoardColumnId, type BoardFocus } from "./board.ts";
 
-export const BOOKMARK_COLUMNS = ["todo", "backlog", "closed"] as const satisfies readonly BoardColumnId[];
+export const BOOKMARK_COLUMNS = ["backlog", "closed"] as const satisfies readonly BoardColumnId[];
 export type BookmarkColumnId = (typeof BOOKMARK_COLUMNS)[number];
 
 export const isBookmarkColumn = (id: BoardColumnId): id is BookmarkColumnId =>

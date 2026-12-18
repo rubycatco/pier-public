@@ -1,4 +1,4 @@
-import { Children, createContext, isValidElement, memo, useContext, useMemo, type CSSProperties, type ReactNode } from "react";
+import { Children, createContext, isValidElement, memo, useContext, useMemo, useState, type CSSProperties, type ReactNode } from "react";
 import ReactMarkdown, { type Components } from "react-markdown";
 import rehypeSanitize from "rehype-sanitize";
 import remarkBreaks from "remark-breaks";
@@ -12,18 +12,20 @@ import { internalHashFromHref } from "../routes.ts";
 import { AttachmentImage, AttachmentLink, isAttachmentPath, MarkdownAttachmentContext } from "../ui/Attachments.tsx";
 import { MemberFingerPopover } from "../ui/MemberFingerCard.tsx";
 import { RefPreviewLink } from "../ui/RefPreviewCard.tsx";
+import { createLazyComponent, LazySlot } from "../ui/LazySlot.tsx";
 import { PlaceLink } from "../ui/TaskLink.tsx";
-import { Avatar } from "../ui/bits.tsx";
+import { Avatar, Icon, OUTLINE_BUTTON } from "../ui/bits.tsx";
 import { CodeBlock, CodeFoldContext, type CodeFold } from "./CodeBlock.tsx";
 import { Diagram } from "./Diagram.tsx";
 import { autolinkEnd } from "./autolinkEnd.ts";
 import { codeBlockInfo, isLongHash } from "./codeBlock.ts";
-import { diagramSource, type MarkdownNode } from "./diagram.ts";
+import type { MarkdownNode } from "./diagram.ts";
 import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
 import { groupMessageAttachments } from "./messageAttachments.ts";
 import { refPreviewTarget } from "./refPreview.ts";
+import { RICH_BLOCK_LABEL, richBlockOf, type RichBlock } from "./richBlock.ts";
 import { highlightTldr } from "./tldrFold.ts";
 
 /** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
@@ -71,15 +73,61 @@ export interface DocReadingOptions {
   readonly highlightedHeadingSlug?: string | undefined;
   onCopySectionLink(heading: DocHeading): void;
   onSelectComment(commentNumber: number): void;
-  /**
-   * A block of code shown as something else in a Doc's body, or undefined to show `code` (`html` blocks, T-692;
-   * `pier-view` blocks, T-705; see `richBlockFor`). Given by the Doc's page, so what draws it is loaded
-   * with that page, not with every message.
-   */
-  richBlock(node: MarkdownNode | undefined, code: ReactNode): ReactNode | undefined;
 }
 
 const DocReadingContext = createContext<DocReadingOptions | undefined>(undefined);
+
+interface RichBlocksOptions {
+  /** The text is a Doc's, whose `html` blocks are pages (`richBlockOf`). */
+  readonly docText: boolean;
+  /** Its blocks show as buttons that draw them (`deferBlocks`). */
+  readonly defer: boolean;
+}
+
+const RichBlocksContext = createContext<RichBlocksOptions>({ docText: false, defer: false });
+
+/** What draws a Task view or an html block: loaded with the first one shown. */
+const LazyRichBlockView = createLazyComponent(async () => (await import("./richBlocks.tsx")).RichBlockView);
+
+/** Fetches what draws Task views and html blocks ahead of a page that shows them often, so they draw at once. */
+export const preloadRichBlocks = LazyRichBlockView.preload;
+
+const DEFERRED_ICON = { diagram: "diagram", "task-view": "board", html: "docs" } as const;
+
+/** A block drawn as what it is: a diagram in its frame, a Task view or a page once what draws them has loaded. */
+function ShownRichBlock({ block, code }: { readonly block: RichBlock; readonly code: ReactNode }) {
+  if (block.kind === "diagram") return <Diagram key={block.source} source={block.source} />;
+  return (
+    <LazySlot resetKey={block.source} fallback={code}>
+      <LazyRichBlockView block={block} code={code} />
+    </LazySlot>
+  );
+}
+
+/**
+ * A block where many texts share little room (`deferBlocks`): a button that draws it where it is, so the list loads
+ * no frame and asks for no Tasks until the reader wants one, and never shows its source instead.
+ */
+function DeferredRichBlock({ block, code }: { readonly block: RichBlock; readonly code: ReactNode }) {
+  const [shown, setShown] = useState(false);
+  // Such a list's row is a link stretched under everything in it (`::after`): the drawn block stays above it, as its
+  // button was, so zooming a diagram or turning a view to Source works there instead of opening the row (T-1177:12).
+  if (shown) {
+    return (
+      <div data-rich-block={block.kind} className="relative z-10">
+        <ShownRichBlock block={block} code={code} />
+      </div>
+    );
+  }
+  return (
+    <p data-rich-block={block.kind}>
+      <button type="button" className={`${OUTLINE_BUTTON} relative z-10`} onClick={() => setShown(true)}>
+        <Icon name={DEFERRED_ICON[block.kind]} className="size-3.5" />
+        {RICH_BLOCK_LABEL[block.kind]}
+      </button>
+    </p>
+  );
+}
 
 function singleTextChild(children: unknown): string | undefined {
   if (typeof children === "string") return children;
@@ -106,7 +154,7 @@ function InlineCommentBadges({
 }) {
   if (numbers.length === 0) return null;
   return (
-    <span className="ml-1.5 inline-flex flex-wrap items-center gap-1 align-baseline font-sans select-none">
+    <span data-doc-comment-badges="" className="ml-1.5 inline-flex flex-wrap items-center gap-1 align-baseline font-sans whitespace-nowrap select-none">
       {numbers.map((num) => (
         <button
           key={num}
@@ -117,9 +165,10 @@ function InlineCommentBadges({
             event.stopPropagation();
             onSelect(num);
           }}
-          className="inline-flex items-center rounded border border-signal-300 bg-signal-50 px-1 py-0 font-mono text-[11px] leading-4 font-medium text-signal-800 tabular-nums transition-colors hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700/80 dark:bg-signal-950/70 dark:text-signal-200 dark:hover:border-signal-500"
+          className="inline-flex h-[18px] items-center gap-0.5 rounded-full border border-signal-300 bg-signal-50 pr-1.5 pl-1 align-[0.1em] text-[11px] leading-none font-semibold text-signal-800 tabular-nums transition-colors hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700/80 dark:bg-signal-950/70 dark:text-signal-200 dark:hover:border-signal-500"
         >
-          [{num}]
+          <Icon name="thread" className="size-3" />
+          {num}
         </button>
       ))}
     </span>
@@ -205,25 +254,24 @@ function DocPreBlock({
   deferMedia,
   children,
 }: {
-  readonly node: Parameters<typeof diagramSource>[0];
+  readonly node: MarkdownNode | undefined;
   readonly deferMedia: boolean;
   readonly children: ReactNode;
 }) {
   const docReading = useContext(DocReadingContext);
+  const blocks = useContext(RichBlocksContext);
   const block = docReading?.scope.blockFor(node);
   const highlighted = block !== undefined && docReading?.highlightedBlockId === block.blockId;
   const badges =
     docReading !== undefined && block !== undefined && block.commentNumbers.length > 0 ? (
       <InlineCommentBadges numbers={block.commentNumbers} onSelect={docReading.onSelectComment} />
     ) : null;
-  const rendered = deferMedia ? (
-    <pre>{children}</pre>
-  ) : (() => {
-    const source = diagramSource(node);
-    if (source !== undefined) return <Diagram key={source} source={source} />;
-    const code = codeBlockInfo(node);
-    const shown = code === undefined ? <pre>{children}</pre> : <CodeBlock info={code}>{children}</CodeBlock>;
-    return docReading?.richBlock(node, shown) ?? shown;
+  const rendered = (() => {
+    const info = deferMedia ? undefined : codeBlockInfo(node);
+    const code = info === undefined ? <pre>{children}</pre> : <CodeBlock info={info}>{children}</CodeBlock>;
+    const rich = richBlockOf(node, blocks);
+    if (rich === undefined) return code;
+    return blocks.defer ? <DeferredRichBlock block={rich} code={code} /> : <ShownRichBlock block={rich} code={code} />;
   })();
   if (block === undefined) return rendered;
   return (
@@ -476,7 +524,7 @@ function createComponents(deferMedia: boolean, enableDocReading: boolean): Compo
         </a>
       );
     },
-    // A block of Mermaid is drawn; any other code is shown as code, coloured when its language is known.
+    // A diagram, a Task view or a Doc's html block is drawn (`richBlockOf`); other code is coloured when its language is known.
     pre: ({ node, children }) => <DocPreBlock node={node} deferMedia={deferMedia}>{children}</DocPreBlock>,
   };
 
@@ -509,11 +557,13 @@ export const Markdown = memo(function Markdown({
   breaks = true,
   tldr = false,
   deferMedia = false,
+  deferBlocks = false,
   chat = false,
   knownChannels,
   myHandle,
   mentions,
   docReading,
+  docText = docReading !== undefined,
   codeFold,
 }: {
   readonly text: string;
@@ -521,8 +571,14 @@ export const Markdown = memo(function Markdown({
   /** Highlight the summary of a message that starts with a TL;DR line. */
   readonly tldr?: boolean;
   readonly chat?: boolean;
-  /** Renders attachment images as click-to-preview links and skips diagram iframes so dense card lists do not fan out media fetches. */
+  /** Renders attachment images as click-to-preview links so dense card lists do not fan out media fetches. */
   readonly deferMedia?: boolean;
+  /**
+   * For lists of many texts in little room (Board cards, Activity rows): diagrams and Task views show as buttons that
+   * draw them, so the list loads no frames and reads no Tasks until asked. Every other place draws them:
+   * `tests/markdownRichBlocks.test.ts` names the places that pass this.
+   */
+  readonly deferBlocks?: boolean;
   readonly knownChannels?: ReadonlySet<string> | undefined;
   /** Signed-in viewer's handle (case-insensitive), for resolving `dm:<a>+<b>:<seq>` references; defaults to `PierRefsContext` or `mentions.myHandle`. */
   readonly myHandle?: string | undefined;
@@ -530,6 +586,8 @@ export const Markdown = memo(function Markdown({
   readonly mentions?: MarkdownMentionOptions | undefined;
   /** Optional Doc reading enhancements: heading anchors, section copy buttons, block targeting, and inline comment badges. */
   readonly docReading?: DocReadingOptions | undefined;
+  /** The text is a Doc's, wherever it is shown, so its `html` blocks are pages (only a Doc's are; DESIGN.md §4.3). Implied by `docReading`. */
+  readonly docText?: boolean;
   /** Given for a message's body: its long blocks of code fold until opened (T-321). Elsewhere they show whole. */
   readonly codeFold?: CodeFold | undefined;
 }) {
@@ -563,6 +621,7 @@ export const Markdown = memo(function Markdown({
     ],
     [scope, docPlugin, chat, deferMedia],
   );
+  const blocks = useMemo(() => ({ docText, defer: deferBlocks }), [docText, deferBlocks]);
   const components =
     docReading === undefined
       ? deferMedia
@@ -576,6 +635,7 @@ export const Markdown = memo(function Markdown({
       <MarkdownMentionsContext value={mentions}>
         <MarkdownViewerHandleContext value={activeMyHandle}>
           <DocReadingContext value={docReading}>
+            <RichBlocksContext value={blocks}>
             <CodeFoldContext value={codeFold}>
             <div className="markdown">
               <ReactMarkdown
@@ -587,6 +647,7 @@ export const Markdown = memo(function Markdown({
               </ReactMarkdown>
             </div>
             </CodeFoldContext>
+            </RichBlocksContext>
           </DocReadingContext>
         </MarkdownViewerHandleContext>
       </MarkdownMentionsContext>

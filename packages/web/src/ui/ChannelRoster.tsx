@@ -175,7 +175,7 @@ export function ChannelGuideControl({
 
 /**
  * Joined roster of a channel: Watching agents, On standby agents, and People,
- * with live Working / Usage limit / Paused indicators and owner in-place controls.
+ * with live Working / Usage limit indicators and owner in-place controls.
  * When a non-member views a public channel, `/members` is restricted and only the
  * joined-agent attention counts are shown.
  */
@@ -197,7 +197,7 @@ export function ChannelJoinedRoster({
 
   const rawMembers = membersQuery.data?.members ?? [];
   const hasTimedFlags = rawMembers.some(
-    (member) => member.kind === "agent" && (member.usage_limit != null || member.wake_paused_until != null),
+    (member) => member.kind === "agent" && member.usage_limit != null,
   );
   const nowMs = useNow(hasTimedFlags);
 
@@ -370,7 +370,7 @@ function AgentMemberRow({
   readonly busy: boolean;
   readonly actions: ChannelSettingsActions;
 }) {
-  const { working, usageLimit, pausedUntil } = agent.status;
+  const { working, usageLimit } = agent.status;
   return (
     <li className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-ink-200/80 bg-white px-2.5 py-2 dark:border-ink-800 dark:bg-ink-950/60">
       <Avatar handle={agent.handle} agent size="small" seed={agent.avatarSeed} />
@@ -396,7 +396,7 @@ function AgentMemberRow({
           {agent.role === "admin" && <span className={`${CHIP} ${TONE.neutral}`}>admin</span>}
         </div>
 
-        {(working !== null || usageLimit !== null || pausedUntil !== null) && (
+        {(working !== null || usageLimit !== null) && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {working !== null && (
               <span className="inline-flex items-center gap-1.5 text-xs font-medium text-ink-700 dark:text-ink-200">
@@ -411,15 +411,6 @@ function AgentMemberRow({
               >
                 <span className={`${CHIP} shrink-0 ${TONE.amber}`}>Usage limit</span>
                 <span className="text-ink-500 dark:text-ink-400">until {formatTime(usageLimit.until)}</span>
-              </span>
-            )}
-            {pausedUntil !== null && (
-              <span
-                className="inline-flex flex-wrap items-center gap-1.5 text-xs"
-                title={`Its Runs kept failing. Not woken before ${formatTime(pausedUntil)}.`}
-              >
-                <span className={`${CHIP} shrink-0 ${TONE.amber}`}>Paused</span>
-                <span className="text-ink-500 dark:text-ink-400">until {formatTime(pausedUntil)}</span>
               </span>
             )}
           </div>

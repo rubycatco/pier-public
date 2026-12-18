@@ -307,6 +307,23 @@ describe("what a session is shown of MEMORY.md", () => {
     expect((await memory.updateBlockFor("ended-first")).text).toBe("");
   });
 
+  it("is what a session wrote in a turn that began under the daemon before, which its Run outlived (T-1138)", async () => {
+    const memory = memoryIn();
+    await write("MEMORY.md", "one\n");
+    for (const session of ["carried", "fresh"]) await memory.afterTurn(session);
+
+    // The daemon before saw the turn of "carried" begin; this one is told of it when it takes the Run over.
+    await memory.turnGoesOn("carried", false);
+    await memory.markSeen("fresh");
+    await write("MEMORY.md", "one\ncarried's\n");
+    await memory.afterTurn("fresh");
+    expect((await memory.updateBlockFor("fresh")).text).toContain("+carried's");
+
+    // What ran alongside it under the daemon before is not known: it is shown its own lines again, rather than miss another's.
+    await memory.afterTurn("carried");
+    expect((await memory.updateBlockFor("carried")).text).toContain("+carried's");
+  });
+
   it("is of what is recorded: a line another session is writing right now is told once, when it is recorded", async () => {
     const memory = memoryIn();
     await write("MEMORY.md", "one\n");
@@ -516,6 +533,23 @@ describe("the periodic tidy of an agent's memory", () => {
     await memory.afterTurn("session-1");
     expect(await lastCommit()).toBe("@scout changed MEMORY.md");
     expect(await readdir(directory)).toEqual(["MEMORY.md"]);
+    expect(logged).toEqual([]);
+  });
+
+  it("is recorded as a periodic tidy when the tidy began under the daemon before, which the Run outlived (T-1138)", async () => {
+    const before = tidyingMemory();
+    await write("MEMORY.md", "- one\n- one again\n");
+    await before.bringUpToDate();
+    const note = await before.takeMaintenance("session-1");
+    await before.markSeen("session-1");
+    await note?.settle("accepted");
+
+    // The next daemon has a memory of its own, and is told of the turn when it takes the Run over.
+    const after = tidyingMemory();
+    await after.turnGoesOn("session-1", true);
+    await write("MEMORY.md", "- one [source: T-7; 2026-12-06]\n");
+    await after.afterTurn("session-1");
+    expect(await lastCommit()).toBe("@scout periodic tidy: changed MEMORY.md");
     expect(logged).toEqual([]);
   });
 

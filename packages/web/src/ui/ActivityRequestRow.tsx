@@ -151,7 +151,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
       )}
       {note && (
         <div className={`request-prose ${urgent === null ? "" : "request-prose-urgent"} mt-1.5 max-w-3xl px-2.5 @[34rem]:px-4 [&_:is(a,button,pre,table)]:relative ${quick || row.kind === "task" ? "" : "pb-3"}`}>
-          <Markdown text={note} tldr deferMedia />
+          <Markdown text={note} tldr deferMedia deferBlocks />
         </div>
       )}
       {note && !quick && row.kind === "task" && (

@@ -4,10 +4,11 @@
  * reply bar, a mark beside its channel or direct conversation in the sidebar, and the sidebar's Threads entry.
  */
 
+import type { Page } from "playwright";
 import { expect } from "vitest";
 
 import { legacyDirectReply } from "../packages/server/src/db/testing.ts";
-import type { MessageDto } from "../packages/shared/src/protocol/index.ts";
+import type { MessageDto, ReadMessagesResponse } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
@@ -15,6 +16,11 @@ const THREADS_HASH = "#/activity?kind=thread";
 
 /** A long Chinese reply, as agents write them: a TL;DR line, then far more than one line of text. */
 const longReply = (n: number) => `TL;DR: 第 ${n} 条回复的结论。\n\n${"这是一段很长的中文回复，用来测预览只取一行。".repeat(40)}`;
+
+// The socket's initial ready event refreshes every active list. Measure channel opens after that refresh starts.
+async function waitForLiveSidebar(page: Page) {
+  await page.locator('nav[aria-label="Conversations"]').getByText("Live", { exact: true }).waitFor();
+}
 
 async function post(api: WebApi, target: string, content: string, token?: string): Promise<MessageDto> {
   const sent = await api<{ message: MessageDto }>(
@@ -170,23 +176,23 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       roots.push(root);
       for (let reply = 1; reply <= 5; reply += 1) await post(api, `${channel}:${root.conv_seq}`, longReply(reply), agent.token);
     }
-    // A thread that only says a Task was made is asked about too (a Task may have ended there, T-1051), and shows no preview.
+    // A thread that only says a Task was made has no preview.
     const taskRoot = await post(api, channel, "Make this a Task");
     await api("POST", "/api/tasks", { title: "From a message", assignee: agent.handle, home: channel, from_message: { target: channel, seq: taskRoot.conv_seq } });
 
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
     const page = await context.newPage();
-    const fetched: { readonly url: string; readonly bytes: number }[] = [];
-    page.on("response", (response) => {
-      if (!response.url().includes("/threads")) return;
-      void response.body().then((body) => fetched.push({ url: response.url(), bytes: body.length }), () => undefined);
+    const fetched: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().includes(`/conversations/${roots[0]!.conversation_id}/threads`)) fetched.push(request.url());
     });
-    // The channel is addressed by its id; the page signs in on another channel first.
-    const here = (call: { readonly url: string }) => call.url.includes(`/conversations/${roots[0]!.conversation_id}/`);
-    const previewCalls = () => fetched.filter((call) => here(call) && call.url.includes("previews="));
-    const listCalls = () => fetched.filter((call) => here(call) && call.url.endsWith("/threads"));
+    const previewCalls = () => fetched.filter((url) => url.includes("previews="));
+    const listCalls = () => fetched.filter((url) => url.endsWith("/threads"));
     try {
       await signIn(page);
+      await waitForLiveSidebar(page);
+      const firstPage = page.waitForResponse((response) =>
+        new URL(response.url()).pathname === `/api/conversations/${encodeURIComponent(channel)}/messages`);
       await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
       const newest = roots.at(-1)!;
       const newestBar = page.locator(`a[data-reply-bar="${newest.conv_seq}"]`);
@@ -200,27 +206,27 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       expect(await page.locator(`a[data-thread-trigger="${taskRoot.conv_seq}"] [data-reply-preview-line]`).count()).toBe(0);
 
       await page.waitForLoadState("networkidle");
-      const first = { list: listCalls().length, listBytes: listCalls().reduce((sum, call) => sum + call.bytes, 0), previews: previewCalls().length, previewBytes: previewCalls().reduce((sum, call) => sum + call.bytes, 0) };
-      console.log(`T-655 first screen: ${first.list} /threads (${first.listBytes} B), ${first.previews} previews (${first.previewBytes} B)`);
-      // Loading the channel may take more than one page of messages, so more than one batch; no thread is asked twice.
-      const askedSeqs = previewCalls().flatMap((call) => new URL(call.url).searchParams.get("previews")!.split(","));
+      // All 31 summaries came with the messages. Only the 30 threads with chat replies show text.
+      const summaries = (await (await firstPage).json() as ReadMessagesResponse).thread_summaries ?? [];
+      const askedSeqs = summaries.map((summary) => summary.seq);
       expect(new Set(askedSeqs).size).toBe(askedSeqs.length);
       expect(askedSeqs).toHaveLength(31);
-      expect(first.previewBytes).toBeLessThan(40_000);
+      expect(Buffer.byteLength(JSON.stringify(summaries))).toBeLessThan(40_000);
+      expect(await page.locator("[data-reply-preview]").count()).toBe(30);
+      expect(previewCalls()).toEqual([]);
+      expect(listCalls()).toEqual([]);
 
-      // A message in another conversation: /threads is fetched again, the previews are not.
+      // A message in another conversation refreshes the list but no previews.
       await post(api, `#${workspace.channelName}`, "Somewhere else entirely.", agent.token);
-      await expect.poll(() => listCalls().length).toBeGreaterThan(first.list);
+      await expect.poll(() => listCalls().length).toBeGreaterThan(0);
       await page.waitForLoadState("networkidle");
-      expect(previewCalls().length).toBe(first.previews);
-      console.log(`T-655 unrelated message: +${listCalls().length - first.list} /threads (${listCalls().at(-1)!.bytes} B), +0 previews`);
+      expect(previewCalls()).toEqual([]);
 
       // A new reply in the oldest thread: its preview alone is fetched again.
       const oldest = roots[0]!;
       await post(api, `${channel}:${oldest.conv_seq}`, "旧话题的新回复", agent.token);
-      await expect.poll(() => previewCalls().length).toBe(first.previews + 1);
-      expect(previewCalls().at(-1)!.url).toMatch(new RegExp(`previews=${oldest.conv_seq}$`));
-      console.log(`T-655 reply in an old thread: 1 previews request (${previewCalls().at(-1)!.bytes} B)`);
+      await expect.poll(() => previewCalls().length).toBe(1);
+      expect(previewCalls().at(-1)).toMatch(new RegExp(`previews=${oldest.conv_seq}$`));
       const oldestBar = page.locator(`a[data-reply-bar="${oldest.conv_seq}"]`);
       await expect.poll(() => oldestBar.locator("[data-reply-preview-line]").last().textContent()).toContain("旧话题的新回复");
 
@@ -241,4 +247,141 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       await context.close();
     }
   }, 120_000);
+
+  it("fetches the full list for Details and falls back when the server cannot bundle previews", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const name = "channel-preview";
+    const channel = `#${name}`;
+    await api("POST", "/api/channels", { name, private: false, members: [workspace.agent.handle] });
+    const root = await post(api, channel, "What is the current status?");
+    await post(api, `${channel}:${root.conv_seq}`, "All checks passed.", workspace.agent.token);
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await waitForLiveSidebar(page);
+      await page.waitForLoadState("networkidle");
+      const calls: string[] = [];
+      page.on("request", (request) => {
+        if (request.url().includes(`/conversations/${root.conversation_id}/threads`)) calls.push(request.url());
+      });
+      await page.goto(`${server.url}/${hashForTarget(root.conversation_id)}`, { waitUntil: "networkidle" });
+      const preview = page.locator("[data-reply-preview-line]");
+      await preview.waitFor();
+      expect(calls).toEqual([]);
+      await page.getByRole("button", { name: "Details", exact: true }).click();
+      await expect.poll(() => calls.some((url) => url.endsWith("/threads"))).toBe(true);
+      expect(calls.some((url) => url.includes("previews="))).toBe(false);
+
+      // A hash change can leave the first preview on screen. Start with a fresh document and query cache.
+      await page.close();
+      const legacy = await context.newPage();
+      const messages = `/api/conversations/${encodeURIComponent(channel)}/messages`;
+      const bundled = (url: URL) => url.pathname === messages && url.searchParams.get("include_previews") === "true";
+      await legacy.route(bundled, (route) => route.fulfill({
+        status: 400, json: { error: { code: "INVALID_REQUEST", message: "Unknown option." } },
+      }));
+      const [refused, retried, previews] = await Promise.all([
+        legacy.waitForResponse((response) => bundled(new URL(response.url()))),
+        legacy.waitForResponse((response) => {
+          const url = new URL(response.url());
+          return url.pathname === messages && !url.searchParams.has("include_previews");
+        }),
+        legacy.waitForResponse(`**/conversations/${root.conversation_id}/threads?previews=${root.conv_seq}`),
+        legacy.goto(`${server.url}/${hashForTarget(channel)}`),
+      ]);
+      expect(refused.status()).toBe(400);
+      expect(retried.status()).toBe(200);
+      expect(previews.status()).toBe(200);
+      await expect.poll(() => legacy.locator("[data-reply-preview-line]").textContent()).toContain("All checks passed.");
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("keeps a reply that arrives while a channel page is on the way", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const channel = `#${workspace.channelName}`;
+    const root = await post(api, channel, "Any news?");
+    const thread = `${channel}:${root.conv_seq}`;
+    await post(api, thread, "Yesterday.", workspace.agent.token);
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await waitForLiveSidebar(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      await page.route("**/messages?*include_previews=true*", async (route) => {
+        const response = await route.fetch();
+        // Let the socket invalidate the thread list before the older page reaches the client.
+        await Promise.all([
+          page.waitForRequest("**/api/inbox?kind=thread"),
+          post(api, thread, "Today.", workspace.agent.token),
+        ]);
+        await route.fulfill({ response });
+      }, { times: 1 });
+      await page.goto(`${server.url}/${hashForTarget(root.conversation_id)}`);
+      const bar = page.locator(`a[data-reply-bar="${root.conv_seq}"]`);
+      await expect.poll(() => bar.locator("[data-reply-preview-line]").last().textContent()).toContain("Today.");
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("requests a separate layer for a tall reply only while it is visible on a phone (T-1131)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const channel = `#${workspace.channelName}`;
+    const root = await post(api, channel, "How does the table read on a phone?");
+    const thread = `${channel}:${root.conv_seq}`;
+    const reply = [
+      ...Array.from({ length: 24 }, (_, n) => `- 第 ${n} 行。阅读长回复时可以在列表和 \`code\` 之间上下滚动。`),
+      "", "| Name | Result |", "| --- | --- |", "| Phone | Ready |",
+    ].join("\n");
+    await post(api, thread, reply);
+    await post(api, thread, "Short reply.");
+    await post(api, thread, reply);
+    await post(api, thread, reply);
+    const context = await browser.newContext({
+      viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, serviceWorkers: "block",
+    });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${hashForTarget(thread)}`);
+      const box = page.locator("[data-side-pane] [data-message-scroller]");
+      const rows = box.locator("ol > li[data-conv-seq]");
+      await rows.last().locator("table").waitFor();
+      // Check the layer hint directly because screenshots can force WebKit to paint missing tiles.
+      const hints = () => rows.evaluateAll((nodes) => nodes.map((node) => node.ownerDocument.defaultView?.getComputedStyle(node).willChange));
+      await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(async () => (await hints()).at(-1)).toBe("opacity");
+      expect((await hints())[0]).toBe("auto");
+      const height = await box.evaluate((el) => el.scrollHeight);
+      await box.evaluate((el) => { el.scrollTop -= 650; });
+      await expect.poll(async () => (await hints()).at(-1)).toBe("opacity");
+      expect(await box.evaluate((el) => el.scrollHeight)).toBe(height);
+      expect(await rows.last().evaluate((el) => el.offsetParent === el.closest("[data-message-scroller]"))).toBe(true);
+
+      // A new reply joins the same list while the reader is still in the previous one.
+      const top = await box.evaluate((el) => el.scrollTop);
+      await post(api, thread, `TL;DR: The latest results are ready.\n\n${reply}`, workspace.agent.token);
+      await rows.nth(4).locator("table").waitFor();
+      expect(await box.evaluate((el) => el.scrollTop)).toBe(top);
+      await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await expect.poll(async () => (await hints())[4]).toBe("opacity");
+
+      await box.evaluate((el) => { el.scrollTop = 0; });
+      await expect.poll(async () => (await hints())[0]).toBe("opacity");
+      expect((await hints()).at(-1)).toBe("auto");
+      await rows.nth(1).scrollIntoViewIfNeeded();
+      await expect.poll(async () => (await hints())[1]).toBe("auto");
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect.poll(hints).toEqual(["auto", "auto", "auto", "auto", "auto"]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
 });

@@ -3,7 +3,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Database } from "../db/client.ts";
 import { readStates } from "../db/schema.ts";
 import { createPgliteDatabase, readStatesOf, seedWorkspace, type Workspace } from "../db/testing.ts";
-import { acknowledgeDeliveries, addPending, recordFailure, type PendingDeliveries } from "./runLifecycle.ts";
+import { recordFailure } from "./failures.ts";
+import { acknowledgeDeliveries, addPending, type PendingDeliveries } from "./runLifecycle.ts";
 
 describe("what a turn has been given of a conversation, over several deliveries", () => {
   it("is the first delivery when there was none before", () => {

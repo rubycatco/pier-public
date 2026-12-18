@@ -165,14 +165,12 @@ export function describeFingerDuty({
   handle,
   runs = [],
   queued = [],
-  wakePausedUntil = null,
   usageLimit = null,
   nowMs = Date.now(),
 }: {
   readonly handle: string;
   readonly runs?: readonly RunDto[] | undefined;
   readonly queued?: readonly QueuedWakeDto[] | undefined;
-  readonly wakePausedUntil?: string | null | undefined;
   readonly usageLimit?: CredentialLimitDto | null | undefined;
   readonly nowMs?: number | undefined;
 }): FingerDuty {
@@ -214,13 +212,6 @@ export function describeFingerDuty({
     };
   }
 
-  if (wakePausedUntil !== null) {
-    const pausedMs = Date.parse(wakePausedUntil);
-    if (Number.isFinite(pausedMs) && pausedMs > nowMs) {
-      return { tone: "waiting", label: "Paused" };
-    }
-  }
-
   if (usageLimit !== null) {
     const untilMs = Date.parse(usageLimit.until);
     if (!Number.isFinite(untilMs) || untilMs > nowMs) {
@@ -255,14 +246,12 @@ export function hasTimedFingerState({
   handle,
   runs = [],
   queued = [],
-  wakePausedUntil = null,
   usageLimit = null,
 }: {
   readonly isAgent: boolean;
   readonly handle: string;
   readonly runs?: readonly RunDto[] | undefined;
   readonly queued?: readonly QueuedWakeDto[] | undefined;
-  readonly wakePausedUntil?: string | null | undefined;
   readonly usageLimit?: CredentialLimitDto | null | undefined;
 }): boolean {
   if (!isAgent) return false;
@@ -270,7 +259,6 @@ export function hasTimedFingerState({
   return (
     runs.some((run) => run.agent_handle.toLowerCase() === lower && isRunAtWork(run.status)) ||
     queued.some((wake) => wake.agent_handle.toLowerCase() === lower) ||
-    wakePausedUntil !== null ||
     usageLimit != null
   );
 }
@@ -320,7 +308,6 @@ export function buildFingerCardViewModel(input: FingerCardInput): FingerCardView
       handle,
       runs,
       queued,
-      wakePausedUntil: agentDetails?.wake_paused_until ?? null,
       usageLimit: agentDetails?.usage_limit ?? null,
       nowMs,
     });
@@ -332,7 +319,6 @@ export function buildFingerCardViewModel(input: FingerCardInput): FingerCardView
       handle,
       runs,
       queued,
-      wakePausedUntil: agentDetails?.wake_paused_until ?? null,
       usageLimit: agentDetails?.usage_limit ?? null,
     });
   }

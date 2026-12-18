@@ -37,12 +37,14 @@ export function QuestionCardForm({
   task,
   questions,
   answerable,
+  stacked = false,
   disabled = false,
   onAnswerInWords,
 }: {
   readonly task: TaskDto;
   readonly questions: readonly TaskWaitingQuestion[];
   readonly answerable: boolean;
+  readonly stacked?: boolean;
   readonly disabled?: boolean;
   onAnswerInWords(): void;
 }) {
@@ -67,7 +69,7 @@ export function QuestionCardForm({
     try {
       const changed = await api.answerTask(task.ref, { answer: answerOfDrafts(questions, answering), ...asked });
       queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], changed);
-      taskDrafts.clearDecision(task.ref);
+      taskDrafts.clearDecision(task.ref, request);
       void queries.invalidateQueries({ queryKey: ["tasks"] });
       void queries.invalidateQueries({ queryKey: ["inbox"] });
     } catch (error) {
@@ -102,7 +104,7 @@ export function QuestionCardForm({
   };
 
   return (
-    <div className="mt-3 space-y-3" data-question-card={task.ref}>
+    <div className={stacked ? "space-y-1.5" : "mt-3 space-y-3"} data-question-card={task.ref}>
       {questions.map((question, index) => {
         const draft = drafts[index] ?? { chosen: [], writing: false, other: "" };
         const missing = tried && !isAnswered(draft);
@@ -117,7 +119,7 @@ export function QuestionCardForm({
             className="min-w-0"
           >
             <QuestionHeading key={request} question={question} index={index} missing={missing} />
-            <div className="mt-1.5 flex flex-wrap items-start gap-1.5 pl-4" role={question.multi === true ? "group" : "radiogroup"} aria-label={question.text}>
+            <div className={stacked ? "mt-1 grid grid-cols-1 gap-1 pl-4" : "mt-1.5 flex flex-wrap items-start gap-1.5 pl-4"} role={question.multi === true ? "group" : "radiogroup"} aria-label={question.text}>
               {question.options.map((option) => {
                 const on = draft.chosen.includes(option.text);
                 return (

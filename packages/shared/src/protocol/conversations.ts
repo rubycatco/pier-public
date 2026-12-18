@@ -100,12 +100,18 @@ export interface ThreadsResponse {
     /** When the newest `chat` reply was sent (`null`: none); with `repliers`, the 3 newest repliers, absent from an older server. */
     readonly last_reply_at?: string | null | undefined;
     readonly repliers?: readonly string[] | undefined;
-    /** Only with `?previews=<seq>,…` (≤ 50; lists just those): the last 3 `chat` replies, oldest first. Reads nothing. */
+    /**
+     * Only with `?previews=<seq>,…` (≤ 50; lists just those) and in a page's `thread_summaries`: the last 3 `chat`
+     * replies, oldest first. Reads nothing.
+     */
     readonly latest_replies?: readonly ThreadReplyPreview[] | undefined;
-    /** Only with `?previews=`: the Task that was done or canceled after the last `chat` reply, the newest one; absent when none was. */
+    /** Only with these as well: the Task that was done or canceled after the last `chat` reply, the newest one; absent when none was. */
     readonly latest_report?: TaskReportDto | undefined;
   }[];
 }
+
+/** One thread under a message of a page, as `ReadMessagesResponse.thread_summaries` holds it. */
+export type ThreadSummaryDto = ThreadsResponse["threads"][number];
 
 /** One reply in a thread's preview under its message: its text on one line, at most 120 characters (T-655). */
 export interface ThreadReplyPreview { readonly sender_handle: string; readonly text: string }
@@ -157,6 +163,24 @@ export interface ReadMessagesResponse {
   readonly last_read_seq: number;
   /** With `refs=all|new`: what refers to the Task, the Doc or the thread's message, among what the caller may see. */
   readonly refs?: RefsResponse | undefined;
+  /**
+   * With `include_previews=true`: the threads under the page's messages, newest message first, each as `/threads`
+   * lists it with its `?previews=` (T-1133), so the page can be drawn at once. Empty when the page has no thread, and
+   * always in a conversation that has none. Reads nothing. Absent without the parameter.
+   */
+  readonly thread_summaries?: readonly ThreadSummaryDto[] | undefined;
+  /**
+   * With `include_previews=true`: by attachment id, the size in pixels, as shown, of each picture the page's messages
+   * link to that the caller may see, for those uploaded since sizes are kept (T-1133). Reads no file. Absent without
+   * the parameter, and from an older server.
+   */
+  readonly image_sizes?: Readonly<Record<string, ImageSizeDto>> | undefined;
+}
+
+/** A picture's size in pixels as it is shown: turned upright, one frame of an animation. */
+export interface ImageSizeDto {
+  readonly width: number;
+  readonly height: number;
 }
 
 /** `GET /api/search?q=<words>[&in=<target>][&limit=<n>][&sort=newest]`: messages that contain every word, the best match first. */
@@ -212,6 +236,26 @@ export interface SendMessageResponse {
    * thread under one; see `ActorDto.joins_on_mention`). Absent when it put no one there, and on a replay.
    */
   readonly joined?: { readonly channel: string; readonly handles: readonly string[] } | undefined;
+}
+
+/**
+ * `POST /api/conversations/:target/messages/preview` with a `SendMessageBody`'s `content`: whom a person's message
+ * would be for, were it sent now (T-1137). The server sends it in a transaction it then rolls back, so these are the
+ * receipts the send would record, worked out by the same code, and it stores nothing. Only people may ask: an agent's
+ * own send says whom it did not wake (`not_woken`).
+ */
+export interface SendPreviewResponse {
+  /** The receipts the message would get, by handle, less archived agents, whom nothing wakes; empty for nobody. */
+  readonly recipients: readonly Pick<ReceiptDto, "actor_id" | "handle" | "kind">[];
+  /** The Task whose workroom a reply in a thread where it reports would be passed to (T-1097), such as `T-500`. */
+  readonly task_ref?: string | undefined;
+  /**
+   * The conversation it would be said in, when that exists already (a send makes a thread or a direct conversation):
+   * what is said there may change whom the draft is for, such as a Task reporting in the thread.
+   */
+  readonly conversation_id?: string | undefined;
+  /** For a thread that exists, the conversation it is under: who is in it, and what is said there, may change it too. */
+  readonly parent_conversation_id?: string | undefined;
 }
 
 /** Body of the 409 the Freshness Gate answers with. */

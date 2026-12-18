@@ -1,0 +1,173 @@
+import { expect } from "vitest";
+
+import type { BackgroundOrigin, ConversationBackgroundDto, RunsResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+
+import { describeWeb, webTest as it } from "./web/harness.ts";
+
+describeWeb("Background processes on the Board (T-1069)", () => {
+  it("links workrooms, threads and channels without changing the ball, requesting logs or adding requests", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const channel = `#${workspace.channelName}`;
+    const post = async (target: string, content: string) =>
+      (await api<SendMessageResponse>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content })).message;
+    const root = await post(channel, "Check the release.");
+    const thread = `${channel}:${root.conv_seq}`;
+    const reply = await post(thread, "Deploying.");
+    const { task: dev } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Preview the full page on the staging server and compare it with the last release", assignee: workspace.agent.handle,
+    });
+    const { task: ship } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Ship the page", assignee: workspace.owner.handle, from_message: { target: channel, seq: root.conv_seq },
+    });
+    for (const task of [dev, ship]) await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
+
+    const earlier = await post(channel, "Check the previous release.");
+    const previous = `${channel}:${earlier.conv_seq}`;
+    const check = await post(previous, "Checking.");
+    const { task: closed } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Verify the release", assignee: workspace.agent.handle, from_message: { target: previous, seq: check.conv_seq },
+    });
+    await api("PATCH", `/api/tasks/${closed.ref}`, { status: "in_progress" });
+    await api("PATCH", `/api/tasks/${closed.ref}`, { status: "done", result: "The release needs a fix." }, workspace.agent.token);
+
+    const now = Date.now();
+    const ago = (seconds: number) => new Date(now - seconds * 1_000).toISOString();
+    const process = (name: string, conversation_id: string, origin: BackgroundOrigin): ConversationBackgroundDto => ({
+      id: name, name, agent_handle: workspace.agent.handle, runner_name: "harbour", conversation_id, origin,
+      online: true, started_at: ago(240), end: null,
+    });
+    const background: ConversationBackgroundDto[] = [
+      process("dev", dev.workroom_conversation_id, { target: dev.ref, home_id: null, tasks: [dev] }),
+      process("deploy", reply.conversation_id, { target: thread, home_id: workspace.channelId, tasks: [ship] }),
+      process("watch", workspace.channelId, { target: channel, home_id: workspace.channelId, tasks: [] }),
+      { ...process("check", check.conversation_id, { target: previous, home_id: workspace.channelId, tasks: [closed] }),
+        end: { outcome: "exited", exit_code: 1, ended_at: ago(60), signal: null } },
+    ];
+    for (const width of [1280, 320]) {
+      const mobile = width < 640;
+      const context = await browser.newContext({ viewport: { width, height: 800 }, isMobile: mobile, hasTouch: mobile, serviceWorkers: "block" });
+      try {
+        const page = await context.newPage();
+        let runs: RunsResponse["runs"] = [];
+        await page.route("**/api/runs", (route) => route.fulfill({ json: { runs, limits: [], queued: [], background } satisfies RunsResponse }));
+        let logs = 0;
+        await page.route("**/api/background/**", (route) => {
+          logs++;
+          return route.fulfill({ json: { lines: [], truncated: false, log_path: null } });
+        });
+        await signIn(page);
+        const board = `${server.url}/#/board`;
+        await page.goto(board, { waitUntil: "networkidle" });
+        const fold = page.locator("[data-board-background]");
+        const summary = fold.locator("summary");
+        const row = page.locator('[data-desk-section="nobody"] li').filter({ has: page.locator(`[data-task-card="${dev.ref}"]`) });
+        const hint = row.locator("[data-board-process-hint]");
+        await hint.waitFor();
+        const title = (await row.locator("[data-task-card]").boundingBox())!;
+        const processLine = (await hint.boundingBox())!;
+        expect(processLine.x).toBeCloseTo(title.x, 0);
+        expect(processLine.y).toBeGreaterThanOrEqual(title.y + title.height);
+        // The stretched Task link must leave the process link clickable.
+        await hint.getByRole("link", { name: /Background process dev/ }).click({ trial: true });
+        expect(await row.getAttribute("data-ball")).toBe("nobody");
+        // Keep failures visible below the requests, even when the related Task is folded away.
+        expect(await page.locator('[data-desk-section="requests"] .board-folds > [data-board-background]').count()).toBe(1);
+        expect(await page.locator(`[data-task-card="${closed.ref}"]`).count()).toBe(0);
+        expect(await summary.textContent()).toMatch(/Background processes.*1 failed.*3 running/);
+        const requests = page.locator('[data-desk-section="requests"]');
+        const heading = requests.getByRole("heading", { name: /Waiting on you/ });
+        expect((await heading.boundingBox())!.height).toBeLessThanOrEqual(1);
+        const empty = (await requests.getByText("Nothing needs you now.").boundingBox())!;
+        const toggle = (await summary.boundingBox())!;
+        if (mobile) {
+          expect(toggle.y).toBeGreaterThanOrEqual(empty.y + empty.height);
+        } else {
+          expect(toggle.x).toBeGreaterThan(empty.x + empty.width);
+          expect(toggle.y + toggle.height / 2).toBeCloseTo(empty.y + empty.height / 2, 0);
+        }
+        expect(await fold.getAttribute("open")).toBeNull();
+        await summary.click();
+        const list = fold.getByRole("list");
+        await list.waitFor();
+        const expanded = (await summary.boundingBox())!;
+        expect(expanded.x).toBeCloseTo(toggle.x, 0);
+        expect(expanded.y).toBeCloseTo(toggle.y, 0);
+        expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(empty.y + empty.height);
+        expect(await list.getByRole("listitem").count()).toBe(4);
+        expect(await list.innerText()).toMatch(/Failed after .*exit 1/);
+        expect(await list.getByRole("link", { name: ship.title }).count()).toBe(1);
+        const preview = list.getByRole("listitem").filter({ has: page.getByRole("link", { name: dev.title }) });
+        expect(await preview.innerText()).toMatch(/Running · /);
+        expect(await preview.getByRole("link").getAttribute("href")).toBe(await hint.getByRole("link").getAttribute("href"));
+        if (!mobile) {
+          const owner = (await preview.locator("[data-who]").boundingBox())!;
+          const assignee = (await row.locator("[data-who]").boundingBox())!;
+          expect(owner.x).toBeCloseTo(assignee.x, 0);
+          expect((await preview.boundingBox())!.height).toBeLessThanOrEqual(32);
+        }
+        expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+        expect(logs).toBe(0);
+
+        const focus = page.getByRole("button", { name: mobile ? /^For me/ : /^Decisions/ });
+        await focus.click();
+        await fold.waitFor({ state: "detached" });
+        expect(await page.locator("[data-board-process-hint]").count()).toBe(0);
+        await page.getByRole("button", { name: mobile ? "All" : "Overview", exact: true }).click();
+        await summary.waitFor();
+        if (mobile) await page.getByRole("button", { name: "Filters", exact: true }).click();
+        await page.getByRole("combobox", { name: "Filter Tasks by Home channel" }).click();
+        await page.getByRole("option", { name: channel }).click();
+        await expect.poll(() => summary.textContent()).toMatch(/Background processes.*1 failed.*2 running/);
+        // A filtered Board must not suggest there are no requests elsewhere.
+        await requests.getByText("No requests in this view.").waitFor();
+        expect((await heading.boundingBox())!.height).toBeLessThanOrEqual(1);
+        // The agent started all three in this channel, but the owner holds only the open Task.
+        await page.getByRole("combobox", { name: "Filter Tasks by assignee" }).click();
+        await page.getByRole("option", { name: /\(me\)/ }).click();
+        await expect.poll(() => summary.textContent()).toMatch(/Background processes\W*1 running$/);
+        await page.goto(`${board}?by=work`);
+        await expect.poll(() => summary.textContent()).toMatch(/Background processes.*1 failed.*3 running/);
+        await page.goto(`${board}?by=work&home=${workspace.channelName}`);
+        await expect.poll(() => summary.textContent()).toMatch(/Background processes.*1 failed.*2 running/);
+        expect(logs).toBe(0);
+        await page.locator("[data-board-process-hint]").getByRole("link", { name: /deploy/ }).click();
+        await page.locator('section[aria-label^="Thread under"] [data-background-strip]').waitFor();
+
+        await page.goto(board);
+        await page.getByRole("button", { name: "Reset" }).click();
+        await summary.click();
+        await list.getByRole("link", { name: dev.title }).click();
+        await page.waitForURL(`**/#/t/${dev.ref}`);
+        await page.locator("[data-background-strip]").waitFor();
+        await page.goto(board);
+        if ((await fold.getAttribute("open")) === null) await summary.click();
+        await list.getByRole("link", { name: channel, exact: true }).click();
+        await page.waitForURL(`**/#/c/${workspace.channelName}`);
+        await page.locator("[data-background-strip]").waitFor();
+
+        await page.goto(`${board}?by=work`);
+        await summary.click();
+        await list.getByRole("link", { name: closed.title }).click();
+        await page.locator(`section[aria-label="Task ${closed.ref}"]`).waitFor();
+
+        // With work under way, the processes still follow the requests, above Working (T-1069:14).
+        runs = [{
+          id: "00000000-0000-4000-8000-000000000301", agent_handle: workspace.agent.handle, runner_id: workspace.runnerId,
+          runner_name: "harbour", runtime: "claude", for_task: true, status: "running",
+          conversation: { id: dev.workroom_conversation_id, kind: "task", name: null, target: dev.ref },
+          started_at: ago(120), side_question: { available: true }, activity: "Starting the dev server", last_activity_at: ago(5),
+        }];
+        await page.goto(board);
+        await page.reload({ waitUntil: "networkidle" });
+        const working = page.locator('[data-desk-section="running"]');
+        await working.locator(`[data-task-card="${dev.ref}"]`).waitFor();
+        expect(await page.locator('[data-desk-section="requests"] .board-folds > [data-board-background]').count()).toBe(1);
+        expect((await summary.boundingBox())!.y).toBeLessThan((await working.boundingBox())!.y);
+        runs = [];
+      } finally {
+        await context.close();
+      }
+    }
+  });
+});

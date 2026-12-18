@@ -11,6 +11,7 @@ import {
 
 import {
   formatWakeWait,
+  heldUpBy,
   MAX_TASK_RESULT_LENGTH,
   type ActorDto,
   type TaskDto,
@@ -23,7 +24,7 @@ import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
-import { asksAnAgent, mayAnswer, mayDecideApproval, movesFrom, statusLabel, stillNeededBy, type TaskMove } from "../tasks/board.ts";
+import { asksAnAgent, mayAnswer, mayDecideApproval, movesFrom, statusLabel, type TaskMove } from "../tasks/board.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
@@ -60,6 +61,7 @@ const WRITTEN_PINNED = "max-h-[calc(var(--app-height,100dvh)*0.4)] overflow-y-au
 
 export interface TaskActionController {
   readonly task: TaskDto | undefined;
+  readonly loadFailed: boolean;
   readonly actors: readonly ActorDto[];
   readonly busy: boolean;
   readonly mayDecide: boolean;
@@ -88,7 +90,8 @@ export function useTaskActions(taskRef: string): TaskActionController {
   const { api, me, taskDrafts } = useSession();
   const queries = useQueryClient();
   const upperRef = taskRef.toUpperCase();
-  const task = useTask(upperRef).data?.task;
+  const detail = useTask(upperRef);
+  const task = detail.data?.task;
   const runsResponse = useRuns().data;
   const runs = runsResponse?.runs;
   const hasActiveRun = task !== undefined && describeTaskActivity(task, runs) !== null;
@@ -148,7 +151,7 @@ export function useTaskActions(taskRef: string): TaskActionController {
             : await api.updateTask(task.ref, body);
       queries.setQueryData<TaskResponse>(["tasks", "one", task.ref], changed);
       if (typeof body === "string") {
-        taskDrafts.clearDecision(task.ref);
+        taskDrafts.clearDecision(task.ref, request);
       } else if (body.status === "done" || body.status === "canceled") {
         taskDrafts.clearClosing(task.ref);
       }
@@ -185,6 +188,7 @@ export function useTaskActions(taskRef: string): TaskActionController {
 
   return {
     task,
+    loadFailed: detail.isError,
     actors,
     busy,
     mayDecide,
@@ -219,7 +223,6 @@ export function TaskOverview({
   onToggleAsk,
   onCloseAsk,
   inSidebar = false,
-  hidden = false,
   titleRef,
 }: {
   readonly actions: TaskActionController;
@@ -227,7 +230,6 @@ export function TaskOverview({
   onToggleAsk(): void;
   readonly onCloseAsk?: (() => void) | undefined;
   readonly inSidebar?: boolean;
-  readonly hidden?: boolean;
   readonly titleRef?: Ref<HTMLParagraphElement> | undefined;
 }) {
   const askId = useId();
@@ -264,10 +266,10 @@ export function TaskOverview({
     setClosing(undefined);
   }, [closing, setClosing]);
 
-  useEscapeLayer(!hidden && closing !== undefined && !busy, cancelClosing, "overlay");
+  useEscapeLayer(closing !== undefined && !busy, cancelClosing, "overlay");
 
   useLayoutEffect(() => {
-    if (hidden || closing !== undefined || deciding !== undefined || pendingFocusMoveRef.current === undefined) {
+    if (closing !== undefined || deciding !== undefined || pendingFocusMoveRef.current === undefined) {
       return;
     }
     const moveTarget = pendingFocusMoveRef.current;
@@ -276,11 +278,11 @@ export function TaskOverview({
       ? moreMovesButtonRef.current
       : moveButtonRefs.current.get(moveTarget.status);
     button?.focus({ preventScroll: true });
-  }, [hidden, closing, deciding]);
+  }, [closing, deciding]);
 
   if (task === undefined) return null;
 
-  const heldUpBy = stillNeededBy(task);
+  const heldUp = heldUpBy(task);
   const writtenClass = inSidebar ? "" : WRITTEN_PINNED;
   // In the sidebar, a Task waiting for a person or external work pins its prompt banner above MessageList so long conversations never scroll it off screen.
   const showWaitingHere =
@@ -420,7 +422,6 @@ export function TaskOverview({
             runId={askRun.id}
             handle={askRun.agent_handle}
             entry={ask}
-            hidden={hidden}
             onClose={onCloseAsk}
           />
         </div>
@@ -434,7 +435,6 @@ export function TaskOverview({
           deciding={!inSidebar ? deciding : undefined}
           note={note}
           busy={busy}
-          hidden={hidden}
           setDeciding={setDeciding}
           setNote={setNote}
           onSubmitDecision={(choice) => void change(choice)}
@@ -462,10 +462,10 @@ export function TaskOverview({
           ))}
         </ul>
       )}
-      {heldUpBy.length > 0 && (
+      {heldUp.length > 0 && (
         <p className={`mt-2 break-words ${META}`}>
           Needs first:{" "}
-          {heldUpBy.map((needed, index) => (
+          {heldUp.map((needed, index) => (
             <span key={needed.ref}>
               {index > 0 && ", "}
               <TaskLink taskRef={needed.ref} className={LINK}>

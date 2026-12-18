@@ -5,6 +5,7 @@ import type { ConversationDto, MessageDto, ReadMessagesResponse, ReceiptDto, Rec
 
 import { ApiError, type Api, type PageQuery } from "../api/client.ts";
 import { buildTimelineItems } from "./activity.ts";
+import { type HeldPreview, SEND_PREVIEW } from "./sendPreviewQuery.ts";
 import { NOT_STARTED, type Timeline } from "./timeline.ts";
 import {
   addSent,
@@ -103,7 +104,7 @@ async function opened(api: Api, ...targets: string[]): Promise<QueryClient> {
 }
 
 /** The request that opens a conversation: its newest page. */
-const newestPage = (target: string) => ({ target, page: { limit: PAGE_SIZE } });
+const newestPage = (target: string) => ({ target, page: { limit: PAGE_SIZE, includePreviews: true } });
 
 /** Marks which query keys were invalidated since. */
 function invalidated(queries: QueryClient, ...keys: string[]): () => string[] {
@@ -118,7 +119,55 @@ describe("opening a conversation", () => {
     const timeline = await openTimeline(api, "#general");
 
     expect([timeline.messages.at(0)?.conv_seq, timeline.messages.at(-1)?.conv_seq, timeline.hasEarlier]).toEqual([71, 120, true]);
-    expect(asked).toEqual([{ target: "#general", page: { limit: PAGE_SIZE } }]);
+    expect(asked).toEqual([{ target: "#general", page: { limit: PAGE_SIZE, includePreviews: true } }]);
+  });
+
+  it.each([
+    { target: `${general.id}:12`, kind: "thread" },
+    { target: "T-42", kind: "task" },
+    { target: "@keel", kind: "dm" },
+  ] as const)("requests picture sizes on the first and earlier pages of $target", async ({ target, kind }) => {
+    const conversation = { ...direct, kind, target };
+    const sizes = { picture: { width: 800, height: 480 } };
+    const messages = vi.fn(async (_target: string, page: PageQuery) => ({
+      conversation,
+      messages: [message(conversation, page.before === undefined ? 2 : 1)],
+      last_seq: 2,
+      last_read_seq: 0,
+      thread_summaries: [],
+      image_sizes: page.before === undefined ? sizes : { older: sizes.picture },
+    }));
+    const api = { messages } as unknown as Api;
+    const queries = await opened(api, target);
+    expect(queries.getQueryData<Timeline>(timelineKey(target))?.image_sizes).toEqual(sizes);
+    await loadEarlier(api, queries, target);
+    expect(messages.mock.calls).toEqual([
+      [target, { limit: PAGE_SIZE, includePreviews: true }],
+      [conversation.id, { before: 2, limit: PAGE_SIZE, includePreviews: true }],
+    ]);
+    expect(queries.getQueryData<Timeline>(timelineKey(target))?.image_sizes).toEqual({ ...sizes, older: sizes.picture });
+  });
+
+  it("falls back to the same page on older servers without retrying unrelated failures", async () => {
+    const { api } = serverWith({ "#general": 120 });
+    const calls = vi.mocked(api.messages);
+    const refused = new ApiError(400, "INVALID_REQUEST", "Unknown parameter");
+    calls.mockRejectedValueOnce(refused);
+    const queries = await opened(api, "#general");
+    expect(calls.mock.calls.slice(0, 2)).toEqual([
+      ["#general", { limit: PAGE_SIZE, includePreviews: true }],
+      ["#general", { limit: PAGE_SIZE }],
+    ]);
+    calls.mockClear().mockRejectedValueOnce(refused);
+    await loadEarlier(api, queries, "#general");
+    expect(calls.mock.calls).toEqual([
+      [general.id, { limit: PAGE_SIZE, before: 71, includePreviews: true }],
+      [general.id, { limit: PAGE_SIZE, before: 71 }],
+    ]);
+    const offline = new ApiError(0, "SERVER_UNREACHABLE", "Offline");
+    calls.mockClear().mockRejectedValueOnce(offline);
+    await expect(openTimeline(api, "#general")).rejects.toBe(offline);
+    expect(calls).toHaveBeenCalledTimes(1);
   });
 
   it("shows a direct conversation nobody wrote in yet, or a thread nobody replied in, as empty, and any other missing one as an error", async () => {
@@ -275,7 +324,7 @@ describe("loading earlier messages", () => {
     await loadEarlier(api, queries, "#general");
 
     expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.length]).toEqual([21, 100]);
-    expect(asked).toEqual([{ target: general.id, page: { before: 71, limit: PAGE_SIZE } }]);
+    expect(asked).toEqual([{ target: general.id, page: { includePreviews: true, before: 71, limit: PAGE_SIZE } }]);
 
     await loadEarlier(api, queries, "#general");
     expect(queries.getQueryData<Timeline>(timelineKey("#general"))).toMatchObject({ hasEarlier: false });
@@ -328,8 +377,8 @@ describe("loading earlier messages", () => {
 
     // Fetches `101..150` then `51..100` (`51 <= 65 + 1`) and stops without fetching `1..50`.
     expect(asked).toEqual([
-      { target: general.id, page: { before: 151, limit: PAGE_SIZE } },
-      { target: general.id, page: { before: 101, limit: PAGE_SIZE } },
+      { target: general.id, page: { includePreviews: true, before: 151, limit: PAGE_SIZE } },
+      { target: general.id, page: { includePreviews: true, before: 101, limit: PAGE_SIZE } },
     ]);
     expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.at(-1)]).toEqual([51, 200]);
   });
@@ -346,8 +395,8 @@ describe("loading earlier messages", () => {
     // Older message `#72`: fetches `101..150` then `51..100` and stops.
     expect(await loadEarlierToSeq(api, queries, "#general", 72)).toBe(true);
     expect(asked).toEqual([
-      { target: general.id, page: { before: 151, limit: PAGE_SIZE } },
-      { target: general.id, page: { before: 101, limit: PAGE_SIZE } },
+      { target: general.id, page: { includePreviews: true, before: 151, limit: PAGE_SIZE } },
+      { target: general.id, page: { includePreviews: true, before: 101, limit: PAGE_SIZE } },
     ]);
     expect(seqsOf(queries, "#general")?.at(0)).toBe(51);
 
@@ -409,6 +458,16 @@ const receiptsHeld = (queries: QueryClient, target: string) =>
   queries.getQueryData<Timeline>(timelineKey(target))?.messages.map((each) => each.receipts?.[0]?.state);
 
 describe("receipts", () => {
+  it("checks just the last unanswered own chat for a receipt that supersedes the no-wake hint", async () => {
+    const { api, receipts, receiptsAsked } = serverWith({ "#general": 3 }, { "#general": {} });
+    const queries = await opened(api, "#general");
+    queries.setQueryData(["me"], { actor: { id: message(general, 3).sender_id, kind: "human", role: "owner" } });
+    receipts["#general"] = { 3: receipt("received") };
+    await applyChange(api, queries, { type: "conv:receipts", conversation_id: general.id });
+    expect(receiptsAsked).toEqual([{ target: general.id, from: 3, to: 3 }]);
+    expect(receiptsHeld(queries, "#general")).toEqual([undefined, undefined, "received"]);
+  });
+
   it("change on the messages held, without fetching the messages again, when the server says they did", async () => {
     const { api, asked, receipts, receiptsAsked } = serverWith(
       { "#general": 4, "@keel": 1 },
@@ -578,6 +637,37 @@ describe("what the server announces", () => {
     expect(seqsOf(queries, "@keel")).toEqual([1, 2]);
     expect(asked.map(({ target }) => target)).toEqual([general.id]);
     expect(stale()).toEqual(["inbox"]);
+  });
+
+  it("asks again whom a draft is for when something is said where it goes, or anywhere while that place does not exist yet (T-1137)", async () => {
+    const { api } = serverWith({});
+    const queries = await opened(api);
+    const held = (key: string, conversationId?: string) =>
+      queries.setQueryData([SEND_PREVIEW, key], { key, response: { recipients: [], ...(conversationId === undefined ? {} : { conversation_id: conversationId }) } });
+    held("in general", general.id);
+    held("to keel", direct.id);
+    held("first reply in a thread");
+    const stale = () =>
+      queries.getQueryCache().findAll({ queryKey: [SEND_PREVIEW] }).filter((query) => query.state.isInvalidated).map((query) => query.queryKey[1]);
+
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+    expect(stale().toSorted()).toEqual(["first reply in a thread", "in general"]);
+
+    await applyChange(api, queries, { type: "task:updated" });
+    expect(stale().toSorted()).toEqual(["first reply in a thread", "in general", "to keel"]);
+  });
+
+  it("asks again whom a draft is for when something is said while its first answer is on its way (T-1137)", async () => {
+    const { api } = serverWith({});
+    const queries = await opened(api);
+    const key = [SEND_PREVIEW, "reply in a thread"];
+    const answer = Promise.withResolvers<HeldPreview>();
+    const asking = queries.fetchQuery({ queryKey: key, queryFn: () => answer.promise });
+    const change = applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+    answer.resolve({ key: "reply in a thread", response: { recipients: [], conversation_id: general.id } });
+    await asking;
+    await change;
+    expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
   it("invalidates just the changed phone preview, by channel id or the id behind a DM handle", async () => {
@@ -801,6 +891,18 @@ describe("what the server announces", () => {
     expect([asked, stale()]).toEqual([[], ["inbox"]]);
   });
 
+  it("refreshes the links on background processes when a Task is made or a channel or agent name changes", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    for (const type of ["task:updated", "channels:updated", "actors:updated"] as const) {
+      queries.setQueryData(["runs"], { background: [{ conversation_id: "room" }] });
+      queries.setQueryData(["runs", "other"], "fresh");
+      await applyChange(api, queries, { type });
+      expect(queries.getQueryState(["runs"])?.isInvalidated).toBe(true);
+      expect(queries.getQueryState(["runs", "other"])?.isInvalidated).toBe(false);
+    }
+  });
+
   it("a change to a Doc: every Doc held, listed or open, and nothing else", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
@@ -815,17 +917,17 @@ describe("what the server announces", () => {
     expect([asked, stale()]).toEqual([[], []]);
   });
 
-  it("a new wake trace: every debug stream or message trace held, a conversation's usage details, and nothing else", async () => {
+  it("a new wake trace: message traces for receipts, a conversation's usage details, and nothing else", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
     const stale = invalidated(queries, "inbox", "runs", "tasks");
-    const held = [["debug", "traces"], ["debug", "message", "m-1"], ["conversation-usage", "c-1", "details"], ["conversation-usage", "c-1", "summary"]];
+    const held = [["debug", "message", "m-1"], ["conversation-usage", "c-1", "details"], ["conversation-usage", "c-1", "summary"]];
     for (const key of held) queries.setQueryData(key, "fresh");
     asked.length = 0;
 
     await applyChange(api, queries, { type: "trace:new" });
 
-    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, false]);
+    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, false]);
     expect([asked, stale()]).toEqual([[], []]);
   });
 

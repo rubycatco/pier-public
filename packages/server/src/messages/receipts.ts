@@ -10,7 +10,7 @@
  * person reading on the web page.
  */
 
-import { and, asc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 
 import type { ReceiptsQuery } from "@pier/shared/core";
 import type { ConversationKind, ReceiptDto, ReceiptState, ReceiptsResponse } from "@pier/shared/protocol";
@@ -22,6 +22,8 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messageReceipts, messages, readStates, tasks } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
 import { agentsWokenBy } from "../runs/notWoken.ts";
+import { PASSED_REPLY_KEY } from "../runs/wake.ts";
+import { repliesCarriedBy } from "./passToTask.ts";
 
 /** The conversations whose receipts a transaction changed, to tell the pages that show them once it commits. */
 export type ReceiptChanges = Set<string>;
@@ -64,9 +66,13 @@ export async function recordRecipients(
     .onConflictDoNothing();
 }
 
-/** The actor's runtime took input that held these messages in full. */
-export async function markReceived(tx: DbTx, actorId: string, messageIds: readonly string[], changes: ReceiptChanges): Promise<void> {
-  if (messageIds.length === 0) return;
+/**
+ * The actor's runtime took input that held these messages in full. An event that carried a person's reply into the
+ * workroom of the Task reporting in its thread stands for the reply (passToTask.ts).
+ */
+export async function markReceived(tx: DbTx, actorId: string, given: readonly string[], changes: ReceiptChanges): Promise<void> {
+  if (given.length === 0) return;
+  const messageIds = [...given, ...(await repliesCarriedBy(tx, given))];
   const changed = await tx
     .update(messageReceipts)
     .set({ receivedAt: sql`now()` })
@@ -84,14 +90,15 @@ export async function markReceived(tx: DbTx, actorId: string, messageIds: readon
   for (const row of changed) changes.add(row.conversationId);
 }
 
-/** The actor read these messages: it was shown them in full and acted on them, or asked for them. */
+/** The actor read these messages: it was shown them in full and acted on them, or asked for them. As `markReceived` for a carried reply. */
 export async function markReadMessages(
   tx: DbTx,
   actorId: string,
-  messageIds: readonly string[],
+  given: readonly string[],
   changes: ReceiptChanges,
 ): Promise<void> {
-  if (messageIds.length === 0) return;
+  if (given.length === 0) return;
+  const messageIds = [...given, ...(await repliesCarriedBy(tx, given))];
   const changed = await tx
     .update(messageReceipts)
     .set({ receivedAt: sql`coalesce(${messageReceipts.receivedAt}, now())`, readAt: sql`now()` })
@@ -108,7 +115,10 @@ export async function markReadMessages(
   for (const row of changed) changes.add(row.conversationId);
 }
 
-/** The actor's read cursor in the conversation reached `seq`: every message meant for it up to there is read. */
+/**
+ * The actor's read cursor in the conversation reached `seq`: every message meant for it up to there is read, and so is
+ * every reply carried into it by then from the thread where its Task reports (passToTask.ts).
+ */
 export async function markReadThrough(
   tx: DbTx,
   actorId: string,
@@ -125,12 +135,16 @@ export async function markReadThrough(
         eq(messages.id, messageReceipts.messageId),
         eq(messageReceipts.actorId, actorId),
         isNull(messageReceipts.readAt),
-        eq(messages.conversationId, conversationId),
-        lte(messages.convSeq, seq),
+        or(
+          and(eq(messages.conversationId, conversationId), lte(messages.convSeq, seq)),
+          sql`${messages.id} IN (SELECT ("carrier"."metadata" ->> ${PASSED_REPLY_KEY})::uuid FROM ${messages} AS "carrier"
+            WHERE "carrier"."conversation_id" = ${conversationId} AND "carrier"."conv_seq" <= ${seq}
+              AND "carrier"."kind" = 'event' AND "carrier"."metadata" ? ${sql.raw(`'${PASSED_REPLY_KEY}'`)})`,
+        ),
       ),
     )
     .returning({ conversationId: messages.conversationId });
-  if (changed.length > 0) changes.add(conversationId);
+  for (const row of changed) changes.add(row.conversationId);
 }
 
 /** Marks receipts read across a batch of `(conversationId, upToSeq)` cursor snapshots in one query. */

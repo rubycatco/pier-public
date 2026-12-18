@@ -106,7 +106,6 @@ describe("describeAgentHealth", () => {
   const baseAgent = {
     runtime: "claude",
     runner_name: "mini",
-    wake_paused_until: null,
     usage_limit: null,
   };
   const onlineRunner = {
@@ -156,23 +155,11 @@ describe("describeAgentHealth", () => {
       until: "2026-12-08T13:00:00.000Z",
       since: "2026-12-08T11:30:00.000Z",
     };
-    expect(
-      describeAgentHealth({
-        agent: { ...baseAgent, wake_paused_until: "2026-12-08T12:30:00.000Z" },
-        nowMs,
-      }),
-    ).toMatchObject({
-      label: "Paused",
-      tone: "amber",
-      activePausedUntil: "2026-12-08T12:30:00.000Z",
-    });
-
-    // Expired backoff and expired limit both clear cleanly to Ready.
+    // An expired limit clears to Ready.
     expect(
       describeAgentHealth({
         agent: {
           ...baseAgent,
-          wake_paused_until: "2026-12-08T11:59:00.000Z",
           usage_limit: { ...futureLimit, until: "2026-12-08T11:59:59.000Z" },
         },
         runner: onlineRunner,
@@ -181,7 +168,6 @@ describe("describeAgentHealth", () => {
     ).toMatchObject({
       label: "Ready",
       tone: "emerald",
-      activePausedUntil: null,
       activeUsageLimit: null,
       runnerState: "online",
     });

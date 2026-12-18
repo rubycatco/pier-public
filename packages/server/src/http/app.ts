@@ -98,6 +98,13 @@ export interface AppDependencies {
   readonly onChannelsChanged?: (actorId?: string) => void;
   /** Called after a channel was archived or unarchived: tells only those who may see it. */
   readonly onChannelArchivedChanged?: (conversationId: string) => void;
+  /**
+   * Called after whom a message in a conversation reaches changed in a way its pages are not told in full: someone
+   * began or stopped watching a channel or following a thread with nothing recorded, or joined or left a channel (its
+   * event reaches the channel, not drafts in its threads or the list of who is in it). Tells only those who may see
+   * it (T-1137).
+   */
+  readonly onReachChanged?: (conversationId: string) => void;
   /** Called after an actor's personal unread counts or inbox state changed. */
   readonly onInboxChanged?: (actorId: string) => void;
   /** A person put off what waits on them, or brought it back (inbox/later.ts): their inbox and the Tasks changed. */
@@ -168,6 +175,7 @@ export function createApp({
   onActorsChanged,
   onChannelsChanged,
   onChannelArchivedChanged,
+  onReachChanged,
   onInboxChanged,
   onLaterChanged,
   onChannelRenamed,
@@ -298,13 +306,13 @@ export function createApp({
   serveInbox(app, { db });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
-  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onDocChanged, onRunEnded });
+  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
   serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, onRunEnded });
   serveWakes(app, { db, wakeLimits, now, onMessageSent });
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
   serveRefs(app, { db, release });
 
-  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, notWokenBy });
+  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy });
   serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded });
   serveCollab(app, { db, now });

@@ -16,6 +16,7 @@ import { MAX_IDLE_STOP_MINUTES, RUNNER_PROTOCOLS, verbOf, type PierVerb } from "
 import { currentBuild, type Build } from "./build.ts";
 import { startDaemon } from "./daemon.ts";
 import { login, readSavedRunner, savedRunnerPath } from "./link/login.ts";
+import { endRunProcesses } from "./runs/host/runProcesses.ts";
 import type { ServiceManager } from "./service/serviceManager.ts";
 import { readService, removeServiceFiles, systemService, writeService } from "./service/services.ts";
 import { claimHome, runningDaemon } from "./service/pidFile.ts";
@@ -220,6 +221,7 @@ async function run({ args, env, pierHome, build, print }: Context): Promise<numb
     runnerToken,
     pierHome,
     cliEntry: build.cliEntry,
+    runProcess: { processEntry: build.processEntry },
     version: build.version,
     buildSha: build.sha,
     ...(tidyDays === undefined ? {} : { memoryTidyIntervalMs: tidyDays * 24 * 60 * 60 * 1000 }),
@@ -505,13 +507,15 @@ async function upgradeCommand(context: Context): Promise<number> {
   }
 }
 
-async function uninstall({ args, platform, service: serviceOf, print }: Context): Promise<number> {
+async function uninstall({ args, pierHome, platform, service: serviceOf, print }: Context): Promise<number> {
   if (args.length > 0) throw new Refusal(`uninstall takes no arguments, not "${args.join(" ")}".`, EXIT.usage);
   const service = serviceOf();
   if (service === undefined) throw new Refusal(`There is no service to remove: Pier sets one up on macOS and Linux, not on ${platform}.`, EXIT.usage);
   await service.bootout();
   await removeServiceFiles(service);
-  print(`Removed ${service.label}; the daemon is stopped. The versions in the runner directory stay.`);
+  // No daemon takes its Runs over: each stops as the daemon's going stopped it before Runs had processes (T-1138).
+  const ended = await endRunProcesses(pierHome);
+  print(`Removed ${service.label}; the daemon is stopped${ended > 0 ? `, and ${ended} Run(s) with it` : ""}. The versions in the runner directory stay.`);
   return EXIT.done;
 }
 

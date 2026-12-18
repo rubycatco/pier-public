@@ -2,6 +2,10 @@
 
 import type { TaskDto, TaskWaitingOption } from "@pier/shared/protocol";
 
+/** Whether approving what the Task waits for needs the review on its own page: no one-tap approval elsewhere. */
+export const reviewedOnTaskPage = (task: Pick<TaskDto, "status" | "waiting_action">): boolean =>
+  task.status === "waiting" && task.waiting_action?.kind === "publish_docs";
+
 /**
  * The ready answers offered with what a Task waits for, as far as the one looking may give them: an answer's
  * for whom it waits (`answerable`), an approval's for whoever may decide it. None otherwise, and none when

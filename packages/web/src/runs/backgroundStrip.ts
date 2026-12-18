@@ -44,18 +44,21 @@ export function standingOf(process: ConversationBackgroundDto, now: number): Bac
 /** When it last changed: a start or an end. One whose end nobody saw counts from its start. */
 const changedAt = ({ end, started_at }: ConversationBackgroundDto): number => Date.parse(end?.ended_at ?? started_at);
 
-export interface BackgroundStripView {
+interface BackgroundStripView<T> {
   /** Those that did not end first, then by what changed last. */
-  readonly ordered: readonly ConversationBackgroundDto[];
+  readonly ordered: readonly T[];
   /** What a folded strip shows: the newest that did not end, and the newest result since it started. */
-  readonly folded: readonly ConversationBackgroundDto[];
+  readonly folded: readonly T[];
 }
 
 /** The strip of one conversation; undefined when nothing was started there in the last day. */
-export function backgroundStrip(processes: readonly ConversationBackgroundDto[], conversationId: string): BackgroundStripView | undefined {
-  const ordered = processes
-    .filter((process) => process.conversation_id === conversationId)
-    .toSorted((a, b) => Number(a.end !== null) - Number(b.end !== null) || changedAt(b) - changedAt(a));
+export function backgroundStrip(processes: readonly ConversationBackgroundDto[], conversationId: string) {
+  return foldBackground(processes.filter((process) => process.conversation_id === conversationId));
+}
+
+/** The same choice for one conversation or all the processes alongside one Board row. */
+export function foldBackground<T extends ConversationBackgroundDto>(processes: readonly T[]): BackgroundStripView<T> | undefined {
+  const ordered = processes.toSorted((a, b) => Number(a.end !== null) - Number(b.end !== null) || changedAt(b) - changedAt(a));
   const [lead] = ordered;
   if (lead === undefined) return undefined;
   // A server that has run for days does not hide how the deploy after it went.

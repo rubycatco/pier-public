@@ -118,12 +118,21 @@ importers:
       knip:
         specifier: ^6.53.0
         version: 6.53.0
+      oxc-parser:
+        specifier: ^0.161.0
+        version: 0.161.0
       oxlint:
         specifier: ^1.96.0
         version: 1.96.0
       playwright:
         specifier: ^1.65.2
         version: 1.65.2
+      postcss:
+        specifier: ^8.5.34
+        version: 8.5.34
+      tailwindcss:
+        specifier: ^4.3.5
+        version: 4.3.5
       typescript:
         specifier: ^7.0.2
         version: 7.0.2
@@ -268,12 +277,6 @@ importers:
       '@codemirror/view':
         specifier: ^6.44.2
         version: 6.44.2
-      '@fontsource-variable/fraunces':
-        specifier: 5.3.1
-        version: 5.3.1
-      '@fontsource-variable/nunito-sans':
-        specifier: ^5.3.1
-        version: 5.3.1
       '@fontsource/dm-mono':
         specifier: ^5.3.1
         version: 5.3.1
@@ -1069,12 +1072,6 @@ packages:
 
   '@floating-ui/utils@0.2.12':
     resolution: {integrity: sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww==}
-
-  '@fontsource-variable/fraunces@5.3.1':
-    resolution: {integrity: sha512-/OitBdfr1lVvUPNyR/AYqc0qhzcA0woIXa+aaVj07oXBr9eTvKa7L9S9tpLTgW/9s6Ye6sZ9f+wSlmLGhGZO3g==}
-
-  '@fontsource-variable/nunito-sans@5.3.1':
-    resolution: {integrity: sha512-5J/sDtwpJ9AnX70ztj6ZhzG+AI6rzjrLqBjGYp/A4qxrCbJiU93+J5I6piwvrD6q/lAc9x7aRUaLtJ4hlniDag==}
 
   '@fontsource/dm-mono@5.3.1':
     resolution: {integrity: sha512-yoXra+9ITIeHYnFfAxL99LyS3kbDsELwTDeO4V4S9NejRdZotGggEz40tr/a6zg0CO/pvLqw1FoySRgicng6Wg==}
@@ -4358,10 +4355,6 @@ snapshots:
       react-dom: 19.3.1(react@19.3.1)
 
   '@floating-ui/utils@0.2.12': {}
-
-  '@fontsource-variable/fraunces@5.3.1': {}
-
-  '@fontsource-variable/nunito-sans@5.3.1': {}
 
   '@fontsource/dm-mono@5.3.1': {}
 

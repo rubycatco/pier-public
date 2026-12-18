@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   taskComposer,
   requestKeyForTask,
+  linkNamedPullRequests,
   shortenPullRequestLinks,
   splitWaitingPrompt,
   visiblePromptLength,
@@ -224,6 +225,19 @@ describe("taskComposer and requestKeyForTask", () => {
 
     expect(requestKeyForTask({ waiting_event_id: "evt-1", waiting_note: "Merge?" })).toBe("evt-1");
     expect(requestKeyForTask({ waiting_event_id: null, waiting_note: "Merge?" })).toBe("Merge?");
+  });
+});
+
+describe("linkNamedPullRequests", () => {
+  it("combines a repeated PR number with its exact URL and preserves the rest of the request", () => {
+    const url = "https://github.com/example/export_jobs/pull/52";
+    const pair = "PR #52 (" + url + ")";
+    expect(linkNamedPullRequests("Please merge " + pair + " to allow 500 rows.")).toBe(
+      "Please merge [example/export_jobs#52](" + url + ") to allow 500 rows.",
+    );
+    for (const note of [url, "[the PR](" + url + ")", "PR #5 (" + url + ")", "PR #52 (" + url + "/files)", "`" + pair + "`", "[PR #52](" + url + ")"]) {
+      expect(linkNamedPullRequests(note)).toBe(note);
+    }
   });
 });
 

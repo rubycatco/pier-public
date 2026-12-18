@@ -46,6 +46,7 @@ import {
   type ReadMessagesResponse,
   type SendMessageBody,
   type SendMessageResponse,
+  type SendPreviewResponse,
   type TaskBlockedResponse,
   type LinksResponse,
   type TaskFlowResponse,
@@ -332,6 +333,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     /** `query` is a raw query string such as `?after=3&limit=10`. */
     read: (caller: Caller, target: string, query = "") =>
       call<ReadMessagesResponse>(caller.token, "GET", messagesPath(target) + query, { headers: credentials(caller) }),
+    previewSend: (caller: Caller, target: string, content: string) =>
+      call<SendPreviewResponse>(caller.token, "POST", `${messagesPath(target)}/preview`, { body: { content }, headers: credentials(caller) }),
     send: (
       caller: Caller,
       target: string,

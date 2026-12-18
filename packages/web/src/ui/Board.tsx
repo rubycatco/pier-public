@@ -1,4 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
+import { ChevronLeft } from "lucide-react";
 import {
   useCallback,
   useEffect,
@@ -29,6 +30,7 @@ import {
   type HomeFilterValue,
 } from "../tasks/board.ts";
 import { BOOKMARK_COLUMNS, columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
+import { boardBackground } from "../tasks/boardBackground.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { BackLink, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
@@ -63,6 +65,10 @@ import { useBoardPaneScroll } from "./useBoardPaneScroll.ts";
 import { NewTaskDialog } from "./NewTaskDialog.tsx";
 import { usePageIntent } from "./pageIntents.ts";
 import { isArchived } from "../agents/archived.ts";
+import "./boardDesktop.css";
+import "./boardViews.css";
+import { boardDecisions, decisionCursor, type DecisionCursor } from "../tasks/boardDecisions.ts";
+import { boardOverview } from "../tasks/boardOverview.ts";
 
 const BOARD_FILTER =
   "max-w-full rounded-md px-1.5 py-1 text-xs font-medium text-ink-600 max-[375px]:gap-1 max-[375px]:px-1 hover:bg-ink-100 max-sm:border-ink-200 max-sm:bg-ink-50 max-sm:flex-1 sm:border-transparent sm:pl-0 sm:pr-3 dark:text-ink-300 dark:hover:bg-ink-800 dark:max-sm:border-ink-700 dark:max-sm:bg-ink-900";
@@ -97,7 +103,7 @@ export function Board({
   const [revealFilters, setRevealFilters] = useState(false);
   const openTaskRef = taskRef?.toUpperCase();
   const { open: hasRightPane, show } = usePane();
-  const { sources, open, inbox, inboxError, actors: actorsQuery, waiting } = useLiveWork();
+  const { sources, open, inbox, inboxError, actors: actorsQuery, waiting, runs: live } = useLiveWork();
   const { runs } = sources;
   const closed = useTasks("closed");
   const channels = useChannels().data?.channels ?? [];
@@ -236,12 +242,12 @@ export function Board({
     return arrangeBoard({ ...sources, open: sourceOpen, closed: sourceClosed, now: minute });
   }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, homeFilter, home, outcome, outcomeTasks.data, byWork]);
 
-  // To do, Backlog and Closed fold into tabs on All work; a focus, one Doc's work and By work show what they hold.
+  // The overview keeps Backlog and Closed in tabs. A single Doc or work group can show them directly.
   const tabbed = outcome === undefined && !byWork && effectiveFocus === "all";
   const bookmarks = useBoardBookmarks({ actorId: me.id, escapable: tabbed && !hasRightPane });
   const { wide, out, reveal } = bookmarks;
   const layout = useMemo(() => (columns === undefined || !tabbed ? undefined : layOutBoard(columns, effectiveFocus, { wide, out })), [columns, tabbed, effectiveFocus, wide, out]);
-  // The Board is the desk (T-1013, T-1028): what waits on the person comes before them as cards, the rest as lines.
+  // The desk puts requests before all other work (T-1013, T-1028).
   const desk = useMemo(() => {
     if (columns === undefined) return undefined;
     const ballFor = (card: TaskCard) =>
@@ -250,22 +256,51 @@ export function Board({
         activity: card.working || card.handedOffAtWork ? (describeTaskActivity(card.task, runs, now)?.summary ?? null) : null,
         zone: displayTimeZone,
       });
-    const holding = (id: (typeof BOOKMARK_COLUMNS)[number]) => columns.find((column) => column.id === id && column.cards.length > 0) ?? [];
     // Pulled out by hand on All work; on one Doc's work and Not in this build, whatever of them holds a Task.
     const pulledOut = tabbed
       ? [...out].flatMap((id) => columns.find((column) => column.id === id && isBookmarkColumn(id)) ?? [])
       : byWork || onlyMine ? []
       : onlyNotInBuild ? columns.filter(({ id }) => id === "closed")
-      : BOOKMARK_COLUMNS.flatMap(holding);
+      : columns.filter(({ id, cards }) => (id === "todo" || isBookmarkColumn(id)) && cards.length > 0);
     // Without the toolbar's tabs (a narrow screen), the folded ones are offered under the work.
     const folded = !tabbed || wide ? [] : BOOKMARK_COLUMNS.flatMap((id) => (out.has(id) ? [] : (columns.find((column) => column.id === id && (column.cards.length > 0 || id === "closed")) ?? [])));
     const arranged = arrangeDesk(columns, ballFor, outcome !== undefined || onlyNotInBuild ? [] : waitingRequests);
     const work = byWork ? groupByWork(arranged, columns, workRows(allCards(columns), { now, zone: displayTimeZone }).rows, ballFor) : undefined;
-    return { desk: arranged, ballFor, pulledOut, folded, work };
-  }, [columns, now, runs, displayTimeZone, out, wide, tabbed, byWork, onlyMine, onlyNotInBuild, waitingRequests, outcome]);
+    const overview = tabbed ? boardOverview(arranged, columns.find(({ id }) => id === "todo")?.cards ?? [],
+      home === undefined ? inbox : undefined, ballFor, { now, zone: displayTimeZone, runOf: (card) => describeTaskActivity(card.task, runs, now) }) : undefined;
+    return { desk: arranged, ballFor, pulledOut, folded, work, overview };
+  }, [columns, now, runs, displayTimeZone, out, wide, tabbed, byWork, onlyMine, onlyNotInBuild, waitingRequests, outcome, inbox, home]);
+  const items = useMemo(() => desk ? boardDecisions(desk.desk) : [], [desk]);
+  const [last, setLast] = useState<DecisionCursor>();
+  const cursor = decisionCursor(items, last);
+  if (onlyMine && desk && cursor !== last) setLast(cursor);
+  const select = (id: string) => {
+    setLast(decisionCursor(items, cursor, id));
+    if (!onlyMine) boardView.update({ focus: "waiting_on_me" });
+  };
+  const background = useMemo(() => {
+    const entries = live.data?.background;
+    if (columns === undefined || !entries?.length || live.isError || onlyMine || onlyNotInBuild) return undefined;
+    // By work and one Doc ignore the dropdowns. A channel's Board always keeps its Home.
+    const scope = home ?? (byWork || outcome !== undefined ? "all" : homeFilter);
+    const homeId = scope === "all" ? undefined : scope === "none" ? null : channels.find((channel) => channel.target === scope)?.id;
+    if (scope !== "all" && homeId === undefined) return undefined;
+    return boardBackground(entries, now, {
+      homeId,
+      taskRefs: outcome !== undefined || (!byWork && assignee !== "all") ? new Set(allCards(columns).map(({ task }) => task.ref)) : undefined,
+    });
+  }, [columns, live.data, live.isError, onlyMine, onlyNotInBuild, home, homeFilter, byWork, outcome, channels, now, assignee]);
   // What the keys step through: the desk is one list, top to bottom.
   const displayedColumns = useMemo(
-    () => (desk === undefined ? undefined : [{ cards: desk.work === undefined ? deskOrder(desk.desk, desk.pulledOut) : [...desk.desk.requests, ...desk.work.flatMap(({ lines }) => lines.map(({ card }) => card))] }]),
+    () => {
+      if (!desk) return undefined;
+      if (desk.overview) {
+        const lines = desk.overview.flatMap(({ rows }) => rows.map(({ card }) => card));
+        return [{ cards: [...lines, ...desk.pulledOut.flatMap(({ cards }) => cards)] }];
+      }
+      if (desk.work) return [{ cards: [...desk.desk.requests, ...desk.work.flatMap(({ lines }) => lines.map(({ card }) => card))] }];
+      return [{ cards: deskOrder(desk.desk, desk.pulledOut) }];
+    },
     [desk],
   );
   // The open Task's column shows, found where the Board put it; once per Task and column, so folding it by hand sticks.
@@ -326,7 +361,10 @@ export function Board({
   useLayoutEffect(() => {
     const ref = previous.current;
     previous.current = openTaskRef;
-    if (!hasRightPane && ref && !focusCard(ref) && columns) focusBookmark(columnHolding(columns, ref));
+    if (hasRightPane || !ref) return;
+    const opener = boardScroller.current?.querySelector<HTMLElement>(`[data-task-open="${CSS.escape(ref)}"]`);
+    if (opener) opener.focus({ preventScroll: true });
+    else if (!focusCard(ref) && columns) focusBookmark(columnHolding(columns, ref));
   }, [openTaskRef, hasRightPane, columns, focusCard]);
 
   // Window-level `h`/`j`/`k`/`l` and arrow-key cruising across visible Task cards and columns.
@@ -364,9 +402,20 @@ export function Board({
         }
       }
 
+      if (onlyMine && cursor !== undefined) {
+        if (hasRightPane || event.shiftKey || (isArrowKey && target instanceof Element && target.closest("button, [role=radiogroup]"))) return;
+        const offset = direction === "up" || direction === "left" ? -1 : 1;
+        const entry = items[cursor.index + offset];
+        if (entry !== undefined) {
+          event.preventDefault();
+          setLast(decisionCursor(items, cursor, entry.id));
+        }
+        return;
+      }
+
       const activeCard =
-        document.activeElement instanceof Element ? document.activeElement.closest("[data-task-card]") : null;
-      const focusedCardRef = activeCard?.getAttribute("data-task-card") ?? undefined;
+        document.activeElement instanceof Element ? document.activeElement.closest("[data-task-card], [data-task-open]") : null;
+      const focusedCardRef = activeCard?.getAttribute("data-task-card") ?? activeCard?.getAttribute("data-task-open") ?? undefined;
 
       let nextRef: string | undefined;
       if (focusedCardRef !== undefined) {
@@ -391,7 +440,7 @@ export function Board({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [displayedColumns, focusCard, openTaskRef, hasRightPane, openCardFromClick]);
+  }, [displayedColumns, focusCard, openTaskRef, hasRightPane, openCardFromClick, onlyMine, cursor, items]);
 
   // Leaving the channel keeps the rest of what the Board shows: an open Task, By work or one Doc's work.
   const allChannelsHref = hashForBoard(openTaskRef, byWork ? BY_WORK : outcome);
@@ -426,10 +475,10 @@ export function Board({
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={primaryPaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-ink-50 dark:bg-ink-950">
-          <header className="shrink-0 border-ink-200 bg-white max-sm:border-b dark:border-ink-800 dark:bg-ink-900">
-            <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:px-4">
-              <BackLink />
-              {home === undefined ? <BoardViewSwitch current="board" /> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
+          <header className="shrink-0 border-ink-200 bg-white border-b dark:border-ink-800 dark:bg-ink-900">
+            <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:py-1 @min-[40rem]:px-5">
+              <BackLink><ChevronLeft aria-hidden="true" className="size-4.5" /></BackLink>
+              {home === undefined ? <BoardViewSwitch current="board" phone={phone} /> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
               <BoardHeaderActions
                 focus={outcome === undefined && !byWork ? effectiveFocus : "all"}
                 phone={phone}
@@ -452,7 +501,7 @@ export function Board({
               />
             </div>
             {home !== undefined && <ChannelViewPhoneLine channel={home} current="board" allHref={allChannelsHref} inHeader />}
-            <div id="board-filters" className={`${showFilters ? "flex" : "hidden"} flex-wrap items-center gap-1.5 px-3 max-[360px]:px-2 max-sm:pb-2 sm:border-t sm:border-ink-200 sm:bg-ink-50 sm:px-4 sm:pt-2 dark:sm:border-ink-800 dark:sm:bg-ink-950`}>
+            <div id="board-filters" className={`${showFilters ? "flex" : "hidden"} flex-wrap items-center gap-1.5 px-3 max-[360px]:px-2 max-sm:pb-2 sm:border-t sm:border-ink-200 sm:py-1 dark:sm:border-ink-800 @min-[40rem]:px-5`}>
               <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-1 sm:max-w-full">
                 {outcomeChoices.length > 1 && (
                   <Select
@@ -526,6 +575,9 @@ export function Board({
           {desk !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>
               <BoardDesk
+                overview={desk.overview}
+                decisions={{ items, cursor, select }}
+                background={background}
                 phone={phone}
                 requestNote={requestNote}
                 desk={desk.desk}

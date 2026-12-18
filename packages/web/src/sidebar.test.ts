@@ -257,9 +257,9 @@ describe("channelBareName", () => {
 });
 
 describe("sidebarFooterPlaces", () => {
-  it("shows Runs, Debug, and Manage with live work counts and active state", () => {
+  it("shows Runs and Manage with live work counts and active state", () => {
     const items = sidebarFooterPlaces({
-      place: { kind: "debug", filters: { agent: "max" } },
+      place: { kind: "runs" },
       atWorkCount: 3,
     });
     expect(items).toEqual([
@@ -268,16 +268,9 @@ describe("sidebarFooterPlaces", () => {
         href: "#/runs",
         sigil: "runs",
         label: "Runs",
-        open: false,
+        open: true,
         working: "3 at work",
         workingCount: 3,
-      },
-      {
-        kind: "debug",
-        href: "#/debug",
-        sigil: "debug",
-        label: "Debug",
-        open: true,
       },
       {
         kind: "manage",
@@ -288,7 +281,7 @@ describe("sidebarFooterPlaces", () => {
       },
       { kind: "settings", href: "#/settings", sigil: "settings", label: "Settings", open: false },
     ]);
-    expect(activeSidebarFooterPlace(items)?.label).toBe("Debug");
+    expect(activeSidebarFooterPlace(items)?.label).toBe("Runs");
 
     const usageItems = sidebarFooterPlaces({
       place: { kind: "manage_usage", filters: {} },
@@ -632,7 +625,6 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "docs" })).toBe("docs");
     expect(mobileNavActiveTab({ kind: "doc", ref: "D-2" })).toBe("docs");
     expect(mobileNavActiveTab({ kind: "runs" })).toBe("more");
-    expect(mobileNavActiveTab({ kind: "debug", filters: {} })).toBe("more");
     expect(mobileNavActiveTab({ kind: "settings" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "manage" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "manage_usage", filters: {} })).toBe("more");

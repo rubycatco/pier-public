@@ -376,9 +376,9 @@ describe("archivedMentionNotice (T-239)", () => {
   ];
 
   it("names the archived agents a mention or a direct message would call", () => {
-    expect(archivedMentionNotice(["magpie", "scout"], everyone)).toEqual({ tone: "amber", text: "@magpie is archived: sending this wakes nobody." });
-    expect(archivedMentionNotice(["Dario"], everyone, "magpie")?.text).toBe("@magpie and @dario are archived: sending this wakes nobody.");
-    expect(archivedMentionNotice([], everyone, "magpie")?.text).toBe("@magpie is archived: sending this wakes nobody.");
+    expect(archivedMentionNotice(["magpie", "scout"], everyone)).toEqual({ tone: "amber", text: "@magpie is archived: it will not be woken." });
+    expect(archivedMentionNotice(["Dario"], everyone, "magpie")?.text).toBe("@magpie and @dario are archived: they will not be woken.");
+    expect(archivedMentionNotice([], everyone, "magpie")?.text).toBe("@magpie is archived: it will not be woken.");
   });
 
   it("says nothing when no one it calls is archived, or before the list is known", () => {
@@ -406,7 +406,7 @@ describe("mention notices for a renamed agent (T-752)", () => {
 
   it("says it is archived when written by its old handle", () => {
     const everyone = [{ handle: "rook", former_handles: ["keel"], kind: "agent", archived_at: "2026-12-11T10:00:00.000Z" }];
-    expect(archivedMentionNotice(["keel", "rook"], everyone)?.text).toBe("@rook is archived: sending this wakes nobody.");
+    expect(archivedMentionNotice(["keel", "rook"], everyone)?.text).toBe("@rook is archived: it will not be woken.");
   });
 });
 

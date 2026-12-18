@@ -61,35 +61,31 @@ describeWeb("a renamed agent's direct conversation (T-752)", () => {
     }
   });
 
-  it("draws it as before, in both themes, from the handle it had first; a cat picked for it wins until reset", async ({
+  it("uses the first handle for the default portrait and honors a saved choice until reset", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
-    const looks = async (theme: string, handle: string): Promise<string | null> => {
+    const portrait = async (handle: string): Promise<string | null> => {
       const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
-      await context.addInitScript((value) => localStorage.setItem("pier.theme", value), theme);
       const page = await context.newPage();
       try {
         await signIn(page);
         await page.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "networkidle" });
         const face = page.locator(`[data-finger-avatar-trigger="${handle}"]`).first();
-        await face.locator(theme === "pixel-pier" ? "[data-portrait]" : "[data-avatar-species]").waitFor();
-        return theme === "pixel-pier"
-          ? await face.locator("[data-portrait]").getAttribute("data-portrait")
-          : `${await face.locator("[data-avatar-species]").getAttribute("data-avatar-species")}/${await face.locator("[data-avatar-palette]").getAttribute("data-avatar-palette")}`;
+        return await face.locator("[data-portrait]").getAttribute("data-portrait");
       } finally {
         await context.close();
       }
     };
-    const before = [await looks("pixel-pier", posing.handle), await looks("letterpress", posing.handle)];
+    const before = await portrait(posing.handle);
     const renamed = `${posing.handle}-now`;
     await api("PATCH", `/api/agents/${posing.handle}`, { handle: renamed });
-    expect([await looks("pixel-pier", renamed), await looks("letterpress", renamed)]).toEqual(before);
+    expect(await portrait(renamed)).toEqual(before);
 
-    const picked = before[0] === "pier:calico" ? "pier:bell" : "pier:calico";
+    const picked = before === "pier:calico" ? "pier:bell" : "pier:calico";
     await api("PATCH", `/api/agents/${posing.handle}`, { avatar_seed: picked });
-    expect(await looks("pixel-pier", renamed)).toBe(picked);
+    expect(await portrait(renamed)).toBe(picked);
     await api("PATCH", `/api/agents/${renamed}`, { avatar_seed: null });
-    expect(await looks("pixel-pier", renamed)).toBe(before[0]);
+    expect(await portrait(renamed)).toBe(before);
   }, 60_000);
 
   it("keeps a direct conversation's old thread open, with its reply in view, under the new handle", async ({

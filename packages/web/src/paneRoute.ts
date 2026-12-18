@@ -28,8 +28,6 @@ export interface PaneRoute {
   readonly task: string | undefined;
   /** An Activity item or a reference for which the source page has no dedicated query parameter. */
   readonly detail: Destination | undefined;
-  readonly trace: string | undefined;
-  readonly withoutTrace: string;
   readonly open: boolean;
 }
 
@@ -53,7 +51,6 @@ function managePane(value: string | null): ManagePane | undefined {
   return undefined;
 }
 
-export const traceHash = (hash: string, id: string): string => withField(hash, "trace", id);
 export const detailHash = (base: string, href: string): string => withField(base, "pane", href.slice(1));
 
 /** Only the workspace's own Doc and conversation routes are valid inside a pane. */
@@ -75,25 +72,22 @@ export function paneRoute(hash: string): PaneRoute {
   if (place?.kind === "manage" || (place?.kind === "today" && (today || managePane(field)))) {
     const manage = managePane(field);
     return {
-      base: withField(hash, "pane", undefined), withoutTrace: hash, open: Boolean(manage || today), ...(today && { today }),
-      detail: undefined, task: undefined, trace: undefined, ...(manage && { manage }),
+      base: withField(hash, "pane", undefined), open: Boolean(manage || today), ...(today && { today }),
+      detail: undefined, task: undefined, ...(manage && { manage }),
     };
   }
   const supported = place?.kind === "today" || place?.kind === "board" || place?.kind === "activity" || place?.kind === "conversation" ||
-    place?.kind === "debug" || place?.kind === "doc";
-  const id = params.get("trace");
-  const trace = supported && id && UUID_PATTERN.test(id) ? id : undefined;
-  const withoutTrace = trace ? withField(hash, "trace", undefined) : hash;
+    place?.kind === "doc";
   const task = supported && "taskRef" in place ? place.taskRef : undefined;
   const native = place?.kind === "conversation" && (place.details || threadOf(place.target) !== undefined);
   const detail = supported && !task && !native ? destination(params.get("pane")) : undefined;
   const base = place?.kind === "conversation" && (native || task)
     ? hashForTarget(streamOf(place.target))
-    : task ? (place?.kind === "board" ? hashForBoard(undefined, boardScope(place), place.home) : path) : detail ? withField(withoutTrace, "pane", undefined) : withoutTrace;
+    : task ? (place?.kind === "board" ? hashForBoard(undefined, boardScope(place), place.home) : path) : detail ? withField(hash, "pane", undefined) : hash;
   if (detail?.kind === "conversation" && TASK_REF_PATTERN.test(detail.target) && !detail.message && detail.view === undefined) {
-    return { base, task: detail.target.toUpperCase(), detail: undefined, trace, withoutTrace, open: true };
+    return { base, task: detail.target.toUpperCase(), detail: undefined, open: true };
   }
-  return { base, task, detail, trace, withoutTrace, open: Boolean(native || task || detail || trace) };
+  return { base, task, detail, open: Boolean(native || task || detail) };
 }
 
 /** Keep the existing Task and thread links wherever the source page already understands them. */
@@ -110,7 +104,7 @@ export function paneHref(base: string, href: string): string | undefined {
     return panel ? managePaneHash(base, panel.kind, panel.id) : undefined;
   }
   const target = destination(href.startsWith("#/") ? href.slice(1) : null);
-  if (!target || !source || !["today", "board", "activity", "doc", "conversation", "debug"].includes(source.kind)) return undefined;
+  if (!target || !source || !["today", "board", "activity", "doc", "conversation"].includes(source.kind)) return undefined;
   if (target.kind === "conversation") {
     const ref = target.target;
     if (TASK_REF_PATTERN.test(ref) && target.message === undefined && target.view === undefined) {

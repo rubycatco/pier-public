@@ -353,26 +353,6 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         "Ready for review at https://github.com/rubycatco/pier/pull/99/files#diff-0123456789abcdef0123456789abcdef0123456789abcdef",
     });
 
-    await database.db.transaction(async (tx) => {
-      const [trace] = await tx
-        .insert(schema.wakeTraces)
-        .values({
-          at: new Date(Date.now() - 30_000),
-          step: "delivered",
-          reason: "mention",
-          agentId: workspace.agentId,
-          conversationId: workspace.channelId,
-          runId: liveRunId,
-          deliverySeq: 1,
-          turnSeq: 1,
-          detail: { hop: 1, limit: 4, note: "long_unbroken_trace_fact_0123456789abcdef0123456789abcdef" },
-        })
-        .returning({ id: schema.wakeTraces.id });
-      if (trace !== undefined) {
-        await tx.insert(schema.wakeTraceSources).values({ traceId: trace.id, messageId: firstMessage.message.id });
-      }
-    });
-
     const createdDoc = await api<{ doc: { ref: string } }>("POST", "/api/docs", {
       title: "Mobile Viewport & WebKit Auto-Zoom Specification",
       home: channel,
@@ -480,7 +460,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.getByRole("menu").waitFor();
       expect((await page.getByRole("menu").textContent()) ?? "").toContain(`@${workspace.owner.handle}`);
       await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
-      await page.getByRole("menuitem", { name: "Debug", exact: true }).waitFor();
+      expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
       await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
       await assertNoHorizontalOverflowAndValidInputs("Mobile More menu");
 
@@ -566,7 +546,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.getByRole("link", { name: "Back to all conversations" }).click();
       await sidebarNav.waitFor();
 
-      // 3. Channel + Composer focus + Debug trace overlay
+      // 3. Channel + Composer focus + message menu
       await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
       const composer = page.locator("textarea").first();
       await composer.waitFor();
@@ -575,9 +555,11 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await assertNoHorizontalOverflowAndValidInputs("Channel");
 
       await page.locator('button[aria-label^="More actions for message"]').first().click();
-      await page.getByRole("menuitem", { name: "Debug" }).click();
-      await page.waitForSelector('section[aria-label*="Debug wake timeline"]');
-      await assertNoHorizontalOverflowAndValidInputs("Message trace overlay");
+      await page.getByRole("menu").waitFor();
+      expect(await page.getByRole("menuitem", { name: "Debug" }).count()).toBe(0);
+      await assertNoHorizontalOverflowAndValidInputs("Message menu");
+      await page.keyboard.press("Escape");
+      await page.getByRole("menu").waitFor({ state: "hidden" });
 
       // 4. Thread full-screen mobile overlay
       await page.goto(`${server.url}/${hashForTarget(threadTarget)}`, { waitUntil: "networkidle" });
@@ -666,11 +648,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.getByRole("button", { name: "Ask" }).first().click();
       await assertNoHorizontalOverflowAndValidInputs("Runs");
 
-      // 10. Debug (with SelectedRunPanel & Transcript)
+      // 10. The retired Debug link lands on the conversation list.
       await page.goto(`${server.url}/#/debug?run_id=${liveRunId}`, { waitUntil: "networkidle" });
-      await page.waitForSelector('input[aria-label="Filter traces by Run ID"]');
-      await page.getByRole("button", { name: "Transcript" }).first().click();
-      await assertNoHorizontalOverflowAndValidInputs("Debug");
+      await sidebarNav.waitFor();
 
       // 11. Manage (with forms, folded details, and channels expanded)
       await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
@@ -771,21 +751,17 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.waitForSelector("textarea");
       expect(await fontSizeOf("textarea")).toBe("14px");
 
-      // Desktop sidebar keeps only Board and Docs in the top list and opens Debug & Manage from the bottom menu (T-111).
+      // Desktop sidebar keeps only Board and Docs in the top list and opens Manage from the bottom menu (T-111).
       const desktopSidebar = page.locator('nav[aria-label="Conversations"]');
       expect(await desktopSidebar.getByRole("link", { name: /^Runs/ }).count()).toBe(0);
       expect(await desktopSidebar.getByRole("link", { name: "Debug", exact: true }).count()).toBe(0);
       expect(await desktopSidebar.getByRole("link", { name: "Manage", exact: true }).count()).toBe(0);
       const desktopAccountButton = desktopSidebar.getByRole("button", { name: `@${workspace.owner.handle}` });
       await desktopAccountButton.click();
-      await page.getByRole("menuitem", { name: "Debug", exact: true }).click();
-      await page.waitForSelector('input[aria-label="Filter traces by Run ID"]');
-      expect(await fontSizeOf('input[aria-label="Filter traces by Run ID"]')).toBe("12px");
-      expect((await desktopAccountButton.textContent()) ?? "").toContain("Debug");
+      expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
+      await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).waitFor();
 
       // Manage → Computers adjusts task_slots live and reflects per-runtime occupancy in Agent details (T-76).
-      await desktopAccountButton.click();
-      expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).getAttribute("aria-current")).toBe("page");
       await page.getByRole("menuitem", { name: "Manage", exact: true }).click();
       await page.locator('section#manage-computers button[aria-label^="Details of "]').first().click();
       const slotsInput = page.locator('input[aria-label^="Task slots per runtime on "]').first();
@@ -1057,21 +1033,21 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     try {
       await signIn(page);
 
-      // 1. Mobile Board: turning on "Waiting on me" collapses empty columns so the Waiting card is immediately visible.
+      // 1. The selected request shows the entire note and the PR in place.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /^For me/ }).click();
-      const cardLi = page.locator("li", { has: page.locator(`a[data-task-card="${t48Ref}"]`) });
-      await expect.poll(async () => (await cardLi.textContent()) ?? "").toContain(`@${workspace.agent.handle} asks you`);
+      await page.locator(`[data-task-card="${t48Ref}"]`).click();
+      const cardLi = page.locator(`[data-decision="${t48Ref}"]`);
+      await cardLi.locator(`[data-who="${workspace.agent.handle}"]`).waitFor();
       expect(await cardLi.textContent()).toContain("PR #81 已就绪，等合并：");
-      expect(await cardLi.textContent()).not.toContain("首次从 checkout 迁移");
-      const cardPrLink = cardLi.locator('a[href="https://github.com/rubycatco/pier/pull/81"]');
-      expect(await cardPrLink.isVisible()).toBe(true);
-
-      // 2. Clicking Answer… on the Board card opens TaskPane with the sticky waiting banner and Answer textarea in view.
+      expect(await cardLi.textContent()).toContain("首次从 checkout 迁移");
+      expect(await cardLi.locator('.decision-note a[href="https://github.com/rubycatco/pier/pull/81"]').isVisible()).toBe(true);
+      // 2. A reply started on the Board follows the reader to the Task.
       await cardLi.getByRole("button", { name: "Answer…" }).click();
-      const banner = page.locator(`[data-task-waiting="${t48Ref}"]`);
+      await cardLi.getByRole("textbox", { name: "Answer" }).fill("Keep my reply.");
+      await cardLi.locator(".decision-info a").first().click();
+      const banner = page.locator(`[data-side-pane] [data-task-waiting="${t48Ref}"]`);
       await banner.waitFor();
-      expect(await banner.isVisible()).toBe(true);
+      expect(await banner.getByRole("textbox", { name: "Answer" }).inputValue()).toBe("Keep my reply.");
       expect(await banner.textContent()).toContain(`@${workspace.agent.handle} asks you`);
       expect(await banner.locator('a[href="https://github.com/rubycatco/pier/pull/81"]').isVisible()).toBe(true);
 
@@ -1120,8 +1096,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         await route.continue();
       });
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /^For me/ }).click();
-      const boardDeferredCard = page.locator("li", { has: page.locator(`a[data-task-card="${t48Ref}"]`) });
+      await page.getByRole("button", { name: "All", exact: true }).click();
+      await page.locator(`[data-task-card="${t48Ref}"]`).click();
+      const boardDeferredCard = page.locator(`[data-decision="${t48Ref}"] .decision-note`);
       await boardDeferredCard.waitFor();
       expect(await boardDeferredCard.locator("img").count()).toBe(0);
       expect(await boardDeferredCard.locator('a[href*="/api/attachments/"]').textContent()).toBe("shot");
@@ -1556,11 +1533,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       ]);
       await page.getByRole("button", { name: "Close channel details" }).click();
 
-      // Left sidebar replaces THREADS with Activity, and Activity renders topic summaries alongside `#channel:seq` references with full hover titles.
+      // The left sidebar has no THREADS section, and Activity (opened by address since T-1206) renders topic summaries alongside `#channel:seq` references with full hover titles.
       expect(await page.locator('nav[aria-label="Conversations"] button[data-sidebar-section="threads"]').count()).toBe(0);
-      const sidebarActivityLink = page.locator('nav[aria-label="Conversations"] a[href="#/activity"]');
-      await sidebarActivityLink.waitFor();
-      await sidebarActivityLink.click();
+      await page.evaluate('location.hash = "#/activity"');
       const activityUnreadThread = page.locator(`a[data-activity-target="${unreadThread}"]`);
       await activityUnreadThread.waitFor();
       const activityUnreadText = (await activityUnreadThread.textContent()) ?? "";
@@ -3073,7 +3048,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       );
       await releaseDialog.getByRole("link", { name: "Open in Board" }).click();
 
-      const quickFilter = page.locator("header").getByRole("button", { name: /^Not in build\b/ });
+      const quickFilter = page.locator("header").getByRole("button", { name: /^Merged but not in this build\b/ });
       await expect.poll(async () => await quickFilter.getAttribute("aria-pressed")).toBe("true");
       expect(await page.locator('section[aria-labelledby^="board-column-"]').count()).toBe(1);
       await expect.poll(async () => await cardFor(sharedRefA).count()).toBe(1);
@@ -3232,17 +3207,21 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.waitForSelector('nav[aria-label="Conversations"]');
 
       const nav = page.locator('nav[aria-label="Conversations"]');
-      const activityNav = nav.locator('a[href="#/activity"]');
-      await activityNav.waitFor();
       expect(await nav.locator('button[data-sidebar-section="threads"]').count()).toBe(0);
+      // The desktop sidebar has no Activity row (T-1206): what its badge summed shows on Threads, Board and Docs.
+      expect(await nav.locator('a[href="#/activity"]').count()).toBe(0);
+      const threadsNav = nav.locator('a[href="#/activity?kind=thread"]');
+      const boardNav = nav.locator('a[href="#/board"]');
+      const docsNav = nav.locator('a[href="#/docs"]');
+      const openActivity = () => page.evaluate('location.hash = "#/activity"');
 
-      // Worked badge example: 3 thread unreads + 1 waiting/mentioned Task + 0 passive Doc edit = 4.
-      await expect
-        .poll(async () => (await activityNav.locator('[aria-label$="need your attention"], [aria-label$="needs your attention"]').textContent())?.trim())
-        .toBe("4");
+      // Worked example: 1 thread with 3 unread replies, 1 waiting/mentioned Task, 0 passive Doc edit.
+      await expect.poll(async () => (await threadsNav.locator('[aria-label="1 unread"]').textContent())?.trim()).toBe("1");
+      await expect.poll(async () => (await boardNav.locator('[aria-label="1 item needs your attention"]').textContent())?.trim()).toBe("1");
+      expect(await docsNav.locator('[aria-label*="your attention"]').count()).toBe(0);
 
-      // Click 1: open Activity (`#/activity`); opening the list fetches data without advancing read cursors, so badge stays 4.
-      await activityNav.click();
+      // Open Activity (`#/activity`); opening the list fetches data without advancing read cursors, so the badges stay.
+      await openActivity();
       await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
       await page.locator('section[data-activity-day="Today"]').first().waitFor();
       expect(await page.locator(`a[data-activity-target="${browsedThread}"]`).count()).toBe(0);
@@ -3287,28 +3266,27 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(desktopCheck.docScrollWidth).toBeLessThanOrEqual(1280);
       expect(desktopCheck.overflowingContainers).toEqual([]);
 
-      // Click 3: return to yesterday's already-read thread in 3 clicks from anywhere (Activity, show read, the row).
+      // Return to yesterday's already-read thread from Activity (show read, the row).
       await page.locator(`a[data-activity-target="${readThread}"]`).click();
       await page.locator('section[aria-label^="Thread"]').getByText("已确认并归档。").waitFor();
 
       // Read the 3-reply unread thread, then open the waiting Task in Activity's right-hand TaskPane:
-      // once messages are read, badge drops from 4 to 1 until approval is decided.
-      await activityNav.click();
+      // once messages are read, the Threads badge goes and Board keeps 1 until approval is decided.
+      await openActivity();
       await page.locator(`a[data-activity-target="${activeThread}"]`).click();
       await page.locator('section[aria-label^="Thread"]').getByText("第 3 条新回复").waitFor();
-      await expect
-        .poll(async () => (await activityNav.locator('[aria-label*="your attention"]').textContent())?.trim())
-        .toBe("1");
+      await expect.poll(async () => await threadsNav.locator('[aria-label*="unread"]').count()).toBe(0);
+      expect((await boardNav.locator('[aria-label*="your attention"]').textContent())?.trim()).toBe("1");
 
-      await activityNav.click();
+      await openActivity();
       await page.locator(`a[data-activity-target="${approvalTaskRef}"]`).click();
       const taskPane = page.locator(`section[aria-label="Task ${approvalTaskRef}"]`);
       await taskPane.waitFor();
       await taskPane.getByRole("button", { name: "Approve…" }).first().click();
       await taskPane.getByRole("button", { name: "Approve", exact: true }).click();
 
-      // Once approved, badge becomes 0 and hides completely, while the Doc row inside Activity still shows its unread edit count `1`.
-      await expect.poll(async () => await activityNav.locator('[aria-label*="your attention"]').count()).toBe(0);
+      // Once approved, the Board badge hides completely, while the Doc row inside Activity still shows its unread edit count `1`.
+      await expect.poll(async () => await boardNav.locator('[aria-label*="your attention"]').count()).toBe(0);
       const docRow = page.locator(`a[data-activity-target="${editedDocRef}"]`);
       expect((await docRow.locator('[aria-label*="unread"]').textContent())?.trim()).toBe("1");
 

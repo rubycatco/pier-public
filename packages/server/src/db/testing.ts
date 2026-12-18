@@ -358,6 +358,11 @@ export async function sayPrResult(db: DbPool, taskNumber: number, pr: string, ke
   await sayTaskEvent(db, taskNumber, content, { ...BY_SERVER, [PR_RESULT_KEY]: { pr, key, head, asked_at: new Date().toISOString() } });
 }
 
+/** The id of `T-<number>`, for calls that take one. */
+export async function taskIdOf(db: DbPool, taskNumber: number): Promise<string> {
+  return firstRow(await db.select({ id: schema.tasks.id }).from(schema.tasks).where(eq(schema.tasks.taskNumber, taskNumber))).id;
+}
+
 /** An event in the workroom of `T-<number>` in its assignee's name, such as a wake it set or came back from. */
 export async function sayTaskEvent(db: DbPool, taskNumber: number, content: string, metadata: Record<string, unknown> = {}): Promise<void> {
   await db.transaction(async (tx) => {

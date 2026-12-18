@@ -1,0 +1,372 @@
+/* Give both view switches room on the narrowest phones. */
+@media (width < 40rem) {
+  header:has(.decision-switch) > div:first-child { column-gap: .25rem; }
+}
+@media (width <= 22.5rem) {
+  header:has(.decision-switch) > div:first-child { padding-inline: .25rem; }
+  header .decision-switch button { padding-inline: .1875rem; }
+}
+
+.board-overview {
+  display: grid;
+  color: light-dark(var(--color-ink-800), var(--color-ink-200));
+  section { min-width: 0; }
+  section + section { margin-top: .875rem; }
+  section:has(> p) + section { margin-top: .375rem; }
+  section > ul > li {
+    border-color: light-dark(color-mix(in srgb, var(--color-ink-200) 50%, transparent), var(--color-ink-800));
+  }
+  ul + .board-folds { margin-top: .25rem; }
+  @media (width < 40rem) {
+    [data-board-background], [data-board-background] summary { width: 100%; }
+  }
+  @container desk (width >= 40rem) {
+    /* With nothing at work and nothing waiting on the reader, the summary shares the line that says so, on the right. */
+    [data-desk-section="requests"]:has(> p + .board-folds) {
+      display: grid;
+      > p { grid-area: 1 / 1; justify-self: start; align-self: start; padding-block: .25rem; }
+      .board-folds { grid-area: 1 / 1; justify-content: end; }
+      summary { margin-left: auto; max-width: calc(100cqw - 16rem); }
+    }
+  }
+}
+/*
+ * Every line of the overview has the same cells in the same columns, whatever its section (T-1170): the Task, its title,
+ * whose move it is, its status and how long it has been so. Requests and Upcoming add a line beside the title.
+ * The owner column lines up with the background processes' too.
+ */
+.board-process, .overview-line { --board-who: 6.5rem; --board-status: 13rem; --board-since: 4.5rem; }
+.board-process {
+  display: grid;
+  grid-template-columns: fit-content(48%) minmax(0,1fr);
+  grid-template-areas: "name status" "source source" "who host";
+  gap: .125rem .5rem;
+  align-items: center;
+  padding: .25rem .5rem;
+  font-size: .75rem;
+  line-height: 1.125rem;
+  overflow-wrap: anywhere;
+}
+.overview-line {
+  display: grid;
+  position: relative;
+  grid-template-columns: 3.25rem minmax(0,1fr) var(--board-who) var(--board-status) var(--board-since);
+  grid-template-areas: "id subject who status since";
+  column-gap: .75rem;
+  align-items: center;
+  padding: .25rem .75rem;
+  min-height: 1.9375rem;
+  font-family: var(--font-reading);
+  font-size: .8125rem;
+  line-height: 1.25rem;
+  &[data-noted] { grid-template-areas: "id subject who status since" "id note who status since"; }
+  &:has(> [data-board-process-hint]) { padding-block: .25rem; }
+  > [data-board-process-hint] { grid-column: subject-start / -1; }
+  &:hover { background: light-dark(var(--color-ink-100), var(--color-ink-800)); }
+  &[data-active] {
+    background: light-dark(var(--color-signal-50), var(--color-signal-950));
+    box-shadow: inset 0 0 0 1px light-dark(var(--color-signal-500), var(--color-signal-300));
+  }
+  &:has(.overview-subject a:focus-visible, .overview-ref:focus-visible, .overview-status a:focus-visible) {
+    outline: 2px solid light-dark(var(--color-signal-700), var(--color-signal-300));
+    outline-offset: -2px;
+  }
+  > span, .overview-subject a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .overview-ref { grid-area: id; font-family: var(--font-mono); font-size: .75rem; color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
+  a.overview-ref {
+    position: relative;
+    z-index: 1;
+    &:hover { text-decoration: underline; }
+  }
+  .overview-subject {
+    grid-area: subject;
+    display: flex;
+    gap: .375rem;
+    align-items: center;
+    min-width: 0;
+    font-size: .875rem;
+    color: light-dark(var(--color-ink-900), var(--color-ink-50));
+  }
+  .overview-subject a {
+    outline: none;
+    &:hover, &:focus-visible { text-decoration: underline; text-underline-offset: 3px; }
+    &::after { content: ""; position: absolute; inset: 0; }
+  }
+  .overview-home { flex-shrink: 0; font-size: .75rem; color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
+  .overview-note {
+    grid-area: note;
+    font-size: .75rem;
+    line-height: 1.125rem;
+    color: light-dark(var(--color-ink-600), var(--color-ink-300));
+  }
+  .overview-who [data-who] { overflow: hidden; text-overflow: ellipsis; }
+  .overview-who, .overview-since {
+    display: flex;
+    align-items: center;
+    gap: .375rem;
+    font-size: .75rem;
+    color: light-dark(var(--color-ink-500), var(--color-ink-300));
+  }
+  .overview-who { grid-area: who; column-gap: .25rem; }
+  .overview-status { grid-area: status; color: light-dark(var(--color-ink-600), var(--color-ink-300)); }
+  /* Above the title's stretched link, so their own full text shows on hover; a click on them opens the line. */
+  .overview-note, .overview-who, .overview-status, .overview-since { position: relative; z-index: 1; cursor: pointer; }
+  /* A long status, such as a weekday return rule, wraps rather than losing its end. */
+  .overview-status {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .overview-status[data-tone] { font-weight: var(--font-weight-medium); }
+  .overview-status[data-tone="quiet"] { color: light-dark(var(--color-amber-800), var(--color-amber-300)); }
+  .overview-status[data-tone="failed"] { color: light-dark(var(--color-rose-700), var(--color-rose-300)); }
+  .overview-since {
+    grid-area: since;
+    justify-content: flex-end;
+    gap: .125rem;
+    font-variant-numeric: tabular-nums;
+    button { position: relative; }
+  }
+}
+/* What is asked of the reader leads, above the Task it comes from. */
+[data-desk-section="requests"] .overview-line {
+  grid-template-areas: "id note who status since" "id subject who status since";
+  padding-block: .375rem;
+  .overview-secondary {
+    grid-area: subject;
+    font-size: .75rem;
+    line-height: 1.125rem;
+    font-weight: var(--font-weight-normal);
+    color: light-dark(var(--color-ink-500), var(--color-ink-300));
+  }
+  .overview-primary {
+    grid-area: note;
+    font-size: .875rem;
+    line-height: 1.25rem;
+    font-weight: var(--font-weight-semibold);
+    color: light-dark(var(--color-ink-950), var(--color-white));
+  }
+}
+@container desk (width >= 48rem) {
+  .board-process {
+    grid-template-columns: 6.25rem 11.5rem minmax(0,1fr) var(--board-who) calc(var(--board-status) + var(--board-since) + .75rem);
+    grid-template-areas: "name status source who host";
+    column-gap: .75rem;
+    min-height: 1.75rem;
+    padding: .25rem .75rem;
+    @container desk (width < 56rem) {
+      grid-template-columns: 6.25rem minmax(0,1fr) var(--board-who) calc(var(--board-status) + var(--board-since) + .75rem);
+      grid-template-areas: "name status who host" "source source source source";
+    }
+  }
+}
+/* As the desk narrows, let long titles wrap before stacking the remaining columns. */
+@container desk (width < 64rem) {
+  .overview-line .overview-subject a {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .overview-line .overview-secondary a { -webkit-line-clamp: 1; }
+}
+/* On a phone the title takes the width, and the rest shares the line below it. */
+@container desk (width < 48rem) {
+  .overview-line {
+    grid-template-columns: auto minmax(0,1fr) auto auto;
+    grid-template-areas: "subject subject subject subject" "who status id since";
+    gap: .125rem .5rem;
+    padding: .375rem .5rem;
+    &[data-noted] { grid-template-areas: "subject subject subject subject" "note note note note" "who status id since"; }
+    .overview-subject a { width: 100%; }
+    .overview-note {
+      display: -webkit-box;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+    }
+    .overview-since:empty { display: none; }
+  }
+  [data-desk-section="requests"] .overview-line {
+    grid-template-areas: "note note note note" "subject subject subject subject" "who status id since";
+    .overview-secondary a { width: auto; -webkit-line-clamp: 1; }
+    .overview-primary { -webkit-line-clamp: 3; }
+  }
+}
+@container desk (width < 21rem) {
+  /* Give the countdown and Bring back their own line below the name and Task number. */
+  [data-later-target] .overview-line {
+    grid-template-columns: minmax(0,1fr) auto;
+    grid-template-areas: "subject subject" "note note" "who id" "status status";
+    .overview-since { display: none; }
+  }
+}
+
+.decision-jump { display: none; }
+.board-decisions { color: light-dark(var(--color-ink-900), var(--color-ink-50)); min-width: 0; }
+.decision-top {
+  display: grid;
+  grid-template-columns: minmax(0,1fr) auto;
+  grid-template-areas: "title controls" "info controls";
+  align-items: center;
+  gap: .125rem .5rem;
+  padding-bottom: .25rem;
+  margin-bottom: .5rem;
+  border-bottom: 1px solid light-dark(var(--color-ink-200), var(--color-ink-700));
+  h2 {
+    grid-area: title;
+    font-size: 1.25rem;
+    font-weight: var(--font-weight-bold);
+    line-height: 1.3;
+    overflow-wrap: anywhere;
+    outline: none;
+  }
+  .decision-info, nav {
+    display: flex;
+    align-items: center;
+    gap: .75rem;
+    font-size: .78125rem;
+    color: light-dark(var(--color-ink-500), var(--color-ink-300));
+    font-variant-numeric: tabular-nums;
+  }
+  .decision-info {
+    grid-area: info;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    flex-wrap: wrap;
+    row-gap: 0;
+    a { font-family: var(--font-mono); font-size: .75rem; }
+    strong { color: light-dark(var(--color-signal-700), var(--color-signal-300)); }
+    [data-later-menu] { gap: .25rem; }
+  }
+  nav {
+    grid-area: controls;
+    gap: .375rem;
+    color: light-dark(var(--color-ink-800), var(--color-ink-200));
+    font-weight: var(--font-weight-medium);
+  }
+}
+/* The reply column takes 35.5% (at least 22rem) unless the reader dragged the line between the columns (T-1181). */
+.decision-layout {
+  position: relative;
+  display: grid;
+  min-width: 0;
+  gap: .625rem 1rem;
+  grid-template-columns: minmax(0,1fr) minmax(22rem, min(var(--decision-side, 35.5%), calc(100% - 21rem)));
+  align-items: start;
+  /* Its own headings only: a cited Doc's headings and a Task view's groups keep their own look. */
+  :is(.decision-answer, .decision-queue) > h3 {
+    display: flex;
+    align-items: baseline;
+    gap: .5rem;
+    font-size: .875rem;
+    font-weight: var(--font-weight-semibold);
+    margin-bottom: .375rem;
+    span { margin-left: auto; color: light-dark(var(--color-ink-500), var(--color-ink-300)); font-size: .6875rem; font-weight: var(--font-weight-medium); }
+  }
+  .request-prose {
+    color: light-dark(var(--color-ink-800), var(--color-ink-200));
+    font-size: .875rem;
+    line-height: 1.48;
+    overflow-wrap: anywhere;
+    .markdown > * + * { margin-top: .5625rem; }
+  }
+}
+/* In the gap before the reply column, as tall as the longer column. */
+.decision-split {
+  position: absolute;
+  grid-column: 2;
+  inset-block: 0;
+  left: calc(-.5rem - 6px);
+}
+.decision-material {
+  grid-column: 1;
+  min-width: 0;
+  &:has(.decision-sources [role=group]) [data-cited] > p:first-child a { display: none; }
+  [data-cited] > p:first-child { font-size: .75rem; color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
+}
+.decision-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .375rem .625rem;
+  color: light-dark(var(--color-ink-500), var(--color-ink-300));
+  font-size: .75rem;
+  margin-bottom: .5rem;
+  &:empty { display: none; }
+  [role=group] { margin-right: auto; }
+  a {
+    max-width: 100%;
+    display: inline-flex;
+    align-items: center;
+    gap: .25rem;
+    color: light-dark(var(--color-ink-800), var(--color-ink-200));
+    font-weight: var(--font-weight-medium);
+    overflow-wrap: anywhere;
+    &:hover { text-decoration: underline; }
+    span { color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
+  }
+}
+.decision-side {
+  display: grid;
+  gap: .5rem;
+  min-width: 0;
+  position: sticky;
+  top: min(.5rem, calc(var(--reply-space, 1rem) - .5rem));
+}
+.decision-answer {
+  min-width: 0;
+  align-self: start;
+  .decision-note { margin-bottom: .375rem; }
+}
+.decision-queue {
+  min-width: 0;
+  align-self: start;
+  h3 { margin-bottom: .25rem; }
+  button {
+    border-top: 1px solid light-dark(var(--color-ink-200), var(--color-ink-700));
+    display: flex;
+    width: 100%;
+    align-items: center;
+    gap: .5rem;
+    padding: .125rem 0;
+    color: light-dark(var(--color-ink-500), var(--color-ink-300));
+    font-size: .75rem;
+    &:hover { background: light-dark(var(--color-ink-100), var(--color-ink-800)); }
+    span:first-child { font-family: var(--font-mono); font-size: .6875rem; }
+    span:nth-child(2) {
+      color: light-dark(var(--color-ink-800), var(--color-ink-200));
+      font-size: .8125rem;
+      text-align: start;
+      font-weight: var(--font-weight-medium);
+      white-space: nowrap;
+      text-overflow: ellipsis;
+      overflow: hidden;
+      flex: 1;
+    }
+    svg { flex-shrink: 0; }
+  }
+}
+@container desk (width < 52rem) {
+  .decision-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
+  .decision-split { display: none; }
+  .decision-side { position: static; }
+  .decision-top {
+    grid-template-areas: "info controls" "title title";
+    padding-bottom: .5rem;
+    .decision-info { gap: .375rem; font-size: .75rem; }
+    .decision-info > span:not([data-who]) { display: none; }
+    nav { gap: .375rem; font-size: .75rem; }
+    h2 { font-size: 1rem; }
+  }
+  .decision-sources { gap: .375rem .75rem; }
+  .decision-queue h3 span { display: none; }
+  .decision-queue button { padding-block: .5rem; }
+  .board-decisions .decision-jump { display: inline-flex; gap: .25rem; align-items: center; color: light-dark(var(--color-signal-700), var(--color-signal-300)); }
+  .decision-answer .decision-jump { margin-left: auto; font-size: .75rem; }
+  .decision-top .decision-info > button { padding-inline: .125rem; }
+}

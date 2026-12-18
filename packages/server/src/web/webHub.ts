@@ -50,7 +50,10 @@ export interface WebHub {
   actorsChanged(actorId?: string): void;
   /** Channels or personal channel preferences changed: tells that actor's connections, or everyone when omitted. */
   channelsChanged(actorId?: string): void;
-  /** A channel was archived or unarchived: tells only connected actors who may see it. */
+  /**
+   * A channel was archived or unarchived, someone joined or left it, or began or stopped watching it or following a
+   * thread in it: tells only connected actors who may see it.
+   */
   channelsChangedFor(conversationId: string): void;
   /** An actor's personal unread counts or inbox state changed: tells that actor's connections. */
   inboxChanged(actorId: string): void;

@@ -26,6 +26,10 @@ export function DocTopToc({
   onToggle(): void;
   onSelect(slug: string): void;
 }) {
+  // The top level of the outline, and the one the reader is in (a subsection counts as its section).
+  const sections = toc.filter((item) => item.indent === 0);
+  const activeAt = activeItem === undefined ? -1 : toc.indexOf(activeItem);
+  const activeTop = activeAt === -1 ? undefined : toc.slice(0, activeAt + 1).findLast((item) => item.indent === 0);
   return (
     <nav
       aria-label="Table of contents"
@@ -36,16 +40,16 @@ export function DocTopToc({
           type="button"
           aria-expanded={open}
           onClick={onToggle}
-          className="flex h-8 min-w-0 flex-1 items-center gap-2 px-4 text-left text-xs font-medium text-ink-700 transition-colors hover:bg-ink-100/80 dark:text-ink-200 dark:hover:bg-ink-800/70"
+          className="flex h-8 min-w-0 flex-1 items-center gap-2 px-4 text-left text-xs font-medium text-ink-700 transition-colors hover:bg-ink-100/80 md:flex-none md:pr-3 dark:text-ink-200 dark:hover:bg-ink-800/70"
         >
           <Icon name="toc" className="size-3.5 text-ink-400 dark:text-ink-500" />
           <span className="shrink-0 font-semibold text-ink-900 dark:text-ink-100">
             Contents
           </span>
-          <span aria-hidden="true" className="text-ink-300 dark:text-ink-600">
+          <span aria-hidden="true" className="text-ink-300 md:hidden dark:text-ink-600">
             ·
           </span>
-          <span className="min-w-0 flex-1 truncate text-ink-600 dark:text-ink-300">
+          <span className="min-w-0 flex-1 truncate text-ink-600 md:hidden dark:text-ink-300">
             {activeItem !== undefined
               ? activeItem.text
               : `${toc.length} sections`}
@@ -55,6 +59,34 @@ export function DocTopToc({
             className={`size-4 shrink-0 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`}
           />
         </button>
+        {/* Wider screens list the sections themselves, one click from each; the button above keeps the full outline. */}
+        <ol
+          aria-label="Sections"
+          className="flex h-8 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto border-l border-ink-200 pr-2 pl-2 [scrollbar-width:none] max-md:hidden dark:border-ink-800"
+        >
+          {sections.map((item, index) => {
+            const active = activeTop?.slug === item.slug;
+            return (
+              <li key={item.slug} className="shrink-0">
+                <button
+                  type="button"
+                  aria-current={active ? "location" : undefined}
+                  onClick={() => onSelect(item.slug)}
+                  title={item.text}
+                  className={`flex h-6 max-w-[16rem] items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
+                    active
+                      ? "bg-white font-semibold text-ink-950 shadow-xs ring-1 ring-ink-200 dark:bg-ink-800 dark:text-white dark:ring-ink-700"
+                      : "text-ink-600 hover:bg-ink-100/80 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white"
+                  }`}
+                >
+                  {/* Drawn by CSS, so the button's text is the section's name alone. */}
+                  <span aria-hidden="true" data-n={index + 1} className="font-mono text-[10.5px] text-ink-400 tabular-nums before:content-[attr(data-n)] dark:text-ink-500" />
+                  <span className="truncate">{item.text}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ol>
         {comments}
       </div>
       {open && (

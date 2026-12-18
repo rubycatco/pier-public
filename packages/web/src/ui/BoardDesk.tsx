@@ -3,24 +3,36 @@ import { useMemo, type ReactNode, type Ref } from "react";
 import { DOC_REF_PATTERN, type DocDto, type MeResponse, type RunDto } from "@pier/shared/protocol";
 
 import { hashForDoc, hashForTarget, isPlainLeftClick } from "../routes.ts";
-import type { Ball, BallKind } from "../tasks/ball.ts";
+import { LIVE_STATE, type Ball, type BallKind } from "../tasks/ball.ts";
 import type { BoardColumn, BoardColumnId, TaskCard } from "../tasks/board.ts";
+import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts";
 import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
+import type { QueueProps } from "./BoardDecisions.tsx";
+import { BoardOverview } from "./BoardOverview.tsx";
+import type { OverviewSection } from "../tasks/boardOverview.ts";
 import { BoardIcon } from "./BoardIcon.tsx";
+import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import { Card } from "./BoardCard.tsx";
 import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
 import { Who } from "./Who.tsx";
 import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
 import { WaitingRequests } from "./WaitingRequests.tsx";
 
+const BoardDecisions = createLazyComponent(async () => (await import("./BoardDecisions.tsx")).BoardDecisions);
+
 export interface DeskProps {
+  readonly overview: readonly OverviewSection[] | undefined;
+  readonly decisions: QueueProps;
+
+  readonly background: BoardBackground | undefined;
   readonly phone: boolean;
-  /** On a phone, explain why no requests show when the list is limited or still loading. */
+  /** Explain why no requests show when the list is limited or still loading. */
   readonly requestNote: string | undefined;
   /** The Board's live work as the desk arranges it (`arrangeDesk`). */
   readonly desk: Desk;
@@ -95,27 +107,26 @@ const ICON: Record<BallKind, IconName> = {
   time: "waiting",
 };
 
-/** What the Board's other views and tests know a card's live state by. */
-const LIVE_STATE: Partial<Record<BallKind, string>> = { working: "working", queue: "queued", time: "scheduled", check_in: "scheduled", nobody: "nobody" };
-
 /**
  * Task, next step, who, what it waits on, and its age and reference: the columns of a line where the desk is wide.
  * The desk lays itself out by its own width (`@container/desk`), not the window's: a Task shown side by side takes
  * much of it (T-1049).
  */
-const GRID = "@xl/desk:grid-cols-[1rem_minmax(0,1.35fr)_minmax(0,1fr)_minmax(5rem,0.45fr)_minmax(0,0.75fr)_auto] @xl/desk:gap-x-3";
+const GRID = "@xl/desk:grid-cols-[1rem_minmax(0,1.42fr)_minmax(0,1.02fr)_minmax(5.5rem,0.38fr)_minmax(0,0.66fr)_6rem] @xl/desk:gap-x-3";
 
 const LIST =
   "max-sm:-mx-3 max-sm:rounded-none max-sm:border-x-0 divide-y divide-ink-200/75 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900";
 
 /** One open or closed Task as a line: what it is, its next step, who takes it, and what it waits on. */
-function WorkLine({ phone, card, ball, icon, selected, onSelectCard, onRegisterCard }: {
+function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard, onRegisterCard }: {
+  readonly background: RowBackground | undefined;
   readonly card: TaskCard;
   readonly ball: Ball;
   readonly icon?: IconName | undefined;
   readonly selected: boolean;
 } & Pick<DeskProps, "phone" | "onSelectCard" | "onRegisterCard">) {
   const { task, inbox } = card;
+  const hint = background && <ProcessHint row={background} taskRef={task.ref} />;
   const tone = selected
     ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
     : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
@@ -211,6 +222,7 @@ function WorkLine({ phone, card, ball, icon, selected, onSelectCard, onRegisterC
             {inbox !== undefined && <span className="flex min-w-[1.375rem] justify-end">{badge}</span>}
           </span>
         </div>
+        {hint}
       </li>
     );
   }
@@ -242,27 +254,35 @@ function WorkLine({ phone, card, ball, icon, selected, onSelectCard, onRegisterC
           {task.ref}
         </span>
       </div>
+      {hint}
     </li>
   );
 }
 
-function Section({ id, title, count, tone, aside, onFold, children }: {
+function Section({ id, title, count, tone, aside, onFold, requestColumns, children }: {
   readonly id: BoardColumnId | "work";
   readonly title: string;
   readonly count?: number | undefined;
   readonly tone?: string | undefined;
   readonly aside?: ReactNode;
+  readonly requestColumns?: boolean;
   readonly onFold?: (() => void) | undefined;
   readonly children: ReactNode;
 }) {
   const titleId = `board-column-${id}`;
   return (
     <section id={`${titleId}-list`} aria-labelledby={titleId} data-desk-section={id}>
-      <div className={`flex items-center gap-2 px-1 pb-1.5 ${id === "requests" ? "max-sm:sr-only" : ""}`}>
+      <div className={`flex items-center gap-2 px-1 pb-1.5 ${requestColumns ? "board-request-head" : ""} ${id === "requests" ? "max-sm:sr-only" : ""}`}>
         <h2 id={titleId} className={`flex shrink-0 items-baseline gap-1.5 text-sm font-semibold ${tone ?? "text-ink-900 dark:text-ink-50"}`}>
           {title}
           {count !== undefined && <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-300">{count}</span>}
         </h2>
+        {requestColumns && (
+          <>
+            <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Request</span>
+            <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Your reply</span>
+          </>
+        )}
         {aside !== undefined && <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400">{aside}</span>}
         {onFold && (
           <button
@@ -284,8 +304,12 @@ function Section({ id, title, count, tone, aside, onFold, children }: {
   );
 }
 
-function EmptyRequests({ phone, note }: { readonly phone: boolean; readonly note: string | undefined }) {
-  if (!phone) {
+function EmptyRequests({ phone, overview, note }: {
+  readonly phone: boolean;
+  readonly overview: boolean;
+  readonly note: string | undefined;
+}) {
+  if (!overview && !phone && note === undefined) {
     return (
       <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
         <BoardIcon name="closed" className="size-4 shrink-0" />
@@ -293,10 +317,11 @@ function EmptyRequests({ phone, note }: { readonly phone: boolean; readonly note
       </p>
     );
   }
-  const tone = note === undefined ? "text-emerald-800 dark:text-emerald-300" : "text-ink-600 dark:text-ink-300";
+  const tone = !overview && note === undefined ? "text-emerald-800 dark:text-emerald-300" : "text-ink-600 dark:text-ink-300";
+  const spacing = overview ? "px-0.5 max-sm:py-1 max-sm:text-xs max-sm:leading-4" : "px-1 py-1.5 font-medium";
   return (
-    <p role="status" className={`flex items-center gap-1.5 px-1 py-1.5 text-[13px] font-medium ${tone}`}>
-      {note === undefined && <BoardIcon name="closed" className="size-4" />}
+    <p role="status" className={`flex items-center gap-1.5 text-[13px] ${spacing} ${tone}`}>
+      {note === undefined && <BoardIcon name="closed" className="size-4 max-sm:size-3.5" />}
       {note ?? "Nothing needs you now."}
     </p>
   );
@@ -324,10 +349,7 @@ const closedBall = (card: TaskCard): Ball => {
   return { state: "closed", kind: "closed", next: result === undefined || result === "" ? ended : result, who: card.task.assignee, waitingOn: merged?.text ?? ended };
 };
 
-/**
- * The Board's default view (T-1013): what waits on the person first, as cards they answer from; then the Tasks nobody
- * is on; then the rest of the work as lines that say the next step, who takes it, and what it waits on.
- */
+/** The overview and decisions share the desk with the existing Doc and work group views. */
 export function BoardDesk(props: DeskProps) {
   const { desk, work, only, ballFor, pulledOut, folded, onToggle, closedNote, emptyNote, scrollerRef, now, runs, agents, displayTimeZone, selectedTaskRef } = props;
   const noAgents = useMemo(() => new Set<string>(), []);
@@ -338,6 +360,7 @@ export function BoardDesk(props: DeskProps) {
     <WorkLine
       key={card.task.id}
       phone={props.phone}
+      background={props.background?.byTask.get(card.task.ref)}
       card={card}
       ball={ball}
       icon={icon}
@@ -347,20 +370,46 @@ export function BoardDesk(props: DeskProps) {
     />
   );
   const count = waitingOnYou(desk);
+  const empty = <EmptyRequests overview={props.overview !== undefined} phone={props.phone} note={props.requestNote} />;
+
+  const later = only !== "closed" && desk.later.length > 0 && <LaterFold cards={desk.later} now={now} onSelectCard={props.onSelectCard} />;
+  const processes = props.background && <BackgroundFold background={props.background} />;
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 sm:px-6">
-      <div className="@container/desk mx-auto flex max-w-5xl flex-col gap-6 max-sm:gap-2">
-        {only !== "closed" && (
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 dark:data-board-view:bg-ink-900">
+      <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
+        {props.overview ? (
           <>
-            <Section id="requests" title="Waiting on you" count={count} tone="text-signal-700 dark:text-signal-300">
-              <WaitingRequests requests={desk.messages} className={desk.requests.length > 0 ? "mb-3" : ""} />
-              {desk.requests.length > 0 && (
-                <div className="grid items-start gap-3 max-sm:gap-2 @2xl/desk:grid-cols-2">
-                  {desk.requests.map((card) => (
-                    <ul key={card.task.id} className="overflow-hidden rounded-lg border border-signal-200 bg-white shadow-sm dark:border-signal-900 dark:bg-ink-900">
+            <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} empty={empty} />
+            {emptyNote && props.overview.every(({ rows, messages }) => !rows.length && !messages.length) && (
+              <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote}</p>
+            )}
+          </>
+        ) : only === "requests" ? (
+          <LazySlot resetKey="decisions" label="requests" loadingLabel="Loading requests…">
+            <div data-desk-section="requests">
+              <BoardDecisions {...props.decisions} empty={empty} now={now} />
+            </div>
+          </LazySlot>
+        ) : (
+          <>
+            {only !== "closed" && (
+              <Section
+                id="requests"
+                title="Waiting on you"
+                count={count}
+                requestColumns={!props.phone && count > 0}
+              >
+                <WaitingRequests requests={desk.messages} desktopRow={!props.phone} className={props.phone && desk.requests.length > 0 ? "mb-3" : ""} />
+                {desk.requests.length > 0 && (
+                  <ul className={props.phone
+                    ? "grid gap-2 *:overflow-hidden *:rounded-lg *:border *:border-signal-200 *:bg-white *:shadow-sm dark:*:border-signal-900 dark:*:bg-ink-900"
+                    : "board-requests"}>
+                    {desk.requests.map((card) => (
                       <Card
+                        key={card.task.id}
+                        desktopRow={!props.phone}
                         card={card}
                         me={props.me}
                         agents={agents ?? noAgents}
@@ -372,56 +421,62 @@ export function BoardDesk(props: DeskProps) {
                         onSelectCard={props.onSelectCard}
                         onOpenReply={props.onOpenReply}
                       />
-                    </ul>
-                  ))}
+                    ))}
+                  </ul>
+                )}
+                <div className={count === 0 ? "max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:justify-between max-sm:[&>details]:mt-0 max-sm:[&>details[open]]:basis-full" : undefined}>
+                  {count === 0 && empty}
+                  {props.phone && later}
                 </div>
-              )}
-              <div className={count === 0 ? "max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:justify-between max-sm:[&>details]:mt-0 max-sm:[&>details[open]]:basis-full" : undefined}>
-                {count === 0 && <EmptyRequests phone={props.phone} note={props.requestNote} />}
-                <LaterFold cards={desk.later} now={now} onSelectCard={props.onSelectCard} />
+              </Section>
+            )}
+            {props.phone ? processes : (later || processes) && (
+              <div className="board-folds">
+                {later}
+                {processes}
               </div>
-            </Section>
-          </>
-        )}
-        {only === undefined && (
-          <>
-            {work !== undefined ? (
-              work.length === 0 ? (
-                <p className="px-1 text-sm text-ink-500 dark:text-ink-400">Nothing else is open.</p>
-              ) : (
-                work.map(({ row, lines }) => (
-                  <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "No Doc's work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className="flex flex-col gap-1.5">
-                    {row === undefined ? (
-                      <h2 className="px-1 text-sm font-semibold text-ink-900 dark:text-ink-50">No Doc's work</h2>
-                    ) : (
-                      <WorkHeading row={row} doc={docs.get(row.doc)} done={done.get(row.doc)} home={props.home} />
-                    )}
-                    <ul className={LIST}>{lines.map((each) => line(each))}</ul>
-                  </section>
-                ))
-              )
-            ) : (
+            )}
+            {only === undefined && (
               <>
-              {desk.nobody.length > 0 && (
-                <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
-                  <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
-                </Section>
-              )}
-              <Section id="work" title="Other work" count={desk.work.length}>
-                {nothingElse ? (
-                  <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote ?? "Nothing else is open."}</p>
+                {work !== undefined ? (
+                  work.length === 0 ? (
+                    <p className="px-1 text-sm text-ink-500 dark:text-ink-400">Nothing else is open.</p>
+                  ) : (
+                    work.map(({ row, lines }) => (
+                      <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "Other work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className="flex flex-col gap-1.5">
+                        {row === undefined ? (
+                          <h2 className="px-1 text-sm font-semibold text-ink-900 dark:text-ink-50">Other work</h2>
+                        ) : (
+                          <WorkHeading row={row} doc={docs.get(row.doc)} done={done.get(row.doc)} home={props.home} />
+                        )}
+                        <ul className={LIST}>{lines.map((each) => line(each))}</ul>
+                      </section>
+                    ))
+                  )
                 ) : (
                   <>
-                    {desk.work.length > 0 && (
+                  {desk.nobody.length > 0 && (
+                    <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
+                      <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
+                    </Section>
+                  )}
+                  <Section id="work" title="Other work" count={desk.work.length}>
+                    {nothingElse ? (
+                      <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote ?? "Nothing else is open."}</p>
+                    ) : (
                       <>
-                        {!props.phone && <Heads />}
-                        <ul className={LIST}>{desk.work.map((row) => line(row))}</ul>
+                        {desk.work.length > 0 && (
+                          <>
+                            {!props.phone && <Heads />}
+                            <ul className={LIST}>{desk.work.map((row) => line(row))}</ul>
+                          </>
+                        )}
+                        <BackLaterFold cards={desk.backLater.map(({ card }) => card)} background={props.background} now={now} displayTimeZone={displayTimeZone} onSelectCard={props.onSelectCard} />
                       </>
                     )}
-                    <BackLaterFold cards={desk.backLater.map(({ card }) => card)} now={now} displayTimeZone={displayTimeZone} onSelectCard={props.onSelectCard} />
+                  </Section>
                   </>
                 )}
-              </Section>
               </>
             )}
           </>

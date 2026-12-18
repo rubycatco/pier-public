@@ -21,9 +21,8 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { actors, conversationMembers, conversations, credentialLimits, messages, readStates, runners, runs, tasks as taskRows, wakes } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, credentialLimits, messages, pushDeliveries, readStates, runners, runs, tasks as taskRows, wakes } from "../db/schema.ts";
 import {
-  actorRow,
   createActor,
   createConversation,
   createPgliteDatabase,
@@ -41,6 +40,8 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { sendMessage } from "../messages/sendMessage.ts";
+import { deliverNextPush } from "../push/delivery.ts";
+import { openRecord, signedInDevices } from "../push/testing.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
 import { createOrchestrator, type Orchestrator, type OrchestratorConfig } from "./orchestrator.ts";
 import { pauseColumns } from "./runnerPause.ts";
@@ -607,20 +608,18 @@ describe("whether a Run can start", () => {
     expect(await allRuns()).toEqual([]);
   });
 
-  it("waits out the agent's backoff, to the millisecond", async () => {
+  it("waits out the wait after a failure there, to the millisecond", async () => {
     await ready();
-    await database.db
-      .update(actors)
-      .set({ wakeBackoffUntil: new Date(now.getTime() + 1_000) })
-      .where(eq(actors.id, workspace.agentId));
     await say(channel, `${mention} one`);
-    advance(999);
+    await turnEnds((await allRuns())[0]?.id ?? "", "error");
+    await say(channel, `${mention} two`);
+    advance(14_999);
     await orchestrator.reconcile();
-    expect(await allRuns()).toEqual([]);
+    expect(await allRuns()).toHaveLength(1);
 
     advance(1);
     await orchestrator.reconcile();
-    expect(await allRuns()).toHaveLength(1);
+    expect(await allRuns()).toHaveLength(2);
   });
 
   it("is started with the model and effort its agent is set to", async () => {
@@ -705,10 +704,10 @@ describe("what waits for a Run, and why (T-11)", () => {
 
   it("names a backoff, and until when", async () => {
     await ready();
-    const until = new Date(now.getTime() + MINUTE);
-    await database.db.update(actors).set({ wakeBackoffUntil: until }).where(eq(actors.id, workspace.agentId));
     await say(channel, `${mention} one`);
-    expect(await queued()).toMatchObject([{ reason: "backoff", until: until.toISOString() }]);
+    await turnEnds((await allRuns())[0]?.id ?? "", "error");
+    await orchestrator.reconcile();
+    expect(await queued()).toMatchObject([{ reason: "backoff", until: new Date(now.getTime() + 15_000).toISOString() }]);
   });
 
   it("names a full machine and the Runs holding its slots, until one is free", async () => {
@@ -968,6 +967,33 @@ describe("a turn that ends well", () => {
       expect(deliveries()[0]?.text).toContain("one more thing");
       expect(deliveries()[0]?.text).not.toContain("the alpha request");
     });
+
+    // T-1180: the daemon leaves a delivery the runtime held for a later turn out of `delivered_through`.
+    it("has only that delivery's messages tried again when a turn the runtime began itself ends with its process", async () => {
+      await orchestrator.handleFrame(workspace.runnerId, { type: "run:turn_start", run_id: runId, turn_seq: 2 });
+      expect((await allRuns()).map((run) => run.status)).toEqual(["running"]);
+      await turnEnds(runId, "error", { errorClass: "runtime_exited", reason: "The runtime's process ended before the turn did." });
+      advance(15_001);
+      sent = [];
+      await orchestrator.reconcile();
+
+      expect((await allRuns()).map((run) => run.status)).toEqual(["failed", "starting"]);
+      expect(deliveries()).toHaveLength(1);
+      expect(deliveries()[0]?.text).toContain("one more thing");
+      expect(deliveries()[0]?.text).not.toContain("the alpha request");
+    });
+
+    it("has that delivery's messages tried again when the process ends before any turn took it, with no turn reported begun", async () => {
+      await turnEnds(runId, "error", { errorClass: "runtime_exited", deliveredThrough: first.delivery_seq as number });
+      advance(15_001);
+      sent = [];
+      await orchestrator.reconcile();
+
+      expect((await allRuns()).map((run) => run.status)).toEqual(["failed", "starting"]);
+      expect(deliveries()).toHaveLength(1);
+      expect(deliveries()[0]?.text).toContain("one more thing");
+      expect(deliveries()[0]?.text).not.toContain("the alpha request");
+    });
   });
 
   it("changes nothing when it is reported a second time, as a daemon does that cannot know whether its report arrived", async () => {
@@ -976,14 +1002,11 @@ describe("a turn that ends well", () => {
     const through = deliveries()[0]?.delivery_seq as number;
     await turnEnds(run?.id ?? "", "ok", { deliveredThrough: through, usage: { input_new: 5, cache_read: 0, cache_write: 0, output: 1 } });
     const settled = { runs: await allRuns(), read: await readStatesOf(database.db, workspace.agentId) };
-    // Since then the agent failed elsewhere, which a turn that ended well before that says nothing about.
-    await database.db.update(actors).set({ consecutiveFailures: 2 }).where(eq(actors.id, workspace.agentId));
     sent = [];
 
     await turnEnds(run?.id ?? "", "ok", { deliveredThrough: through, usage: { input_new: 5, cache_read: 0, cache_write: 0, output: 1 } });
 
     expect({ runs: await allRuns(), read: await readStatesOf(database.db, workspace.agentId) }).toEqual(settled);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(2);
     expect(sent).toEqual([]);
 
     // Nor when the Run has been given more since: that delivery is still its turn's to settle.
@@ -1094,13 +1117,11 @@ describe("a turn that fails", () => {
       endedAt: now,
       runtimeSessionId: "session-1",
       inputNewTokens: 10,
+      retryThrough: 1,
+      retryAt: new Date(now.getTime() + 15_000),
     });
     expect((await allRuns())[0]?.pendingDeliveries).toEqual({});
     expect(sent).toEqual([{ type: "run:stop", run_id: failing?.id, reason: "ended" }]);
-    expect(await actorRow(database.db, workspace.agentId)).toMatchObject({
-      consecutiveFailures: 1,
-      wakeBackoffUntil: new Date(now.getTime() + 15_000),
-    });
     expect((await messagesOf(database.db, workspace.channelId)).at(-1)).toMatchObject({
       sender: workspace.agent.handle,
       kind: "event",
@@ -1121,24 +1142,20 @@ describe("a turn that fails", () => {
     build({ backoffMaxMs: 20_000 });
     await ready();
     await say(channel, `${mention} first`);
-    const waits: number[] = [];
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+    const waitAfterFailure = async (): Promise<number> => {
       await turnEnds((await allRuns()).at(-1)?.id ?? "", "error");
-      const { wakeBackoffUntil } = await actorRow(database.db, workspace.agentId);
-      waits.push((wakeBackoffUntil?.getTime() ?? 0) - now.getTime());
+      const waitMs = ((await allRuns()).at(-1)?.retryAt?.getTime() ?? 0) - now.getTime();
       advance(60_000);
       await orchestrator.reconcile();
-    }
-    expect(waits).toEqual([15_000, 20_000]);
+      return waitMs;
+    };
+    expect([await waitAfterFailure(), await waitAfterFailure()]).toEqual([15_000, 20_000]);
     // Told once, not at every failure.
     expect((await messagesOf(database.db, workspace.channelId)).filter((message) => message.kind === "event")).toHaveLength(1);
 
     await turnEnds((await allRuns()).at(-1)?.id ?? "", "ok");
-    expect(await actorRow(database.db, workspace.agentId)).toMatchObject({
-      consecutiveFailures: 0,
-      wakeBackoffUntil: null,
-      poisonMessageId: null,
-    });
+    await say(channel, `${mention} second`);
+    expect(await waitAfterFailure()).toBe(15_000);
   });
 
   it("is given up on after the set number of failures: the messages stop waking the agent, and a new one starts over", async () => {
@@ -1152,10 +1169,8 @@ describe("a turn that fails", () => {
     expect((await allRuns()).map((run) => run.status)).toEqual(["failed", "failed", "failed"]);
     const all = await messagesOf(database.db, workspace.channelId);
     expect(all.at(-1)?.content).toBe(
-      "Run failed 3 times in a row (context too large). Pier has stopped retrying the messages up to [1] here; a new message starts a new attempt.",
+      `Run failed 3 times in a row, so Pier stopped. Mention ${mention} here to try again. @${workspace.owner.handle}: fix the cause first, if it still stands (context too large). The messages up to [1] here are not retried.`,
     );
-    const poison = (await database.db.query.messages.findMany()).find((message) => message.convSeq === 1);
-    expect(await actorRow(database.db, workspace.agentId)).toMatchObject({ consecutiveFailures: 3, poisonMessageId: poison?.id });
     expect(await readStatesOf(database.db, workspace.agentId)).toMatchObject([{ lastDeliveredSeq: 1, lastReadSeq: 0 }]);
 
     await say(channel, `${mention} try this instead`);
@@ -1168,8 +1183,7 @@ describe("a turn that fails", () => {
     await say(channel, `${mention} first`);
     await turnEnds((await allRuns())[0]?.id ?? "", "aborted");
 
-    expect((await allRuns())[0]?.status).toBe("failed");
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(1);
+    expect((await allRuns())[0]).toMatchObject({ status: "failed", retryAt: new Date(now.getTime() + 15_000) });
   });
 });
 
@@ -1192,6 +1206,8 @@ const limitReached = (
   });
 const limits = () => database.db.select().from(credentialLimits);
 const runOf = async (agentId: string) => (await allRuns()).filter((run) => run.agentId === agentId).at(-1);
+/** How many Runs failed in a way that counts where they were: each says when its turn may be done again. */
+const countedFailures = async () => (await allRuns()).filter((run) => run.retryAt !== null).length;
 const runIdOf = async (agentId: string) => (await runOf(agentId))?.id ?? "";
 const startedFor = () => starts().map((frame) => frame.agent_handle);
 const deliveredTo = (runId: string) => deliveries().filter((frame) => frame.run_id === runId);
@@ -1230,14 +1246,9 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
       reason: "You've hit your limit · resets 2pm\n(more)",
     });
 
-    expect((await allRuns())[0]).toMatchObject({ status: "failed", retryThrough: 1 });
+    expect((await allRuns())[0]).toMatchObject({ status: "failed", retryThrough: 1, retryAt: null });
     expect(sent).toEqual([{ type: "run:stop", run_id: limited, reason: "ended" }]);
     expect(announced).toEqual(["runs", workspace.channelId]);
-    expect(await actorRow(database.db, workspace.agentId)).toMatchObject({
-      consecutiveFailures: 0,
-      wakeBackoffUntil: null,
-      poisonMessageId: null,
-    });
     expect(await delivered()).toBe(0);
     expect((await events()).map((message) => message.content)).toEqual([
       `Reached the usage limit of claude on ${machine()} (five_hour): You've hit your limit · resets 2pm. claude reports that it resets at 2026-12-05 14:00 UTC. Until then the claude agents on ${machine()} start no turn; after that this turn is done again once a slot is free. Nothing is lost.`,
@@ -1280,7 +1291,7 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
 
     expect(waits).toEqual([1, 2, 4, 8, 16, 32, 60, 60]);
     expect((await allRuns()).map((run) => run.status)).toEqual([...Array.from({ length: 8 }, () => "failed"), "starting"]);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(0);
+    expect(await countedFailures()).toBe(0);
     expect(await delivered()).toBe(0);
     expect((await events()).map((message) => message.content)).toEqual([
       `Reached the usage limit of claude on ${machine()}: You've hit your limit. claude did not say when it resets; Pier tries again after 2026-12-05 12:01 UTC. Until then the claude agents on ${machine()} start no turn; after that this turn is done again once a slot is free. Nothing is lost.`,
@@ -1467,7 +1478,7 @@ describe("a turn that reaches a limit of its account's (T-25)", () => {
     // A session opened on A reports A's limit after the switch: no wait, and nothing against its agent.
     await oldTurnEnds(lateRun, "error", { error_class: "quota", resets_at: new Date(now.getTime() + 5 * HOUR).toISOString() });
     expect(await limits()).toEqual([]);
-    expect(await actorRow(database.db, late.id)).toMatchObject({ consecutiveFailures: 0, wakeBackoffUntil: null });
+    expect(await countedFailures()).toBe(0);
 
     // The turns are done again, on B, which reaches its own limit.
     sent = [];
@@ -1508,7 +1519,7 @@ describe("a limit or a used-up balance on Kimi Code and DeepSeek Harness (T-217)
 
     expect(await limits()).toMatchObject([{ credentialKey: `${workspace.runnerId}/${runtime}`, runtime, failure: errorClass }]);
     expect(await queued()).toMatchObject([{ reason: "usage_limit", runtime }]);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(0);
+    expect(await countedFailures()).toBe(0);
   });
 
   it.each(["kimi", "dsh"])("%s: a balance used up is a failure of the agent's, which backs off", async (runtime) => {
@@ -1518,7 +1529,7 @@ describe("a limit or a used-up balance on Kimi Code and DeepSeek Harness (T-217)
     await say(channel, `${mention} again`);
 
     expect(await limits()).toEqual([]);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(1);
+    expect(await countedFailures()).toBe(1);
     expect(await queued()).toMatchObject([{ reason: "backoff" }]);
   });
 });
@@ -1618,7 +1629,7 @@ describe("a Run that its daemon reports on", () => {
     await orchestrator.reconcile();
     expect((await allRuns())[0]).toMatchObject({ status: "failed", endedAt: now });
     expect(sent).toEqual([{ type: "run:stop", run_id: stuck?.id, reason: "ended" }]);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(1);
+    expect(await countedFailures()).toBe(1);
 
     advance(15_001);
     await orchestrator.reconcile();
@@ -1633,7 +1644,7 @@ describe("a Run that its daemon reports on", () => {
     await orchestrator.reconcile();
 
     expect((await allRuns())[0]).toMatchObject({ status: "failed", endedAt: now });
-    expect(await actorRow(database.db, workspace.agentId)).toMatchObject({ consecutiveFailures: 0, wakeBackoffUntil: null });
+    expect(await countedFailures()).toBe(0);
     expect((await messagesOf(database.db, workspace.channelId)).map((message) => message.kind)).toEqual(["chat"]);
   });
 
@@ -1646,7 +1657,6 @@ describe("a Run that its daemon reports on", () => {
   ] as const)("ends as the daemon says it stopped: %s", async (reason, status, failures) => {
     await say(channel, `${mention} first`);
     const [run] = await allRuns();
-    await database.db.update(actors).set({ wakeBackoffUntil: new Date(now.getTime() + MINUTE) });
 
     await orchestrator.handleFrame(workspace.runnerId, {
       type: "run:stopped",
@@ -1657,7 +1667,7 @@ describe("a Run that its daemon reports on", () => {
 
     expect((await allRuns())[0]).toMatchObject({ status, endedAt: now, inputNewTokens: 7, outputTokens: 3 });
     expect((await allRuns())[0]?.pendingDeliveries).toEqual({});
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(failures);
+    expect(await countedFailures()).toBe(failures);
   });
 
   it("stays as it ended, whatever its daemon reports afterwards", async () => {
@@ -1672,7 +1682,7 @@ describe("a Run that its daemon reports on", () => {
 
     // What it used is real and is kept; nothing else about it changes.
     expect((await allRuns())[0]).toMatchObject({ status: "failed", endedAt, inputNewTokens: 5 });
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(1);
+    expect(await countedFailures()).toBe(1);
     expect((await readStatesOf(database.db, workspace.agentId))[0]?.lastDeliveredSeq ?? 0).toBe(0);
   });
 
@@ -1688,7 +1698,7 @@ describe("a Run that its daemon reports on", () => {
 
     const all = await allRuns();
     expect(all.map((run) => run.status)).toEqual(["failed", "starting"]);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(0);
+    expect(await countedFailures()).toBe(0);
     expect(sent[0]).toEqual({ type: "run:stop", run_id: lost?.id, reason: "ended" });
     expect(sent[1]).toEqual({ type: "runner:welcome", live_run_ids: [] });
     expect(deliveries().at(-1)?.text).toContain(`${mention} first`);
@@ -1736,7 +1746,7 @@ describe("a Run that its daemon reports on", () => {
 
     const all = await allRuns();
     expect(all.map((each) => each.status)).toEqual(["failed", "starting"]);
-    expect((await actorRow(database.db, workspace.agentId)).consecutiveFailures).toBe(0);
+    expect(await countedFailures()).toBe(0);
     expect(sent.slice(0, 2)).toEqual([
       { type: "run:stop", run_id: run?.id, reason: "ended" },
       { type: "runner:welcome", live_run_ids: [] },
@@ -1907,6 +1917,25 @@ describe("an agent at work, told that something is new", () => {
     expect(notices().filter((frame) => frame.run_id === run.id).map((frame) => [frame.urgent, frame.text])).toEqual([
       [false, `[Pier inbox notice] New message from @${second.handle} in thread ${thread}, mentioning you: pier read '${thread}' --unread`],
     ]);
+  });
+
+  it("gets none for a person's reply that goes to the Task asking it in a thread it follows (T-1097)", async () => {
+    const second = await anotherAgent();
+    const rootMessage = await api.send(workspace.owner, channel, { content: "Deploy it if no issues", force: true });
+    const thread = `${channel}:${rootMessage.body.message.conv_seq}`;
+    const task = (await api.createTask(workspace.owner, { title: "Deploy", assignee: second.handle, from_message: { target: channel, seq: rootMessage.body.message.conv_seq } })).body.task;
+    await watch(true, workspace.agent, thread);
+    const [taskRun] = await database.db
+      .insert(runs)
+      .values({ agentId: second.id, taskId: task.id, targetConversationId: task.workroom_conversation_id, runnerId: workspace.runnerId, status: "running" })
+      .returning();
+    expect((await api.updateTask(asRunOf(taskRun?.id ?? ""), task.ref, { status: "in_progress" })).status).toBe(200);
+    const asked = { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Merge as is?" };
+    expect((await api.updateTask(asRunOf(taskRun?.id ?? ""), task.ref, asked)).status).toBe(200);
+    sent = [];
+
+    await say(thread, "merge as is");
+    expect(notices().filter((frame) => frame.run_id === run.id)).toEqual([]);
   });
 
   it("gets an urgent one when a person asks for it elsewhere, and a plain one when an agent does", async () => {
@@ -3028,7 +3057,7 @@ describe("a turn that fails after the agent read what it was given (T-13)", () =
     // The third failure in a row is the limit here: Pier says so and stops.
     await readsThenFails(third?.id ?? "", task.ref);
     const workroom = await messagesOf(database.db, task.workroom_conversation_id);
-    expect(workroom.at(-1)?.content).toMatch(/^Run failed 3 times in a row \(.*\)\. Pier has stopped retrying the messages up to \[\d+\] here/);
+    expect(workroom.at(-1)?.content).toMatch(/^Run failed 3 times in a row, so Pier stopped\. .* The messages up to \[\d+\] here are not retried\.$/);
     sent = [];
     advance(60 * MINUTE);
     await orchestrator.reconcile();
@@ -3096,7 +3125,7 @@ describe("a turn that fails after the agent read what it was given (T-13)", () =
     // Given up after the third: nothing more starts, and the conversation was told.
     expect(await liveRuns()).toEqual([]);
     const dm = (await allRuns())[0]?.targetConversationId ?? "";
-    expect((await messagesOf(database.db, dm)).at(-1)?.content).toContain("Pier has stopped retrying");
+    expect((await messagesOf(database.db, dm)).at(-1)?.content).toContain("so Pier stopped.");
     advance(60 * MINUTE);
     await orchestrator.reconcile();
     expect(await liveRuns()).toEqual([]);
@@ -3236,6 +3265,226 @@ describe("a turn that fails after the agent read what it was given (T-13)", () =
     const next = (await liveRuns())[0];
     expect(next?.id).not.toBe(run?.id);
     expect(deliveries().at(-1)?.text).toContain("ended before it finished (its daemon restarted)");
+  });
+});
+
+const exits = (runId: string) =>
+  turnEnds(runId, "error", { errorClass: "runtime_exited", reason: "The runtime's process ended before the turn did." });
+/** What the conversation was told of failed Runs. */
+const failuresTold = async (conversationId: string) =>
+  (await messagesOf(database.db, conversationId)).map((message) => message.content).filter((content) => content.startsWith("Run failed"));
+const onlyLiveRunId = async () => (await liveRuns())[0]?.id ?? "";
+/** How long the Run that failed last waits to be done again, in ms. */
+const waitOfLastFailure = async () => ((await allRuns()).at(-1)?.retryAt?.getTime() ?? 0) - now.getTime();
+const liveRunFor = async (task: TaskDto) => (await liveRuns()).find((run) => run.taskId === task.id);
+/** A Task its agent claimed, with its Run at work. */
+async function inProgress(title: string): Promise<TaskDto> {
+  const task = await give({ title });
+  return changeTask(asRunOf((await runFor(task))?.id ?? ""), task, { status: "in_progress" });
+}
+/**
+ * Fails the Run `current` finds as often as Pier starts one anew, `limit` times at most. Says after how many seconds each
+ * next one started, looking every 5 seconds for at most ten minutes.
+ */
+async function failsEachTime(current: () => Promise<{ readonly id: string } | undefined>, fail: (runId: string) => Promise<unknown> = exits, limit = 12): Promise<number[]> {
+  const started: number[] = [];
+  let run = await current();
+  expect(run).toBeDefined();
+  for (let attempt = 0; attempt < limit && run !== undefined; attempt += 1) {
+    await fail(run.id);
+    run = undefined;
+    for (let waited = 0; waited <= 600 && run === undefined; waited += 5) {
+      if (waited > 0) advance(5_000);
+      await orchestrator.reconcile();
+      run = await current();
+      if (run !== undefined) started.push(waited);
+    }
+  }
+  return started;
+}
+
+describe("failures, counted where they happen (T-1076)", () => {
+  beforeEach(async () => {
+    build({ giveUpAfterFailures: 5 });
+    await database.db.update(runners).set({ config: { task_slots: 12 } }).where(eq(runners.id, workspace.runnerId));
+    await ready();
+  });
+
+  it("does again every one of ten turns cut short at the same moment, after one wait, with nobody saying anything", async () => {
+    const tasks: TaskDto[] = [];
+    for (let n = 1; n <= 10; n += 1) tasks.push(await inProgress(`Task ${n}`));
+    const cut = await liveRuns();
+    expect(cut).toHaveLength(10);
+
+    for (const run of cut) {
+      await exits(run.id);
+      advance(150);
+    }
+    expect(await liveRuns()).toEqual([]);
+    for (const task of tasks) {
+      expect(await failuresTold(task.workroom_conversation_id)).toEqual([
+        "Run failed (runtime_exited: The runtime's process ended before the turn did.). Pier will try again in 15 s.",
+      ]);
+    }
+
+    sent = [];
+    advance(15_000);
+    await orchestrator.reconcile();
+    expect(starts().map((frame) => frame.task_ref).toSorted()).toEqual(tasks.map((task) => task.ref).toSorted());
+    expect(await liveRuns()).toHaveLength(10);
+  });
+
+  it("gives up after the set number though the agent's turns elsewhere end well in between, which do not wait", async () => {
+    const failing = await inProgress("Always fails");
+    const well = await inProgress("Goes well");
+    let said = 0;
+    const started = await failsEachTime(() => liveRunFor(failing), async (runId) => {
+      await exits(runId);
+      said += 1;
+      sent = [];
+      await say(well.ref, `go on ${said}`);
+      expect(deliveries().map((frame) => frame.text.includes(`go on ${said}`))).toEqual([true]);
+      await turnEnds((await liveRunFor(well))?.id ?? "", "ok");
+    });
+    expect(started).toEqual([15, 30, 60, 120]);
+    expect((await failuresTold(failing.workroom_conversation_id)).at(-1)).toContain("Run failed 5 times in a row, so Pier stopped.");
+    expect(await failuresTold(well.workroom_conversation_id)).toEqual([]);
+  });
+
+  it.each([
+    ["waiting", { status: "waiting", waiting_on: "external" }],
+    ["done", { status: "done" }],
+  ])("waits and gives up the same on what is said while the Task is %s, read or not before the turn fails", async (_status, change) => {
+    for (const reads of [false, true]) {
+      const task = await inProgress(`Put away, ${reads ? "read" : "not read"}`);
+      await turnEnds((await liveRunFor(task))?.id ?? "", "ok");
+      await changeTask(workspace.owner, task, change);
+      for (const run of await liveRuns()) await orchestrator.handleFrame(workspace.runnerId, { type: "run:stopped", run_id: run.id, reason: "idle", usage: NO_USAGE });
+
+      await say(task.ref, "one more question");
+      const started = await failsEachTime(() => liveRunFor(task), (runId) => (reads ? readsThenFails(runId, task.ref) : exits(runId)));
+      expect(started).toEqual([15, 30, 60, 120]);
+      expect(await failuresTold(task.workroom_conversation_id)).toHaveLength(2);
+
+      // Said anew, it is a new attempt, counted from the start.
+      await say(task.ref, "and now?");
+      await exits((await liveRunFor(task))?.id ?? "");
+      expect((await failuresTold(task.workroom_conversation_id)).at(-1)).toContain("Pier will try again in 15 s.");
+    }
+  });
+
+  it("does not do again the turn that closed its Task and then failed, nor once the Task is reopened", async () => {
+    const task = await inProgress("Closes itself");
+    const run = await liveRunFor(task);
+    await changeTask(asRunOf(run?.id ?? ""), task, { status: "done", result: "All done." });
+    await exits(run?.id ?? "");
+    sent = [];
+    advance(10 * MINUTE);
+    await orchestrator.reconcile();
+    expect(starts()).toEqual([]);
+
+    expect((await api.call(workspace.owner.token, "POST", `/api/tasks/${task.ref}/reopen`, { body: { note: "One more thing." } })).status).toBe(200);
+    await orchestrator.reconcile();
+    expect(starts()).toHaveLength(1);
+    expect(deliveries().at(-1)?.text).not.toContain("ended before it finished");
+  });
+
+  it("counts neither a limit of the account's nor an earlier failure the agent has got past", async () => {
+    await say(channel, `${mention} first`);
+    await exits(await onlyLiveRunId());
+    expect(await waitOfLastFailure()).toBe(15_000);
+    advance(15_000);
+    await orchestrator.reconcile();
+    await limitReached(await onlyLiveRunId(), { resetsAt: new Date(now.getTime() + HOUR) });
+    advance(HOUR);
+    await orchestrator.reconcile();
+    await exits(await onlyLiveRunId());
+    // The second that counts.
+    expect(await waitOfLastFailure()).toBe(30_000);
+
+    advance(30_000);
+    await orchestrator.reconcile();
+    await turnEnds(await onlyLiveRunId(), "ok");
+    await say(channel, `${mention} second`);
+    await exits(await onlyLiveRunId());
+    expect(await waitOfLastFailure()).toBe(15_000);
+  });
+
+  it("starts the count over when part of a long turn done again went well", async () => {
+    await say(mention, "seed message");
+    const run = (await liveRuns())[0];
+    await turnEnds(run?.id ?? "", "ok");
+    await ownerWrites(run?.targetConversationId ?? "", 450, "chat");
+    await orchestrator.reconcile();
+    await exits(run?.id ?? "");
+    advance(15_000);
+    await orchestrator.reconcile();
+    await exits((await liveRuns())[0]?.id ?? "");
+    advance(30_000);
+    await orchestrator.reconcile();
+    // As much as one turn is given of it; the rest comes in the next, which fails again.
+    const part = (await liveRuns())[0]?.id ?? "";
+    await turnEnds(part, "ok");
+    await orchestrator.reconcile();
+    await exits(part);
+    expect(((await allRuns()).find((each) => each.id === part)?.retryAt?.getTime() ?? 0) - now.getTime()).toBe(15_000);
+  });
+
+  it("does not hold up the agent's other conversations, though they share its one Run outside Tasks", async () => {
+    await say(mention, "in private");
+    const dm = (await liveRuns())[0];
+    await exits(dm?.id ?? "");
+    await say(channel, `${mention} in the channel`);
+    expect(await liveRuns()).toMatchObject([{ targetConversationId: workspace.channelId, status: "starting" }]);
+    expect((await api.runs(workspace.owner)).body.queued).toMatchObject([{ reason: "backoff", conversation: { id: dm?.targetConversationId } }]);
+
+    // Its time come, it is served once the turn in the channel ends.
+    await turnEnds((await liveRuns())[0]?.id ?? "", "ok");
+    advance(15_000);
+    await orchestrator.reconcile();
+    expect(await liveRuns()).toMatchObject([{ targetConversationId: dm?.targetConversationId, status: "starting" }]);
+  });
+
+  it.each(["a Task", "a thread", "a channel", "a direct conversation"] as const)("tells the owner when it gives up in %s, with what to do", async (kind) => {
+    const [device] = await signedInDevices(database.db, workspace.ownerId, 1);
+    const pushed: unknown[] = [];
+    const transport: typeof fetch = async (_url, init) => {
+      pushed.push(openRecord(Buffer.from(init?.body as Uint8Array), device!.curve, device!.auth));
+      return new Response(null, { status: 201 });
+    };
+    let target: string = kind === "a direct conversation" ? mention : channel;
+    if (kind === "a thread") target = `${channel}:${(await api.send(workspace.owner, channel, { content: "a topic", force: true })).body.message.conv_seq}`;
+    if (kind === "a Task") target = (await give({ title: "Broken" })).ref;
+    else await say(target, `${mention} please`);
+    const conversationId = (await liveRuns())[0]?.targetConversationId ?? "";
+    await api.call(workspace.owner.token, "POST", "/api/inbox/read", { body: {} });
+    await failsEachTime(async () => (await liveRuns())[0]);
+
+    const notice = (await messagesOf(database.db, conversationId)).at(-1)?.content ?? "";
+    const begins = `Run failed 5 times in a row, so Pier stopped. Mention ${mention} here to try again.`;
+    expect(notice.startsWith(`${begins} @${workspace.owner.handle}: fix the cause first, if it still stands (runtime_exited: `), notice).toBe(true);
+    const entry = (await api.inbox(workspace.owner)).body.entries.find((each) => each.conversation.id === conversationId);
+    expect(entry).toMatchObject({ needs_me: true });
+    expect(JSON.stringify(entry)).toContain(begins);
+
+    pushed.length = 0;
+    await database.db.update(pushDeliveries).set({ dueAt: new Date(0) });
+    while (await deliverNextPush(database.db, transport)) { /* drain */ }
+    expect(JSON.stringify(pushed)).toContain(begins.slice(0, 80));
+
+    // Doing as it says starts it again.
+    await say(target, `${mention} again`);
+    expect(await liveRuns()).toMatchObject([{ targetConversationId: conversationId }]);
+  });
+
+  it("says what to do, and names no owner, where no owner sees it", async () => {
+    const other = await anotherAgent();
+    await say(mention, "between agents", other);
+    const run = (await liveRuns()).find((each) => each.agentId === workspace.agentId);
+    await failsEachTime(async () => (await liveRuns()).find((each) => each.agentId === workspace.agentId));
+    expect((await messagesOf(database.db, run?.targetConversationId ?? "")).at(-1)?.content).toContain(
+      `Mention ${mention} here to try again. Fix the cause first, if it still stands (runtime_exited: `,
+    );
   });
 });
 
@@ -3394,7 +3643,6 @@ describe("agents that watch a channel, and the others, on standby there (T-59)",
         watching: true,
         description: "Keeps the runtime in shape.",
         runtime: "claude",
-        wake_paused_until: null,
         usage_limit: null,
       });
       expect(byHandle.get(other.handle)).toMatchObject({ watching: false });
@@ -3408,9 +3656,7 @@ describe("agents that watch a channel, and the others, on standby there (T-59)",
       expect(await allRuns()).toEqual([]);
     });
 
-    it("says of an agent in the channel when its account waits for a limit, or its Runs kept failing", async () => {
-      // The members' list goes by the server's clock, not the orchestrator's.
-      await database.db.update(actors).set({ wakeBackoffUntil: new Date(Date.now() + 30 * MINUTE) }).where(eq(actors.id, workspace.agentId));
+    it("says of an agent in the channel when its account waits for a limit", async () => {
       await database.db.insert(credentialLimits).values({
         credentialKey: `${workspace.runnerId}/claude`,
         runnerId: workspace.runnerId,
@@ -3425,7 +3671,6 @@ describe("agents that watch a channel, and the others, on standby there (T-59)",
 
       const agent = (await members()).find((member) => member.handle === workspace.agent.handle);
 
-      expect(agent?.wake_paused_until).not.toBeNull();
       expect(agent?.usage_limit).toMatchObject({ runtime: "claude", failure: "quota" });
     });
   });

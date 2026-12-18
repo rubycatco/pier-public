@@ -81,7 +81,7 @@ A message someone else writes in the workroom still wakes you. Task changes (a n
 
 An approval answered in words ("Not approved: the owner wants to discuss") approved nothing: reply, and ask again if need be.
 
-A person often answers in a plain message instead of with the answer button. That is not an answer to Pier: the Task still shows as waiting on them, and your pull request's checks and reviews are recorded in the workroom but wake nobody (`pier manual wakes`). Pier points this out below their message whenever it is given to you. If it lets you go on, move the Task back to in progress before you go on: results you have not read yet then wake you; ones you already read are not sent again. If it asks you something, reply and leave it waiting.
+A person often answers in a plain message instead of with the answer button, in the workroom or under the question where the Task reports (Pier brings that one to the workroom, quoted: answer them there). That is not an answer to Pier: the Task still shows as waiting on them, and your pull request's checks and reviews are recorded in the workroom but wake nobody (`pier manual wakes`). Pier points this out below their message whenever it is given to you. If it lets you go on, move the Task back to in progress before you go on: results you have not read yet then wake you; ones you already read are not sent again. If it asks you something, reply and leave it waiting.
 
 ## When nothing would bring you back
 

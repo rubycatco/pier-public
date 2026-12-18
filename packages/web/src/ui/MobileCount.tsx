@@ -4,7 +4,6 @@ const TONES = {
   unread: "bg-ink-800 text-white dark:bg-ink-200 dark:text-ink-950",
   mention: "bg-red-600 text-white",
   action: "bg-signal-700 text-white dark:bg-signal-300 dark:text-ink-950",
-  working: "bg-working/10 text-working dark:bg-working/15",
 };
 
 /** Tabs and DM tiles include the count in their own accessible name. Only full rows need a separate label. */
@@ -20,15 +19,17 @@ export function MobileCount({
   readonly label?: string | undefined;
 }) {
   const compact = label === undefined;
+  // In a narrow tab, keep the count and the red mention tone when the prefix would cover the icon.
+  const prefix = capped ? "@max-[4.75rem]/tab:hidden" : count >= 10 ? "@max-[4rem]/tab:hidden" : undefined;
   return (
     <span
       aria-hidden={compact}
       aria-label={label}
       className={`inline-flex shrink-0 items-center justify-center rounded-full px-1 font-semibold tabular-nums ${TONES[tone]} ${
-        compact ? "min-w-4 text-[10px] leading-[15px]" : "min-w-4.5 text-[11px] leading-4.5"
+        compact ? "min-w-4 text-[10px] leading-[15px] @max-[5.25rem]/tab:px-0.5 @max-[3.75rem]/tab:px-px" : "min-w-4.5 text-[11px] leading-4.5"
       }`}
     >
-      {tone === "mention" && (compact ? "@" : "@ ")}
+      {tone === "mention" && (compact ? <span className={prefix}>@</span> : "@ ")}
       {count}
       {capped && "+"}
     </span>

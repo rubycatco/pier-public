@@ -322,24 +322,19 @@ describe("a request about Docs", () => {
 });
 
 describe("a request about wake traces", () => {
-  it("reads one message's trace and lists the newest traces with optional filters and cursor", async () => {
+  it("reads a message trace for receipts and pages through a workroom's traces for Flow", async () => {
     const fetchMock = answering(200, { traces: [], next_before: null });
     const api = createApi("t", { fetch: fetchMock });
-
+    const room = { conversationId: "1b4e28ba-2fa1-41d2-883f-0016d3cca427", limit: 500 };
     await api.messageTrace("m/1");
-    await api.debugTraces();
-    await api.debugTraces({
-      agent: "max",
-      conversationId: "1b4e28ba-2fa1-41d2-883f-0016d3cca427",
-      runId: "2c5f39cb-3fb2-42e3-994f-1127e4ddb538",
-      before: "2026-12-07T08:00:00.000Z_12",
-      limit: 50,
-    });
+    await api.debugTraces(room);
+    await api.debugTraces({ ...room, before: "2026-12-07T08:00:00.000Z_12" });
 
+    const path = `/api/debug/traces?conversation_id=${room.conversationId}`;
     expect(requestOf(fetchMock, 0)).toMatchObject({ path: "/api/debug/messages/m%2F1/trace", method: "GET" });
-    expect(requestOf(fetchMock, 1)).toMatchObject({ path: "/api/debug/traces", method: "GET" });
+    expect(requestOf(fetchMock, 1)).toMatchObject({ path: `${path}&limit=500`, method: "GET" });
     expect(requestOf(fetchMock, 2)).toMatchObject({
-      path: "/api/debug/traces?agent=max&conversation_id=1b4e28ba-2fa1-41d2-883f-0016d3cca427&run_id=2c5f39cb-3fb2-42e3-994f-1127e4ddb538&before=2026-12-07T08%3A00%3A00.000Z_12&limit=50",
+      path: `${path}&before=2026-12-07T08%3A00%3A00.000Z_12&limit=500`,
       method: "GET",
     });
   });

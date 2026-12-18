@@ -118,14 +118,21 @@ export function queryRefresherOf(queries: QueryClient): QueryRefresher {
   return refresher;
 }
 
+/** Exact so a change of a background process's links does not fetch every agent's Run history. */
+export const LIVE_RUNS = { queryKey: ["runs"], exact: true } as const;
+
+/** A query and all the more specific queries with the same prefix. */
+export const queryPrefix = (...queryKey: string[]): QueryFilters => ({ queryKey });
+
 /** A profile change affects rosters, archived agents, detail cards and the usage table. */
 export function refreshActorQueries(refresher: QueryRefresher): Promise<void> {
   return refresher.refresh(
-    { queryKey: ["actors"] },
-    { queryKey: ["me"] },
-    { queryKey: ["manage", "members"] },
-    { queryKey: ["manage", "agents"] },
-    { queryKey: ["runs", "agent"] },
-    { queryKey: ["runs", "workspace-usage"] },
+    queryPrefix("actors"),
+    queryPrefix("me"),
+    queryPrefix("manage", "members"),
+    queryPrefix("manage", "agents"),
+    LIVE_RUNS,
+    queryPrefix("runs", "agent"),
+    queryPrefix("runs", "workspace-usage"),
   );
 }

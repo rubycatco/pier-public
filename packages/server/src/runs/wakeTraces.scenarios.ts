@@ -11,7 +11,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { actors, readStates, runners, runs, wakeTraces } from "../db/schema.ts";
+import { readStates, runners, runs, wakeTraces } from "../db/schema.ts";
 import { createActor, emptyDatabase, joinConversation, runsOf, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
@@ -205,10 +205,11 @@ export function describeWakeTraces(where: string, open: () => Promise<{ readonly
     it("records a wait each time its reason changes, and not on every pass", async () => {
       await machineFull();
       const asked = await say(channel, `${mention} hello`);
-      await database.db
-        .update(actors)
-        .set({ wakeBackoffUntil: new Date(now.getTime() + MINUTE) })
-        .where(eq(actors.id, workspace.agentId));
+      // A turn of its there failed and waits to be done again.
+      await database.db.insert(runs).values({
+        agentId: workspace.agentId, runnerId: workspace.runnerId, targetConversationId: workspace.channelId,
+        status: "failed", startedAt: now, endedAt: now, turnFrom: 0, retryThrough: 1, retryAt: new Date(now.getTime() + MINUTE), failureReason: "it broke",
+      });
       await orchestrator.reconcile();
       await orchestrator.reconcile();
       advance(2 * MINUTE);
@@ -366,6 +367,36 @@ export function describeWakeTraces(where: string, open: () => Promise<{ readonly
       const said = await say(channel, "morning, all");
       expect(steps(await traceOf(said))).toEqual(["broadcast_unread_only"]);
       expect(traced).toBeGreaterThan(0);
+    });
+
+    it("a person's reply passed to the Task reporting in its thread names that Task's Run, and is no channel chatter", async () => {
+      const topic = await api.send(workspace.owner, channel, { content: "Deploy it if no issues", force: true });
+      const seq = topic.body.message.conv_seq;
+      const task = (await api.createTask(workspace.owner, { title: "Deploy", assignee: workspace.agent.handle, from_message: { target: channel, seq } })).body.task;
+      await orchestrator.reconcile();
+      const taskRun = (await runsOf(database.db)).find((run) => run.taskId === task.id);
+      if (taskRun === undefined) throw new Error("no Run for the Task");
+      await turnEnds(taskRun.id);
+      await orchestrator.reconcile();
+
+      const reply = await say(`${channel}:${seq}`, "Hold on");
+      const trace = await traceOf(reply);
+      expect(steps(trace)).toEqual(["delivered"]);
+      expect(trace[0]).toMatchObject({ agent_handle: workspace.agent.handle, run_id: taskRun.id });
+    });
+
+    it("a person's reply passed to a Task that waits for a slot says what it waits for", async () => {
+      await machineFull();
+      const topic = await api.send(workspace.owner, channel, { content: "Deploy it if no issues", force: true });
+      const seq = topic.body.message.conv_seq;
+      await api.createTask(workspace.owner, { title: "Deploy", assignee: workspace.agent.handle, from_message: { target: channel, seq } });
+      await orchestrator.reconcile();
+
+      const reply = await say(`${channel}:${seq}`, "Hold on");
+      const trace = await traceOf(reply);
+      expect(steps(trace)).toEqual(["waiting no_slot"]);
+      expect(trace[0]).toMatchObject({ agent_handle: workspace.agent.handle });
+      expect(trace[0]?.source_message_ids).toContain(reply);
     });
 
     it("a message too many hops from a person's says whom it did not wake", async () => {

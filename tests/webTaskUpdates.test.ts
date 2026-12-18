@@ -30,7 +30,7 @@ describeWeb("Task updates in a direct conversation", () => {
       const ref = `T-${made.number}`;
       await append(`${ref} is done: 修复刷新按钮闪烁\n${result}`, ref);
       await append("Run failed (connection lost). Pier will try again in 15 s.");
-      await append("Run failed 3 times in a row (connection lost). Pier has stopped retrying; a new message starts a new attempt.");
+      await append(`Run failed 5 times in a row, so Pier stopped. Mention @${agent.handle} here to try again. Fix the cause first, if it still stands (connection lost). The messages up to [1] here are not retried.`);
       await append(`T-21 is done: Sidebar\n${"可在手机上展开左侧栏查看所有任务".repeat(12)}`, "T-21");
       await append("T-22 was canceled: Duplicated", "T-22");
       return ref;
@@ -57,7 +57,7 @@ describeWeb("Task updates in a direct conversation", () => {
       expect(await row.getByText("Verified on WebKit.").count()).toBe(0);
 
       expect(await page.locator('li[data-conv-seq="3"]').innerText()).toContain("try again");
-      expect(await page.locator('li[data-conv-seq="4"]').innerText()).toContain("stopped retrying");
+      expect(await page.locator('li[data-conv-seq="4"]').innerText()).toContain("so Pier stopped");
       // Each ending has a row of its own, unfolded (T-938).
       expect(await page.locator('li[data-conv-seq="6"]').innerText()).toMatch(/T-22\s*Canceled/);
       const chinese = page.getByRole("button", { name: "Show details for T-21" });

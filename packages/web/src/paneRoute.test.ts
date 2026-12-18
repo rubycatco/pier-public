@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detailHash, managePaneHash, paneHref, paneRoute, traceHash } from "./paneRoute.ts";
+import { detailHash, managePaneHash, paneHref, paneRoute } from "./paneRoute.ts";
 
 describe("Workspace pane links", () => {
   const id = "db0bd255-3a54-44fa-aea3-b652967eaa17";
@@ -26,18 +26,18 @@ describe("Workspace pane links", () => {
     expect(paneRoute("#/board?by=work&task=T-8")).toMatchObject({ base: "#/board?by=work", open: true, task: "T-8" });
   });
 
-  it("recovers the source, the destination section or reply and the trace after a reload", () => {
+  it("recovers the source and the destination section or reply after a reload", () => {
     const base = "#/d/D-9?section=a";
     const doc = detailHash(base, "#/d/D-2?section=x%20y");
-    expect(paneRoute(traceHash(doc, id))).toMatchObject({
-      base, trace: id, withoutTrace: doc, detail: { kind: "doc", ref: "D-2", section: "x y" },
+    expect(paneRoute(doc)).toMatchObject({
+      base, detail: { kind: "doc", ref: "D-2", section: "x y" },
     });
     expect(paneRoute(paneHref("#/activity", "#/c/desk%3A3?m=2")!)).toMatchObject({
       base: "#/activity", detail: { target: "#desk:3", message: 2 },
     });
     expect(paneRoute(paneHref(base, "#/t/T-8")!)).toMatchObject({ base, task: "T-8", detail: undefined });
-    expect(paneRoute(traceHash("#/board?task=T-8", id))).toMatchObject({
-      base: "#/board", task: "T-8", trace: id, withoutTrace: "#/board?task=T-8",
+    expect(paneRoute(`#/board?task=T-8&trace=${id}`)).toMatchObject({
+      base: "#/board", task: "T-8",
     });
   });
 
@@ -67,7 +67,7 @@ describe("Workspace pane links", () => {
   });
 
   it("ignores invalid or nested destinations and unrelated pages", () => {
-    for (const hash of ["#/board?trace=broken", "#/board?pane=//example.org", "#/activity?pane=/t/nope",
+    for (const hash of [`#/board?trace=${id}`, "#/board?pane=//example.org", "#/activity?pane=/t/nope",
       "#/activity?pane=/c/general%3Fdetails%3D1", "#/settings?pane=/d/D-2"]) {
       expect(paneRoute(hash).open).toBe(false);
     }

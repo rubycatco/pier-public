@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loadedThreads, MAX_PREVIEW_BATCH, THREADS_LISTED_CAP, previewBatches, previewLines, previewStamp, type CachedPreview } from "./threadPreviews.ts";
+import { loadedThreads, pageThreads, MAX_PREVIEW_BATCH, THREADS_LISTED_CAP, previewBatches, previewLines, previewStamp, type CachedPreview } from "./threadPreviews.ts";
 
 const listedOf = (entries: readonly [number, number, string | null][]) =>
   new Map(entries.map(([seq, chat, at]) => [seq, { replies: chat, chat_replies: chat, last_reply_at: at }]));
@@ -8,6 +8,18 @@ const ended = { seq: 5, task_ref: "T-9", status: "done", text: "44px on phones."
 const loaded = (...seqs: number[]) => seqs.map((conv_seq) => ({ conv_seq }));
 
 describe("reply previews (T-655)", () => {
+  it("uses the page preview immediately and fetches only when the live thread is newer", () => {
+    const last = { sender_handle: "ada", text: "The screenshot looks good." };
+    const thread = { seq: 2, target: "#general:2", replies: 5, chat_replies: 4, last_reply_at: "2026-12-18T12:00:00Z" };
+    const summaries = [{ ...thread, latest_replies: [last], latest_report: ended }];
+    for (const replies of [undefined, 4, 5, 6]) {
+      const { listed, previews } = pageThreads(summaries, replies === undefined ? null : { threads: [{ ...thread, replies }] });
+      expect(listed.get(2)?.replies).toBe(Math.max(5, replies ?? 0));
+      expect(previews.get(2)).toMatchObject({ replies: [last], report: ended });
+      expect(previewBatches(listed, previews)).toEqual(replies === 6 ? [[2]] : []);
+    }
+  });
+
   it("fetches only loaded threads with replies whose preview is missing or out of date, newest first", () => {
     const listed = listedOf([
       [40, 3, "2026-12-14T09:00:00.000Z"],

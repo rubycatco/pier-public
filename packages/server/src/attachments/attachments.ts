@@ -23,7 +23,7 @@ import { join } from "node:path";
 import { Readable, Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
 
-import { and, eq, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, or, type SQL } from "drizzle-orm";
 import type { Hono } from "hono";
 
 import {
@@ -54,7 +54,7 @@ import { attachments, conversations } from "../db/schema.ts";
 import { AttachmentNotFoundError, AttachmentTooLargeError, ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
-import { previewFilename, previewKeyOf, previewMaker, wantsPreview } from "./preview.ts";
+import { pictureSize, previewFilename, previewKeyOf, previewMaker, wantsPreview, type PictureSize } from "./preview.ts";
 import type { FileStore } from "./store.ts";
 
 type Row = typeof attachments.$inferSelect;
@@ -154,7 +154,14 @@ async function uploadTarget(tx: DbTx, uploader: Actor, to: string) {
 export async function createAttachment(
   tx: DbTx,
   uploader: Actor,
-  upload: { readonly to: string; readonly filename: string; readonly mime: string; readonly stored: Stored },
+  upload: {
+    readonly to: string;
+    readonly filename: string;
+    readonly mime: string;
+    readonly stored: Stored;
+    /** A picture's size, as read from its header (`pictureSize`). */
+    readonly size?: PictureSize | undefined;
+  },
 ): Promise<AttachmentDto> {
   const conversation = await uploadTarget(tx, uploader, upload.to);
   await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
@@ -169,6 +176,7 @@ export async function createAttachment(
       sizeBytes: upload.stored.size,
       storageKey: upload.stored.key,
       createdBy: uploader.id,
+      ...(upload.size === undefined ? {} : { width: upload.size.width, height: upload.size.height }),
     })
     .returning();
   if (row === undefined) throw new Error("INSERT ... RETURNING produced no row");
@@ -176,10 +184,14 @@ export async function createAttachment(
 }
 
 /**
- * The attachment, when it exists and the actor sees the conversation it belongs to. The owner signed in to the web
- * page also gets one that belongs to a direct conversation of two others, or a thread under one, which they may read
- * (`observable`); one that belongs to a Task's or a Doc's conversation goes by `visibleTo` alone.
+ * Whether the actor may see an attachment, with the conversation it belongs to joined as `conversations` and that
+ * one's root as `root`: when the actor sees that conversation. The owner signed in to the web page also sees one that
+ * belongs to a direct conversation of two others, or a thread under one, which they may read (`observable`); one that
+ * belongs to a Task's or a Doc's conversation goes by `visibleTo` alone.
  */
+const attachmentVisibleTo = (actor: Actor): SQL | undefined => (isOwnerWebSession(actor) ? or(visibleTo(actor.id), observable) : visibleTo(actor.id));
+
+/** The attachment, when it exists and the actor may see it (`attachmentVisibleTo`). */
 export async function findAttachment(db: DbPool, actor: Actor, id: string): Promise<Row> {
   if (!isUuid(id)) throw new AttachmentNotFoundError(id);
   const [row] = await db
@@ -187,10 +199,36 @@ export async function findAttachment(db: DbPool, actor: Actor, id: string): Prom
     .from(attachments)
     .innerJoin(conversations, eq(conversations.id, attachments.conversationId))
     .innerJoin(root, isRootOfConversation)
-    .where(and(eq(attachments.id, id.toLowerCase()), isOwnerWebSession(actor) ? or(visibleTo(actor.id), observable) : visibleTo(actor.id)))
+    .where(and(eq(attachments.id, id.toLowerCase()), attachmentVisibleTo(actor)))
     .limit(1);
   if (row === undefined) throw new AttachmentNotFoundError(id);
   return row.attachment;
+}
+
+/** At most this many attachments' sizes are looked up for one page of messages. */
+const MAX_SIZED_LINKS = 200;
+const ATTACHMENT_LINK = /\/api\/attachments\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/gi;
+
+/**
+ * The size of each picture the texts link to that the actor may see (`attachmentVisibleTo`) and whose size was kept
+ * on upload, by attachment id (T-1133): what a page needs to keep the pictures' places before they load. One query
+ * for the first `MAX_SIZED_LINKS` linked attachments; no file is read.
+ */
+export async function linkedPictureSizes(db: DbPool, actor: Actor, texts: readonly string[]): Promise<Record<string, PictureSize>> {
+  const ids = new Set<string>();
+  for (const text of texts) {
+    for (const [, id] of text.matchAll(ATTACHMENT_LINK)) if (id !== undefined && ids.size < MAX_SIZED_LINKS) ids.add(id.toLowerCase());
+  }
+  if (ids.size === 0) return {};
+  const rows = await db
+    .select({ id: attachments.id, width: attachments.width, height: attachments.height })
+    .from(attachments)
+    .innerJoin(conversations, eq(conversations.id, attachments.conversationId))
+    .innerJoin(root, isRootOfConversation)
+    .where(and(inArray(attachments.id, [...ids]), isNotNull(attachments.width), attachmentVisibleTo(actor)));
+  const sizes: Record<string, PictureSize> = {};
+  for (const { id, width, height } of rows) if (width !== null && height !== null) sizes[id] = { width, height };
+  return sizes;
 }
 
 /**
@@ -221,6 +259,9 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
     await db.transaction((tx) => uploadTarget(tx, c.var.actor, to.trim()));
     const received = await receiveBytes(store.incoming, c.req.raw.body);
     const stored = { key: received.key, size: received.size };
+    const mime = mimeOf(c.req.header("content-type"));
+    // Read from the header only, before the file goes to the store: the page keeps a picture's place by it (T-1133).
+    const size = await pictureSize(received.temporary, mime);
     // Putting the file in place, recording it, and taking it away again when that is refused happen for one
     // upload of these bytes at a time: otherwise one upload's cleanup could remove the file another just recorded.
     const attachment = await underLock(received.key, async () => {
@@ -231,8 +272,9 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
           createAttachment(tx, c.var.actor, {
             to: to.trim(),
             filename: cleanFilename(c.req.query("name")),
-            mime: mimeOf(c.req.header("content-type")),
+            mime,
             stored,
+            size,
           }),
         );
       } catch (error) {

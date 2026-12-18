@@ -55,11 +55,11 @@ import {
 } from "../docs/toc.ts";
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { selectedQuote } from "../docs/docSelection.ts";
+import { useCommentPassageMarks } from "./useCommentPassageMarks.ts";
 import { docSelectionOffer } from "../docs/docCommentPopup.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { originList } from "../docs/visits.ts";
-import { richBlockFor } from "../messages/richBlocks.tsx";
-import { Markdown, type DocReadingOptions } from "../messages/Markdown.tsx";
+import { Markdown, preloadRichBlocks, type DocReadingOptions } from "../messages/Markdown.tsx";
 import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForDocLinks, hashForTarget, isPlainLeftClick, navigateHash, switchViewInPlace, switchViewOnClick } from "../routes.ts";
@@ -118,6 +118,8 @@ import { Who } from "./Who.tsx";
 
 // CodeMirror is most of the page's code: fetched the first time someone edits.
 const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
+// A Doc's Task views and html blocks draw with it, not a moment after.
+preloadRichBlocks();
 
 const STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 
@@ -291,6 +293,8 @@ export function DocPage({
   const [topTocOpen, setTopTocOpen] = useState(false);
   const [copiedSlug, setCopiedSlug] = useState<string | undefined>(undefined);
   const [highlight, setHighlight] = useState<ActiveHighlight | undefined>(undefined);
+  /** The comment a reader opened from its mark in the text: its card and passage stay marked until another is picked. */
+  const [activeComment, setActiveComment] = useState<number | undefined>(undefined);
 
   const commentsButtonRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
@@ -396,6 +400,8 @@ export function DocPage({
     () => createDocReadingScope(outline, openAnchoredComments),
     [outline, openAnchoredComments],
   );
+
+  useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, editing === undefined && !previewOpen);
 
   const syncProseSelection = useCallback(() => {
     const prose = proseRef.current;
@@ -586,6 +592,7 @@ export function DocPage({
   const onSelectCommentBadge = useCallback(
     (commentNumber: number) => {
       flashHighlight({ commentNumber });
+      setActiveComment(commentNumber);
       if (commentsCollapsed) {
         pendingCommentScrollRef.current = commentNumber;
         setTopTocOpen(false);
@@ -608,8 +615,10 @@ export function DocPage({
       if (phone) setCommentsCollapsed(true);
       scrollTargetIntoReadingView(target, "center");
       flashHighlight({ blockId });
+      const quoted = openAnchoredComments.find((comment) => comment.start === start && comment.end === end);
+      if (quoted !== undefined) setActiveComment(quoted.number);
     },
-    [flashHighlight, readingScope, scrollTargetIntoReadingView, phone, setCommentsCollapsed],
+    [flashHighlight, readingScope, scrollTargetIntoReadingView, phone, setCommentsCollapsed, openAnchoredComments],
   );
 
   /** Opens the comments pane at its new comment, as `Continue` does for a comment on the whole Doc. */
@@ -644,7 +653,6 @@ export function DocPage({
       highlightedHeadingSlug: highlight?.headingSlug,
       onCopySectionLink,
       onSelectComment: onSelectCommentBadge,
-      richBlock: richBlockFor,
     }),
     [
       copiedSlug,
@@ -934,7 +942,7 @@ export function DocPage({
                     <footer data-doc-colophon className="doc-print-colophon">
                       {formatDocPrintColophon(info)}
                     </footer>
-                    <ReferencedIn refText={info.ref} className="mx-auto mt-8 max-w-[51rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
+                    <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
                   </article>
                 </div>
                 <DocSelectionComments
@@ -981,6 +989,7 @@ export function DocPage({
             newComment={newComment}
             editing={editing !== undefined}
             highlightedCommentNumber={highlight?.commentNumber}
+            activeCommentNumber={activeComment}
             landingComment={landingComment}
             onJumpToQuote={onJumpToQuote}
             onJumpToSection={(slug) => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true })}
@@ -1016,7 +1025,7 @@ function DocMasthead({
   return (
     <div
       data-doc-masthead
-      className="mx-auto mb-2.5 max-w-[51rem] font-sans md:mb-3.5"
+      className="mx-auto mb-4 max-w-[43rem] font-sans md:mb-5"
     >
       {unsavedDraft !== undefined && (
         <div
@@ -1039,7 +1048,7 @@ function DocMasthead({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-ink-200/80 pb-2 text-xs text-ink-500 md:pb-2.5 dark:border-ink-800 dark:text-ink-400">
+      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
         <DocFolderBreadcrumb
           folder={info.folder ?? null}
           status={info.status === "archived" ? "archived" : undefined}
@@ -1113,7 +1122,7 @@ function DocMasthead({
       {showTitle && (
         <p
           data-doc-masthead-title
-          className="mt-3 font-reading text-2xl leading-[1.3] font-semibold break-words text-ink-950 sm:text-[1.75rem] dark:text-ink-50"
+          className="mt-4 border-b border-ink-200 pb-4 font-reading text-[1.5rem] leading-[1.3] text-balance font-semibold tracking-[-0.01em] break-words text-ink-950 sm:text-[2rem] dark:border-ink-800 dark:text-ink-50"
         >
           {info.title}
         </p>
@@ -1401,6 +1410,8 @@ interface CommentsProps {
   /** While the text is being edited, drafts are published by saving it. */
   readonly editing: boolean;
   readonly highlightedCommentNumber?: number | undefined;
+  /** The comment opened from its mark in the text. */
+  readonly activeCommentNumber?: number | undefined;
   onJumpToQuote(start: number, end: number): void;
   onJumpToSection(slug: string): void;
 }
@@ -1420,6 +1431,7 @@ function Comments({
   newComment,
   editing,
   highlightedCommentNumber,
+  activeCommentNumber,
   landingComment,
   onJumpToQuote,
   onJumpToSection,
@@ -1500,6 +1512,7 @@ function Comments({
             busy={busy}
             editing={editing}
             highlighted={highlightedCommentNumber === thread.root.number}
+            active={activeCommentNumber === thread.root.number}
             onJumpToQuote={onJumpToQuote}
             onJumpToSection={onJumpToSection}
             act={act}
@@ -1530,6 +1543,7 @@ function Comments({
               busy={busy}
               editing={editing}
               highlighted={highlightedCommentNumber === thread.root.number}
+              active={activeCommentNumber === thread.root.number}
               onJumpToQuote={onJumpToQuote}
               onJumpToSection={onJumpToSection}
               act={act}
@@ -1584,6 +1598,7 @@ interface ThreadViewProps {
   readonly busy: boolean;
   readonly editing: boolean;
   readonly highlighted: boolean;
+  readonly active: boolean;
   onJumpToQuote(start: number, end: number): void;
   onJumpToSection(slug: string): void;
   act(work: Promise<unknown>, after?: () => void): void;
@@ -1597,6 +1612,7 @@ function ThreadView({
   busy,
   editing,
   highlighted,
+  active,
   onJumpToQuote,
   onJumpToSection,
   act,
@@ -1616,7 +1632,9 @@ function ThreadView({
     ? "border-dashed border-amber-400/90 bg-amber-50/40 dark:border-amber-500/55 dark:bg-amber-950/20"
     : isResolved
       ? "border-ink-200/70 bg-ink-50/65 opacity-80 dark:border-ink-800/75 dark:bg-ink-900/55"
-      : "border-ink-200/90 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-900";
+      : active
+        ? "border-signal-400/90 bg-white shadow-sm ring-1 ring-signal-400/40 dark:border-signal-500/70 dark:bg-ink-900 dark:ring-signal-500/30"
+        : "border-ink-200/90 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-900";
 
   return (
     <article
@@ -1680,12 +1698,6 @@ function ThreadView({
             className={comment.reply_to === null ? "" : "mt-2.5 border-t border-ink-100 pt-2 dark:border-ink-800"}
           >
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-500 dark:text-ink-400">
-              <Avatar
-                handle={comment.author}
-                agent={actor?.kind === "agent"}
-                size="tiny"
-                seed={actor?.avatar_seed}
-              />
               <Who handle={comment.author} className="min-w-0 font-medium break-words text-ink-900 dark:text-ink-100" />
               {actor?.kind === "agent" && <AgentTag />}
               <span>{formatTime(comment.created_at)}</span>

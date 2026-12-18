@@ -4,6 +4,7 @@ import type { ActorDto } from "./actors.ts";
 import type { ConversationBackgroundDto } from "./background.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
+import type { RunContextReading } from "./usage.ts";
 import type { ActiveRunStatus, RunStatus } from "./vocabulary.ts";
 
 export interface RunDto {
@@ -73,6 +74,8 @@ export interface RunLogsResponse {
   readonly first: number;
   readonly entries: readonly RunLogEntry[];
   readonly total: number;
+  /** How full the Run's context is, while its session is open on its machine and its runtime has said; absent otherwise. */
+  readonly context?: RunContextReading | undefined;
 }
 
 /**
@@ -101,7 +104,7 @@ export interface CredentialLimitDto {
  * - `no_runner`: the agent has no runtime or machine set, and cannot be woken.
  * - `runner_offline`: its machine is not connected, or is shutting down.
  * - `runner_paused`: its machine is connected but paused (`paused_by`), and is given no new work until it is resumed.
- * - `backoff`: its Runs kept failing; it is tried again at `until`.
+ * - `backoff`: its last Run in the conversation failed; it is tried again at `until`.
  * - `usage_limit`: the account of its runtime on its machine waits for a limit (see `limits`).
  * - `no_slot`: as many Runs as the machine allows for the runtime are at work (`held_by`).
  * - `no_task_slot`: as many Runs of Tasks as the machine allows are at work (`held_by`); the last slot is kept for what is not a Task.
@@ -182,8 +185,6 @@ export interface AgentDetailsResponse {
     /** The machine its Runs start on; null when none is set. */
     readonly runner_name: string | null;
     readonly created_at: string;
-    /** Set while the agent is not woken because its Runs kept failing: when it is tried again. */
-    readonly wake_paused_until: string | null;
     /**
      * Set while the account of its runtime on its machine waits for a limit. Absent from a server older than this.
      */

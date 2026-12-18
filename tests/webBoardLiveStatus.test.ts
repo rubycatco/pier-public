@@ -7,10 +7,7 @@
  * - Flags only agent-assigned `in_progress` Tasks with `Nothing set to bring it back` when all live signals
  *   are confirmed empty; never flags `Asking @agent` (`waiting`), human-assigned
  *   Tasks, older-server payloads omitting queue state, or stale cached empty arrays after a query failure.
- * - Lists a Task nobody works on until its wake under Other work, as coming back, including when the wake is due.
- * - Says a question to an agent is being worked on while that agent has a Run in the workroom, and folds a Task that
- *   only waits for a repeating wake under Back later (D-166).
- * The default Board is the desk (T-1013): Waiting on you, Nobody on it (`nobody`), then Other work (`work`).
+ * - Follows work between Waiting, Working and Upcoming without changing who has the next move.
  */
 
 import { expect } from "vitest";
@@ -35,7 +32,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     });
 
     const { task: taskA } = await api<TaskResponse>("POST", "/api/tasks", {
-      title: "T-201 lifecycle card with wake",
+      title: "Check the staging server and compare the latest preview to the previous release",
       assignee: workspace.agent.handle,
     });
     await api("PATCH", `/api/tasks/${taskA.ref}`, { status: "in_progress" });
@@ -45,6 +42,12 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       assignee: workspace.agent.handle,
     });
     await api("PATCH", `/api/tasks/${taskB.ref}`, { status: "in_progress" });
+
+    const { task: dependent } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Record the results of comparing the two previews in the release summary",
+      assignee: workspace.agent.handle,
+      depends_on: [taskA.ref],
+    });
 
     const { task: taskAsking } = await api<TaskResponse>("POST", "/api/tasks", {
       title: "T-201 waiting on another agent",
@@ -212,7 +215,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const cardIn = (column: string, ref: string) =>
         page.locator(`section[aria-labelledby="board-column-${column}"] [data-task-card="${ref}"]`);
       const ball = (ref: string) => card(ref).getAttribute("data-ball");
-      await expect.poll(async () => cardIn("work", taskA.ref).count()).toBe(1);
+      await expect.poll(async () => cardIn("upcoming", taskA.ref).count()).toBe(1);
       expect(await ball(taskA.ref)).toBe("time");
       expect(await cardIn("nobody", taskB.ref).count()).toBe(1);
 
@@ -221,7 +224,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Back ");
 
       // A question is under way and never says nobody is on it.
-      const waitingColumn = page.locator('section[aria-labelledby="board-column-work"]');
+      const waitingColumn = page.locator('section[aria-labelledby="board-column-waiting"]');
       await expect.poll(async () => (await waitingColumn.textContent()) ?? "").toContain(taskAsking.ref);
       expect(await liveSlot(taskAsking.ref).count()).toBe(0);
       expect((await card(taskAsking.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
@@ -232,7 +235,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       // The workroom changes while the Board is open. A PR event has no corresponding Task status change.
       hasPr = true;
       await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh PR evidence." });
-      await expect.poll(() => cardIn("work", taskB.ref).count()).toBe(1);
+      await expect.poll(() => cardIn("upcoming", taskB.ref).count()).toBe(1);
       expect(await card(taskB.ref).textContent()).toContain("PR #274 · CI/review");
       expect(await ball(taskB.ref)).toBe("pr");
       hasPr = false;
@@ -260,7 +263,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Due now");
       // Due is still coming back until a Run starts.
       expect(await ball(taskA.ref)).toBe("time");
-      expect(await cardIn("work", taskA.ref).count()).toBe(1);
+      expect(await cardIn("upcoming", taskA.ref).count()).toBe(1);
 
       // Step 3: Wake fired and queued because task slots are full -> shows `Waiting for a slot`.
       wakesPayload = { wakes: [] };
@@ -313,22 +316,40 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("working");
       expect((await card(taskA.ref).textContent()) ?? "").toContain("Running pnpm test");
       expect(await card(taskA.ref).locator('[role="status"]').count()).toBeGreaterThanOrEqual(1);
+      // Short statuses use the right edge so long titles fit in Working and Waiting.
+      for (const task of [taskA, dependent]) {
+        const line = card(task.ref);
+        const title = line.locator("[data-task-card]");
+        expect(await title.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
+        expect((await line.locator(".overview-status").boundingBox())!.x).toBeGreaterThan((await line.locator(".overview-who").boundingBox())!.x);
+      }
       // nobody is still on taskB (even with an idle Run).
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("nobody");
 
       // What nobody is on comes above the rest, and the keys step through the desk as one list, top to bottom.
       const nobodyBox = await page.locator("#board-column-nobody-list").boundingBox();
-      const workBox = await page.locator("#board-column-work-list").boundingBox();
+      const workBox = await page.locator("#board-column-running-list").boundingBox();
       expect((nobodyBox?.y ?? 0) + (nobodyBox?.height ?? 0)).toBeLessThanOrEqual(workBox?.y ?? 0);
       const order = await page.locator("[data-board-desk] [data-task-card]").evaluateAll((links) => links.map((link) => link.getAttribute("data-task-card")));
       expect(order[0]).toBe(taskB.ref);
-      expect(order.at(-1)).toBe(taskA.ref);
+      expect(order[1]).toBe(taskA.ref);
       const focused = () => page.evaluate('document.activeElement?.getAttribute("data-task-card")');
-      await cardIn("work", taskA.ref).focus();
+      await cardIn("running", taskA.ref).focus();
       await page.keyboard.press("k");
-      await expect.poll(focused).toBe(order.at(-2));
+      await expect.poll(focused).toBe(order[0]);
       await page.keyboard.press("ArrowDown");
       await expect.poll(focused).toBe(taskA.ref);
+
+      // With less space, a short status shares the second line with the owner and the Task number.
+      await page.setViewportSize({ width: 390, height: 844 });
+      const active = card(taskA.ref);
+      const status = (await active.locator(".overview-status").boundingBox())!;
+      const who = (await active.locator(".overview-who").boundingBox())!;
+      const ref = (await active.locator(".overview-ref").boundingBox())!;
+      expect(status.y + status.height / 2).toBeCloseTo(who.y + who.height / 2, 0);
+      expect(status.x).toBeGreaterThanOrEqual(who.x + who.width);
+      expect(status.x + status.width).toBeLessThanOrEqual(ref.x);
+      await page.setViewportSize({ width: 1280, height: 800 });
 
       // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `Nothing set to bring it back`.
       wakesMode = "fail";
@@ -395,7 +416,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     }
   }, 35_000);
 
-  it("says a question to an agent is worked on while that agent works on it, and folds routine work under Back later (D-166)", async ({
+  it("says a question to an agent is worked on while that agent works on it, and lists routine work under Upcoming", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const helper = "helper891";
@@ -405,6 +426,8 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     await api("PATCH", `/api/tasks/${handed.ref}`, { status: "waiting", waiting_on: "answer", waiting_for: helper, waiting_note: "Can you check the numbers?" });
     const { task: routine } = await api<TaskResponse>("POST", "/api/tasks", { title: "T-891 routine with a daily wake", assignee: workspace.agent.handle });
     await api("PATCH", `/api/tasks/${routine.ref}`, { status: "in_progress" });
+    const { task: weekdays } = await api<TaskResponse>("POST", "/api/tasks", { title: "T-891 routine on weekdays", assignee: workspace.agent.handle });
+    await api("PATCH", `/api/tasks/${weekdays.ref}`, { status: "in_progress" });
 
     const nowMs = Date.now();
     const isoOffset = (ms: number): string => new Date(nowMs + ms).toISOString();
@@ -417,6 +440,14 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
         reason: "Daily merge list",
         created_at: isoOffset(-60_000),
         every: "1d",
+      }, {
+        number: 892,
+        agent_handle: workspace.agent.handle,
+        conversation: { id: weekdays.workroom_conversation_id, kind: "task", name: null, target: weekdays.ref },
+        due_at: isoOffset(5 * 60 * 60_000),
+        reason: "",
+        created_at: isoOffset(-60_000),
+        every: "mon,tue,wed,thu,fri@09:00",
       }],
     };
     const helperRun: RunsResponse["runs"][number] = {
@@ -435,7 +466,8 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     };
     let runs: RunsResponse = { runs: [], limits: [], queued: [] };
 
-    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false });
+    // In UTC a weekday rule reads longest (`… at 09:00 UTC`), as on CI.
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 }, isMobile: false, hasTouch: false, timezoneId: "UTC" });
     const page = await context.newPage();
     try {
       await page.route("**/api/wakes*", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(wakes) }));
@@ -448,19 +480,24 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const ball = (ref: string) => card(ref).getAttribute("data-ball");
 
       // Nobody works on the question: it waits on the agent it asks, saying what was asked.
-      await expect.poll(() => cardIn("work", handed.ref).count()).toBe(1);
+      await expect.poll(() => cardIn("waiting", handed.ref).count()).toBe(1);
       expect(await ball(handed.ref)).toBe("agent");
       expect(await card(handed.ref).textContent()).toContain("Can you check the numbers?");
       expect(await card(handed.ref).textContent()).toContain(`@${helper}`);
 
-      // The routine Task folds under Back later, out of the lines, and says when it comes back.
-      const fold = page.locator('section[aria-labelledby="board-column-work"] details[data-later-fold]');
-      await expect.poll(() => fold.locator("summary").textContent()).toContain("Back later1");
-      expect(await cardIn("work", routine.ref).count()).toBe(0);
-      await fold.locator("summary").click();
-      const row = fold.locator(`[data-back-later-target="${routine.ref}"]`);
+      // A repeating return is visible in Upcoming, with its next time and cadence.
+      await cardIn("upcoming", routine.ref).waitFor();
+      const row = card(routine.ref);
       expect(await row.textContent()).toContain("Back ");
       expect(await row.textContent()).toContain("every day");
+      // A long rule keeps its time in sight without a hover (on 2026-12-18 it read `Every Mon, Tue, Wed, Thu, Fri a…`, T-1170).
+      for (const width of [1280, 1470]) {
+        await page.setViewportSize({ width, height: 800 });
+        const rule = card(weekdays.ref).locator(".overview-status");
+        expect(await rule.innerText()).toBe("Every Mon, Tue, Wed, Thu, Fri at 09:00 UTC");
+        expect(await rule.evaluate((cell) => cell.scrollWidth <= cell.clientWidth && cell.scrollHeight <= cell.clientHeight)).toBe(true);
+      }
+      await page.setViewportSize({ width: 1280, height: 800 });
 
       // The agent it asks starts work in the workroom: the line says it is at work, and on what.
       runs = { ...runs, runs: [helperRun] };
@@ -469,11 +506,26 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const text = (await card(handed.ref).textContent()) ?? "";
       expect(text).toContain("Reading the numbers");
       expect(text).toContain(`@${helper}`);
+      // Its owner and status sit in the same columns as any other line's (on 2026-12-18 such a line took a layout of its own, T-1170).
+      const columns = async (ref: string) => Promise.all([".overview-who", ".overview-status", ".overview-since"].map(async (cell) =>
+        Math.round((await card(ref).locator(cell).boundingBox())!.x)));
+      expect(await columns(handed.ref)).toEqual(await columns(routine.ref));
+      // Its cells sit above the title's link, so a hover shows their own full text and what the age means (T-1170).
+      const titleAt = (cell: string) => card(handed.ref).locator(cell).evaluate((element) => {
+        const box = element.getBoundingClientRect();
+        return element.ownerDocument.elementFromPoint(box.x + 2, box.y + box.height / 2)?.closest("[title]")?.getAttribute("title");
+      });
+      expect(await titleAt(".overview-who")).toBe(`@${helper}`);
+      expect(await titleAt(".overview-status")).toContain("Reading the numbers");
+      expect(await titleAt(".overview-since [title]")).toMatch(/^At work for /);
 
       // Its Run ends: it waits on that agent again.
       runs = { ...runs, runs: [{ ...helperRun, status: "idle" }] };
       await page.reload({ waitUntil: "networkidle" });
       await expect.poll(() => ball(handed.ref)).toBe("agent");
+      // A click on those cells still opens the Task, as anywhere on the line.
+      await card(handed.ref).locator(".overview-status").click();
+      await page.waitForURL(`**/#/board?task=${handed.ref}`);
     } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
@@ -491,8 +543,10 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const more = header.getByRole("button", { name: "More Board actions" });
       await more.waitFor();
       const filters = header.getByRole("button", { name: "Filters", exact: true });
+      const today = header.getByRole("link", { name: "Today" });
+      expect(await today.getAttribute("href")).toBe("#/today");
       const titleY = centerY(await title.boundingBox());
-      for (const control of [filters, header.getByRole("button", { name: /^For me/ }), header.getByRole("button", { name: "New Task" }), more]) {
+      for (const control of [today, filters, header.getByRole("button", { name: /^For me/ }), header.getByRole("button", { name: "New Task" }), more]) {
         expect(Math.abs((centerY(await control.boundingBox())) - titleY)).toBeLessThanOrEqual(2);
       }
       expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(46);
@@ -539,13 +593,18 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(await line.textContent()).toContain("Waiting for the host.");
       expect(await line.textContent()).toContain("Waiting outside Pier");
       const title = line.locator("[data-task-card]");
-      expect((await title.boundingBox())?.width).toBeGreaterThan(330);
+      // The title and its unread count share the first line, above the reason and owner.
+      const subject = line.locator(".overview-subject");
+      expect((await subject.boundingBox())?.width).toBeGreaterThan(330);
+      // The unread count says `1 new`, so the title keeps a little less than the whole line.
+      expect((await title.boundingBox())?.width).toBeGreaterThan(280);
       expect((await title.boundingBox())?.height).toBeGreaterThan(30);
       expect(await title.evaluate((a) => a.scrollHeight <= a.clientHeight + 1)).toBe(true);
       // Nothing scrolls sideways.
       expect(await page.locator("[data-board-desk]").evaluate((desk) => desk.scrollWidth <= desk.clientWidth)).toBe(true);
-      // Even below a clamped title, the metadata belongs to the same touch target.
-      const badge = await line.locator('[aria-label*="unread"]').boundingBox();
+      // The unread count is part of the same touch target.
+      await line.scrollIntoViewIfNeeded();
+      const badge = await subject.locator('[aria-label*="unread"]').boundingBox();
       if (badge === null) throw new Error("The unread count should be visible.");
       await page.touchscreen.tap(badge.x + badge.width / 2, badge.y + badge.height / 2);
       await page.waitForURL(`**/#/board?task=${task.ref}`);
@@ -588,7 +647,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await requests.getByText("No requests in this view.").waitFor();
       await page.getByRole("button", { name: "Reset" }).tap();
       await expect.poll(() => filters.evaluate((button) => button.matches(":focus"))).toBe(true);
-      await requests.getByRole("button", { name: "Monday" }).tap();
+      await requests.getByRole("button", { name: "Answer: Monday" }).tap();
       await requests.getByText("Nothing needs you now.").waitFor();
 
       // A failed waiting list cannot confirm an empty Board, even when the open list loaded.

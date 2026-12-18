@@ -1,7 +1,7 @@
 /**
  * Archiving an agent from Manage → Agents in WebKit (T-239): refused while it has a Task, with the Task named; once
  * archived it leaves the sidebar's direct messages and moves to the Archived list, the composer of its direct
- * message says sending wakes nobody, and Unarchive brings it back. `PIER_SHOTS=<dir>` saves screenshots there.
+ * message says it will not be woken, and Unarchive brings it back. `PIER_SHOTS=<dir>` saves screenshots there.
  */
 
 import { join } from "node:path";
@@ -66,7 +66,7 @@ describeWeb("archiving an agent from Manage → Agents (T-239)", () => {
       await expect.poll(() => dms.getByText(magpie.handle).count()).toBe(0);
       expect(await dms.getByText(dario.handle).count()).toBeGreaterThan(0);
 
-      // Its direct message still opens, and says sending wakes nobody.
+      // Its direct message still opens, and says it will not be woken.
       await page.goto(`${server.url}/#/dm/${magpie.handle}`, { waitUntil: "networkidle" });
       await expect.poll(() => page.locator("[data-mention-notice]").textContent()).toContain(`@${magpie.handle} is archived`);
       await shoot(page, "4-dm");

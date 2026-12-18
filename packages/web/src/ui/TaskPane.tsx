@@ -1,8 +1,6 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import type { MessageDto } from "@pier/shared/protocol";
-
 import { ApiError } from "../api/client.ts";
 import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForTarget, navigateHash } from "../routes.ts";
@@ -32,12 +30,8 @@ export interface TaskPaneProps {
   readonly backHref: string;
   readonly backLabel: string;
   readonly maximized: boolean;
-  /** Hidden while another floating pane (such as a message debug trace) temporarily takes its place. */
-  readonly hidden?: boolean;
   /** Intercepts plain left-clicks on `T-n` links inside the Task's overview and workroom messages. */
   readonly onOpenTask?: ((taskRef: string) => void) | undefined;
-  readonly onDebug?: ((message: MessageDto, conversationTarget: string, opener?: HTMLElement | null) => void) | undefined;
-  readonly debugMessageId?: string | undefined;
   onToggleMaximize(): void;
   onClose(): void;
 }
@@ -53,10 +47,7 @@ export function TaskPane({
   backHref,
   backLabel,
   maximized,
-  hidden = false,
   onOpenTask,
-  onDebug,
-  debugMessageId,
   onToggleMaximize,
   onClose,
 }: TaskPaneProps) {
@@ -134,14 +125,6 @@ export function TaskPane({
     void queries.invalidateQueries({ queryKey: ["inbox"] });
   };
 
-  const onDebugWorkroom = useMemo(
-    () =>
-      onDebug === undefined
-        ? undefined
-        : (message: MessageDto, opener?: HTMLElement | null): void => onDebug(message, upperRef, opener),
-    [onDebug, upperRef],
-  );
-
   const showWaitingBanner =
     task !== undefined &&
     task.status === "waiting" &&
@@ -152,7 +135,7 @@ export function TaskPane({
   // Reveal a single-line truncated title in the sticky header once the full title in TaskOverview scrolls out of view.
   useEffect(() => {
     const element = overviewTitleRef.current;
-    if (hidden || element === null || typeof IntersectionObserver === "undefined") {
+    if (element === null || typeof IntersectionObserver === "undefined") {
       setTitleScrolledOut(false);
       return;
     }
@@ -164,7 +147,7 @@ export function TaskPane({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [task?.id, hasTimeline, hidden, mayDecide, answerable, shown]);
+  }, [task?.id, hasTimeline, mayDecide, answerable, shown]);
 
   // A phone's header keeps back, the Task, its status, More and close; the rest is in More (T-853).
   const phone = useCompactViewport();
@@ -220,7 +203,6 @@ export function TaskPane({
       maximizeLabel={`Maximize ${upperRef}`}
       restoreLabel={`Restore ${upperRef} width`}
       closeLabel={`Close ${upperRef}`}
-      hidden={hidden}
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
@@ -242,7 +224,6 @@ export function TaskPane({
           deciding={deciding}
           note={note}
           busy={busy}
-          hidden={hidden}
           setDeciding={setDeciding}
           setNote={setNote}
           onSubmitDecision={(choice) => void change(choice)}
@@ -273,13 +254,10 @@ export function TaskPane({
                     onToggleAsk={() => setAskOpen((now) => !now)}
                     onCloseAsk={() => setAskOpen(false)}
                     inSidebar
-                    hidden={hidden}
                     titleRef={overviewTitleRef}
                   />
                 )
               }
-              onDebug={onDebugWorkroom}
-              debugMessageId={debugMessageId}
             />
             {timeline.data.conversation !== undefined && <Wakes target={upperRef} />}
             <Composer {...taskComposer(task, me.handle, upperRef)} target={upperRef} autoFocus={false} onSend={onSend} />

@@ -298,6 +298,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     onActorsChanged: (actorId) => browsers.actorsChanged(actorId),
     onChannelsChanged: (actorId) => browsers.channelsChanged(actorId),
     onChannelArchivedChanged: (conversationId) => browsers.channelsChangedFor(conversationId),
+    onReachChanged: (conversationId) => browsers.channelsChangedFor(conversationId),
     onInboxChanged: (actorId) => browsers.inboxChanged(actorId),
     onLaterChanged: (actorId) => { browsers.inboxChanged(actorId); browsers.tasksChanged(); },
     onChannelRenamed: (conversationId) => browsers.channelRenamed(conversationId),

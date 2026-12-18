@@ -1,5 +1,4 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 
 import { formatWakeWait, type ActorDto, type AgentDetailsResponse } from "@pier/shared/protocol";
 
@@ -48,25 +47,11 @@ import { SidePane } from "./SidePane.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { messageOf, useAgent, useNow, useRefreshWhenLimitsEnd, useRunners, useRuns } from "./session.ts";
 
-function useRefreshWhenWakePauseEnds(wakePausedUntil: string | null): void {
-  const queries = useQueryClient();
-  const untilMs = wakePausedUntil === null ? Number.NaN : Date.parse(wakePausedUntil);
-  useEffect(() => {
-    if (!Number.isFinite(untilMs)) return;
-    const timer = setTimeout(
-      () => void queries.invalidateQueries({ queryKey: ["runs"] }),
-      Math.max(0, untilMs - Date.now()) + 1_000,
-    );
-    return () => clearTimeout(timer);
-  }, [untilMs, queries]);
-}
-
 export interface AgentDetailsProps {
   readonly handle: string;
   readonly manageHref?: string;
   readonly actor?: ActorDto | undefined;
   readonly maximized: boolean;
-  readonly hidden?: boolean;
   onToggleMaximize(): void;
   onClose(): void;
 }
@@ -77,7 +62,6 @@ export function AgentDetails({
   manageHref,
   actor,
   maximized,
-  hidden = false,
   onToggleMaximize,
   onClose,
 }: AgentDetailsProps) {
@@ -112,7 +96,6 @@ export function AgentDetails({
       maximizeLabel={`Maximize details of @${handle}`}
       restoreLabel={`Restore details width of @${handle}`}
       closeLabel={`Close details of @${handle}`}
-      hidden={hidden}
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
@@ -137,7 +120,6 @@ export function AgentDetails({
           details={details.data}
           actorRole={actor?.role}
           runsQuery={runsQuery}
-          hidden={hidden}
         />
       )}
     </SidePane>
@@ -148,17 +130,14 @@ function DetailsBody({
   details,
   actorRole,
   runsQuery,
-  hidden,
 }: {
   readonly details: AgentDetailsResponse;
   readonly actorRole: ActorDto["role"];
   readonly runsQuery: ReturnType<typeof useRuns>;
-  readonly hidden: boolean;
 }) {
   const { agent, usage: quickUsage } = details;
   const effectiveRole = agent.role ?? actorRole;
   useRefreshWhenLimitsEnd(agent.usage_limit == null ? [] : [agent.usage_limit]);
-  useRefreshWhenWakePauseEnds(agent.wake_paused_until);
 
   const [tab, setTab] = useState<AgentDetailTab>("overview");
   const [usageLoaded, setUsageLoaded] = useState(false);
@@ -190,7 +169,6 @@ function DetailsBody({
   const hasTimedState =
     (live?.some((run) => run.agent_handle === agent.handle) ?? false) ||
     (queued?.some((wake) => wake.agent_handle === agent.handle) ?? false) ||
-    agent.wake_paused_until !== null ||
     agent.usage_limit != null;
   const nowMs = useNow(hasTimedState);
 
@@ -336,15 +314,6 @@ function DetailsBody({
                   </p>
                 )}
 
-                {health.activePausedUntil !== null && (
-                  <p
-                    role="status"
-                    className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-400/20"
-                  >
-                    Its Runs kept failing. It is not woken again before {formatTime(health.activePausedUntil)}.
-                  </p>
-                )}
-
                 {health.activeUsageLimit !== null && <LimitNotice limit={health.activeUsageLimit} className="mt-3" />}
               </section>
 
@@ -353,7 +322,6 @@ function DetailsBody({
                 agent={agent}
                 snapshot={snapshot}
                 error={runsQuery.error}
-                hidden={hidden}
                 onOpenRunsTab={() => switchTab("runs")}
                 onSetUp={canEdit ? editHere : undefined}
               />
@@ -366,7 +334,6 @@ function DetailsBody({
                 runnerState={health.runnerState}
                 runners={runnersQuery.data?.runners}
                 editing={editing}
-                hidden={hidden}
                 onEditingChange={setEditing}
               />
 
@@ -381,7 +348,6 @@ function DetailsBody({
               handle={agent.handle}
               controller={usageController}
               live={live}
-              hidden={hidden}
               onOpenUsage={() => switchTab("usage")}
             />
           ) : tab === "usage" ? (
@@ -404,14 +370,12 @@ function AgentCurrentWork({
   agent,
   snapshot,
   error,
-  hidden,
   onOpenRunsTab,
   onSetUp,
 }: {
   readonly agent: AgentDetailsResponse["agent"];
   readonly snapshot: AgentWorkSnapshot | undefined;
   readonly error: Error | null;
-  readonly hidden: boolean;
   onOpenRunsTab(): void;
   /** Opens its settings on this page, for the owner; absent for anyone else. */
   readonly onSetUp?: (() => void) | undefined;
@@ -497,7 +461,6 @@ function AgentCurrentWork({
               key={entry.run.id}
               entry={entry}
               handle={agent.handle}
-              hidden={hidden}
               onOpenRunsTab={onOpenRunsTab}
             />
           ))}
@@ -531,7 +494,7 @@ function AgentCurrentWork({
             </li>
           ))}
           {snapshot.idle.map((entry) => (
-            <LiveIdleRunCard key={entry.run.id} entry={entry} handle={agent.handle} hidden={hidden} />
+            <LiveIdleRunCard key={entry.run.id} entry={entry} handle={agent.handle} />
           ))}
         </ul>
       )}
@@ -542,12 +505,10 @@ function AgentCurrentWork({
 function LiveWorkRunCard({
   entry,
   handle,
-  hidden,
   onOpenRunsTab,
 }: {
   readonly entry: SlotRunEntry;
   readonly handle: string;
-  readonly hidden: boolean;
   onOpenRunsTab(): void;
 }) {
   const [transcriptOpen, setTranscriptOpen] = useState(false);
@@ -632,7 +593,6 @@ function LiveWorkRunCard({
             runId={entry.run.id}
             handle={handle}
             entry={ask}
-            hidden={hidden}
             onClose={() => setAsking(false)}
           />
         </div>
@@ -649,11 +609,9 @@ function LiveWorkRunCard({
 function LiveIdleRunCard({
   entry,
   handle,
-  hidden,
 }: {
   readonly entry: SlotRunEntry;
   readonly handle: string;
-  readonly hidden: boolean;
 }) {
   const [transcriptOpen, setTranscriptOpen] = useState(false);
   const [asking, setAsking] = useState(false);
@@ -706,7 +664,6 @@ function LiveIdleRunCard({
             runId={entry.run.id}
             handle={handle}
             entry={ask}
-            hidden={hidden}
             onClose={() => setAsking(false)}
           />
         </div>

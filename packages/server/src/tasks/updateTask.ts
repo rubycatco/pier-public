@@ -35,6 +35,8 @@ import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { conversations, pushDeliveries, runs, tasks, taskWorkspaces } from "../db/schema.ts";
 import { InvalidRequestError, PrCheckFailedError, PrNotMergedError, TaskBlockedError, TaskConflictError, TaskNotFoundError } from "../errors.ts";
+import { ASKS_KEY } from "../obligations/owedBy.ts";
+import { closeTask, handOn, settleQuestion } from "../obligations/settle.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
@@ -69,6 +71,8 @@ import { refuseArchivedAgents } from "../actors/agentArchive.ts";
 
 const isHeld = (status: TaskStatus): boolean => (HELD_TASK_STATUSES as readonly TaskStatus[]).includes(status);
 const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
+/** Its assignee works on it, or may begin to. */
+const isWorkedOn = (status: TaskStatus): boolean => status === "todo" || status === "in_progress";
 const spoken = (status: TaskStatus): string => status.replace("_", " ");
 const LABELS_CHANGED = "changed its labels";
 
@@ -226,11 +230,15 @@ export async function updateTask(
     if (!answering && actor.kind === "agent" && assigneeId !== actor.id) {
       throw new TaskConflictError(`${ref} is someone else's to start. Only they or a person start it.`);
     }
-    // After the changes above: what this request removes no longer holds the Task up, what it adds does.
-    const blockedBy = ((await dependenciesOf(tx, actor.id, [task.id])).get(task.id) ?? []).filter(
-      (dependency) => dependency.status !== "done",
-    );
-    if (blockedBy.length > 0) throw new TaskBlockedError(ref, blockedBy);
+    // Only a start is held up. A Task back from waiting was started already, and a Task it needs first may have been
+    // reopened since: an answer or approval to it must still land (T-1150). Back in progress, that one holds it up.
+    if (task.status === "todo") {
+      // After the changes above: what this request removes no longer holds the Task up, what it adds does.
+      const blockedBy = ((await dependenciesOf(tx, actor.id, [task.id])).get(task.id) ?? []).filter(
+        (dependency) => dependency.status !== "done",
+      );
+      if (blockedBy.length > 0) throw new TaskBlockedError(ref, blockedBy);
+    }
   }
 
   // --- Its pull requests: a Task is done once its work is merged (T-39), and keeps those that were (T-108) ---
@@ -458,6 +466,8 @@ export async function updateTask(
     })
     .where(eq(tasks.id, task.id));
   if (assigneeId !== null && assigneeId !== task.assigneeId) await follow(tx, [assigneeId], task.workroomConversationId);
+  // What its former assignee owed as such, its new one owes now (obligations/settle.ts).
+  if (assigneeId !== task.assigneeId) await handOn(tx, { id: task.id, workroomId: task.workroomConversationId }, task.assigneeId, assigneeId);
   // Whom it waits for hears of it in their inbox, as one who follows the workroom.
   if (waitingForId !== null && waitingForId !== task.waitingForId) await follow(tx, [waitingForId], task.workroomConversationId);
   if (isClosed(task.status) && !isClosed(status)) await reopenWorkspaces(tx, task.id);
@@ -474,8 +484,9 @@ export async function updateTask(
     !fromItsOwnRun &&
     (assigneeId !== tasksRun.agentId || (status !== task.status && status !== "todo" && status !== "in_progress"));
   const endedRun = takenFromItsRun ? await endRun(tx, tasksRun.id, "fenced", new Date()) : undefined;
-  // A turn of the Task that failed is not done again once the Task has left its assignee's hands, even if it comes back.
-  if (assigneeId !== task.assigneeId || (status !== task.status && status !== "todo" && status !== "in_progress")) {
+  // A turn of the Task that failed is not done again once the Task has left its assignee's hands, even if it comes back;
+  // nor is one that failed while it was out of them, such as the turn that closed it, once it is back.
+  if (assigneeId !== task.assigneeId || (status !== task.status && !(isWorkedOn(status) && isWorkedOn(task.status)))) {
     await dropRetriesOfTask(tx, task.id);
   }
 
@@ -517,6 +528,8 @@ export async function updateTask(
       ...(asksAnew && waitingUrgent !== null ? { [WAITING_URGENT_KEY]: waitingUrgent } : {}),
       // What the server is to do once an owner approves, with the event that asks it (waitingAction.ts).
       ...(asksAnew && action !== undefined ? { [WAITING_ACTION_KEY]: action.held } : {}),
+      // Whom the event asks, so that the question is on record as owed by them (obligations/owedBy.ts).
+      ...(asksAnew && waitsForSomeone && waitingForId !== null ? { [ASKS_KEY]: waitingForId } : {}),
     },
     wakeDepth,
     // News for whoever follows the Task when it starts to wait or is closed, or waits for someone else now;
@@ -551,7 +564,21 @@ export async function updateTask(
   if (task.waitingEventId !== null && (asksAnew || status !== "waiting")) {
     // The Task lock serializes edits. Remove obsolete retries in the same commit as the replacement.
     await tx.delete(pushDeliveries).where(eq(pushDeliveries.eventId, task.waitingEventId));
+    const how = isClosed(status)
+      ? "closed"
+      : status !== "waiting" && actor.id === task.waitingForId
+        ? "answered"
+        : status === "waiting"
+          ? "replaced"
+          : "withdrawn";
+    await settleQuestion(tx, task.waitingEventId, how, {
+      askedId: task.waitingForId,
+      workroomId: task.workroomConversationId,
+      stillAsked: status === "waiting" && waitingForId === task.waitingForId,
+    });
   }
+  // What happened to a closed Task is not for its assignee to hear of, the closing included.
+  if (!isClosed(task.status) && isClosed(status)) await closeTask(tx, task.id);
   // After the record of the change, so that whoever reads the workroom reads why it is open again.
   const said = reopening === undefined ? undefined : await sayWhatIsAsked(tx, actor, task.workroomConversationId, reopening, { wakesAssignee: !fromItsOwnRun, wakeDepth });
   const projection =

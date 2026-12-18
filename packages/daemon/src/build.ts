@@ -26,6 +26,8 @@ export interface Build {
    * keeps calling the CLI of the daemon that started it, whichever version is current later.
    */
   readonly cliEntry: string;
+  /** Where each Run's own process starts from (runs/host/main.ts), in the same version's directory as `cliEntry`. */
+  readonly processEntry: string;
   /** The package's root directory, holding `package.json`, `dist/` and `node_modules/`. Undefined from a checkout. */
   readonly packageRoot: string | undefined;
 }
@@ -37,6 +39,7 @@ export function currentBuild(): Build {
       sha: PIER_PACKAGE_BUILD.sha,
       packaged: true,
       cliEntry: fileURLToPath(new URL("./pier.js", import.meta.url)),
+      processEntry: fileURLToPath(new URL("./run.js", import.meta.url)),
       packageRoot: fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, ""),
     };
   }
@@ -46,6 +49,7 @@ export function currentBuild(): Build {
     sha: checkoutCommit(),
     packaged: false,
     cliEntry: fileURLToPath(new URL("../../cli/dist/pier.js", import.meta.url)),
+    processEntry: fileURLToPath(new URL("./runs/host/main.ts", import.meta.url)),
     packageRoot: undefined,
   };
 }
