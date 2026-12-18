@@ -504,7 +504,7 @@ describe("manageView helpers", () => {
       hasDistinctDisplayName: true,
       description: "Web UI & design polish specialist",
       avatarSeed: "harbour-max",
-      runnerDotTone: "emerald",
+      runner: { online: true, accepts_work: true },
       working: { count: 1, label: "Working on T-136" },
       usageLimit: null,
       isActive: true,
@@ -513,14 +513,14 @@ describe("manageView helpers", () => {
     expect(views[1]).toMatchObject({
       hasDistinctDisplayName: false,
       role: "admin",
-      runnerDotTone: "muted",
+      runner: { online: false },
       idleCount: 1,
       configIssue: "local offline",
       needsAttention: true,
     });
     expect(views[1]?.usageLimit?.failure).toBe("quota");
     expect(views[2]).toMatchObject({
-      runnerDotTone: "missing",
+      runner: undefined,
       configIssue: "No runtime set",
       needsAttention: true,
     });
@@ -726,6 +726,19 @@ const handlesOf = (result: ReturnType<typeof filterManagedAgents>) => result.ite
 
 describe("a filter on one computer across its rename (T-162)", () => {
   const on = { ...DEFAULT_AGENT_LIST_FILTER, computer: computerFilterValue("a") };
+
+  it("shows and searches the same computer as the details link after another takes its old name", () => {
+    const views = buildManagedAgentViews({
+      agents: [{ handle: "scout", runtime: "claude", model: null, effort: null, runner_name: "studio", runner_id: "a", channels: [] }],
+      runners: [
+        makeRunner({ id: "a", name: "mini", accepts_work: false }),
+        makeRunner({ id: "b", name: "studio", online: false, accepts_work: false }),
+      ],
+    });
+    expect(views[0]).toMatchObject({ runner: { id: "a", name: "mini" }, runnerStateNote: "draining", needsAttention: true });
+    expect(handlesOf(filterManagedAgents(views, { ...on, query: "mini" }))).toEqual(["scout"]);
+    expect(handlesOf(filterManagedAgents(views, { ...on, query: "studio" }))).toEqual([]);
+  });
 
   it("holds whichever of the computers and agents lists the page fetched again first", () => {
     const before = viewsOf(["scout", "a", "studio-mini"], ["keel", "b", "studio"]);

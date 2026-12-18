@@ -28,7 +28,7 @@ export function SidebarSection({
 }) {
   const panelId = `sidebar-section-${id}`;
   return (
-    <section className="border-ink-200 not-first:border-t max-md:not-first:pt-0.5 md:pt-1.25 md:first:pt-1.5 md:not-first:mt-1.75 dark:border-ink-800">
+    <section className="not-first:border-t border-ink-200/70 max-md:pb-1.5 max-md:last-of-type:pb-0 md:border-ink-200 md:pt-1.25 md:first:pt-1.5 md:not-first:mt-1.75 dark:border-ink-800">
       <h2 className="md:sticky md:top-0 md:z-10 md:bg-[#fbf8f9] md:dark:bg-[#201921]">
         <button
           type="button"
@@ -36,7 +36,7 @@ export function SidebarSection({
           aria-expanded={!collapsed}
           aria-controls={panelId}
           onClick={() => onToggle(id)}
-          className={`${SECTION_HEADING} w-full rounded-md text-left transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 md:focus-visible:ring-inset md:gap-1.75 md:px-2.25 md:text-ink-700 md:dark:text-ink-200 md:pointer-coarse:min-h-11 dark:hover:bg-ink-800/60`}
+          className="flex min-h-10 w-full items-center gap-1.75 rounded-md text-left text-sm font-semibold text-ink-600 max-md:aria-[expanded=false]:min-h-12 dark:text-ink-400 transition-colors outline-none select-none hover:bg-ink-200/60 focus-visible:ring-2 focus-visible:ring-signal-500/50 md:focus-visible:ring-inset md:min-h-7.5 md:px-2.25 md:text-ink-700 md:dark:text-ink-200 md:pointer-coarse:min-h-11 dark:hover:bg-ink-800/60"
         >
           <span className="min-w-0 truncate md:text-sm md:font-bold">{SIDEBAR_SECTION_TITLES[id]}</span>
           {count !== undefined && count > 0 && <SectionCount count={count} />}

@@ -4,6 +4,7 @@ import type { ApiErrorResponse } from "./apiErrors.ts";
 import type { DocDto, PublishBlockDto } from "./docs.ts";
 import type { ChannelGuideDto } from "./manage.ts";
 import type { RefsResponse } from "./refs.ts";
+import type { MessageRequestDto, RequestDecisionDto } from "./requests.ts";
 import type { ActorKind, ConversationKind, MessageKind } from "./vocabulary.ts";
 import type { NotWoken } from "./wakes.ts";
 
@@ -80,6 +81,10 @@ export interface MessageDto {
   readonly receipts?: readonly ReceiptDto[] | undefined;
   /** For the agent that asked to publish Docs only, on the record of the decision: what preflight blocked then. */
   readonly publish_blocks?: readonly PublishBlockDto[] | undefined;
+  /** On a message that asks the owner to approve (requests.ts): what it asks and how it stands. */
+  readonly request?: MessageRequestDto | undefined;
+  /** On the owner's decision of such a request: which one, and what came of it. */
+  readonly request_decision?: RequestDecisionDto | undefined;
 }
 
 /** `GET /api/conversations/:target/threads`: the threads under the messages of a channel or a DM, newest message first. */
@@ -97,11 +102,25 @@ export interface ThreadsResponse {
     readonly repliers?: readonly string[] | undefined;
     /** Only with `?previews=<seq>,…` (≤ 50; lists just those): the last 3 `chat` replies, oldest first. Reads nothing. */
     readonly latest_replies?: readonly ThreadReplyPreview[] | undefined;
+    /** Only with `?previews=`: the Task that was done or canceled after the last `chat` reply, the newest one; absent when none was. */
+    readonly latest_report?: TaskReportDto | undefined;
   }[];
 }
 
 /** One reply in a thread's preview under its message: its text on one line, at most 120 characters (T-655). */
 export interface ThreadReplyPreview { readonly sender_handle: string; readonly text: string }
+
+/** What a Task reported in the thread it came from, on one line, to be read without opening the thread (T-1051). */
+export interface TaskReportDto {
+  /** The report's `conv_seq` in the thread. */
+  readonly seq: number;
+  readonly task_ref: string;
+  readonly status: "done" | "canceled" | "waiting";
+  /** On `waiting`: what it asks of a person. */
+  readonly waiting_on?: "answer" | "approval" | undefined;
+  /** The opening of the result or the question, or the Task's title when there is none; at most 120 characters. */
+  readonly text: string;
+}
 
 /**
  * `pending`: not yet given to the actor. `received`: its runtime took input that held the message in full.

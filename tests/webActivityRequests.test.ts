@@ -1,6 +1,6 @@
 import { expect } from "vitest";
 
-import type { DocResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { DocResponse, InboxEntry, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Responding from Activity", () => {
@@ -25,6 +25,62 @@ describeWeb("Responding from Activity", () => {
       await context.close();
     }
   }, 90_000);
+
+  it("moves a confirmed zero into the phone header and leaves the whole width for long titles", async ({ web }) => {
+    const { browser, server, signIn } = web;
+    const context = await browser.newContext({ viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const inbox = Promise.withResolvers<void>();
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      const title = "Editorial components on phones · 改进 Markdown 和表格预览";
+      const entry: InboxEntry = {
+        conversation: { id: crypto.randomUUID(), kind: "task", name: null, target: "T-42" },
+        unread: 12, unread_capped: false, mentioned: false, last_chat_at: new Date().toISOString(),
+        task: { title, status: "done", assignee: null, waiting_for: null, waiting_for_kind: null, waiting_note: null, waiting_on: null },
+        home: "#studio", private: true,
+        last_message: { sender_handle: "keel", kind: "event", text: "in progress → done; result: Ready to preview." },
+      };
+      await page.route("**/api/inbox?include_read=*", (route) => route.fulfill({ json: { entries: [entry] } }));
+      await page.route("**/api/inbox", async (route) => {
+        await inbox.promise;
+        await route.fulfill({ json: { entries: [entry] } });
+      });
+      await page.goto(`${server.url}/#/activity`);
+      await page.reload();
+      const row = page.locator('[data-activity-target="T-42"]');
+      await row.waitFor();
+      const waiting = page.getByRole("region", { name: "Waiting on you" });
+      expect(await waiting.getByRole("heading").textContent()).toContain("…");
+      const only = page.locator("main header").getByRole("button", { name: "Show only Waiting on you (0)" });
+      expect(await only.count()).toBe(0);
+      inbox.resolve();
+      await only.waitFor();
+      expect(await waiting.count()).toBe(0);
+      expect(await page.locator("main header").innerText()).toContain("1 unread");
+      expect(await row.textContent()).toContain("Ready to preview.");
+      expect(await row.textContent()).not.toContain("in progress → done");
+      expect(await row.textContent()).toContain("Private channel");
+      await page.evaluate("document.fonts.ready");
+      const heading = (await row.getByText(title, { exact: true }).boundingBox())!;
+      const badge = (await row.locator('[aria-label="12 unread"]').boundingBox())!;
+      expect(heading.width).toBeGreaterThanOrEqual(290);
+      expect(heading.height).toBeGreaterThan(30);
+      expect(heading.height).toBeLessThanOrEqual(46);
+      expect(heading.y).toBeGreaterThanOrEqual(badge.y + badge.height);
+      expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(320);
+
+      await only.tap();
+      await waiting.getByRole("button", { name: "Show all activity" }).tap();
+      await row.waitFor();
+      await only.waitFor();
+      await page.getByRole("button", { name: "Unread & waiting" }).tap();
+      expect(await page.getByRole("button", { name: "Unread & waiting" }).getAttribute("aria-pressed")).toBe("false");
+    } finally {
+      inbox.resolve();
+      await context.close();
+    }
+  }, 60_000);
 
   it("fits thirteen requests above the phone navigation and answers a short question in place", async ({ web }) => {
     const { api, browser, server, signIn, workspace: { agent, owner } } = web;

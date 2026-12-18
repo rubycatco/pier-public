@@ -1,9 +1,9 @@
 /**
  * End-to-end WebKit verification for the layered Manage page (`#/manage`, T-159):
- * - Single-line Token usage entry link (`Token usage · ... in 14 days`) without redundant overview/nav chrome
+ * - Token usage in the header and links to each section
  * - Computer comparison rows with a details panel (version, Pause, task slots, per-runtime slot breakdown),
  *   direct Resume banner when paused, and clickable agent-count filter shortcut into Agents
- * - Compact first-screen Agent rows with folded Filter bar, clickable header active/attention shortcuts, and
+ * - Compact first-screen Agent rows with visible search and folded filters, clickable header active/attention shortcuts, and
  *   expandable row details (distinct display name, description, joined #channel links)
  * - Collapsed-by-default Channels bar with direct `N archived` and `New channel` actions, no redundant `public` chip,
  *   immutable-id accordion stability across Rename, and direct `Open #channel` navigation
@@ -22,6 +22,7 @@ import {
 } from "../packages/server/src/db/testing.ts";
 import { CURRENT_PRICE_VERSION } from "../packages/server/src/usage/prices.ts";
 
+import type { RunnersResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const INSPECT_HORIZONTAL_OVERFLOW = `(() => {
@@ -233,6 +234,125 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     }
   }, 45_000);
 
+  it("jumps over a long list, keeps a draft, and links an agent back to its computer on a narrow phone", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({
+      viewport: { width: 320, height: 700 }, isMobile: true, hasTouch: true, colorScheme: "dark", serviceWorkers: "block",
+    });
+    const page = await context.newPage();
+    const travel = "11111111-1111-4111-8111-111111111111";
+    const studio = "22222222-2222-4222-8222-222222222222";
+    const name = "a-very-long-computer-name";
+    const handle = "a-very-long-agent-handle";
+    const others = Array.from({ length: 40 }, (_, i) => `agent-${i}`);
+    await page.route((url) => url.pathname === "/api/runners", async (route) => {
+      const { runners } = (await (await route.fetch()).json()) as RunnersResponse;
+      const machine = { ...runners[0], online: true, accepts_work: true, speaks: true };
+      await route.fulfill({ json: { runners: [
+        { ...machine, name: "studio", id: studio, agents: others },
+        { ...machine, name, id: travel, agents: [handle], online: false, accepts_work: false, connected_at: "2026-12-08T17:00:00Z" },
+      ] } });
+    });
+    await page.route((url) => url.pathname === "/api/agents", (route) => route.fulfill({ json: { agents:
+      [...others, handle].map((who) => ({
+        handle: who, runner_name: who === handle ? name : "studio", runner_id: who === handle ? travel : studio,
+        runtime: "codex", model: null, effort: null, channels: [],
+      })),
+    } }));
+    const nav = page.getByRole("navigation", { name: "Manage sections" });
+    const jump = async (label: string, section: string) => {
+      const link = nav.getByRole("link", { name: label });
+      await link.click();
+      await expect.poll(() => page.evaluate("document.activeElement.id")).toBe(`manage-${section}`);
+      await expect.poll(() => link.getAttribute("aria-current")).toBe("location");
+      expect((await page.locator(`#manage-${section}`).boundingBox())!.y).toBeLessThan(130);
+    };
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      const first = page.locator("li.computer-card").first();
+      expect(await first.textContent()).toContain(name);
+      expect(await first.textContent()).toContain("Offline");
+      expect(await first.textContent()).toContain(handle);
+      await jump("Agents", "agents");
+      const search = page.getByRole("searchbox", { name: "Filter agents" });
+      await search.fill(handle);
+      const list = page.locator("#manage-agents");
+      expect(await list.locator("ul > li").count()).toBe(1);
+      await list.getByRole("button", { name: `Edit @${handle}` }).click();
+      const draft = list.getByRole("textbox", { name: `Description of @${handle}` });
+      await draft.fill("Unfinished");
+      await jump("Channels", "channels");
+      await page.locator("#manage-channels-body").waitFor();
+      await jump("Wakes", "repeating-wakes");
+      await jump("GitHub", "github");
+      await page.goBack();
+      await expect.poll(() => page.evaluate("document.activeElement.id")).toBe("manage-repeating-wakes");
+      await jump("Agents", "agents");
+      expect(await draft.inputValue()).toBe("Unfinished");
+      await search.fill("nobody-here");
+      await list.getByText("No agents match this filter.").waitFor();
+      expect(await draft.isVisible()).toBe(false);
+      await list.getByRole("button", { name: "Reset filters" }).click();
+      expect(await draft.inputValue()).toBe("Unfinished");
+      await list.getByRole("button", { name: `Edit @${handle}` }).click();
+      await list.getByRole("button", { name: `Open ${name} for @${handle}` }).click();
+      const panel = page.locator("[data-side-pane]");
+      await panel.getByRole("button", { name: "Filter in Agents" }).click();
+      await panel.waitFor({ state: "hidden" });
+      await expect.poll(() => list.locator("ul > li").count()).toBe(1);
+      expect(await list.textContent()).toContain(handle);
+      await list.getByText("1 of 41").waitFor();
+      expect((await list.boundingBox())!.y).toBeLessThan(130);
+      expect((await page.evaluate(INSPECT_HORIZONTAL_OVERFLOW) as { overflowing: string[] }).overflowing).toEqual([]);
+      await page.goBack();
+      await panel.getByRole("button", { name: "Filter in Agents" }).waitFor();
+      await page.goBack();
+      await search.waitFor();
+      expect((await list.boundingBox())!.y).toBeLessThan(130);
+      await jump("Computers", "computers");
+    } finally {
+      await page.unrouteAll({ behavior: "ignoreErrors" });
+      await context.close();
+    }
+  }, 45_000);
+
+  it("keeps pairing available without live status and distinguishes an empty workspace", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(await context.newPage());
+      await page.route((url) => url.pathname === "/api/runs", (route) => route.fulfill({ status: 403, json: { error: "unavailable" } }));
+      await page.route("**/api/pairings/ABCD-EFGH", (route) => route.fulfill({ json: { machine: "sample.local" } }));
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      const computers = page.locator("#manage-computers");
+      const top = (await computers.boundingBox())!.y;
+      await page.locator("#manage-github").scrollIntoViewIfNeeded();
+      expect((await computers.boundingBox())!.y).toBeLessThan(0);
+
+      await page.getByRole("button", { name: `Open workstation-local for @${uiAgent.handle}` }).click();
+      await page.getByRole("link", { name: "Back to Manage" }).waitFor();
+
+      // A pairing link in this tab should reveal the form instead of restoring the scroll behind the panel.
+      await page.goto(`${server.url}/#/pair/abcd-efgh`);
+      const pair = page.getByRole("form", { name: "Add a computer" });
+      expect(await pair.getByLabel("Pairing code").inputValue()).toBe("ABCD-EFGH");
+      await pair.getByText("sample.local").waitFor();
+      await expect.poll(async () => (await computers.boundingBox())!.y).toBeCloseTo(top);
+      expect(await page.evaluate("document.activeElement?.value")).toBe("ABCD-EFGH");
+      await page.getByText("Live activity is unavailable.").waitFor();
+      expect(await page.locator(".card-activity").allTextContents()).not.toContain("Idle");
+      await pair.getByRole("button", { name: "Cancel" }).click();
+
+      await page.route((url) => url.pathname === "/api/runners", (route) => route.fulfill({ json: { runners: [] } }));
+      await page.route((url) => url.pathname === "/api/agents", (route) => route.fulfill({ json: { agents: [] } }));
+      await page.reload({ waitUntil: "networkidle" });
+      await page.getByText(/No computers are paired/).waitFor();
+      expect(await page.getByRole("button", { name: "Add an agent" }).isDisabled()).toBe(true);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
   it("renders a concise first screen, folds rare details, and preserves all Manage workflows on desktop (1280x800)", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({
       viewport: { width: 1280, height: 800 },
@@ -245,13 +365,13 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
       await page.waitForSelector('h1:has-text("Manage")');
 
-      // 1. Single-line Token usage entry link and zero redundant overview/nav chrome
+      // 1. Token usage and section shortcuts share the fixed header.
       const usageLink = page.getByRole("link", { name: /^Token usage/ });
       await usageLink.waitFor();
       await expect
         .poll(async () => (await usageLink.textContent()) ?? "", { timeout: 5_000 })
         .toContain("438K in 14 days");
-      expect(await page.getByRole("navigation", { name: "Manage sections" }).count()).toBe(0);
+      expect(await page.getByRole("navigation", { name: "Manage sections" }).getByRole("link").count()).toBe(5);
       expect(await page.getByRole("region", { name: "Workspace overview" }).count()).toBe(0);
 
       // 2. Computers: compact cards with Details folded by default; Add form opens above list
@@ -297,9 +417,10 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       expect((await agentsSection.locator("ul > li").first().textContent()) ?? "").toContain(`@${uiAgent.handle}`);
       await agentsSection.getByRole("button", { name: "Reset filters" }).click();
       expect(await agentsSection.locator("ul > li").count()).toBe(3);
-      // Close Filter bar to verify default folded state
+      // Closing the extra filters leaves search ready to use.
       await agentsSection.getByRole("button", { name: "Filter agents" }).click();
-      expect(await agentsSection.getByRole("searchbox", { name: "Filter agents" }).count()).toBe(0);
+      expect(await agentsSection.getByRole("searchbox", { name: "Filter agents" }).isVisible()).toBe(true);
+      expect(await agentsSection.getByRole("group", { name: "Filter agents by status" }).count()).toBe(0);
 
       // 3. Agents: each row says who the agent is and what it does; its one Edit control opens its channels and
       // settings in a single panel (T-717). The alert stays on the first screen.

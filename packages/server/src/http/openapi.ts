@@ -4,9 +4,9 @@ import { z } from "zod";
 import { actorKindSchema, actorRoleSchema, conversationKindSchema, docStatusSchema, messageKindSchema, taskStatusSchema, taskWaitingOnSchema } from "@pier/shared/core";
 import {
   MAX_AVATAR_SEED_LENGTH,
-  MAX_SEEN_MESSAGE_IDS, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
+  MAX_SEEN_MESSAGE_IDS, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
   type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
-  type ReceiptDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
+  type ReceiptDto, type TaskReportDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
 } from "@pier/shared/protocol";
 
 import { buildSchema, entrySchema } from "../release.ts";
@@ -74,6 +74,14 @@ const inboxNeedsMeMessage = inboxLastMessage.extend({
   created_at: z.iso.datetime(),
 }) satisfies z.ZodType<InboxNeedsMeMessage>;
 
+const taskReport = z.object({
+  seq: sequence,
+  task_ref: z.string(),
+  status: z.enum(["done", "canceled", "waiting"]),
+  waiting_on: z.enum(["answer", "approval"]).optional(),
+  text: z.string(),
+}) satisfies z.ZodType<TaskReportDto>;
+
 const inboxTaskSummary = z.object({
   title: z.string(),
   status: taskStatusSchema,
@@ -123,6 +131,7 @@ const models = {
       mentioned: z.boolean(),
       needs_me: z.boolean().optional(),
       needs_me_message: inboxNeedsMeMessage.optional(),
+      task_reports: z.array(taskReport).optional(),
       last_chat_at: z.iso.datetime().nullable(),
       topic: z.string().optional(),
       last_activity_at: z.iso.datetime().optional(),
@@ -232,6 +241,9 @@ const operations = {
       name: SEEN_MESSAGE_IDS_HEADER, in: "header",
       schema: { type: "array", items: { type: "string", format: "uuid" }, maxItems: MAX_SEEN_MESSAGE_IDS },
       description: "Additional seen message IDs, comma-separated. Requires " + SEEN_UP_TO_SEQ_HEADER + ".",
+    }, {
+      name: SEEN_PARENT_FROM_SEQ_HEADER, in: "header", schema: { type: "string", pattern: "^[0-9]{1,15}$" },
+      description: "For a thread: the sender has seen every message of the channel from this sequence to the one the thread hangs from.",
     }],
     requestBody: { required: true, content: jsonContent("SendMessageBody") },
     responses: {

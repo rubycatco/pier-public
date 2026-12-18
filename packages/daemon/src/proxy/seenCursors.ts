@@ -39,6 +39,22 @@ export class SeenCursors {
     return seen === undefined ? undefined : { upToSeq: seen.upToSeq, messageIds: [...seen.later.keys()] };
   }
 
+  /**
+   * From which message on the Run has seen the channel without a gap up to the one this thread hangs from, that one
+   * included: for a thread written `#channel:<number>`. Undefined for any other target, and when it has not seen that one.
+   */
+  parentSeenFrom(target: string): number | undefined {
+    const thread = /^(#[^:]+):([1-9]\d{0,14})$/.exec(target);
+    const conversationId = thread?.[1] === undefined ? undefined : this.#conversationIdByTarget.get(thread[1]);
+    const seen = conversationId === undefined ? undefined : this.#seenByConversation.get(conversationId);
+    if (seen === undefined) return undefined;
+    const later = new Set(seen.later.values());
+    let from = Number(thread?.[2]);
+    if (from > seen.upToSeq && !later.has(from)) return undefined;
+    while (later.has(from - 1)) from -= 1;
+    return from <= seen.upToSeq + 1 ? 1 : from;
+  }
+
   /** The Run read a page of the conversation. */
   recordRead(target: string, response: ReadMessagesResponse): void {
     const { conversation, messages } = response;

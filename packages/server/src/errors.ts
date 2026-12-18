@@ -358,6 +358,17 @@ export class MemoryNotFoundError extends ApiError {
   readonly status = 404;
 }
 
+/** No request in a message has that id that the caller sees (messages/ownerRequests.ts). */
+export class RequestNotFoundError extends ApiError {
+  override readonly name = "RequestNotFoundError";
+  readonly code = "NOT_FOUND";
+  readonly status = 404;
+
+  constructor(id: string) {
+    super(`No request ${id} that you see. A Task's request is decided on its Task.`);
+  }
+}
+
 /** No live Run has that id. */
 export class RunNotFoundError extends ApiError {
   override readonly name = "RunNotFoundError";

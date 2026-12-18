@@ -1255,10 +1255,11 @@ describe("a Task that came from a message", () => {
       ["projection", `${task.ref} was canceled: Fix the build`],
     ]);
 
-    // Owner wrote the root message so follows the thread; the last projection was sent by owner, so 4 are unread in the thread and 0 in the channel.
+    // Owner wrote the root message so follows the thread. Of the five, only that it was done is news: it was made as
+    // asked, what it waited for is settled, and the owner canceled it (T-1051). None is unread in the channel.
     const ownerInbox = (await api.inbox(owner)).body.entries;
     expect(ownerInbox.find((entry) => entry.conversation.id === channelId)).toBeUndefined();
-    expect(ownerInbox.find((entry) => entry.conversation.target === thread)?.unread).toBe(4);
+    expect(ownerInbox.find((entry) => entry.conversation.target === thread)?.unread).toBe(1);
     // A channel member who did not join the thread gets neither channel unread nor thread unread.
     const bystanderInbox = (await api.inbox(bystander)).body.entries;
     expect(bystanderInbox.find((entry) => entry.conversation.id === channelId)).toBeUndefined();
@@ -1438,8 +1439,8 @@ describe("a Task that came from a message", () => {
       [threadRead.conversation.id, second.ref],
     ]);
     expect((await messagesOf(database.db, channelId)).map((message) => message.kind)).toEqual(["chat"]);
-    // News for whoever asked, who follows the thread now; it wakes no agent, not even the one it names.
-    expect((await api.inbox(owner)).body.entries.find((entry) => entry.conversation.target === thread)?.unread).toBe(2);
+    // No news for whoever asked (T-1051), though they follow the thread now; it wakes no agent, not even the one it names.
+    expect((await api.inbox(owner)).body.entries.find((entry) => entry.conversation.target === thread)).toBeUndefined();
     expect((await findNeeds(database.db, 4)).filter((need) => need.conversationId === threadRead.conversation.id || need.conversationId === channelId)).toEqual([]);
     // Whoever goes on with the question in the thread need not read it first.
     const goesOn = await api.send(speaker, thread, "it is the cache, by the way");

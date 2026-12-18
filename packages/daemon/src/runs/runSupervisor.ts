@@ -425,7 +425,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
         if (typeof name !== "string" || !Array.isArray(command) || !command.every((part) => typeof part === "string") || typeof cwd !== "string") {
           return json(400, refusal("INVALID_REQUEST", "Send { name, command: [program, ...arguments], cwd }."));
         }
-        const started = await processes.start({ name, agentHandle: handle, command: command as string[], cwd });
+        const started = await processes.start({ name, agentHandle: handle, runId, command: command as string[], cwd });
         const answer: BackgroundAnswer = { process: started, processes: mine() };
         return json(201, answer);
       }

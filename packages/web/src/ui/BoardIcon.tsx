@@ -17,7 +17,7 @@ const icons = {
   requests: MessageCircleMore,
   running: ChartPie,
   waiting: CirclePause,
-  unattended: CircleAlert,
+  nobody: CircleAlert,
   in_progress: Contrast,
   backlog: List,
   todo: Circle,

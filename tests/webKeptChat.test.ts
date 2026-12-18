@@ -232,6 +232,8 @@ describeWeb("Keeping a chat open across pages", () => {
       const panel = page.locator("[data-side-pane]");
       await page.locator("main [data-keep-chat]").tap();
       await page.locator("[data-mobile-nav=board]").tap();
+      // To do is folded under the work on the desk (T-1013).
+      await page.locator("[data-board-desk]").getByRole("button", { name: /To do \d/ }).tap();
       await page.locator(`[data-task-card="${task.ref}"]`).first().tap({ position: { x: 12, y: 8 } });
       const input = panel.locator("textarea");
       await input.fill("A Task draft.");

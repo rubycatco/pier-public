@@ -104,6 +104,7 @@ import {
 import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
 import { fireDueWakes } from "../wakes/wakes.ts";
+import { quietTaskCheck } from "../tasks/checkIn.ts";
 import {
   DEFAULT_WAKE_DEPTH_LIMIT,
   dropRetriesOfTasksNoLongerTheirs,
@@ -438,6 +439,7 @@ export function createOrchestrator({
    * prevents sending `run:start` after `runEnded` already sent `run:stop`.
    */
   const recentlyEnded = new Set<string>();
+  const checkInOnQuietTasks = quietTaskCheck(db, config.wakeDepthLimit);
 
   async function pass(): Promise<void> {
     await endExpiredRuns();
@@ -985,12 +987,14 @@ export function createOrchestrator({
   }
 
   /**
-   * Posts the event of each wake whose time has come, where the agent set it. The rest of this pass then finds
-   * it like any message that needs an agent. A time that came while the server was down is found by the next
-   * pass that runs; whether a daemon is connected or a slot is free plays no part here.
+   * Posts the event of each wake whose time has come, where the agent set it, and checks in on open Tasks nothing
+   * would bring their agent back to (tasks/checkIn.ts). The rest of this pass then finds each like any message
+   * that needs an agent. A time that came while the server was down is found by the next pass that runs; whether
+   * a daemon is connected or a slot is free plays no part here.
    */
   async function fireWakesThatAreDue(): Promise<void> {
-    for (const conversationId of await fireDueWakes(db, config.now())) onConversationUpdated?.(conversationId);
+    const posted = [...(await fireDueWakes(db, config.now())), ...(await checkInOnQuietTasks(config.now()))];
+    for (const conversationId of posted) onConversationUpdated?.(conversationId);
   }
 
   /**
@@ -1406,7 +1410,7 @@ export function createOrchestrator({
         urgent,
         text: `[Pier inbox notice] New message from @${sent.sender_handle} in ${place.kind === "thread" ? "thread " : ""}${place.target}${
           mentioned ? ", mentioning you" : ""
-        }: pier read '${place.target}' --unread`,
+        }: pier read '${place.target}' --unread${urgent ? " (answer it now, or leave it: Pier wakes you there for it after this turn)" : ""}`,
         seen: [],
       });
       if (told) {

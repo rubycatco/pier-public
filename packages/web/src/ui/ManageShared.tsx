@@ -25,7 +25,7 @@ export function SectionHead({
 }: {
   readonly id: string;
   readonly title: string;
-  readonly count?: number | undefined;
+  readonly count?: number | string | undefined;
   readonly summary?: ReactNode;
   readonly action?: ReactNode;
 }) {
@@ -43,7 +43,7 @@ export function SectionHead({
         {summary}
       </div>
       {action !== undefined && action !== false && (
-        <div className="flex shrink-0 flex-wrap items-center gap-1.5">{action}</div>
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-1.5">{action}</div>
       )}
     </div>
   );

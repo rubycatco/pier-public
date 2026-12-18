@@ -17,7 +17,8 @@
  * made with `--from-msg`. Other changes, such as a new assignee
  * or entering `in_progress`, are not reported. The one at creation reads `T-42 was created for @handle: <title>`
  * (without "for @handle" when nobody is assigned), with the number filled in by the server, so whoever opened the
- * Task need not announce it. Every report counts as unread and wakes nobody (docs/DESIGN.md §8 item 5). The
+ * Task need not announce it. Every report counts as unread and wakes nobody (docs/DESIGN.md §8 item 5); which of them
+ * a person still has as unread in a thread is worked out on reading (`isNewsOfTaskSql`, inbox/needsMe.ts). The
  * outcome reports trip the Freshness Gate; the creation report does not, since it answers nothing and someone
  * going on with the discussion need not read it first.
  */

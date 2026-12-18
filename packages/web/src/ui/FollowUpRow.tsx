@@ -2,17 +2,53 @@ import { Fragment, type ReactNode } from "react";
 
 import type { MessageDto } from "@pier/shared/protocol";
 
-import type { FollowEnd, FollowOutcome, FollowStart, FollowUp } from "../messages/followUps.ts";
+import type { canceledReminder, FollowEnd, FollowOutcome, FollowStart, FollowUp } from "../messages/followUps.ts";
 import { roughSpan } from "../messages/handoff.ts";
 import { formatFullDateTime, formatMessageTime } from "../time.ts";
 import { Icon } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
-import { HandoffJump, later } from "./TaskUpdates.tsx";
+import { ChannelActivityButton, HandoffJump, later } from "./TaskUpdates.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
 const DONE_TEXT = "text-emerald-700 dark:text-emerald-400";
 const QUIET_TEXT = "text-ink-500 dark:text-ink-400";
 const SEQ = "font-mono text-[11px] whitespace-nowrap tabular-nums";
+
+/** The time at the right is when the reminder was canceled. A separate outcome keeps its jump. */
+export function CanceledReminder({ reminder, message, expanded, toggle, disabled, menu }: {
+  readonly reminder: NonNullable<ReturnType<typeof canceledReminder>>;
+  readonly message: MessageDto;
+  readonly expanded: boolean;
+  readonly toggle: () => void;
+  readonly disabled: boolean;
+  readonly menu: ReactNode;
+}) {
+  const { start, outcome, absorbed, backs } = reminder;
+  const due = <time dateTime={start.due} title={formatFullDateTime(start.due)}>{formatMessageTime(start.due)}</time>;
+  const canceled = <>Canceled at <MessageTime at={outcome.at} /></>;
+  return (
+    <>
+      <ChannelActivityButton icon="clock" at={outcome.at} expanded={expanded} toggle={toggle} disabled={disabled}>
+        <span>{outcome.handle}</span> canceled the {start.every ? "recurring" : due} reminder
+      </ChannelActivityButton>
+      {expanded && (
+        <div className="mb-2 ml-9 space-y-2 rounded-[10px] border border-ink-200 bg-ink-50 px-3 py-2 text-[13px] leading-5 wrap-anywhere text-ink-900 dark:border-ink-700 dark:bg-ink-950/40 dark:text-ink-100">
+          <div className="flex flex-wrap items-center justify-between gap-x-2">
+            <strong>Reminder {start.wake}</strong>
+            <span className={`ml-auto text-xs max-[375px]:order-last max-[375px]:basis-full ${QUIET_TEXT}`}>{start.every ? <>Was scheduled {start.every}, first at {due}</> : <>Scheduled for {due}</>}</span>
+            {menu}
+          </div>
+          <p className="text-pretty">
+            Set by {message.sender_handle} at <MessageTime at={message.created_at} /> ·{" "}
+            {absorbed ? canceled : <HandoffJump to={outcome}>{canceled} [{outcome.seq}] ↓</HandoffJump>}
+            {backs && <> · <HandoffJump to={backs.last}>Back {backs.count === 1 ? "once" : `${backs.count} times`}, latest {formatMessageTime(backs.last.at)} ↓</HandoffJump></>}
+          </p>
+          <p className={`whitespace-pre-wrap ${QUIET_TEXT}`}>{start.reason}</p>
+        </div>
+      )}
+    </>
+  );
+}
 
 /** True when the row shows a request with how it ended, or an outcome pointing back up to its request. */
 export function showsFollowUp(follow: FollowUp | undefined): follow is FollowUp {

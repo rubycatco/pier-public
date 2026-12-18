@@ -8,13 +8,13 @@ import type { Actor } from "../auth/tokens.ts";
 import { findConversation, isThreadParent, parseTarget, threadParentOf, type Target } from "../conversations/access.ts";
 import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
-import { messages, readStates, tasks } from "../db/schema.ts";
+import { messages } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { publishBlocksFor } from "../docs/publishBlocks.ts";
 import { refsWithRead } from "../refs/withRead.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
-import { SELF_WAKE } from "../runs/wake.ts";
 import { selectMessages, toMessageDto, type MessageRow } from "./queries.ts";
+import { firstToWake, isServedBy } from "./readElsewhere.ts";
 import { markReadMessages, withReceipts, type ReceiptChanges } from "./receipts.ts";
 
 /**
@@ -116,32 +116,21 @@ export async function readMessages(
  * How far into the page a read counts as the reader's: past it, the reader only looks, and nothing is moved or
  * marked read. All of it for a person, and for an agent outside a Run.
  *
- * Inside a Run, a read counts only where Pier wakes that Run (orchestrator.ts, `servedBy`): the workroom of a Task
- * the agent has belongs to that Task's Run, everything else to the Run that serves no Task. Read from anywhere else,
- * a message would be taken from the session that is to be given it, and nobody would be woken for it (T-68).
- * And the Run that serves no Task, reading a conversation other than the one it was started for, stops short of a
- * `pier wake` of the agent's that no turn was given yet: Pier wakes the agent for it in the session it was set in.
+ * Inside a Run, a read counts only where Pier wakes that Run (`isServedBy`). Read from anywhere else, a message would be
+ * taken from the session that is to be given it, and nobody would be woken for it (T-68). And the Run that serves no
+ * Task, reading a conversation other than the one it was started for, stops short of the first message Pier is still to
+ * wake the agent for there: a person's, which it read while busy with something else (T-1075), or a `pier wake` of the
+ * agent's that no turn was given yet (`firstToWake`).
  */
 async function sessionReadsUpTo(tx: DbTx, reader: Actor, conversationId: string, page: readonly MessageRow[]): Promise<number> {
   if (reader.run === undefined) return Number.POSITIVE_INFINITY;
   // Moving the cursor, marking receipts and keeping where references were shown are writes for the Run: only while it lives.
   const run = await holdRunLive(tx, reader.run.id);
-  const [ownTask] = await tx
-    .select({ id: tasks.id })
-    .from(tasks)
-    .where(and(eq(tasks.workroomConversationId, conversationId), eq(tasks.assigneeId, reader.id)));
-  if ((ownTask?.id ?? null) !== run.taskId) return 0;
-  if (run.taskId !== null || run.targetConversationId === conversationId) return Number.POSITIVE_INFINITY;
-
-  const [state] = await tx
-    .select({ delivered: readStates.lastDeliveredSeq })
-    .from(readStates)
-    .where(and(eq(readStates.actorId, reader.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversationId)));
-  const delivered = state?.delivered ?? 0;
-  const wake = page.find(
-    (row) => row.kind === "event" && row.senderId === reader.id && row.metadata.self_wake === SELF_WAKE.self_wake && row.convSeq > delivered,
-  );
-  return wake === undefined ? Number.POSITIVE_INFINITY : wake.convSeq - 1;
+  if (!(await isServedBy(tx, reader.id, run, conversationId))) return 0;
+  const [first, last] = [page.at(0), page.at(-1)];
+  if (run.taskId !== null || run.targetConversationId === conversationId || first === undefined || last === undefined) return Number.POSITIVE_INFINITY;
+  const toWake = await firstToWake(tx, reader.id, conversationId, { after: first.convSeq - 1, before: last.convSeq + 1 });
+  return toWake === undefined ? Number.POSITIVE_INFINITY : toWake - 1;
 }
 
 /**

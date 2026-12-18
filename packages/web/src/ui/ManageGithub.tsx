@@ -7,6 +7,7 @@ import { githubSetup, makeGithubSecret, removeGithubSecret } from "../api/github
 import {
   APP_EVENTS, APP_PERMISSIONS, appsUrl, githubStatus, REACHABLE_GUIDE_URL, registrationUrl, unreachableReason, validOrganization, type GithubAccount,
 } from "../manage/githubSetup.ts";
+import { hashForManageSection } from "../routes.ts";
 import { formatFullDateTime } from "../time.ts";
 import { ALERT, CHIP, DANGER_BUTTON, FIELD, FIELD_HELP, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
@@ -46,10 +47,43 @@ function Copyable({ value, what, testId }: { readonly value: string; readonly wh
  * Manage › GitHub (T-887): connecting the GitHub App that tells this server when a Task's pull request changes.
  * The secret is made here and kept by the server, unless its environment sets one, which wins; it is shown once.
  */
-export function GithubSection({ nowMs }: { readonly nowMs: number }) {
-  const queries = useQueryClient();
+export function GithubSection({ nowMs, expanded }: { readonly nowMs: number; readonly expanded: boolean }) {
   const { effective: timeZone } = useDisplayTimeZone();
   const setup = useQuery({ queryKey: SETUP_KEY, queryFn: githubSetup, refetchOnWindowFocus: "always" });
+  const data = setup.data;
+  const status = data === undefined ? undefined : githubStatus(data, nowMs, timeZone);
+  return (
+    <section id="manage-github" aria-labelledby="manage-github-heading" className="border-t border-ink-200 pt-4 pb-6 dark:border-ink-800">
+      <SectionHead
+        id="manage-github-heading"
+        title="GitHub"
+        summary={status !== undefined && <span className={`${CHIP} ${TONE[status.main.tone]}`} data-testid="github-state">{status.main.label}</span>}
+        action={expanded ? (
+          <button type="button" className={QUIET_BUTTON} disabled={setup.isFetching} onClick={() => void setup.refetch()}>
+            <Icon name="retry" className="size-3.5" />
+            Check again
+          </button>
+        ) : (
+          <a href={hashForManageSection("github")} className={OUTLINE_BUTTON}>
+            GitHub settings <Icon name="next" className="size-3.5" />
+          </a>
+        )}
+      />
+      {expanded && (
+        <GithubSettings data={data} status={status} timeZone={timeZone} error={setup.error} />
+      )}
+    </section>
+  );
+}
+
+/** Only the open settings hold the one-time secret and the confirmation to replace or remove it. */
+function GithubSettings({ data, status, timeZone, error }: {
+  readonly data: GithubSetupResponse | undefined;
+  readonly status: ReturnType<typeof githubStatus> | undefined;
+  readonly timeZone: string;
+  readonly error: unknown;
+}) {
+  const queries = useQueryClient();
   const [made, setMade] = useState<GithubSecretResponse>();
   const [confirming, setConfirming] = useState<"renew" | "remove">();
   const [busy, setBusy] = useState(false);
@@ -59,8 +93,6 @@ export function GithubSection({ nowMs }: { readonly nowMs: number }) {
   const [anyAccount, setAnyAccount] = useState(false);
   const [anyway, setAnyway] = useState(false);
 
-  const data = setup.data;
-  const status = data === undefined ? undefined : githubStatus(data, nowMs, timeZone);
   const unreachable = unreachableReason(window.location);
   const account: GithubAccount | undefined =
     accountKind === "personal" ? { kind: "personal" } : validOrganization(organization) ? { kind: "organization", name: organization.trim() } : undefined;
@@ -73,32 +105,21 @@ export function GithubSection({ nowMs }: { readonly nowMs: number }) {
       setMade("created_at" in answer ? answer : undefined);
       setConfirming(undefined);
       await queries.invalidateQueries({ queryKey: SETUP_KEY });
-    } catch (error) {
-      setProblem(messageOf(error));
+    } catch (failure) {
+      setProblem(messageOf(failure));
     }
     setBusy(false);
   };
 
   return (
-    <section id="manage-github" aria-labelledby="manage-github-heading" className="border-t border-ink-200 pt-4 dark:border-ink-800">
-      <SectionHead
-        id="manage-github-heading"
-        title="GitHub"
-        summary={status !== undefined && <span className={`${CHIP} ${TONE[status.main.tone]}`} data-testid="github-state">{status.main.label}</span>}
-        action={
-          <button type="button" className={QUIET_BUTTON} disabled={setup.isFetching} onClick={() => void setup.refetch()}>
-            <Icon name="retry" className="size-3.5" />
-            Check again
-          </button>
-        }
-      />
+    <>
       <p className={`mt-1 ${NOTE}`}>
         A GitHub App can tell Pier when a Task's pull request changes, so agents hear of checks, Codex reviews and merges within seconds rather than
         at the next 2-minute round. Pier reads nothing from what it sends, and it needs no private key and no permission to write.
       </p>
 
       {data === undefined ? (
-        <p className={`mt-2 ${NOTE}`}>{setup.isError ? `Could not load: ${messageOf(setup.error)}` : "Loading…"}</p>
+        <p className={`mt-2 ${NOTE}`}>{error ? `Could not load: ${messageOf(error)}` : "Loading…"}</p>
       ) : (
         <div className={`${PANEL} space-y-3 text-sm`}>
           <div className="space-y-1" data-testid="github-status">
@@ -261,6 +282,6 @@ export function GithubSection({ nowMs }: { readonly nowMs: number }) {
           )}
         </div>
       )}
-    </section>
+    </>
   );
 }

@@ -1,7 +1,7 @@
 /**
  * The Web Push queue (docs/DESIGN.md §4.7 items 1 and 5): what is pushed, to whom, and when. A push is a reminder,
  * not a second inbox: what needs a person is computed by the inbox (inbox/needsMe.ts), so a lost or rate-limited push
- * loses nothing. Only people get pushes, never agents, and only for two kinds of event (T-578):
+ * loses nothing. Only people get pushes, never agents, and only for three kinds of event (T-578, T-1027):
  * - A Task starts waiting on a person's answer or approval (`waiting_on` is `answer` or `approval`, and
  *   `waiting_for_id` is a person). Each question is pushed once and at once, enqueued in the same transaction as the
  *   Task change (`enqueueTaskPush`, from tasks/updateTask.ts). The earlier question it replaces is not counted
@@ -13,6 +13,8 @@
  *   a conversation the inbox lists for them (`inboxConversationSql`: joined, followed or pinned, visible, not
  *   archived), so a mention in a public channel they have not joined is not pushed. Reopening a Task makes its
  *   unread mentions need them again but pushes none of them (T-585).
+ * - A request in a message to the owner it asks (messages/ownerRequests.ts), as a Task's question: at once, once, and
+ *   on its own (`enqueueRequestPush`); a message's push in its conversation neither swallows it nor waits behind it.
  * Task projections, other events and other Task changes are not pushed. Either kind brings back what the person put
  * off in that conversation ("Later", inbox/later.ts), which, when it comes due by itself, queues one push of its own
  * (`enqueueReturnPush`) within the same limits.
@@ -34,6 +36,7 @@ import type { DbTx } from "../db/client.ts";
 import { isRootOfConversation, root } from "../conversations/access.ts";
 import { actors, conversationMembers, conversations, messages, pushDeliveries, pushRateLimits, pushSubscriptions, webSessions } from "../db/schema.ts";
 import { bringBackForNews, newestNeedingMessage } from "../inbox/needsMe.ts";
+import { isRequest } from "../messages/requestStanding.ts";
 import { recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, MAX_INSTALLATIONS_PER_ACTOR } from "./subscriptions.ts";
 
@@ -101,7 +104,7 @@ async function admit(tx: DbTx, { eventId, senderId, recipientId, devices, replac
     const waiting = await tx.select({ id: pushDeliveries.subscriptionId }).from(pushDeliveries)
       .innerJoin(messages, eq(messages.id, pushDeliveries.eventId))
       .where(and(inArray(pushDeliveries.subscriptionId, [...devices]), eq(pushDeliveries.attempts, 0),
-        eq(messages.conversationId, conversationId), eq(messages.kind, "chat")));
+        eq(messages.conversationId, conversationId), eq(messages.kind, "chat"), sql`NOT ${isRequest}`));
     const told = new Set(waiting.map(row => row.id));
     targets = devices.filter(device => !told.has(device));
     if (targets.length === 0) return;
@@ -137,6 +140,23 @@ export async function enqueueTaskPush(tx: DbTx, eventId: string, senderId: strin
   const devices = await devicesOf(tx, recipientId);
   if (devices.length > 0) await admit(tx, { eventId, senderId, recipientId, devices, replaces: previousEventId });
   else await recordPushOutcome(tx, recipientId, "no_device");
+}
+
+/**
+ * Queues the push for a request in a message to the owner it asks (messages/ownerRequests.ts), at once and on its own,
+ * as a Task's question is: not merged with the messages of its conversation, which do not wait behind it either. The
+ * request it takes the place of, if any, is not counted against the limits. When it is sent it must still wait.
+ */
+export async function enqueueRequestPush(
+  tx: DbTx,
+  request: { readonly id: string; readonly conversationId: string; readonly senderId: string },
+  ownerId: string,
+  replaces: string | null,
+) {
+  await bringBackForNews(tx, ownerId, request.conversationId);
+  const devices = await devicesOf(tx, ownerId);
+  if (devices.length > 0) await admit(tx, { eventId: request.id, senderId: request.senderId, recipientId: ownerId, devices, replaces });
+  else await recordPushOutcome(tx, ownerId, "no_device");
 }
 
 /**

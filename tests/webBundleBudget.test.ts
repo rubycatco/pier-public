@@ -74,8 +74,24 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // about 760 and 75: 1,380,876 and 371,739 measured. It is the same message list.
   // A called agent at work in the message's thread spinning on its receipt avatar, and the working line under the
   // message leaving it out (T-948), added 837 and 217: 1,381,713 and 371,956 measured. It is the same message row.
-  maxInitialJsTotalBytes: 1_382_000,
-  maxInitialJsBrotliBytes: 372_200,
+  // Phone channel bylines, cancellation details and named member removals (T-1003) added about 4,590 bytes and
+  // 1,220 compressed: 1,386,307 and 373,173 measured. The message list draws these rows on the first screen.
+  // A Task whose agent just went quiet waits for Pier's check-in before the Board says nobody is on it (T-1021): main
+  // measured 373,271 compressed, this 373,460. The Board's cards are read by the Activity list on the first screen.
+  // A request to the owner asked in a message, its state and the owner's buttons under it (T-1027), added about
+  // 3,230 and 740 with the Board badge counting them: 1,389,540 measured in CI. It is the same message row; the
+  // Board's list of them stays lazy.
+  // Reading whose move a Task is once, in @pier/shared, for the cards the Activity list reads too (T-1028), and the desk
+  // drawing requests in messages under its own Waiting on you: 1,390,360 measured.
+  // The message list and sidebar need to recognize 36 more saved portrait IDs (T-1048). The totals rose from
+  // 1,390,360 and 374,375 to 1,390,910 and 374,488. The picker and labels stay lazy. The cached CSS holds the art.
+  // What Tasks reported in a thread, shown and read on its reply bar and its Activity row (T-1051), added about 4,330
+  // and 1,220: 1,395,242 and 375,709 measured. Both are on the first screen, and a line that came later from a lazy
+  // chunk would make the message list jump.
+  // Whether an agent started anything with `pier bg` here, and the request for its output (T-1055), added about 620 and
+  // 90: 1,395,864 and 375,796 measured. The strip that shows it is lazy, loaded only where something was started.
+  maxInitialJsTotalBytes: 1_396_100,
+  maxInitialJsBrotliBytes: 376_000,
   expectedPrecachedFontCount: 5,
   maxPrecachedFontBytes: 200_000,
 };
@@ -109,6 +125,7 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/TaskFlow-",
   "/assets/CommandPalette-",
   "/assets/NewTaskDialog-",
+  "/assets/MobileSidebarReorder-",
 ] as const;
 
 describe("web bundle size and SW font precache budget", () => {

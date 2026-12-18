@@ -1,6 +1,8 @@
 /**
- * WebKit check for the Board beside an open Task on a desktop screen (T-317): the column of the Task that was opened
- * shows whole, not cut by the side pane, and closing the pane puts the Board back where it stood.
+ * WebKit checks for the Board beside an open Task on a desktop screen (T-317). The Board is the desk (T-1013): one list
+ * down the page, so nothing scrolls sideways. The pane floats over it by default, and then the desk keeps its width and
+ * layout and the pane covers its right side (T-512); side by side, the desk narrows and is laid out by its own width,
+ * not the window's (T-1049). Either way the line of the open Task is scrolled into sight.
  */
 
 import { expect } from "vitest";
@@ -10,7 +12,7 @@ import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Board beside an open Task in WebKit (T-317)", () => {
-  it("shows the opened Task's column whole and puts the Board back on close", { timeout: 90_000 }, async ({
+  it("keeps the opened Task's line where it was, under the floating pane, and the Board as it was on close", { timeout: 90_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const make = async (title: string, status: "backlog" | "in_progress" | "waiting" | "done") => {
@@ -43,8 +45,8 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       expect(await card.count()).toBe(0);
       await page.getByRole("button", { name: /^Closed 1/ }).click();
       await card.waitFor();
-      const scroller = page.locator("section[aria-labelledby='board-column-closed']").locator("xpath=..");
-      const scrollLeft = () => scroller.evaluate((element) => element.scrollLeft);
+      const scroller = page.locator("[data-board-desk]");
+      const scrollTop = () => scroller.evaluate((element) => element.scrollTop);
       const toggle = page.getByRole("button", { name: /^Backlog 1/ });
       const deferredCard = page.locator(`[data-task-card="${deferred.ref}"]`);
       expect(await deferredCard.count()).toBe(0);
@@ -54,25 +56,121 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       await page.getByRole("button", { name: "Fold Backlog" }).click();
       await deferredCard.waitFor({ state: "detached" });
       await expect.poll(() => page.evaluate("document.activeElement?.getAttribute('data-board-bookmark')")).toBe("backlog");
-      const before = await scrollLeft();
+      const before = await scrollTop();
+      const opened = await card.locator("xpath=ancestor::li[1]").boundingBox();
 
       await card.click();
       await page.waitForSelector(`section[aria-label="Task ${finished.ref}"]`);
       // The pane opens as a loading shell that the Task pane then replaces, close button included: a click pressed on
       // the shell and released on its replacement closes nothing (T-754). Act on the Task pane itself.
       await page.getByRole("link", { name: `Open ${finished.ref} as a full page` }).waitFor();
-      // Whole: the Closed column lies within the scroller's visible box, its padding included.
-      const shownWhole = async () => {
-        const box = await scroller.boundingBox();
-        const rect = await page.locator("section[aria-labelledby='board-column-closed']").boundingBox();
-        const pane = await page.locator("[data-side-pane]").boundingBox();
-        return box !== null && rect !== null && pane !== null && rect.x >= box.x + 15 && rect.x + rect.width <= pane.x - 15;
+      // The pane covers the line's right side and takes no width from it, and the line is in sight from top to bottom.
+      const lineBox = () => card.locator("xpath=ancestor::li[1]").boundingBox();
+      const inSight = async () => {
+        const [box, rect] = [await scroller.boundingBox(), await lineBox()];
+        return box !== null && rect !== null && rect.y >= box.y && rect.y + rect.height <= box.y + box.height;
       };
-      await expect.poll(shownWhole).toBe(true);
-      expect(await scrollLeft()).toBeGreaterThan(before);
+      await expect.poll(inSight).toBe(true);
+      expect(await lineBox()).toMatchObject({ x: opened!.x, width: opened!.width });
+      const pane = await page.locator("[data-side-pane]").boundingBox();
+      expect(pane!.x).toBeLessThan(opened!.x + opened!.width);
 
       await page.locator(`section[aria-label="Task ${finished.ref}"]`).getByRole("button", { name: /close/i }).first().click();
-      await expect.poll(scrollLeft).toBe(before);
+      await page.waitForSelector(`section[aria-label="Task ${finished.ref}"]`, { state: "detached" });
+      expect(await scroller.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
+      expect(await scrollTop()).toBeGreaterThanOrEqual(before);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("leaves the desk alone under a floating pane, and lays it out by its own width side by side", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const make = async (title: string, body: object) => {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, assignee: workspace.agent.handle });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
+      await api("PATCH", `/api/tasks/${task.ref}`, body);
+      return task;
+    };
+    const ask = { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Which way?" };
+    const asking = await make("Something that asks you which way to go", ask);
+    await make("Something else that asks you", ask);
+    const other = await make("Something that waits for a vendor outside", { status: "waiting", waiting_on: "external", waiting_note: "The vendor replies." });
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      const card = page.locator(`[data-desk-section="requests"] [data-task-card="${asking.ref}"]`);
+      const line = page.locator(`[data-task-card="${other.ref}"]`);
+      await card.waitFor();
+      await line.waitFor();
+      // The columns of the cards and the lines, the left edge and width of each, and whether the desk scrolls sideways.
+      // A string: the repository's TypeScript has no DOM types outside packages/web.
+      const layout = () =>
+        page.evaluate<{ cards: number; line: number; sideways: boolean; items: number[][] }>(`(() => {
+          const desk = document.querySelector("[data-board-desk]");
+          const columns = (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+          const card = desk.querySelector('[data-desk-section="requests"] [data-task-card="${asking.ref}"]');
+          const line = desk.querySelector('[data-task-card="${other.ref}"]');
+          const items = [...desk.querySelectorAll("li")].map((item) => [item.getBoundingClientRect().left, item.getBoundingClientRect().width]);
+          return { cards: columns(card.closest("ul").parentElement), line: columns(line.closest("div")), sideways: desk.scrollWidth > desk.clientWidth, items };
+        })()`);
+      const alone = await layout();
+      expect(alone).toMatchObject({ cards: 2, line: 6, sideways: false });
+
+      await card.click();
+      await page.getByRole("link", { name: `Open ${asking.ref} as a full page` }).waitFor();
+      const pane = page.locator("[data-side-pane]");
+      const paneWidth = async () => Math.round((await pane.boundingBox())!.width);
+      const handle = page.getByRole("separator", { name: "Resize side panel" });
+      /** Drags the handle to `x` in a few strides, pressed level with the line, whose link runs under a floating pane. */
+      const dragTo = async (x: number) => {
+        const [box, level] = [(await handle.boundingBox())!, (await line.boundingBox())!];
+        const y = level.y + level.height / 2;
+        await page.mouse.move(box.x + box.width / 2, y);
+        await page.mouse.down();
+        await page.mouse.move(x, y, { steps: 4 });
+        await page.mouse.up();
+      };
+      // Floating, at its widest and narrowest and maximized: the desk is as it was before the Task opened. Narrowing
+      // uncovers the line where the press began, whose link must not start a drag of its own and end the resize.
+      expect(await layout()).toEqual(alone);
+      await dragTo(300);
+      await expect.poll(paneWidth).toBe(832);
+      expect(await layout()).toEqual(alone);
+      await dragTo(1400);
+      await expect.poll(paneWidth).toBe(320);
+      expect(await layout()).toEqual(alone);
+      await dragTo(300);
+      await expect.poll(paneWidth).toBe(832);
+      await pane.getByRole("button", { name: /^Maximize / }).click();
+      await expect.poll(paneWidth).toBeGreaterThan(1000);
+      expect(await layout()).toEqual(alone);
+      await pane.getByRole("button", { name: /^Restore / }).click();
+
+      // Side by side, the desk keeps 320px, about a phone's width, and reads like one; with room it has its columns.
+      await pane.getByRole("button", { name: "Show side by side" }).click();
+      await expect.poll(layout).toMatchObject({ cards: 1, line: 3, sideways: false });
+      expect((await line.boundingBox())!.width).toBeGreaterThan(120);
+      await dragTo(1400);
+      await expect.poll(layout).toMatchObject({ cards: 2, line: 6, sideways: false });
+      await pane.getByRole("button", { name: "Float over page" }).click();
+      await expect.poll(layout).toEqual(alone);
+
+      // Opened from its address on a short window, the Task's line is scrolled into sight.
+      await page.setViewportSize({ width: 1440, height: 420 });
+      await page.goto("about:blank");
+      await page.goto(`${server.url}/#/board?task=${other.ref}`);
+      await line.waitFor();
+      const desk = page.locator("[data-board-desk]");
+      await expect.poll(async () => {
+        const [box, rect] = [await desk.boundingBox(), await line.locator("xpath=ancestor::li[1]").boundingBox()];
+        return box !== null && rect !== null && rect.y >= box.y && rect.y + rect.height <= box.y + box.height;
+      }).toBe(true);
+      expect(await desk.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
     } finally {
       await context.close();
     }

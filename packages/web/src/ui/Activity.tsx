@@ -20,11 +20,13 @@ import {
   stepActivityTarget,
   UNREAD_THREADS_FILTER,
   unreadThreadRows,
+  withReadReports,
   type ActivityFilter,
   type ActivityKindFilter,
 } from "../activityFeed.ts";
 import { buildHarbourWatchLog, type HarbourWatchLog } from "../harbourWatch.ts";
-import { buildActivityRows, countRequests } from "../liveActivity.ts";
+import { buildActivityRows, canConfirmNoRequests, countRequests } from "../liveActivity.ts";
+import { withoutReopenedReports } from "../messages/taskReports.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
@@ -35,6 +37,7 @@ import {
   Avatar,
   BackLink,
   HEADER,
+  Icon,
   OUTLINE_BUTTON,
   PRIMARY_BUTTON,
   PAGE_TITLE,
@@ -43,12 +46,14 @@ import {
   LIST_PANEL,
   EMPTY_LIST,
 } from "./bits.tsx";
+import "./activity.css";
 import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
 import { ActivityRequestRow } from "./ActivityRequestRow.tsx";
 import { ActivityRow } from "./ActivityRow.tsx";
 import { ActivityLaterRowSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
+import { useReadReports } from "./TaskReports.tsx";
 
 export interface ActivityProps {
   readonly taskRef?: string | undefined;
@@ -96,7 +101,7 @@ function WorkingAgents({ log }: { readonly log: HarbourWatchLog }) {
  */
 export function Activity({ taskRef, threads = false }: ActivityProps) {
   const activity = useActivity();
-  const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, wakes } = useLiveWork();
+  const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, inbox, inboxError, wakes } = useLiveWork();
   const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
   const olderDocs = useDocInbox(checkOlderDocs);
   const unreadDocs = olderDocs.data;
@@ -176,11 +181,22 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
     () => unreadThreads ? unreadThreadRows(threadInbox.data?.entries, { myHandle: me.handle, runs: runsNow, timeZone: displayTimeZone }) : undefined,
     [unreadThreads, threadInbox.data, me.handle, runsNow, displayTimeZone],
   );
-  const rows = threadRows?.map((row) => row.target === selected ? { ...row, selected: true } : row) ?? timelineRows;
+  const { read: readReports, onSeen: onReportSeen } = useReadReports();
+  const rows = useMemo(
+    () => withReadReports(
+      threadRows?.map((row) => row.target === selected ? { ...row, selected: true } : row) ?? timelineRows,
+      withoutReopenedReports(readReports, new Map(open.data?.tasks.map((task) => [task.ref.toUpperCase(), task]))),
+      { myHandle: me.handle, workingByConversationId: new Map(), timeZone: displayTimeZone },
+    ),
+    [threadRows, timelineRows, selected, readReports, open.data, me.handle, displayTimeZone],
+  );
   const requestCount = countRequests(rows, filter.kind);
-  const requestError = waiting.isError || waiting.data?.truncated === true || (checkOlderDocs && olderDocs.isError);
-  const requestsReady = !requestError && !activity.isError && activity.data !== undefined &&
-    waiting.data !== undefined && (!checkOlderDocs || unreadDocs !== undefined);
+  // Mentions and direct messages arrive through the unread inbox, independently of the history and Tasks.
+  const requestsLoaded = activity.data !== undefined && inbox !== undefined && waiting.data !== undefined &&
+    (!checkOlderDocs || unreadDocs !== undefined);
+  const unconfirmed = requestsLoaded && filter.kind === "all" && requestCount === 0 && !canConfirmNoRequests(inbox);
+  const requestError = inboxError || waiting.isError || waiting.data?.truncated === true || (checkOlderDocs && olderDocs.isError) || unconfirmed;
+  const requestsReady = requestsLoaded && !requestError && !activity.isError;
   const incomplete = requestError || open.isError || runsQuery.isError || wakes.isError || actorsQuery.isError || open.data?.truncated === true;
   const ready = open.data !== undefined && sources.runs !== undefined && sources.wakes !== undefined && sources.agents !== undefined;
   const latestPage = activity.data?.pages[activity.data.pages.length - 1];
@@ -305,6 +321,7 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
   }, [focusRow, selected, visibleTargets, show, hasRightPane]);
 
   const onlyRequests = filter.onlyRequests === true;
+  const toggleRequests = () => setFilter((current) => ({ ...current, onlyRequests: !current.onlyRequests }));
   const hasOlder = activity.hasNextPage && !onlyRequests && !unreadThreads;
   const requests = dayGroups.find((group) => group.key === "requests")?.rows ?? [];
   // Questions and Doc comments, then mentions and messages in a box of their own (T-585); `groupActivityRows` orders
@@ -312,6 +329,8 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
   const questions = requests.filter((row) => !isMentionRequest(row));
   const mentions = requests.filter(isMentionRequest);
   const later = dayGroups.find((group) => group.key === "later")?.rows ?? [];
+  const showSummary = requestsReady && filter.kind === "all" && !onlyRequests;
+  const foldEmpty = showSummary && requestCount === 0 && later.length === 0;
   const timeline = dayGroups.filter((group) => group.key !== "requests" && group.key !== "later");
   // Questions and comments keep their room while there are few of them, however many mentions and messages wait too.
   const compact = !requestsReady || questions.length > 3;
@@ -326,20 +345,27 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div
         ref={primaryPaneRef}
-        className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
+        className="activity flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       >
         <header className={HEADER}>
           <BackLink />
           <h1 className={PAGE_TITLE}>Activity</h1>
-          {requestsReady && requestCount === 0 && filter.kind === "all" && headerSummary !== undefined && (
-            <span className="min-w-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{headerSummary}</span>
+          {showSummary && (headerSummary || foldEmpty) && (
+            <div className="activity-summary min-w-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
+              {headerSummary && <span title="Unread conversations in loaded activity">{headerSummary}</span>}
+              {foldEmpty && (
+                <button type="button" className="md:hidden" aria-label="Show only Waiting on you (0)" onClick={toggleRequests}>
+                  0 waiting on you <Icon name="next" className="size-3" />
+                </button>
+              )}
+            </div>
           )}
           {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
         </header>
 
-        <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
+        <div ref={listRef} onClickCapture={openOutside} className="activity-list min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
           <div className="@container">
-            <div className="sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
+            <div className="activity-filters sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
               {incomplete && <p role="status" className="mb-2 text-xs text-amber-700 dark:text-amber-300">Some live information is unavailable.</p>}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div
@@ -374,6 +400,7 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                       : "bg-white text-ink-700 shadow-2xs ring-1 ring-ink-200/90 hover:bg-ink-50 hover:text-ink-900 dark:bg-ink-800/70 dark:text-ink-200 dark:ring-ink-700 dark:hover:bg-ink-800 dark:hover:text-white"
                   }`}
                 >
+                  <span aria-hidden className="activity-check md:hidden" />
                   <span>Unread &amp; waiting</span>
                 </button>
               </div>
@@ -391,7 +418,7 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                 <button type="button" className={PRIMARY_BUTTON} onClick={() => void threadInbox.refetch()}>Try again</button>
               </div>
             )}
-            {!unreadThreads && <section aria-label="Waiting on you" data-activity-day="Waiting on you">
+            {!unreadThreads && <section aria-label="Waiting on you" data-activity-day="Waiting on you" className={foldEmpty ? "max-md:hidden" : ""}>
               <div className="mb-2 flex flex-wrap items-center gap-2 px-0.5">
                 <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink-900 @[34rem]:text-base dark:text-ink-100">
                   Waiting on you
@@ -408,7 +435,7 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                   type="button"
                   aria-label={onlyRequests ? "Show all activity" : `Show only Waiting on you (${countText})`}
                   className={`${OUTLINE_BUTTON} max-[360px]:ml-auto`}
-                  onClick={() => setFilter((current) => ({ ...current, onlyRequests: !onlyRequests }))}
+                  onClick={toggleRequests}
                 >
                   {onlyRequests ? "Show all" : "Show only"}
                 </button>
@@ -438,7 +465,7 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                 {unreadThreads
                   ? threadInbox.data === undefined ? "Loading…" : "No unread threads."
                   : requestError ? "Some requests could not be loaded." : activity.isPending || !requestsReady || (!ready && !incomplete)
-                    ? "Loading…" : describeEmptyActivityFilter(filter)}
+                    ? "Loading…" : describeEmptyActivityFilter(filter, filteredRows.length > 0)}
                 {(filter.onlyAttention || filter.kind !== "all") && (
                   <div className="mt-3">
                     <button
@@ -452,13 +479,13 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
                 )}
               </div>
             )}
-            <div className={`space-y-4 ${onlyRequests ? "" : "mt-5"}`}>
+            <div className="activity-timeline space-y-4 md:mt-5 empty:hidden">
               {timeline.map((group) => (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
                   <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">{group.label}</h2>
                   <ul className={`mt-2 ${LIST_PANEL}`}>
                     {group.rows.map((row) => (
-                      <ActivityRow key={row.id} row={row} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
+                      <ActivityRow key={row.id} row={row} onRegisterRow={registerRow} onOpenTask={openTaskFromList} onReportSeen={onReportSeen} />
                     ))}
                   </ul>
                 </section>

@@ -8,7 +8,7 @@ export function useLiveWork() {
   const { me } = useSession();
   const open = useTasks("open");
   const waiting = useTasksWaitingOnMe();
-  const inbox = useInbox().data;
+  const { data: inbox, isError: inboxError } = useInbox();
   const actors = useActors();
   const runs = useRuns();
   const wakes = useWakes();
@@ -30,5 +30,5 @@ export function useLiveWork() {
     open.data, open.isError, waiting.data, inbox, actors.data, actors.isError, agents,
     runs.data, runs.isError, wakes.data, wakes.isError, me.kind, me.handle,
   ]);
-  return { sources, open, waiting, inbox, actors, agents, runs, wakes };
+  return { sources, open, waiting, inbox, inboxError, actors, agents, runs, wakes };
 }

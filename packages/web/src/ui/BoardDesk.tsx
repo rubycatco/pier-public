@@ -1,0 +1,469 @@
+import { useMemo, type ReactNode, type Ref } from "react";
+
+import { DOC_REF_PATTERN, type DocDto, type MeResponse, type RunDto } from "@pier/shared/protocol";
+
+import { hashForDoc, hashForTarget, isPlainLeftClick } from "../routes.ts";
+import type { Ball, BallKind } from "../tasks/ball.ts";
+import type { BoardColumn, BoardColumnId, TaskCard } from "../tasks/board.ts";
+import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
+import { mergedPrsChip } from "../tasks/mergedPrs.ts";
+import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
+import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
+import { ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { PlaceLink } from "./TaskLink.tsx";
+import { BoardIcon } from "./BoardIcon.tsx";
+import { Card } from "./BoardCard.tsx";
+import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
+import { Who } from "./Who.tsx";
+import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
+import { WaitingRequests } from "./WaitingRequests.tsx";
+
+export interface DeskProps {
+  readonly phone: boolean;
+  /** On a phone, explain why no requests show when the list is limited or still loading. */
+  readonly requestNote: string | undefined;
+  /** The Board's live work as the desk arranges it (`arrangeDesk`). */
+  readonly desk: Desk;
+  /** A focus shows one part alone: what waits on the person, or what closed and is not in this build. */
+  readonly only?: "requests" | "closed" | undefined;
+  /** By work: the desk's lines grouped by the Doc of their work, in place of Nobody on it and Other work. */
+  readonly work?: readonly WorkGroup[] | undefined;
+  /** The channel the Board is narrowed to (T-913): a work's heading keeps it when it opens that work. */
+  readonly home?: string | undefined;
+  /** Titles and status lines of the Docs work is labelled with, as they load. */
+  readonly docs?: readonly Pick<DocDto, "ref" | "title" | "status_line">[] | undefined;
+  /** The three answers for a card of To do or Backlog. */
+  ballFor(card: TaskCard): Ball;
+  /** To do, Backlog and Closed, those pulled out shown as lists under the work, in the order they came out. */
+  readonly pulledOut: readonly BoardColumn[];
+  /** The folded ones, offered as buttons under the work where the toolbar has no tabs for them (narrow screens). */
+  readonly folded: readonly BoardColumn[];
+  /** Folds a pulled-out list back into its tab; left out where nothing folds (one Doc's work, Not in this build). */
+  onToggle?: ((id: BookmarkColumnId) => void) | undefined;
+  readonly closedNote?: string | undefined;
+  /** What to say when no open Task shows, when filters or folded columns are why. */
+  readonly emptyNote?: string | undefined;
+  readonly scrollerRef: Ref<HTMLDivElement>;
+  readonly me: MeResponse["actor"];
+  readonly agents: ReadonlySet<string> | undefined;
+  readonly runs: readonly RunDto[] | undefined;
+  readonly now: number;
+  readonly displayTimeZone: string;
+  readonly selectedTaskRef: string | undefined;
+  onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
+  onSelectCard(ref: string): void;
+  onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
+}
+
+const TONE: Record<BallKind, string> = {
+  you: "text-signal-700 dark:text-signal-300",
+  nobody: "text-amber-800 dark:text-amber-300",
+  owner: "text-amber-800 dark:text-amber-300",
+  unseen: "text-ink-500 dark:text-ink-400",
+  check_in: "text-ink-600 dark:text-ink-300",
+  backlog: "text-ink-600 dark:text-ink-300",
+  closed: "text-ink-600 dark:text-ink-300",
+  person: "text-sky-800 dark:text-sky-300",
+  agent: "text-sky-800 dark:text-sky-300",
+  queue: "text-amber-800 dark:text-amber-300",
+  working: "text-working dark:text-purple-300",
+  outside: "text-sky-800 dark:text-sky-300",
+  pr: "text-sky-800 dark:text-sky-300",
+  task: "text-ink-600 dark:text-ink-300",
+  start: "text-ink-600 dark:text-ink-300",
+  time: "text-ink-600 dark:text-ink-300",
+};
+
+type IconName = Parameters<typeof BoardIcon>[0]["name"];
+
+const ICON: Record<BallKind, IconName> = {
+  you: "requests",
+  nobody: "nobody",
+  owner: "todo",
+  unseen: "in_progress",
+  check_in: "waiting",
+  backlog: "backlog",
+  closed: "closed",
+  person: "waiting",
+  agent: "waiting",
+  queue: "waiting",
+  working: "running",
+  outside: "waiting",
+  pr: "pr",
+  task: "waiting",
+  start: "todo",
+  time: "waiting",
+};
+
+/** What the Board's other views and tests know a card's live state by. */
+const LIVE_STATE: Partial<Record<BallKind, string>> = { working: "working", queue: "queued", time: "scheduled", check_in: "scheduled", nobody: "nobody" };
+
+/**
+ * Task, next step, who, what it waits on, and its age and reference: the columns of a line where the desk is wide.
+ * The desk lays itself out by its own width (`@container/desk`), not the window's: a Task shown side by side takes
+ * much of it (T-1049).
+ */
+const GRID = "@xl/desk:grid-cols-[1rem_minmax(0,1.35fr)_minmax(0,1fr)_minmax(5rem,0.45fr)_minmax(0,0.75fr)_auto] @xl/desk:gap-x-3";
+
+const LIST =
+  "max-sm:-mx-3 max-sm:rounded-none max-sm:border-x-0 divide-y divide-ink-200/75 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900";
+
+/** One open or closed Task as a line: what it is, its next step, who takes it, and what it waits on. */
+function WorkLine({ phone, card, ball, icon, selected, onSelectCard, onRegisterCard }: {
+  readonly card: TaskCard;
+  readonly ball: Ball;
+  readonly icon?: IconName | undefined;
+  readonly selected: boolean;
+} & Pick<DeskProps, "phone" | "onSelectCard" | "onRegisterCard">) {
+  const { task, inbox } = card;
+  const tone = selected
+    ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
+    : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
+  const who = ball.who === null ? <span className={TONE.nobody}>nobody</span> : <Who handle={ball.who} className="max-sm:whitespace-normal" />;
+  const closed = task.status === "done" || task.status === "canceled";
+  const waits = closed ? ball.waitingOn : ball.kind === "working" ? "at work" : ball.state === "nobody" ? "nobody on it" : `waits on ${ball.waitingOn}`;
+  const queued = card.queued;
+  // Where a busy agent is at work instead, linked first so a short line still shows it (T-78).
+  const busyIn = ball.kind === "queue" && queued?.reason === "busy" ? queued.busyTarget : undefined;
+  const next =
+    busyIn === undefined ? (
+      ball.next
+    ) : (
+      <>
+        busy{" "}
+        {busyIn === null ? (
+          "elsewhere"
+        ) : (
+          <>
+            in{" "}
+            <PlaceLink
+              href={DOC_REF_PATTERN.test(busyIn) ? hashForDoc(busyIn) : hashForTarget(busyIn)}
+              className={`relative z-10 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-500 ${LINK}`}
+            >
+              {busyIn}
+            </PlaceLink>
+          </>
+        )}
+        , then here
+      </>
+    );
+  const link = (
+    <a
+      ref={(element) => onRegisterCard(task.ref, element)}
+      data-task-card={task.ref}
+      href={hashForTarget(task.ref)}
+      aria-current={selected ? "true" : undefined}
+      onClick={(event) => {
+        if (!isPlainLeftClick(event)) return;
+        event.preventDefault();
+        onSelectCard(task.ref);
+      }}
+      title={task.title}
+      className={`min-w-0 font-semibold outline-none after:absolute after:inset-0 ${
+        phone ? "line-clamp-2 text-sm leading-[19px] [overflow-wrap:anywhere]" : "truncate text-[13px]"
+      } ${task.status === "canceled" ? "text-ink-500 line-through" : "text-ink-900 dark:text-ink-50"}`}
+    >
+      {task.title}
+    </a>
+  );
+  const badge = (
+    <UnreadBadge
+      unread={inbox === undefined ? undefined : { count: inbox.unread, capped: inbox.unread_capped, mentioned: inbox.mentioned }}
+      className="shrink-0 sm:relative"
+    />
+  );
+  const working = (
+    <span className="inline-flex [&_[role=status]>span]:size-1 dark:[&_[role=status]>span]:bg-purple-300">
+      <Working label={`@${ball.who ?? "an agent"} is working on ${task.ref}${phone ? `: ${ball.next}` : ""}`} />
+    </span>
+  );
+  const row = `relative scroll-my-3 px-3 py-2 transition-colors max-sm:px-3.5 has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${tone}`;
+  if (phone) {
+    const step = phoneStep({ card, ball });
+    return (
+      <li data-ball={ball.kind} data-task-live-state={LIVE_STATE[ball.kind]} className={row}>
+        {link}
+        {step.showNext && (
+          <div className="mt-0.5 line-clamp-2 text-xs leading-[17px] text-ink-600 [overflow-wrap:anywhere] dark:text-ink-300" title={ball.next}>
+            {next}
+          </div>
+        )}
+        <div className="mt-0.5 flex items-start gap-2 text-xs leading-[18px] text-ink-600 dark:text-ink-300">
+          <span className="line-clamp-2 min-w-0 font-medium [overflow-wrap:anywhere]">
+            {step.waitingForReply ? (
+              <span className={TONE[ball.kind]}>Waiting for {who}</span>
+            ) : (
+              <>
+                {who}
+                {step.workingDots && <span className="ml-1.5 inline-flex align-middle">{working}</span>}
+                {step.caption !== undefined && (
+                  <>
+                    <span aria-hidden="true"> · </span>
+                    <span className={TONE[ball.kind]}>{step.caption}</span>
+                  </>
+                )}
+              </>
+            )}
+          </span>
+          <span className="ml-auto flex shrink-0 items-center gap-2 text-[11px] text-ink-500 tabular-nums dark:text-ink-400">
+            {ball.age !== undefined && <span>{ball.age}</span>}
+            <span className="font-mono">{task.ref}</span>
+            {inbox !== undefined && <span className="flex min-w-[1.375rem] justify-end">{badge}</span>}
+          </span>
+        </div>
+      </li>
+    );
+  }
+  return (
+    <li data-ball={ball.kind} className={row}>
+      <div data-task-live-state={LIVE_STATE[ball.kind]} className={`grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 ${GRID}`}>
+        <span className="col-start-1 row-start-1 inline-flex justify-center self-center @xl/desk:col-start-auto @xl/desk:row-start-auto">
+          {ball.kind === "working" && icon === undefined ? working : (
+            <BoardIcon name={icon ?? ICON[ball.kind]} className={`size-3.5 ${TONE[ball.kind]}`} />
+          )}
+        </span>
+        <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 @xl/desk:col-start-auto @xl/desk:row-start-auto">
+          {link}
+          {badge}
+        </span>
+        <span className="col-span-2 col-start-2 row-start-2 min-w-0 truncate text-xs text-ink-600 @xl/desk:col-span-1 @xl/desk:col-start-auto @xl/desk:row-start-auto dark:text-ink-300" title={ball.next}>
+          {next}
+        </span>
+        <span className="col-span-2 col-start-2 row-start-3 min-w-0 truncate text-xs text-ink-600 @xl/desk:col-span-1 @xl/desk:col-start-auto @xl/desk:row-start-auto dark:text-ink-300">
+          {who}
+          <span className="@xl/desk:hidden">
+            {" · "}
+            <span className={`font-medium ${TONE[ball.kind]}`}>{waits}</span>
+          </span>
+        </span>
+        <span className={`hidden min-w-0 truncate text-xs font-medium @xl/desk:inline ${TONE[ball.kind]}`} title={ball.waitingOn}>{ball.waitingOn}</span>
+        <span className="col-start-3 row-start-1 text-right font-mono text-[11px] whitespace-nowrap text-ink-500 tabular-nums @xl/desk:col-start-auto @xl/desk:row-start-auto dark:text-ink-400">
+          {ball.age !== undefined && <span className="mr-1.5 font-sans">{ball.age}</span>}
+          {task.ref}
+        </span>
+      </div>
+    </li>
+  );
+}
+
+function Section({ id, title, count, tone, aside, onFold, children }: {
+  readonly id: BoardColumnId | "work";
+  readonly title: string;
+  readonly count?: number | undefined;
+  readonly tone?: string | undefined;
+  readonly aside?: ReactNode;
+  readonly onFold?: (() => void) | undefined;
+  readonly children: ReactNode;
+}) {
+  const titleId = `board-column-${id}`;
+  return (
+    <section id={`${titleId}-list`} aria-labelledby={titleId} data-desk-section={id}>
+      <div className={`flex items-center gap-2 px-1 pb-1.5 ${id === "requests" ? "max-sm:sr-only" : ""}`}>
+        <h2 id={titleId} className={`flex shrink-0 items-baseline gap-1.5 text-sm font-semibold ${tone ?? "text-ink-900 dark:text-ink-50"}`}>
+          {title}
+          {count !== undefined && <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-300">{count}</span>}
+        </h2>
+        {aside !== undefined && <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400">{aside}</span>}
+        {onFold && (
+          <button
+            type="button"
+            title={`Fold ${title}`}
+            aria-label={`Fold ${title}`}
+            data-board-bookmark={id}
+            aria-expanded="true"
+            aria-controls={`${titleId}-list`}
+            className={`${ICON_BUTTON_SM} ml-auto border border-ink-200 dark:border-ink-700 dark:text-ink-300`}
+            onClick={onFold}
+          >
+            <BoardIcon name="fold" />
+          </button>
+        )}
+      </div>
+      {children}
+    </section>
+  );
+}
+
+function EmptyRequests({ phone, note }: { readonly phone: boolean; readonly note: string | undefined }) {
+  if (!phone) {
+    return (
+      <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
+        <BoardIcon name="closed" className="size-4 shrink-0" />
+        All clear. Nothing waits on you.
+      </p>
+    );
+  }
+  const tone = note === undefined ? "text-emerald-800 dark:text-emerald-300" : "text-ink-600 dark:text-ink-300";
+  return (
+    <p role="status" className={`flex items-center gap-1.5 px-1 py-1.5 text-[13px] font-medium ${tone}`}>
+      {note === undefined && <BoardIcon name="closed" className="size-4" />}
+      {note ?? "Nothing needs you now."}
+    </p>
+  );
+}
+
+function Heads() {
+  return (
+    <div aria-hidden="true" className={`hidden px-3 pb-1 @xl/desk:grid text-[11px] font-medium tracking-wide text-ink-500 uppercase dark:text-ink-400 ${GRID}`}>
+      <span />
+      <span>Task</span>
+      <span>Next</span>
+      <span>Who</span>
+      <span>Waiting on</span>
+      <span />
+    </div>
+  );
+}
+
+/** What a closed Task's line says in place of the three questions: how it ended, and whose it was. */
+const closedBall = (card: TaskCard): Ball => {
+  const ended = card.task.status === "canceled" ? "Canceled" : "Done";
+  const result = card.task.result?.summary.split(/\r?\n/, 1)[0]?.trim();
+  // What it merged, and whether this server runs it, as the Board's closed cards said it (T-109).
+  const merged = mergedPrsChip(card.task.merged_prs, card.task.status);
+  return { state: "closed", kind: "closed", next: result === undefined || result === "" ? ended : result, who: card.task.assignee, waitingOn: merged?.text ?? ended };
+};
+
+/**
+ * The Board's default view (T-1013): what waits on the person first, as cards they answer from; then the Tasks nobody
+ * is on; then the rest of the work as lines that say the next step, who takes it, and what it waits on.
+ */
+export function BoardDesk(props: DeskProps) {
+  const { desk, work, only, ballFor, pulledOut, folded, onToggle, closedNote, emptyNote, scrollerRef, now, runs, agents, displayTimeZone, selectedTaskRef } = props;
+  const noAgents = useMemo(() => new Set<string>(), []);
+  const workRows = useMemo(() => (work ?? []).flatMap(({ row }) => (row === undefined ? [] : [row])), [work]);
+  const done = useDoneCounts(workRows);
+  const docs = useMemo(() => new Map((props.docs ?? []).map((doc) => [doc.ref, doc])), [props.docs]);
+  const line = ({ card, ball }: DeskRow, icon?: IconName) => (
+    <WorkLine
+      key={card.task.id}
+      phone={props.phone}
+      card={card}
+      ball={ball}
+      icon={icon}
+      selected={selectedTaskRef === card.task.ref}
+      onSelectCard={props.onSelectCard}
+      onRegisterCard={props.onRegisterCard}
+    />
+  );
+  const count = waitingOnYou(desk);
+  const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
+  return (
+    // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
+    <div ref={scrollerRef} data-board-desk className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 sm:px-6">
+      <div className="@container/desk mx-auto flex max-w-5xl flex-col gap-6 max-sm:gap-2">
+        {only !== "closed" && (
+          <>
+            <Section id="requests" title="Waiting on you" count={count} tone="text-signal-700 dark:text-signal-300">
+              <WaitingRequests requests={desk.messages} className={desk.requests.length > 0 ? "mb-3" : ""} />
+              {desk.requests.length > 0 && (
+                <div className="grid items-start gap-3 max-sm:gap-2 @2xl/desk:grid-cols-2">
+                  {desk.requests.map((card) => (
+                    <ul key={card.task.id} className="overflow-hidden rounded-lg border border-signal-200 bg-white shadow-sm dark:border-signal-900 dark:bg-ink-900">
+                      <Card
+                        card={card}
+                        me={props.me}
+                        agents={agents ?? noAgents}
+                        runs={runs}
+                        now={now}
+                        displayTimeZone={displayTimeZone}
+                        selected={selectedTaskRef === card.task.ref}
+                        onRegisterCard={props.onRegisterCard}
+                        onSelectCard={props.onSelectCard}
+                        onOpenReply={props.onOpenReply}
+                      />
+                    </ul>
+                  ))}
+                </div>
+              )}
+              <div className={count === 0 ? "max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:justify-between max-sm:[&>details]:mt-0 max-sm:[&>details[open]]:basis-full" : undefined}>
+                {count === 0 && <EmptyRequests phone={props.phone} note={props.requestNote} />}
+                <LaterFold cards={desk.later} now={now} onSelectCard={props.onSelectCard} />
+              </div>
+            </Section>
+          </>
+        )}
+        {only === undefined && (
+          <>
+            {work !== undefined ? (
+              work.length === 0 ? (
+                <p className="px-1 text-sm text-ink-500 dark:text-ink-400">Nothing else is open.</p>
+              ) : (
+                work.map(({ row, lines }) => (
+                  <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "No Doc's work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className="flex flex-col gap-1.5">
+                    {row === undefined ? (
+                      <h2 className="px-1 text-sm font-semibold text-ink-900 dark:text-ink-50">No Doc's work</h2>
+                    ) : (
+                      <WorkHeading row={row} doc={docs.get(row.doc)} done={done.get(row.doc)} home={props.home} />
+                    )}
+                    <ul className={LIST}>{lines.map((each) => line(each))}</ul>
+                  </section>
+                ))
+              )
+            ) : (
+              <>
+              {desk.nobody.length > 0 && (
+                <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
+                  <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
+                </Section>
+              )}
+              <Section id="work" title="Other work" count={desk.work.length}>
+                {nothingElse ? (
+                  <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote ?? "Nothing else is open."}</p>
+                ) : (
+                  <>
+                    {desk.work.length > 0 && (
+                      <>
+                        {!props.phone && <Heads />}
+                        <ul className={LIST}>{desk.work.map((row) => line(row))}</ul>
+                      </>
+                    )}
+                    <BackLaterFold cards={desk.backLater.map(({ card }) => card)} now={now} displayTimeZone={displayTimeZone} onSelectCard={props.onSelectCard} />
+                  </>
+                )}
+              </Section>
+              </>
+            )}
+          </>
+        )}
+        {pulledOut.map((column) => (
+          <Section
+            key={column.id}
+            id={column.id}
+            title={column.title}
+            count={column.cards.length}
+            onFold={onToggle === undefined ? undefined : () => onToggle(column.id as BookmarkColumnId)}
+            aside={column.id === "closed" ? closedNote : undefined}
+          >
+            {column.cards.length === 0 ? (
+              <p className="px-1 text-sm text-ink-500 dark:text-ink-400">None.</p>
+            ) : (
+              <ul className={LIST}>
+                {column.cards.map((card) =>
+                  column.id === "closed"
+                    ? line({ card, ball: closedBall(card) }, "closed")
+                    : line({ card, ball: ballFor(card) }, column.id === "backlog" ? "backlog" : undefined),
+                )}
+              </ul>
+            )}
+          </Section>
+        ))}
+        {folded.length > 0 && (
+          <p className="flex flex-wrap gap-1.5 px-1">
+            {folded.map((column) => (
+              <button
+                key={column.id}
+                type="button"
+                aria-expanded="false"
+                onClick={() => onToggle?.(column.id as BookmarkColumnId)}
+                className={`${QUIET_BUTTON} gap-0.5 px-1.5 text-xs tabular-nums`}
+              >
+                <Icon name="next" className="size-3.5" /> {column.title} {column.cards.length}
+              </button>
+            ))}
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}

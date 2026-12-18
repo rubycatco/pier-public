@@ -25,6 +25,7 @@ import {
   ATTACHMENTS_PATH,
   RUN_ID_HEADER,
   SEEN_MESSAGE_IDS_HEADER,
+  SEEN_PARENT_FROM_SEQ_HEADER,
   SEEN_UP_TO_SEQ_HEADER,
   type ApiErrorCode,
   type ApiErrorResponse,
@@ -93,7 +94,8 @@ interface RegisteredRun {
 const MAX_BODY_BYTES = 1_000_000;
 /** What a download keeps of the server's answer: how to save it, and that it must never be shown as a page. */
 const PASSED_HEADERS = ["content-type", "content-length", "content-disposition", "x-content-type-options", "content-security-policy", "cache-control"];
-const MESSAGES_PATH = /^\/api\/conversations\/([^/]+)\/messages$/;
+/** A send, and a request to the owner asked in a message (T-1027), which the Freshness Gate holds as it holds a send. */
+const MESSAGES_PATH = /^\/api\/conversations\/([^/]+)\/(?:messages|requests)$/;
 /** An answer to what a Task asks is held, like a send, to what the Run has seen of the Task's workroom, `T-42`. */
 const TASK_ANSWER_PATH = /^\/api\/tasks\/(T-\d+)\/answer$/i;
 
@@ -200,6 +202,7 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     const answered = TASK_ANSWER_PATH.exec(url.pathname)?.[1]?.toUpperCase();
     const target = encodedTarget === undefined ? answered : decodeURIComponent(encodedTarget);
     const cursor = request.method === "POST" && target !== undefined ? run.seen.cursorFor(target) : undefined;
+    const parentSeenFrom = request.method === "POST" && encodedTarget !== undefined && target !== undefined ? run.seen.parentSeenFrom(target) : undefined;
 
     const { status, body: text, answer } = await forward(run, request.method ?? "GET", url.pathname + url.search, body, {
       ...(request.headers["content-type"] === undefined ? {} : { "content-type": request.headers["content-type"] }),
@@ -209,6 +212,7 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
             [SEEN_UP_TO_SEQ_HEADER]: String(cursor.upToSeq),
             [SEEN_MESSAGE_IDS_HEADER]: cursor.messageIds.join(","),
           }),
+      ...(parentSeenFrom === undefined ? {} : { [SEEN_PARENT_FROM_SEQ_HEADER]: String(parentSeenFrom) }),
     });
     if (status >= 400) {
       // A refusal the proxy made itself, such as for want of the server, carries no parsed answer.

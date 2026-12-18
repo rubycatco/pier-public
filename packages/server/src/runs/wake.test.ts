@@ -1042,7 +1042,7 @@ describe("the question a Task asks an agent (T-467)", () => {
     expect(await needsOfAsked(workspace.agentId)).toEqual([]);
   });
 
-  it("leaves a direct message, a mention and chat in the waiting Task's workroom to what the agent read elsewhere", async () => {
+  it("leaves a direct message, a mention and chat in the waiting Task's workroom to how far the agent's read position stands", async () => {
     const { workspace, workroomId, questionSeq } = await askAgent();
     const { dmId, channelId } = await database.db.transaction(async (tx) => {
       const dmKey = [workspace.ownerId, workspace.agentId].toSorted().join(":");
@@ -1060,7 +1060,7 @@ describe("the question a Task asks an agent (T-467)", () => {
       });
       return { dmId: dm.id, channelId: channel.id };
     });
-    // The question itself was given to a turn in the Task; what came after it, and the others, only read elsewhere.
+    // The question itself was given to a turn in the Task; what came after it, and the others, only lie behind the read position.
     await setPosition(workspace.agentId, workroomId, { lastReadSeq: questionSeq + 1, lastDeliveredSeq: questionSeq });
     await setPosition(workspace.agentId, dmId, { lastReadSeq: 1 });
     await setPosition(workspace.agentId, channelId, { lastReadSeq: 1 });

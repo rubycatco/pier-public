@@ -580,6 +580,23 @@ describe("what the server announces", () => {
     expect(stale()).toEqual(["inbox"]);
   });
 
+  it("invalidates just the changed phone preview, by channel id or the id behind a DM handle", async () => {
+    const { api } = serverWith({});
+    const queries = await opened(api);
+    const channelKey = ["mobile-preview", general.id];
+    const dmKey = ["mobile-preview", direct.target];
+    queries.setQueryData(channelKey, { id: general.id });
+    queries.setQueryData(dmKey, { id: direct.id });
+    const stale = () => [channelKey, dmKey].map((key) => queries.getQueryState(key)?.isInvalidated);
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "unrelated" });
+    expect(stale()).toEqual([false, false]);
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: direct.id });
+    expect(stale()).toEqual([false, true]);
+    queries.setQueryData(dmKey, { id: direct.id });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: general.id });
+    expect(stale()).toEqual([true, false]);
+  });
+
   it("a renamed channel: everything but the timelines is fetched again, and its open timeline catches up", async () => {
     const { api, asked, counts } = serverWith({ "#general": 2, "@keel": 2 });
     const queries = await opened(api, "#general", "@keel");

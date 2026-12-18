@@ -31,7 +31,9 @@ Everything else, including Pier's messages, is on the server: re-read conversati
 
 ## Background processes
 
-A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>` (`--cwd <dir>` to run it elsewhere). Its output goes to `~/.pier/bg/<handle>/<name>.log`, which is emptied when a process of that name starts again. It runs until it exits, `pier bg stop <name>`, or a person kills it from the web page; it survives your Run and daemon restarts. `pier bg list` shows yours on this machine; at most 50 run on a machine. Stop yours once nobody needs it.
+A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>` (`--cwd <dir>` to run it elsewhere). Its output goes to `~/.pier/bg/<handle>/<name>.log`, which is replaced when a process of that name starts again. It runs until it exits, `pier bg stop <name>`, or a person kills it from the web page; it survives your Run and daemon restarts. `pier bg list` shows yours on this machine; at most 50 run on a machine. Stop yours once nobody needs it.
+
+The owner sees it above the message box of the conversation you started it from: how long it has run, the last line it wrote, then how it ended (exit code, time taken), for a day, and can open the end of its log there. So start it from the thread or Task it is for, under a name that says what it is, print a line per step, let it exit non-zero when it fails, and do not post progress just to show that it still runs. Nothing wakes you when it ends.
 
 Do not leave processes started with `&` or `nohup` in your session's shell: nothing tracks or stops them.
 

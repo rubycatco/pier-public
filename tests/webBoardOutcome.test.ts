@@ -83,7 +83,7 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
     }
   });
 
-  it("shows one row per piece of work, where the ball is, and opens that work (D-166 ③)", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn, workspace } }) => {
+  it("groups the desk by piece of work, each under where its ball is, and opens that work (D-166 ③, T-1028)", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn, workspace } }) => {
     const { agent } = workspace;
     const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The tablet route", content: "# The tablet route\n\n状态：S1 merged. Next: S2\n" });
     const { task: first } = await api<TaskResponse>("POST", "/api/tasks", { title: "S1", assignee: agent.handle, labels: { outcome: doc.ref } });
@@ -101,14 +101,15 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
       await page.getByRole("combobox", { name: "Show one Doc's work" }).click();
       await page.getByRole("option", { name: "By work" }).click();
       await page.waitForURL("**/#/board?by=work");
-      // Nothing runs, waits or is planned in it: no next step.
+      // Its only open Task sits in Backlog: it waits for a decision to start (T-1028).
       const row = page.locator(`[data-work-row="${doc.ref}"]`);
-      await expect.poll(() => row.getAttribute("data-ball")).toBe("none");
-      await expect.poll(() => row.innerText()).toContain(`No next step: ${next.ref} in Backlog`);
+      await expect.poll(() => row.getAttribute("data-ball")).toBe("waiting");
+      await expect.poll(() => row.innerText()).toContain(`Waiting · ${next.ref} in Backlog`);
       expect(await row.innerText()).toContain("S1 merged. Next: S2");
       await expect.poll(() => row.innerText()).toContain("1/2 done");
-      await expect.poll(() => page.locator("[data-board-by-work-footer]").innerText()).toContain("Standalone 1");
-      expect(await page.locator("[data-task-card]").count()).toBe(0);
+      // Its Tasks are lines under it, its Backlog included; what is of no work and not begun stays folded.
+      await expect.poll(() => page.locator(`[data-work-group="${doc.ref}"] [data-task-card="${next.ref}"]`).count()).toBe(1);
+      expect(await page.locator('[data-work-group="none"]').count()).toBe(0);
       await row.getByRole("link").click();
       await page.waitForURL(`**/#/board?outcome=${doc.ref}`);
       await page.locator(`[data-task-card="${next.ref}"]`).waitFor();

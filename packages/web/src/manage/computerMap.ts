@@ -24,7 +24,7 @@ export interface MapRuntime {
 export interface MapComputer {
   readonly runner: RunnerDto;
   readonly runtimes: readonly MapRuntime[];
-  readonly agentCount: number;
+  readonly assignedCount: number;
   readonly atWork: number;
 }
 
@@ -55,6 +55,14 @@ function groupByRuntime(entries: Iterable<{ readonly runtime: string | null; rea
   })).toSorted((a, b) => runtimeRank(a.runtime) - runtimeRank(b.runtime) || a.label.localeCompare(b.label));
 }
 
+type Assignment = Pick<ManagedAgentDto, "handle" | "runtime" | "runner_id" | "runner_name" | "archived_at">;
+
+/** A runner also lists archived agents. Count only the assignments the Agents filter will show. */
+export function assignedAgents(runner: RunnerDto, agents: readonly Assignment[]) {
+  return agents.filter((agent) => agent.archived_at == null &&
+    (agent.runner_id == null ? agent.runner_name === runner.name : agent.runner_id === runner.id));
+}
+
 /**
  * Computers → runtimes → agents, from the lists Manage already holds. An agent sits under the computer it is set to
  * (by id, by name from an older server); one still at work on a computer it has since left is drawn there as well,
@@ -67,14 +75,12 @@ export function buildComputerMap({
   queued,
 }: {
   readonly runners: readonly RunnerDto[];
-  readonly agents: readonly Pick<ManagedAgentDto, "handle" | "runtime" | "runner_id" | "runner_name" | "archived_at">[];
+  readonly agents: readonly Assignment[];
   readonly runs: readonly Pick<RunDto, "agent_handle" | "runner_id" | "runtime" | "status">[] | undefined;
   readonly queued: readonly Pick<QueuedWakeDto, "agent_handle" | "runner_id" | "reason">[];
 }): ComputerMap {
   const live = agents.filter((agent) => agent.archived_at == null);
-  const homeOf = (agent: (typeof live)[number]) =>
-    runners.find((runner) => runner.id === agent.runner_id) ??
-    (agent.runner_id == null ? runners.find((runner) => runner.name === agent.runner_name) : undefined);
+  const placedHandles = new Set<string>();
 
   const atWorkOn = (runnerId: string, handle: string) =>
     (runs ?? []).filter((run) => run.runner_id === runnerId && run.agent_handle === handle && isRunAtWork(run.status)).length;
@@ -84,7 +90,8 @@ export function buildComputerMap({
   };
 
   const computers = runners.map((runner): MapComputer => {
-    const placed = live.filter((agent) => homeOf(agent)?.id === runner.id);
+    const placed = assignedAgents(runner, live);
+    for (const agent of placed) placedHandles.add(agent.handle);
     const entries = placed.map((agent) => ({
       runtime: agent.runtime,
       agent: { handle: agent.handle, atWork: atWorkOn(runner.id, agent.handle), waiting: waitingOn(runner.id, agent.handle) },
@@ -97,16 +104,18 @@ export function buildComputerMap({
     return {
       runner,
       runtimes,
-      agentCount: runtimes.reduce((sum, group) => sum + group.agents.length, 0),
+      assignedCount: placed.length,
       atWork: runtimes.reduce((sum, group) => sum + group.atWork, 0),
     };
   });
 
   const unplaced = groupByRuntime(
     live
-      .filter((agent) => homeOf(agent) === undefined)
+      .filter((agent) => !placedHandles.has(agent.handle))
       .map((agent) => ({ runtime: agent.runtime, agent: { handle: agent.handle, atWork: 0, waiting: waitingOn(null, agent.handle) } })),
   );
+  // Surface computers that cannot take new work. Within each group keep the server's order, even as Runs come and go.
+  computers.sort((a, b) => Number(a.runner.accepts_work) - Number(b.runner.accepts_work));
   return { computers, unplaced };
 }
 

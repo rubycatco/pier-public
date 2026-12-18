@@ -43,6 +43,7 @@ import {
   Working,
   PAGE_NOTICE,
 } from "./bits.tsx";
+import { AboveComposer } from "./AboveComposer.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { KeepOpenButton, useKeepChatIdentity } from "./KeepOpen.tsx";
@@ -61,7 +62,6 @@ import { ConversationUsageBadge, useConversationUsageAction } from "./Conversati
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useTimelineTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
-import { Wakes } from "./Wakes.tsx";
 
 /** The thread's starting message is a message: its long blocks of code fold, as in the stream (T-321). */
 const ROOT_CODE_FOLD: CodeFold = {};
@@ -434,7 +434,7 @@ export function Thread({
         onDebug={onDebugReply}
         debugMessageId={debugMessageId}
       />
-      {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addresses.actionTarget} />}
+      <AboveComposer conversationId={threadId} target={addresses.actionTarget} readOnly={readOnly} />
       {lookOn !== undefined ? (
         <LookOnNotice between={lookOn} />
       ) : isArchived ? (

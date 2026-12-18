@@ -61,7 +61,7 @@ export function LazyPlaceView({
       ) : place.kind === "settings" ? (
         <LazySettings notifications={notifications} />
       ) : place.kind === "manage" ? (
-        <LazyManage key={place.section} pairCode={place.pairCode} section={place.section} />
+        <LazyManage pairCode={place.pairCode} section={place.section} />
       ) : place.kind === "manage_usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (

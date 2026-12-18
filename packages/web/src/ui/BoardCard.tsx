@@ -81,7 +81,8 @@ export function Card({
    */
   readonly inView?: TaskView["show"] | undefined;
 }) {
-  const { task, inbox, queued, scheduledWakes, unattended, heldUpBy, waitsOnMe } = card;
+  const { task, inbox, queued, scheduledWakes, heldUpBy, waitsOnMe } = card;
+  const nobody = card.ball.state === "nobody";
   const closed = task.status === "done" || task.status === "canceled";
   // An open Task's pull requests are said as its step (T-918); a closed one keeps its merged chip.
   const merged = inView?.pr === false || !closed ? null : mergedPrsChip(task.merged_prs, task.status);
@@ -139,6 +140,7 @@ export function Card({
     return () => observer.disconnect();
   }, [shownPrompt, clamp]);
   const canExpand = prompt.hasMore || (task.waiting_action == null && clipped);
+  const boardRequest = waitsOnMe && inView === undefined;
   const showWaitingBox = isWaiting && (shownPrompt !== null || answerable || mayDecide);
 
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
@@ -157,10 +159,8 @@ export function Card({
     queued !== undefined && queued.reason !== "busy"
       ? `@${queued.agent_handle}: ${formatWakeWait(queued, queued.heldBy, (iso) => formatTime(iso, new Date(now), displayTimeZone))}`
       : undefined;
-  const unattendedTitle = unattended
-    ? "No Run, queue, scheduled return or open PR is recorded."
-    : undefined;
-  const cardTitle = nonBusyTitle ?? scheduledWake?.title ?? unattendedTitle;
+  const nobodyTitle = nobody ? "No Run, queue, scheduled return, open PR or check-in is coming." : undefined;
+  const cardTitle = nonBusyTitle ?? scheduledWake?.title ?? nobodyTitle;
   const activityText =
     liveActivity === null
       ? null
@@ -172,9 +172,9 @@ export function Card({
     <li>
       <div
         title={cardTitle}
-        data-task-unattended={unattended ? "true" : undefined}
+        data-task-nobody={nobody ? "true" : undefined}
         data-urgent={urgent === null ? undefined : true}
-        className={`relative px-3.5 py-3 transition-colors ${urgentMine && !selected ? URGENT_EDGE : ""} ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
+        className={`relative px-3.5 py-3 transition-colors ${boardRequest ? "max-sm:px-3 max-sm:py-2.5" : ""} ${urgentMine && !selected ? URGENT_EDGE : ""} ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
       >
         {isWaiting && (
           <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-signal-700 dark:text-signal-300" : "text-ink-600 dark:text-ink-300"}`}>
@@ -225,7 +225,7 @@ export function Card({
               </div>
             )}
             {(answerable || mayDecide || canExpand) && (
-              <div className="relative z-10 mt-2 flex flex-wrap items-center gap-1.5">
+              <div className={`relative z-10 mt-2 flex flex-wrap items-center gap-1.5 ${boardRequest ? "max-[350px]:gap-1 max-[350px]:[&>button]:px-1.5" : ""}`}>
                 {options.length > 0 && (
                   <>
                     <WaitingOptionButtons task={task} options={options} compact />
@@ -331,7 +331,7 @@ export function Card({
             )}
           </p>
         )}
-        {unattended && <span data-task-live-state="unattended" className="sr-only">No follow-up scheduled</span>}
+        {nobody && <span data-task-live-state="nobody" className="sr-only">Nobody on it</span>}
         {stageStep !== undefined && (
           <p data-task-stage={stageStep.key} className={`${FOLLOW_UP} items-baseline`} title={stageStep.links?.map((link) => link.url).join("\n")}>
             <BoardIcon name="pr" className="size-3.5 self-center" />
@@ -366,7 +366,7 @@ export function Card({
           {inView?.assignee === false ? null : task.assignee === null ? (
             <span className="truncate">Nobody's</span>
           ) : (
-            <span data-card-assignee className="min-w-0 truncate" title={`@${task.assignee}${agents.has(task.assignee) ? " (agent)" : ""}`}>
+            <span data-card-assignee className={`min-w-0 truncate ${boardRequest && showWaitingBox && task.waiting_by === task.assignee ? "max-sm:hidden" : ""}`} title={`@${task.assignee}${agents.has(task.assignee) ? " (agent)" : ""}`}>
               <Who handle={task.assignee} />
             </span>
           )}

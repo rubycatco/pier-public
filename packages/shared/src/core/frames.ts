@@ -8,8 +8,6 @@ import {
   MODEL_USAGE_LIMIT,
   MACHINE_DISK_PATH_LIMIT,
   RUNTIME_CATALOG_LIMITS,
-  BACKGROUND_LIMITS,
-  BACKGROUND_NAME_PATTERN,
   MAX_RUN_ACTIVITY_LENGTH,
   RUN_LOG_LIMITS,
   SIDE_QUESTION_FAILURES,
@@ -27,6 +25,7 @@ import {
   PR_FEEDBACK_SIGNERS_MAX,
 } from "../protocol/index.ts";
 
+import { backgroundEnded, backgroundOutputRequestSchema, backgroundOutputSchema, backgroundProcesses, backgroundSnapshotSchema } from "./background.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { idleStopMinutes, absolutePath } from "./fields.ts";
@@ -50,20 +49,6 @@ const runtimeModel = z.string().min(1).max(200);
 const modelUsageSchema = z.array(z.object({ model: runtimeModel, usage: tokenUsageSchema })).max(MODEL_USAGE_LIMIT);
 const deliverySeq = z.number().int().min(0);
 const turnSeq = z.number().int().min(1);
-const backgroundProcesses = z
-  .array(
-    z.object({
-      id: z.string().min(1).max(100),
-      name: z.string().regex(BACKGROUND_NAME_PATTERN),
-      agent_handle: z.string().min(1).max(40),
-      command: z.array(z.string().max(BACKGROUND_LIMITS.argumentLength)).min(1).max(BACKGROUND_LIMITS.arguments),
-      cwd: z.string().min(1).max(BACKGROUND_LIMITS.pathLength),
-      pid: z.number().int().min(1),
-      started_at: z.string().max(40),
-      log_path: z.string().min(1).max(BACKGROUND_LIMITS.pathLength),
-    }),
-  )
-  .max(200);
 /** A text in a transcript, which the daemon cut to `RUN_LOG_LIMITS.textLength` plus a note of what it left out. */
 const logText = z.string().max(RUN_LOG_LIMITS.textLength + 100);
 const runLogEntrySchema = z.intersection(
@@ -169,12 +154,14 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     active_run_ids: z.array(runId).max(1_000),
     received_through: z.record(runId, deliverySeq).optional(),
     background: backgroundProcesses.optional(),
+    background_ended: backgroundEnded.optional(),
     run_activities: z.record(runId, runActivityReportSchema).optional(),
     features: z.array(z.string().min(1).max(100)).max(100).optional(),
     protocols: z.array(z.number().int().min(1).max(1_000)).max(100).optional(),
     build_sha: z.string().regex(/^[0-9a-f]{40}$/).optional(),
   }),
-  z.object({ type: z.literal("bg:snapshot"), processes: backgroundProcesses }),
+  backgroundSnapshotSchema,
+  backgroundOutputSchema,
   z.object({
     type: z.literal("run:event"),
     run_id: runId,
@@ -456,6 +443,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     signers: z.array(z.string().min(1).max(32)).max(PR_FEEDBACK_SIGNERS_MAX).optional(),
   }),
   z.object({ type: z.literal("bg:stop"), id: z.string().min(1).max(100) }),
+  backgroundOutputRequestSchema,
   pingSchema,
   pongSchema,
 ]);

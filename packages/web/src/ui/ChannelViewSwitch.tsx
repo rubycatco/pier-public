@@ -16,20 +16,23 @@ const VIEWS: readonly { readonly id: ChannelView; readonly label: string }[] = [
 export function ChannelViewSwitch({
   channel,
   current,
+  phone = false,
   className = "",
 }: {
   readonly channel: `#${string}`;
   readonly current: ChannelView;
+  readonly phone?: boolean;
   readonly className?: string;
 }) {
+  const group = phone ? "channel-phone-tabs" : `${SEGMENT_GROUP} shrink-0 flex-nowrap ${className}`;
   return (
-    <nav aria-label={`What to show of ${channel}`} className={`${SEGMENT_GROUP} shrink-0 flex-nowrap max-[360px]:*:px-1 ${className}`}>
+    <nav aria-label={`What to show of ${channel}`} className={group}>
       {VIEWS.map((view) => (
         <a
           key={view.id}
           href={hashForChannelView(channel, view.id)}
           aria-current={view.id === current ? "page" : undefined}
-          className={segmentClass(view.id === current)}
+          className={phone ? undefined : segmentClass(view.id === current)}
         >
           {view.label}
         </a>
@@ -54,11 +57,11 @@ export function ChannelViewPhoneRow({
   readonly children?: ReactNode;
   readonly inHeader?: boolean;
 }) {
-  const edge = inHeader ? "pb-2" : "border-b border-ink-200 bg-white py-1.5 dark:border-ink-800 dark:bg-ink-950/60";
+  const edge = inHeader ? "pb-2" : "border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-950/60";
   return (
     // It gives its room back to the messages while the phone's keyboard is open, as the bottom navigation does.
-    <div data-channel-views className={`flex shrink-0 items-center justify-between gap-2 px-3 sm:hidden max-[360px]:px-2 [html[data-keyboard-open=true]_&]:hidden ${edge}`}>
-      <ChannelViewSwitch channel={channel} current={current} />
+    <div data-channel-views={current} className={`flex shrink-0 items-center justify-between gap-2 px-3 sm:hidden max-[360px]:px-2 [html[data-keyboard-open=true]_&]:hidden ${edge}`}>
+      <ChannelViewSwitch channel={channel} current={current} phone />
       {children}
     </div>
   );

@@ -5,8 +5,9 @@ import { summarizeThreadTopic, type ThreadsResponse } from "@pier/shared/protoco
 import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversations, messages } from "../db/schema.ts";
+import { actors, conversations, messages, tasks } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
+import { REPORT_SOURCE_CHARS, taskReportOf, type ReportRow } from "../tasks/taskReports.ts";
 import { findConversation, isThreadParent, parseTarget } from "./access.ts";
 
 /** `GET /api/conversations/:target/threads` lists at most this many, under the newest messages. */
@@ -110,12 +111,13 @@ interface PreviewRow {
   readonly replies: number | string;
   readonly chat_replies: number | string;
   readonly latest: readonly { readonly sender_handle: string; readonly content: string }[] | string | null;
+  readonly report: ReportRow | string | null;
 }
 
 /**
  * The threads under the given messages of `conversation`, each with its last `PREVIEW_REPLIES` `chat` replies as
- * one-line text, the oldest first (T-655). Reads no read state and moves no cursor. Only a slice of each reply's text is
- * read from the database.
+ * one-line text, the oldest first (T-655), and the Task that ended after them, if any (T-1051). A Task at work again
+ * since is left out. Reads no read state and moves no cursor. Only a slice of each text is read from the database.
  */
 async function listPreviews(
   db: DbPool,
@@ -129,7 +131,14 @@ async function listPreviews(
          FROM (SELECT a.handle, left(m.content, ${PREVIEW_SOURCE_CHARS}) AS content, m.conv_seq
                  FROM ${messages} m JOIN ${actors} a ON a.id = m.sender_id
                 WHERE m.conversation_id = t.id AND m.kind = 'chat'
-                ORDER BY m.conv_seq DESC LIMIT ${PREVIEW_REPLIES}) l) AS latest
+                ORDER BY m.conv_seq DESC LIMIT ${PREVIEW_REPLIES}) l) AS latest,
+      (SELECT json_build_object('seq', p.conv_seq, 'task_ref', p.metadata->>'task_ref', 'task_status', p.metadata->>'task_status',
+                'content', left(p.content, ${REPORT_SOURCE_CHARS}))
+         FROM ${messages} p
+         JOIN ${tasks} r ON r.task_number = substring(p.metadata->>'task_ref' from 3)::bigint AND r.status::text = p.metadata->>'task_status'
+        WHERE p.conversation_id = t.id AND p.kind = 'projection' AND p.metadata->>'task_status' IN ('done', 'canceled')
+          AND p.conv_seq > coalesce((SELECT max(c.conv_seq) FROM ${messages} c WHERE c.conversation_id = t.id AND c.kind = 'chat'), 0)
+        ORDER BY p.conv_seq DESC LIMIT 1) AS report
       FROM ${conversations} t
       JOIN ${messages} pm ON pm.id = t.parent_message_id
      WHERE t.kind = 'thread' AND t.parent_conversation_id = ${conversation.id}
@@ -139,6 +148,8 @@ async function listPreviews(
   return result.rows.map((row) => {
     const seq = Number(row.seq);
     const latest = typeof row.latest === "string" ? (JSON.parse(row.latest) as Exclude<PreviewRow["latest"], string>) : row.latest;
+    const reported = typeof row.report === "string" ? (JSON.parse(row.report) as Exclude<PreviewRow["report"], string>) : row.report;
+    const report = reported === null ? undefined : taskReportOf(reported);
     return {
       seq,
       target: conversation.archivedAt === null ? `${conversation.target}:${seq}` : row.id,
@@ -148,6 +159,7 @@ async function listPreviews(
         sender_handle: reply.sender_handle,
         text: summarizeThreadTopic(reply.content, PREVIEW_CHARS) ?? "",
       })),
+      ...(report === undefined ? {} : { latest_report: report }),
     };
   });
 }

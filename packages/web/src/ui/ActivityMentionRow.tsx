@@ -51,16 +51,18 @@ export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }:
             : <Icon name={row.kind === "doc" ? "docs" : row.kind === "task" ? "task" : "at"} className="size-4 text-ink-500" />}
         </span>
         <span className="min-w-0 flex-1">
-          <span className="flex min-w-0 items-center gap-1.5 text-xs leading-5 text-ink-500 dark:text-ink-400">
+          <span className="flex min-w-0 items-center gap-x-1.5 max-md:flex-wrap text-xs leading-5 text-ink-500 dark:text-ink-400">
             {needing && (
-              <span className="shrink-0">
+              <span className="max-w-full shrink-0 wrap-anywhere">
                 <span className="font-semibold text-ink-800 dark:text-ink-100">{needing.sender}</span> {why}
               </span>
             )}
-            {row.isPrivate && <><ChannelIcon kind="private" className="size-3 shrink-0" /><span className="sr-only">Private channel</span></>}
-            {target !== needing?.sender && <span className="shrink-0 font-mono text-[11px]">{target}</span>}
-            {where && <span className="min-w-0 truncate">· {where}</span>}
-            {row.workingLabel && <Working label={row.workingLabel} />}
+            <span className="flex min-w-0 flex-1 items-center gap-1.5 max-md:basis-32">
+              {row.isPrivate && <><ChannelIcon kind="private" className="size-3" /><span className="sr-only">Private channel</span></>}
+              {target !== needing?.sender && <span className="truncate font-mono text-[11px]">{target}</span>}
+              {where && <span className="min-w-0 flex-1 truncate">· {where}</span>}
+              {row.workingLabel && <Working label={row.workingLabel} />}
+            </span>
           </span>
           <span className="mt-0.5 line-clamp-2 text-sm leading-5 break-words text-ink-900 dark:text-ink-100">{text}</span>
         </span>

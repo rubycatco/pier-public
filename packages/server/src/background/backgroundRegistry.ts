@@ -1,38 +1,95 @@
 /**
- * The background processes (`pier bg`) on each connected machine, as its daemon
- * last reported them. Kept in memory only: the processes are the daemon's, and
- * it sends the whole list again whenever it connects. A machine whose daemon is
- * not connected shows none, since nothing could stop them from here.
+ * The background processes (`pier bg`) on each machine, as its daemon last
+ * reported them. Kept in memory only: the processes are the daemon's, and it
+ * sends the whole list again whenever it connects. The list of a machine whose
+ * daemon is not connected has none, since nothing could stop them from here.
+ *
+ * The conversation a process was started in shows it too, and how it ended
+ * (T-1055): the one its Run works in. There a machine that went away still
+ * shows what it last reported, for a day, as not known to run.
+ *
+ * What a process wrote stays on its machine. The owner's page asks for the end
+ * of it while it shows it; the answer passes through and is neither kept nor
+ * logged. Only the owner may: not an admin agent, which may read a Run's
+ * transcript (runs/runLogs.ts).
  */
 
-import type { BackgroundProcessDto, BackgroundProcessesResponse, ServerFrame } from "@pier/shared/protocol";
+import { randomUUID } from "node:crypto";
+
+import { and, eq, inArray, sql } from "drizzle-orm";
+
+import {
+  BACKGROUND_ENDED_KEPT_MS,
+  type BackgroundEnd,
+  type BackgroundEndedDto,
+  type BackgroundOutput,
+  type BackgroundOutputFrame,
+  type BackgroundOutputResponse,
+  type BackgroundProcessDto,
+  type BackgroundProcessesResponse,
+  type ConversationBackgroundDto,
+  type ServerFrame,
+} from "@pier/shared/protocol";
 
 import { isOwner } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
+import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { runners } from "../db/schema.ts";
-import { BackgroundNotFoundError, ForbiddenError } from "../errors.ts";
+import { actors, conversations, runners, runs } from "../db/schema.ts";
+import { BackgroundNotFoundError, ForbiddenError, RunnerUnavailableError } from "../errors.ts";
 
 export interface BackgroundRegistry {
   /** The daemon's whole list, from `runner:ready` or `bg:snapshot`. */
-  reported(runnerId: string, processes: readonly BackgroundProcessDto[]): void;
+  reported(runnerId: string, processes: readonly BackgroundProcessDto[], ended?: readonly BackgroundEndedDto[]): void;
   disconnected(runnerId: string): void;
   /** The processes on the machines the actor may manage: those it owns, or all of them for an owner or admin. */
   list(actor: Actor): Promise<BackgroundProcessesResponse>;
   /** Asks the machine's daemon to kill the process. */
   stop(actor: Actor, id: string): Promise<BackgroundProcessDto>;
+  /** For the owner, those started in conversations the owner sees, running or ended; none for anyone else. */
+  inConversations(actor: Actor): Promise<ConversationBackgroundDto[]>;
+  /** The last `lines` lines a process wrote, asked of its machine, for the owner. */
+  output(actor: Actor, id: string, lines: number): Promise<BackgroundOutputResponse>;
+  /** A daemon's `bg:output`. */
+  answered(runnerId: string, frame: BackgroundOutputFrame): void;
+}
+
+/** What one machine last reported. */
+interface Reported {
+  readonly processes: readonly BackgroundProcessDto[];
+  readonly ended: readonly BackgroundEndedDto[];
+  /** When its daemon went away; undefined while it is connected. */
+  readonly goneAt?: number;
+}
+
+interface Waiting {
+  readonly runnerId: string;
+  readonly resolve: (output: BackgroundOutput | null) => void;
+  readonly reject: (error: Error) => void;
 }
 
 export function createBackgroundRegistry({
   db,
   send,
   onChange,
+  timeoutMs = 10_000,
+  now = Date.now,
 }: {
   readonly db: DbPool;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly onChange?: () => void;
+  readonly timeoutMs?: number;
+  readonly now?: () => number;
 }): BackgroundRegistry {
-  const byRunner = new Map<string, readonly BackgroundProcessDto[]>();
+  const byRunner = new Map<string, Reported>();
+  const waiting = new Map<string, Waiting>();
+
+  /** The machines heard of in the last day: one gone longer has nothing left to say of what ran there. */
+  const recent = (): [string, Reported][] => {
+    for (const [runnerId, { goneAt }] of byRunner) if (goneAt !== undefined && now() - goneAt > BACKGROUND_ENDED_KEPT_MS) byRunner.delete(runnerId);
+    return [...byRunner];
+  };
+  const connected = (): [string, Reported][] => recent().filter(([, { goneAt }]) => goneAt === undefined);
 
   const manageable = async (actor: Actor): Promise<Map<string, string>> => {
     if (!isOwner(actor)) throw new ForbiddenError("Agents manage their own background processes with pier bg. To have another agent's stopped, ask that agent or the owner.");
@@ -41,17 +98,23 @@ export function createBackgroundRegistry({
   };
 
   return {
-    reported(runnerId, processes) {
-      byRunner.set(runnerId, processes);
+    reported(runnerId, processes, ended = []) {
+      byRunner.set(runnerId, { processes, ended });
       onChange?.();
     },
     disconnected(runnerId) {
-      if (byRunner.delete(runnerId)) onChange?.();
+      for (const asked of waiting.values()) {
+        if (asked.runnerId === runnerId) asked.reject(new RunnerUnavailableError("The daemon disconnected before it answered."));
+      }
+      const last = byRunner.get(runnerId);
+      if (last === undefined || last.goneAt !== undefined) return;
+      byRunner.set(runnerId, { ...last, goneAt: now() });
+      onChange?.();
     },
     async list(actor) {
       const names = await manageable(actor);
       return {
-        processes: [...byRunner].flatMap(([runnerId, processes]) => {
+        processes: connected().flatMap(([runnerId, { processes }]) => {
           const runnerName = names.get(runnerId);
           return runnerName === undefined ? [] : processes.map((entry) => ({ ...entry, runner_id: runnerId, runner_name: runnerName }));
         }),
@@ -59,11 +122,68 @@ export function createBackgroundRegistry({
     },
     async stop(actor, id) {
       const names = await manageable(actor);
-      for (const [runnerId, processes] of byRunner) {
+      for (const [runnerId, { processes }] of connected()) {
         const found = processes.find((entry) => entry.id === id);
         if (found !== undefined && names.has(runnerId) && send(runnerId, { type: "bg:stop", id })) return found;
       }
       throw new BackgroundNotFoundError(id);
     },
+    async inConversations(actor) {
+      if (!isOwner(actor)) return [];
+      const started = recent().flatMap(([runnerId, { processes, ended, goneAt }]) =>
+        [...processes.map((entry) => ({ ...entry, end: null })), ...ended.map((entry) => ({ ...entry, end: endOf(entry) }))].flatMap((entry) =>
+          entry.run_id === undefined ? [] : [{ ...entry, run_id: entry.run_id, runnerId, online: goneAt === undefined }],
+        ),
+      );
+      if (started.length === 0) return [];
+      const rows = await db
+        .select({ runId: runs.id, runnerId: runs.runnerId, conversationId: runs.targetConversationId, handle: actors.handle, runnerName: runners.name })
+        .from(runs)
+        .innerJoin(actors, eq(actors.id, runs.agentId))
+        .innerJoin(runners, eq(runners.id, runs.runnerId))
+        .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
+        .innerJoin(root, isRootOfConversation)
+        .where(and(inArray(runs.id, [...new Set(started.map((entry) => entry.run_id))]), sql`${visibleTo(actor.id)}`));
+      const byRun = new Map(rows.map((row) => [row.runId, row]));
+      return started.flatMap(({ id, name, run_id, started_at, end, runnerId, online }) => {
+        const run = byRun.get(run_id);
+        // A machine speaks only for its own Runs.
+        if (run?.runnerId !== runnerId) return [];
+        return [{ id, name, agent_handle: run.handle, runner_name: run.runnerName, conversation_id: run.conversationId, started_at, end, online }];
+      });
+    },
+    async output(actor, id, lines) {
+      if (!isOwner(actor)) throw new ForbiddenError("Only the owner reads a background process's output here: it may hold a secret. Your own processes' logs are files on your machine (pier bg list).");
+      const found = recent().flatMap(([runnerId, { processes, ended, goneAt }]) => {
+        const running = processes.find((entry) => entry.id === id);
+        const entry = running ?? ended.find((other) => other.id === id);
+        return entry === undefined ? [] : [{ runnerId, entry, goneAt, logPath: running?.log_path ?? null }];
+      })[0];
+      // A daemon that names no Run is older than the question, and would leave it unanswered.
+      if (found?.entry.run_id === undefined) throw new BackgroundNotFoundError(id);
+      const { runnerId, goneAt, logPath } = found;
+      const notConnected = new RunnerUnavailableError("The computer that keeps this output is not connected.");
+      if (goneAt !== undefined) throw notConnected;
+
+      const requestId = randomUUID();
+      const answer = new Promise<BackgroundOutput | null>((resolve, reject) => waiting.set(requestId, { runnerId, resolve, reject }));
+      const timer = setTimeout(() => waiting.get(requestId)?.reject(new RunnerUnavailableError("The computer that keeps this output did not answer in time.")), timeoutMs);
+      try {
+        if (!send(runnerId, { type: "bg:output_request", request_id: requestId, id, lines })) throw notConnected;
+        const output = await answer;
+        if (output === null) throw new BackgroundNotFoundError(id);
+        return { ...output, log_path: logPath };
+      } finally {
+        clearTimeout(timer);
+        waiting.delete(requestId);
+      }
+    },
+    answered(runnerId, frame) {
+      const asked = waiting.get(frame.request_id);
+      // Only the machine that was asked answers for it.
+      if (asked?.runnerId === runnerId) asked.resolve(frame.output);
+    },
   };
 }
+
+const endOf = ({ outcome, exit_code, signal, ended_at }: BackgroundEndedDto): BackgroundEnd => ({ outcome, exit_code, signal, ended_at });

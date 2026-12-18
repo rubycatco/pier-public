@@ -41,9 +41,9 @@
  *   counts as its channel.
  * - Read Run logs (`isOwnerOrAdminAgent` in `runLogs`): the owner and admin agents, on every machine (T-408). No other
  *   agent, not even for its own Runs: a transcript may hold another conversation's words or a secret a tool printed.
- * - Stop Runs, ask side questions, list or stop background processes (`isOwner` in `backgroundRegistry`,
- *   `stopRunAsked`, `sideQuestions`): the owner, on every machine; never an agent. A side question's answer goes only
- *   to the person who asked.
+ * - Stop Runs, ask side questions, list or stop background processes or read what one wrote (`isOwner` in
+ *   `backgroundRegistry`, `stopRunAsked`, `sideQuestions`): the owner, on every machine; never an agent, not even an
+ *   admin one, which may read Run logs. A side question's answer goes only to the person who asked.
  * - Read a machine's runtime usage and ask for a fresh read (`isOwnerOrAdminAgent` in `runtimeUsage.read`): owners and
  *   admin agents, on every machine, as they list machines; an admin agent plans by it (`pier runners --usage`). Fresh
  *   reads are limited alike for both: one per machine and runtime within 30 s, one machine read at a time.

@@ -4,6 +4,7 @@ import type { ActorDto, InboxEntry, InboxResponse, RunDto } from "@pier/shared/p
 
 import {
   activeRunsByConversationId,
+  activityByline,
   activityStepForKey,
   activityWithRequests,
   DEFAULT_ACTIVITY_FILTER,
@@ -101,6 +102,14 @@ describe("activeRunsByConversationId", () => {
   });
 });
 
+const taskPreview = (text: string, kind: "event" | "chat" = "event", status: "done" | "in_progress" = "done") =>
+  describeActivityRow({
+    conversation: { id: "room", kind: "task", name: null, target: "T-7" },
+    unread: 3, unread_capped: false, mentioned: false, last_chat_at: null,
+    task: { title: "Update", status, assignee: "ada", waiting_for: null, waiting_for_kind: null, waiting_note: null, waiting_on: null },
+    last_message: { sender_handle: "ada", kind, text },
+  }, { myHandle: "keel", workingByConversationId: new Map() });
+
 describe("describeActivityRow", () => {
   it("formats unread and already-read thread rows with topic, #channel:seq locator, hover title, speaker contrast, and working beacon", () => {
     const threadEntry: InboxEntry = {
@@ -142,6 +151,29 @@ describe("describeActivityRow", () => {
     );
     expect(readRow.unread).toBeUndefined();
     expect(readRow.highlighted).toBe(false);
+  });
+
+  it("shortens known Task events without inferring a result from a truncated path or rewriting chat", () => {
+    const removed = "the worktree at /w/T-7/demo was removed; its branch pier/T-7 stays in /r/…";
+    expect(taskPreview(removed)).toMatchObject({ previewBody: "Worktree removed.", preview: `@ada ${removed}`, href: "#/t/T-7" });
+    expect(taskPreview(removed, "chat").previewBody).toBe(removed);
+    const kept = "the worktree at /w/T-7/demo was left in place because it has uncommitted changes";
+    expect(taskPreview(kept).previewBody).toBe("Worktree kept · it has uncommitted changes");
+    const unknown = "the worktree at /w/T-7/demo was…";
+    expect(taskPreview(unknown).previewBody).toBe(unknown);
+    const merged = "in progress → done; merged: org/app#4 (1234567); result: Not released.";
+    expect(taskPreview(merged).previewBody).toBe("Merged org/app#4 (1234567); result: Not released.");
+    expect(taskPreview(merged, "event", "in_progress").previewBody).toBe(merged);
+    expect(taskPreview("waiting → done; result: No changes.").previewBody).toBe("No changes.");
+    expect(taskPreview("TL;DR: Ready.", "chat")).toMatchObject({ previewBody: "Ready.", preview: "@ada: TL;DR: Ready." });
+  });
+
+  it("omits a byline only when the sole worker is the speaker", () => {
+    const row = sampleRow({ id: "room", kind: "task", target: "T-7", workingLabel: "@ada is working", previewSender: "@ada:" });
+    expect(activityByline(row)).toBeUndefined();
+    expect(activityByline({ ...row, previewSender: "@keel:" })).toBe("@keel");
+    expect(activityByline({ ...row, workingLabel: "@ada, @keel are working" })).toBe("@ada");
+    expect(activityByline({ ...row, previewSender: "Pier server" })).toBe("Pier server");
   });
 
   it("formats DM thread rows under the other participant's @handle instead of a raw UUID", () => {
@@ -388,8 +420,8 @@ describe("filterActivityRows, summarizeActivityRows, and header/empty copy", () 
     expect(summarizeActivityRows(rows, "task")).toEqual({ total: 2, attention: 1, actionable: 1 });
     expect(summarizeActivityRows(rows, "doc")).toEqual({ total: 1, attention: 0, actionable: 0 });
 
-    expect(describeActivityHeaderSummary(rows)).toBe("1 waiting on you · 1 unread");
-    expect(describeActivityHeaderSummary([waitingTask])).toBe("1 waiting on you");
+    expect(describeActivityHeaderSummary(rows)).toBe("1 other unread item");
+    expect(describeActivityHeaderSummary([waitingTask])).toBeUndefined();
     expect(describeActivityHeaderSummary([unreadThread])).toBe("1 unread");
     expect(describeActivityHeaderSummary([readThread, readDoc])).toBe("All caught up");
     expect(
@@ -430,6 +462,7 @@ describe("filterActivityRows, summarizeActivityRows, and header/empty copy", () 
     expect(describeEmptyActivityFilter({ kind: "all", onlyAttention: true })).toBe(
       "Nothing unread in loaded activity.",
     );
+    expect(describeEmptyActivityFilter(DEFAULT_ACTIVITY_FILTER, true)).toBe("No other unread items in loaded activity.");
     expect(describeEmptyActivityFilter({ kind: "task", onlyAttention: true })).toBe(
       "No unread Tasks in loaded activity.",
     );

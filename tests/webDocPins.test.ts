@@ -126,14 +126,13 @@ describeWeb("Personal Doc sidebar pins and foreground DocPage read confirmation 
       expect((await dPinnedDaily.textContent()) ?? "").toContain(dailyDoc.ref);
       expect((await dPinnedDaily.textContent()) ?? "").toContain("Pier 日志：每天发生了什么");
 
-      // Mobile home `#/` also lists `dailyDoc` in `Pinned` with compact 32–36px row height (T-150).
+      // Mobile home `#/` also lists `dailyDoc` in `Pinned` with room for the latest discussion message.
       await mPage.getByRole("link", { name: "Back to all Docs" }).click();
       await mPage.getByRole("link", { name: "Back to all conversations" }).click();
       const mPinnedDaily = mNav.locator(`a[href="#/d/${dailyDoc.ref}"]`);
       await mPinnedDaily.waitFor();
       const mPinnedHeight = (await mPinnedDaily.boundingBox())?.height;
-      expect(mPinnedHeight).toBeGreaterThanOrEqual(32);
-      expect(mPinnedHeight).toBeLessThanOrEqual(36);
+      expect(mPinnedHeight).toBe(60);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
       // Pure-pinned Doc stays out of `Activity`.

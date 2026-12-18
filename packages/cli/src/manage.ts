@@ -1,7 +1,8 @@
 /**
  * `pier agents` and `pier runners`: what an admin agent asks an owner to approve, for the server to do once approved
  * (docs/DESIGN.md §4.5, item 6), and renaming a machine, which an owner does. Each request is a Task's approval: the Task waits for an owner, whose approval has the
- * server do it, and the outcome is said in the Task, which goes back to work.
+ * server do it, and the outcome is said in the Task, which goes back to work. Making an agent may also be asked in a
+ * message (`--in`, T-1027), with no Task: the decision is said under it.
  */
 
 import { parseArgs } from "node:util";
@@ -10,6 +11,8 @@ import {
   AGENT_DESCRIPTION_MAX_LENGTH,
   QUOTE_GUTTER,
   type AgentDescriptionResponse,
+  type AskOwnerBody,
+  type AskOwnerResponse,
   type ArchiveAgentResponse,
   unhandledVerb,
   verbOf,
@@ -33,13 +36,16 @@ interface ManageContext {
 
 const EXIT = { done: 0 } as const;
 
-export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --task <T-n>
-                                 Admin agents: ask an owner to approve making an agent. The Task waits for the
-                                 owner, with every value written out; approved, the server makes it and says so in
-                                 the Task. Private channels: add it yourself afterwards with pier channels add.
-                                 A Task waits for one request at a time, this one and those below alike: asking
-                                 again in it before the owner has decided replaces the request, which is then never
-                                 done. Ask the next once this one is decided (that wakes you), or in another Task
+export const MANAGE_HELP = `  agents create <handle> --runtime <runtime> --in <thread|@owner> | --task <T-n>
+                                 Admin agents: ask an owner to approve making an agent. With --in, the request is
+                                 a message in a channel's thread ('#general:12') or in your DM with the owner
+                                 ('@ada'), with every value written out and buttons to approve or decline it; the
+                                 owner's decision is said under it and wakes you there. With --task, the Task waits
+                                 for the owner instead and is told. Private channels: add it yourself afterwards
+                                 with pier channels add. One request at a time in a conversation or Task: asking
+                                 again about the same agent before the owner has decided replaces the request,
+                                 which is then never done; asking the same again changes nothing. Ask about another
+                                 once this one is decided (that wakes you), or in another thread or Task
       --model <model>              its model (default: the runtime's)
       --effort <effort>            its reasoning effort (default: the runtime's)
       --runner <name>              the machine it works on (may be left out when there is one)
@@ -121,21 +127,25 @@ export async function agentsCommand(context: ManageContext, args: string[]): Pro
         runner: { type: "string" },
         channel: { type: "string", multiple: true },
         task: { type: "string" },
+        in: { type: "string" },
         reason: { type: "string" },
       },
     });
-    const usage = "Name the agent and its runtime, and the Task to ask in: pier agents create <handle> --runtime claude --task T-<n>.";
+    const usage =
+      "Name the agent and its runtime, and where to ask: pier agents create <handle> --runtime claude --in '#general:12' (a channel's thread, or @owner), or --task T-<n>.";
     const [handle, ...more] = positionals;
     if (handle === undefined || more.length > 0 || values.runtime === undefined) throw new UsageError(usage);
-    return ask(context, values.task, values.reason, {
-      kind: "create_agent",
+    if (values.in !== undefined && values.task !== undefined) throw new UsageError("Ask in one place: --in a thread or your DM with the owner, or --task a Task, not both.");
+    const action = {
+      kind: "create_agent" as const,
       handle: handle.replace(/^@/, ""),
       runtime: values.runtime,
       ...(values.model === undefined ? {} : { model: values.model }),
       ...(values.effort === undefined ? {} : { effort: values.effort }),
       ...(values.runner === undefined ? {} : { runner: values.runner }),
       ...(values.channel === undefined ? {} : { channels: values.channel.map((channel) => channel.replace(/^#/, "")) }),
-    });
+    };
+    return values.in === undefined ? ask(context, values.task, values.reason, action) : askInMessage(context, values.in, values.reason, action);
   }
   if (verb === "set") {
     const { values, positionals } = parseArgs({
@@ -235,6 +245,26 @@ export async function runnersCommand(context: ManageContext, args: string[]): Pr
   return unhandledVerb(verb);
 }
 
+/** Asks the owner in a message, in a channel's thread or the DM with them (T-1027): no Task. */
+async function askInMessage({ client, show }: ManageContext, target: string, reason: string | undefined, action: AskOwnerBody["action"]): Promise<number> {
+  const body: AskOwnerBody = { action, ...(reason === undefined || reason.trim() === "" ? {} : { reason }) };
+  try {
+    show(await client.post<AskOwnerResponse>(`/api/conversations/${encodeURIComponent(target)}/requests`, body), ({ message, replayed }) =>
+      replayed
+        ? `You asked this already (message ${message.conv_seq} in ${target}) and it still waits for the owner: nothing new was sent.`
+        : `Asked in ${target} (message ${message.conv_seq} there). Once the owner decides, the decision is said under it and wakes you there; approved, the server does it.\n` +
+          "You have one request at a time there: asking again about the same agent before the decision replaces it. Ask about another once this one is decided, or in another thread.",
+    );
+  } catch (error) {
+    // A server from before these requests has no such route; any other 404 (a runner that does not exist) is passed on.
+    if (error instanceof ApiError && error.status === 404 && error.code === "NOT_FOUND" && error.message.startsWith("No route for ")) {
+      throw new ApiError(error.status, { error: { code: error.code, message: "The server is older than this command and cannot ask in a message yet: ask in a Task with --task T-n." } });
+    }
+    throw error;
+  }
+  return EXIT.done;
+}
+
 /** Has the Task wait for an owner's approval of what the server is to do. */
 async function ask(
   { client, show }: ManageContext,
@@ -243,7 +273,11 @@ async function ask(
   action: TaskWaitingActionRequest,
 ): Promise<number> {
   if (task === undefined || !/^T-\d+$/i.test(task)) {
-    throw new UsageError("Say in which Task to ask, with --task T-<n>: the Task waits for an owner's approval, and is told what came of it.");
+    throw new UsageError(
+      action.kind === "create_agent"
+        ? "Say where to ask: --in a channel's thread ('#general:12') or your DM with the owner ('@ada'), or --task T-<n>."
+        : "Say in which Task to ask, with --task T-<n>: the Task waits for an owner's approval, and is told what came of it.",
+    );
   }
   const body: UpdateTaskBody = {
     status: "waiting",

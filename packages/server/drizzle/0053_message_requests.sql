@@ -1,0 +1,1 @@
+CREATE INDEX "idx_messages_requests" ON "messages" USING btree ("created_at") WHERE "messages"."kind" = 'chat' AND "messages"."metadata" ? 'waiting_action';

@@ -22,8 +22,9 @@
  * Limits, from the server's configuration: a one-off wake (`--in`, or `--at` a time with its offset from UTC, read by
  * `parseWakeAt`) at most 24 hours ahead, or 90 days in an open Task's workroom, where the Board shows when it comes
  * back and closing the Task calls it off (T-894); `PIER_WAKE_MAX_DELAY_HOURS`, when set, is the limit in both. At most 5
- * wakes still to come per agent (`PIER_WAKE_MAX_PENDING`), those with a rule included, and a reason of at most 500
- * characters. The 5 bound how many an agent has at once; the hops bound how many it sets one after another. The
+ * wakes still to come per agent (`PIER_WAKE_MAX_PENDING`), those with a rule included, outside open Tasks' workrooms,
+ * and as many again in each open Task's workroom, which do not count toward the others (T-1037); a reason of at most
+ * 500 characters. The 5 bound how many an agent has at once; the hops bound how many it sets one after another. The
  * answer to setting one carries the agent's other wakes still to come in that conversation (`others`), read in the
  * same transaction, each to be called off with `pier wake cancel <N>`: it informs and never refuses.
  *
@@ -107,7 +108,7 @@ export interface WakeLimits {
   readonly maxDelayMs: number;
   /** The furthest ahead a wake may be set in an open Task's workroom, where the Task shows when it comes back and closing it calls it off. */
   readonly maxTaskDelayMs: number;
-  /** How many wakes one agent may have still to come. */
+  /** How many wakes one agent may have still to come outside open Tasks' workrooms, and in each of them. */
   readonly maxPending: number;
 }
 
@@ -122,6 +123,9 @@ const isOpen = (status: string): boolean => (OPEN_TASK_STATUSES as readonly stri
 
 /** Neither come due nor called off. */
 const stillToCome: SQL = sql`${wakes.firedAt} IS NULL AND ${wakes.canceledAt} IS NULL`;
+
+/** Not in the workroom of an open Task: the wakes that count toward an agent's limit outside its Tasks. */
+const outsideOpenTasks: SQL = sql`NOT EXISTS (SELECT 1 FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${wakes.conversationId} AND ${inArray(tasks.status, [...OPEN_TASK_STATUSES])})`;
 
 /** In the order `pier wake list` shows them: soonest first. */
 const soonestFirst = [asc(wakes.dueAt), asc(wakes.wakeNumber)] as const;
@@ -267,15 +271,19 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
     throw new WakeRefusedError(`No wake was set. ${task === undefined ? "Here a" : "In a Task a"} wake waits ${formatDuration(furthest / 1_000)} at most.${elsewhere}`);
   }
 
-  // One at a time per agent, so that two requests cannot both take the last place.
+  // One at a time per agent, so that two requests cannot both take the last place. In an open Task's workroom the
+  // agent's wakes there are counted, elsewhere those outside every open Task's workroom (T-1037): a Task's wakes show
+  // on the Board and end with it, so they take no place from the agent's others, and a place of their own in each Task.
   await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`wakes:${agent.id}`}, 0))`);
   const [mine] = await tx
     .select({ count: sql<number>`count(*)::int` })
     .from(wakes)
-    .where(and(eq(wakes.agentId, agent.id), stillToCome));
+    .where(and(eq(wakes.agentId, agent.id), stillToCome, task === undefined ? outsideOpenTasks : eq(wakes.conversationId, run.targetConversationId)));
   if ((mine?.count ?? 0) >= limits.maxPending) {
     throw new WakeRefusedError(
-      `No wake was set. You have ${limits.maxPending} still to come, and that is the most an agent may have: pier wake list shows them, pier wake cancel <number> calls one off.`,
+      task === undefined
+        ? `No wake was set. You have ${limits.maxPending} still to come outside open Tasks, the most an agent may have there: pier wake list shows them, pier wake cancel <number> calls one off. A wake set in an open Task's workroom does not count toward these.`
+        : `No wake was set. You have ${limits.maxPending} still to come in ${taskRef(task.number)}, the most an agent may have in one Task: pier wake list ${taskRef(task.number)} shows them, pier wake cancel <number> calls one off.`,
     );
   }
 

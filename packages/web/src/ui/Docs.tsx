@@ -453,6 +453,7 @@ export function Docs({
     filter.unreadOnly ||
     (filter.home === "all" && filter.query.trim() === "" && serverHasUnreadDocs);
   const waitingForDocInbox = filter.unreadOnly && docInboxResponse === undefined;
+  const showShelf = !showUnreadPill && folderError === null && arranged.pinnedRows.length === 0 && arranged.mainRows.length > 0;
 
   const unreadPill = (
     <DocsUnreadPill
@@ -712,6 +713,7 @@ export function Docs({
                   </div>
 
                   {showUnreadPill && <div className="flex @max-[44rem]/filters:hidden">{unreadPill}</div>}
+                  {showShelf && <span aria-hidden="true" className="pixel-shelf hidden" />}
                 </div>
               </div>
 

@@ -2,7 +2,7 @@ import { createContext, Fragment, useContext, useId, useLayoutEffect, useRef, us
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
-import { groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
+import { groupedRemovals, groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
@@ -18,8 +18,11 @@ import { TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
-export function useActivityFold(onResize: () => void, initiallyExpanded = false) {
-  const [expanded, setExpanded] = useState(initiallyExpanded);
+export function useActivityFold(onResize: () => void, initiallyExpanded = false, reveal?: number) {
+  const [open, setOpen] = useState(initiallyExpanded);
+  // Each link opens its target once. A reader can fold it again until another link asks for it.
+  const [foldedAfter, setFoldedAfter] = useState<number>();
+  const expanded = open || (reveal !== undefined && foldedAfter !== reveal);
   const anchor = useRef<HTMLLIElement>(null);
   const pending = useRef<PendingFold | undefined>(undefined);
   useLayoutEffect(() => {
@@ -30,7 +33,8 @@ export function useActivityFold(onResize: () => void, initiallyExpanded = false)
   }, [expanded, onResize]);
   const toggle = () => {
     pending.current = expanded ? { kind: "collapse" } : { kind: "expand", topBefore: anchor.current?.getBoundingClientRect().top };
-    setExpanded(!expanded);
+    if (expanded) setFoldedAfter(reveal);
+    setOpen(!expanded);
   };
   return { expanded, toggle, anchor };
 }
@@ -230,6 +234,32 @@ export function TaskUpdate({
   );
 }
 
+/** A settled channel event keeps its time and a full-width button for the underlying record. */
+export function ChannelActivityButton({ icon, at, expanded, disabled, toggle, children }: {
+  readonly icon: "members" | "clock";
+  readonly at: string;
+  readonly expanded: boolean;
+  readonly disabled?: boolean;
+  readonly toggle: () => void;
+  readonly children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      aria-expanded={expanded}
+      disabled={disabled}
+      onClick={toggle}
+      data-channel-activity={icon}
+      className="flex min-h-7 w-full cursor-pointer items-center gap-2 rounded-md py-1 text-left text-[13px] leading-5 text-ink-500 hover:bg-ink-100 disabled:cursor-default max-[360px]:gap-1 max-[360px]:text-xs sm:gap-3 pointer-coarse:min-h-11 dark:text-ink-400 dark:hover:bg-ink-800"
+    >
+      <span className="flex w-7 shrink-0 justify-center min-[400px]:w-[30px] sm:w-9"><Icon name={icon} className="size-3.5" /></span>
+      <span className="channel-event-label min-w-0 flex-1 wrap-anywhere">{children}</span>
+      <span className="shrink-0 whitespace-nowrap"><MessageTime at={at} /></span>
+      <Icon name="chevronDown" className={`size-3.5 ${expanded ? "rotate-180" : ""}`} />
+    </button>
+  );
+}
+
 export function ActivitySummary({
   entries,
   summary,
@@ -248,6 +278,14 @@ export function ActivitySummary({
   readonly hasDebug: boolean;
   readonly toggle: () => void;
 }) {
+  const removals = groupedRemovals(entries);
+  if (removals) {
+    return (
+      <ChannelActivityButton icon="members" at={latestAt} expanded={expanded} disabled={hasDebug} toggle={toggle}>
+        {removals.by} removed <span className="font-medium">{removals.members}</span>
+      </ChannelActivityButton>
+    );
+  }
   const updates = expanded ? [] : groupedTaskUpdates(entries);
   const shown = updates.slice(0, 3);
   const remaining = updates.length - shown.length;
@@ -439,7 +477,7 @@ export const RevealSeqContext = createContext<((seq: number) => void) | undefine
 /** Scroll the other end of a handoff into view and flash it; one folded out of sight is unfolded first. */
 function revealMessage(from: Element, seq: number, reveal: ((seq: number) => void) | undefined): void {
   const row = from.closest("ol, ul")?.querySelector<HTMLElement>(`li[data-conv-seq="${seq}"]`);
-  if (!row) {
+  if (!row || (reveal && row.querySelector('[data-channel-activity][aria-expanded="false"]'))) {
     reveal?.(seq);
     return;
   }

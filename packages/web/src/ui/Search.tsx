@@ -233,9 +233,12 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
               </p>
             )
           ) : data.docs.length === 0 && data.results.length === 0 ? (
-            <p className={`mt-3 ${EMPTY_LIST}`} data-search-empty="">
-              Nothing matches.
-            </p>
+            <>
+              <p className={`mt-3 ${EMPTY_LIST}`} data-search-empty="">
+                Nothing matches.
+              </p>
+              <div aria-hidden="true" className="pixel-dive hidden" />
+            </>
           ) : (
             <>
               {found.error !== null && (

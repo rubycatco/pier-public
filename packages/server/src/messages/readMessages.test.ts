@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Actor } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import { readStates, runs, tasks } from "../db/schema.ts";
-import { createConversation, createPgliteDatabase, emptyDatabase, insertTask, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
+import { createActor, createConversation, createPgliteDatabase, emptyDatabase, insertTask, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { RunFencedError } from "../errors.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds, SELF_WAKE } from "../runs/wake.ts";
 import { appendMessage } from "./appendMessage.ts";
@@ -136,19 +136,20 @@ describe("a session reading where another session of the agent's is woken (T-572
     expect(task.workroomId).not.toBe(other.workroomId);
   });
 
-  it("still reads a mention in a channel for the agent from its session outside Tasks, so it is not woken twice", async () => {
+  it("still reads an agent's mention in a channel for the agent from its session outside Tasks, so it is not woken twice", async () => {
     const { workspace, otherRun } = await world();
-    await database.db.transaction((tx) =>
-      appendMessage(tx, {
+    await database.db.transaction(async (tx) => {
+      const colleague = await createActor(tx, "agent");
+      await appendMessage(tx, {
         conversationId: workspace.channelId,
-        senderId: workspace.ownerId,
+        senderId: colleague.id,
         kind: "chat",
         content: `@${workspace.agent.handle} a question`,
         mentions: [workspace.agentId],
         countsUnread: true,
         breaksFreshness: true,
-      }),
-    );
+      });
+    });
 
     await read(otherRun, `#${workspace.channelName}`);
     expect(await position(workspace.agentId, workspace.channelId)).toBe(1);
@@ -161,11 +162,13 @@ describe("a session reading where another session of the agent's is woken (T-572
     const thread = await database.db.transaction((tx) =>
       createConversation(tx, { kind: "thread", parentConversationId: workspace.channelId, parentMessageId: root.id }),
     );
-    await say(thread.id, workspace.ownerId, "Deploying now.");
+    // Said by another agent: a person's message would hold the position by itself (readElsewhere.test.ts).
+    const colleague = await database.db.transaction((tx) => createActor(tx, "agent"));
+    await say(thread.id, colleague.id, "Deploying now.");
     const wake = await database.db.transaction((tx) =>
       appendMessage(tx, { conversationId: thread.id, senderId: workspace.agentId, kind: "event", content: "Look at the deploy.", metadata: SELF_WAKE, countsUnread: false, breaksFreshness: false }),
     );
-    await say(thread.id, workspace.ownerId, "Done.");
+    await say(thread.id, colleague.id, "Done.");
     await database.db.insert(readStates).values({ actorId: workspace.agentId, targetKind: "conv", targetId: thread.id, following: true });
 
     await read(otherRun, thread.id);

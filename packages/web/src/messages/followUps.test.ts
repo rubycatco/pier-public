@@ -1,12 +1,26 @@
 import { describe, expect, it } from "vitest";
 
-import { pairFollowUps } from "./followUps.ts";
+import { canceledReminder, pairFollowUps } from "./followUps.ts";
 
 const at = (seq: number) => `2026-12-14T10:${String(seq).padStart(2, "0")}:00.000Z`;
 const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: at(seq), content });
 const SET_874 = "will come back here at 2026-12-14 10:23 UTC, in 4 min (wake 874): Check T-855's CI; rerun if red.";
 
 describe("pairFollowUps: returns", () => {
+  it("only summarizes an explicit cancellation and uses its own sender and time (T-1003)", () => {
+    const start = row(5, "muse", SET_874);
+    const cancel = row(6, "ada", "called off @muse's return at 2026-12-14 10:23 UTC (wake 874)");
+    expect(canceledReminder(pairFollowUps([start, cancel]).get(5))).toMatchObject({
+      start: { wake: 874, due: "2026-12-14T10:23:00.000Z" },
+      outcome: { handle: "ada", at: at(6) },
+      absorbed: true,
+    });
+    expect(canceledReminder(pairFollowUps([start, { ...cancel, seq: 9 }]).get(5))?.absorbed).toBe(false);
+    expect(canceledReminder(pairFollowUps([cancel]).get(6))).toBeUndefined();
+    expect(canceledReminder(pairFollowUps([start]).get(5))).toBeUndefined();
+    expect(canceledReminder(pairFollowUps([start, row(6, "muse", "in progress → done; called off @muse's wake 874")]).get(5))).toBeUndefined();
+  });
+
   it("shows a return that came back right after it was set inside its row", () => {
     const pairs = pairFollowUps([row(5, "muse", SET_874), row(6, "muse", "is back, as it said at 2026-12-14 10:05 UTC (wake 874): Check T-855's CI; rerun if red.")]);
     expect(pairs.get(5)).toEqual({

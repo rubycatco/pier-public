@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 42 11" shape-rendering="crispEdges">
+  <style>svg{--pK:#142f4a;--pw:#fffefa;--py:#eda035;--pJ:#e68e44;--pf:#fff2cf;--ph:#bad9ec;--pk:#325479;--pz:#5c82a2;--pg:#147981;--pG:#40b3ac;--pl:#83d4bc;--p5:#375f80;--pM:#ffa74d}.night{display:none}@media(prefers-color-scheme:dark){svg{--pK:#0a1a33;--pw:#f0f7ff;--py:#ed903b;--pJ:#d67846;--pf:#ffe9be;--ph:#89b5df;--pk:#28486f;--pz:#4f7599;--pg:#288690;--pG:#5dbfb9;--pl:#8be1cf;--p5:#a4cbe1;--pM:#ffe6a8}.day{display:none}.night{display:inline}}</style>
+  <path fill="var(--pK)" d="M10 0h4v1H10zM9 1h1v1H9zM14 1h1v1H14zM9 2h1v1H9zM12 2h1v1H12zM14 2h1v1H14zM8 3h1v1H8zM25 3h4v1H25zM2 4h3v1H2zM7 4h1v1H7zM24 4h1v1H24zM29 4h1v1H29zM2 5h1v1H2zM4 5h3v1H4zM14 5h1v1H14zM24 5h1v1H24zM26 5h1v1H26zM30 5h1v1H30zM3 6h1v1H3zM14 6h1v1H14zM30 6h1v1H30zM34 6h1v1H34zM4 7h2v1H4zM13 7h1v1H13zM24 7h1v1H24zM31 7h3v1H31zM6 8h7v1H6zM24 8h1v1H24zM32 8h2v1H32zM25 9h7v1H25z"/>
+  <path fill="var(--pw)" d="M10 1h4v1H10zM13 2h1v1H13zM9 3h5v1H9zM8 4h6v1H8zM28 4h1v1H28zM12 5h2v1H12zM25 5h1v1H25zM29 5h1v1H29zM11 6h3v1H11zM26 6h4v1H26zM10 7h3v1H10zM25 7h3v1H25zM25 8h3v1H25z"/>
+  <path fill="var(--py)" d="M14 3h3v1H14zM23 6h3v1H23zM8 9h1v1H8zM11 9h1v1H11zM7 10h2v1H7zM11 10h2v1H11zM26 10h2v1H26zM29 10h2v1H29z"/>
+  <path fill="var(--pJ)" d="M14 4h1v1H14z"/>
+  <path fill="var(--pf)" d="M25 4h3v1H25zM28 5h1v1H28z"/>
+  <path fill="var(--ph)" d="M3 5h1v1H3zM7 5h5v1H7zM9 6h2v1H9zM6 7h4v1H6zM28 7h3v1H28zM28 8h2v1H28z"/>
+  <path fill="var(--pk)" d="M4 6h1v1H4zM34 7h1v1H34z"/>
+  <path fill="var(--pz)" d="M5 6h4v1H5zM30 8h2v1H30z"/>
+  <g class="day">
+  <path fill="var(--py)" d="M37 1h1v1H37zM35 3h1v1H35zM37 5h2v1H37z"/>
+  <path fill="var(--pw)" d="M10 2h2v1H10zM16 5h1v1H16z"/>
+  <path fill="var(--pg)" d="M17 3h1v1H17zM16 4h1v1H16zM21 4h1v1H21zM15 5h1v1H15zM17 5h3v1H17zM21 5h1v1H21zM16 6h1v1H16z"/>
+  <path fill="var(--pG)" d="M21 3h1v1H21zM20 4h1v1H20zM20 5h1v1H20zM21 6h1v1H21z"/>
+  <path fill="var(--pl)" d="M17 4h3v1H17z"/>
+  <path fill="var(--pf)" d="M27 5h1v1H27z"/>
+  </g>
+  <g class="night">
+  <path fill="var(--p5)" d="M33 2h3v1H33zM34 3h1v1H34zM33 4h3v1H33z"/>
+  <path fill="var(--pM)" d="M39 0h1v1H39zM38 1h3v1H38zM39 2h1v1H39z"/>
+  <path fill="var(--pK)" d="M10 2h2v1H10zM27 5h1v1H27z"/>
+  </g>
+</svg>

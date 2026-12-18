@@ -562,6 +562,17 @@ export async function applyChange(
         ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
         { queryKey: ["inbox"] },
+        // Channels and Docs are keyed by conversation id. A DM's id arrives with its first preview,
+        // so a change during that first fetch must follow it up even if we cannot match the id yet.
+        {
+          queryKey: ["mobile-preview"],
+          predicate: ({ queryKey: [, target], state }) => {
+            if (target === event.conversation_id) return true;
+            if (typeof target !== "string" || !target.startsWith("@")) return false;
+            const preview = state.data as { id: string } | undefined;
+            return preview === undefined || preview.id === event.conversation_id;
+          },
+        },
         // A new message may refer to a Task, a Doc or a message whose "Mentioned in" is open (T-212, T-627).
         { queryKey: ["refs"] },
         // The conversation may be a thread under a message of an open channel: its count of replies changed.

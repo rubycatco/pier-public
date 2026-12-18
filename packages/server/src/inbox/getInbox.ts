@@ -19,17 +19,21 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docComments, docs, messages, readStates, tasks } from "../db/schema.ts";
 import { isByServer, notWrittenBy } from "../messages/byServer.ts";
+import { waitingRequests } from "./requests.ts";
 import {
   convLastReadSql,
   docRead,
   inboxConversationSql,
   isInboxMessageUnreadSql,
+  isNewsOfTaskSql,
   isNewsWhereFollowedSql,
   laterInEffectSql,
   needingMessageSql,
   needsMeMessageSql,
+  unreadTaskReportsSql,
   type NeedingMessageRow,
 } from "./needsMe.ts";
+import { taskReportOf, type ReportRow } from "../tasks/taskReports.ts";
 
 /** Unread counts are shown as "99+" beyond this, so counting stops one past it. */
 const UNREAD_DISPLAY_CAP = 99;
@@ -105,6 +109,12 @@ function needsMeOf(row: NeedingMessageRow | null): Pick<InboxEntry, "needs_me" |
   const needsMeMessage: InboxNeedsMeMessage | undefined =
     message === undefined ? undefined : { ...message, seq: row.seq, created_at: row.at };
   return { needs_me: true, ...(needsMeMessage === undefined ? {} : { needs_me_message: needsMeMessage }) };
+}
+
+/** `task_reports`, from the unread Task reports of a thread where nothing else is unread (`unreadTaskReportsSql`). */
+function taskReportsOf(rows: readonly ReportRow[] | null): Pick<InboxEntry, "task_reports"> {
+  const reports = (rows ?? []).flatMap((row) => taskReportOf(row) ?? []);
+  return reports.length === 0 ? {} : { task_reports: reports };
 }
 
 /** Until when the reader put off what waits on them here, while that holds (inbox/later.ts); `readStates` in scope. */
@@ -201,9 +211,10 @@ async function hasUnreadOfKind(
  * unread mentions of it in those it has a cursor in without following (`isNewsWhereFollowedSql`), independent of the
  * `entries` page size or cursor offset.
  */
-async function getThreadsSummary(db: DbPool, actorId: string): Promise<InboxThreadsSummary> {
+async function getThreadsSummary(db: DbPool, actor: Pick<Actor, "id" | "kind">): Promise<InboxThreadsSummary> {
+  const actorId = actor.id;
   const lastRead = sql`coalesce(${readStates.lastReadSeq}, 0)`;
-  const isUnread = sql`${messages.conversationId} = ${conversations.id} AND ${messages.convSeq} > ${lastRead} AND ${isNewsWhereFollowedSql(actorId)} AND ${messages.countsUnread} AND ${notWrittenBy(actorId)}`;
+  const isUnread = sql`${messages.conversationId} = ${conversations.id} AND ${messages.convSeq} > ${lastRead} AND ${isNewsWhereFollowedSql(actorId)} AND ${messages.countsUnread} AND ${notWrittenBy(actorId)} AND ${isNewsOfTaskSql(actor)}`;
   const unreadRows = await db
     .select({
       unread: sql<number>`(SELECT count(*)::int FROM (SELECT 1 FROM ${messages} WHERE ${isUnread} LIMIT ${UNREAD_DISPLAY_CAP + 1}) AS counted)`,
@@ -348,6 +359,9 @@ async function getActivityPage(
       needingMessage: sql<NeedingMessageRow | null>`CASE WHEN ${conversations.lastChatSeq} > ${lastRead}
         THEN ${needingMessageSql(actor)}
         ELSE NULL END`,
+      taskReports: sql<readonly ReportRow[] | null>`CASE WHEN ${conversations.lastChatSeq} > ${lastRead}
+        THEN ${unreadTaskReportsSql(actor)}
+        ELSE NULL END`,
       docCommentForMe: sql<boolean>`CASE WHEN ${conversations.kind} = 'doc' AND ${conversations.lastChatSeq} > ${lastRead}
         THEN EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe} AND ${messages.metadata} ? 'doc_review')
         ELSE false END`,
@@ -457,6 +471,7 @@ async function getActivityPage(
       unread_capped: row.unread > UNREAD_DISPLAY_CAP,
       mentioned: row.mentioned,
       ...needsMeOf(row.needingMessage),
+      ...taskReportsOf(row.taskReports),
       ...(row.laterUntil === null ? {} : { later_until: row.laterUntil.toISOString() }),
       last_chat_at: row.lastChatAt?.toISOString() ?? null,
       last_activity_at: row.activityAtIso,
@@ -554,14 +569,17 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     )
     .limit(UNREAD_DISPLAY_CAP + 1);
 
-  const threadsSummaryPromise = getThreadsSummary(db, actor.id);
+  const threadsSummaryPromise = getThreadsSummary(db, actor);
+  // Requests in messages that wait for the actor's decision (requests.ts): listed whether read or not.
+  const requestsPromise = waitingRequests(db, actor);
 
   if (includeRead) {
-    const [activityPage, boardNeedsRows, docsNeedsRows, threadsSummary] = await Promise.all([
+    const [activityPage, boardNeedsRows, docsNeedsRows, threadsSummary, requests] = await Promise.all([
       getActivityPage(db, actor, { before: options.before, limit: options.limit }),
       boardNeedsPromise,
       docsNeedsPromise,
       threadsSummaryPromise,
+      requestsPromise,
     ]);
     const [boardHasUnread, docsHasUnread] = await Promise.all([
       hasUnreadOfKind(db, actor, "task", activityPage.rawKinds, false),
@@ -573,6 +591,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
       docs: toSummary(docsNeedsRows.length, docsHasUnread),
       threads: threadsSummary,
       next_before: activityPage.nextBefore,
+      requests,
     };
   }
 
@@ -593,6 +612,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         unread: sql<number>`(SELECT count(*)::int FROM (SELECT 1 FROM ${messages} WHERE ${isUnread} LIMIT ${UNREAD_DISPLAY_CAP + 1}) AS counted)`,
         mentioned: sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread} AND ${actor.id} = ANY(${messages.mentions}))`,
         needingMessage: needingMessageSql(actor),
+        taskReports: unreadTaskReportsSql(actor),
         docCommentForMe: includeDocSummary
           ? sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe} AND ${messages.metadata} ? 'doc_review')`
           : sql<boolean>`false`,
@@ -659,11 +679,12 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
   const kindFilter = options.kind === undefined ? undefined : eq(conversations.kind, options.kind);
   const primaryLimit = options.kind === undefined ? MAX_ENTRIES : MAX_PINNED_OVERFLOW_ENTRIES;
 
-  const [rows, boardNeedsRows, docsNeedsRows, threadsSummary] = await Promise.all([
+  const [rows, boardNeedsRows, docsNeedsRows, threadsSummary, requests] = await Promise.all([
     selectUnreadRows(kindFilter, primaryLimit),
     boardNeedsPromise,
     docsNeedsPromise,
     threadsSummaryPromise,
+    requestsPromise,
   ]);
 
   const pinnedOverflowRows =
@@ -717,6 +738,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         unread_capped: row.unread > UNREAD_DISPLAY_CAP,
         mentioned: row.mentioned,
         ...needsMeOf(row.needingMessage),
+        ...taskReportsOf(row.taskReports),
         ...(row.laterUntil === null ? {} : { later_until: row.laterUntil.toISOString() }),
         last_chat_at: row.lastChatAt?.toISOString() ?? null,
         ...(topic === undefined ? {} : { topic }),
@@ -727,5 +749,6 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     board: toSummary(boardNeedsRows.length, boardHasUnread),
     docs: toSummary(docsNeedsRows.length, docsHasUnread),
     threads: threadsSummary,
+    requests,
   };
 }

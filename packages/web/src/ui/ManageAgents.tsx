@@ -55,7 +55,6 @@ import {
 } from "./ManageShared.tsx";
 
 export function Agents({
-  sectionRef,
   agentsQuery,
   actors,
   runners,
@@ -69,7 +68,6 @@ export function Agents({
   onFilterChange,
   onFilterOpenChange,
 }: {
-  readonly sectionRef: React.RefObject<HTMLElement | null>;
   readonly agentsQuery: ReturnType<typeof useManagedAgents>;
   readonly actors: ReturnType<typeof useActors>["data"] extends infer D
     ? D extends { readonly actors: infer A }
@@ -122,6 +120,8 @@ export function Agents({
   const [heldOrder, setHeldOrder] = useState<readonly string[] | null>(null);
   const anyOpen = filtered.items.some((view) => openRows.has(view.agent.handle));
   const rows = useMemo(() => orderAgentViews(filtered.items, anyOpen ? heldOrder : null), [filtered.items, anyOpen, heldOrder]);
+  // Keep filtered-out editors mounted so searching, including an empty result, never discards a draft.
+  const hiddenEditors = views.filter((view) => openRows.has(view.agent.handle) && !filtered.items.includes(view));
   const setRowOpen = (handle: string, open: boolean): void => {
     // From the latest set: a save or archive that finishes late closes only its own row, not one opened since.
     setOpenRows((current) => {
@@ -182,25 +182,26 @@ export function Agents({
     [channels],
   );
 
-  const canFilter = agentList !== undefined && (agentList.length > 1 || filtered.hasActiveFilter);
+  const canSearch = agentList !== undefined && (agentList.length > 1 || filtered.hasActiveFilter);
+  const scoped = effectiveComputer !== ALL_COMPUTERS_FILTER || effectiveRuntime !== ALL_RUNTIMES_FILTER || filter.activity !== "all";
+  const canFilter = canSearch && (scoped || activityTabs.length > 1 || filtered.computerOptions.length > 2 || filtered.runtimeOptions.length > 2);
 
   return (
     <section
-      ref={sectionRef}
       id="manage-agents"
       aria-labelledby="manage-agents-heading"
-      className="border-t border-ink-200 pt-4 dark:border-ink-800"
     >
       <SectionHead
         id="manage-agents-heading"
         title="Agents"
-        count={agentList?.length}
+        count={agentList && filtered.hasActiveFilter ? `${filtered.items.length} of ${agentList.length}` : agentList?.length}
         summary={
           (sectionSummary.activeLabel !== null || sectionSummary.attentionLabel !== null) && (
             <div className="flex flex-wrap items-center gap-1.5">
               {sectionSummary.activeLabel !== null && (
                 <button
                   type="button"
+                  title="Show all working or waiting agents in the workspace"
                   aria-pressed={filter.activity === "active"}
                   onClick={() => toggleActivityShortcut("active")}
                   className={`${CHIP} cursor-pointer tabular-nums transition-colors ${
@@ -215,6 +216,7 @@ export function Agents({
               {sectionSummary.attentionLabel !== null && (
                 <button
                   type="button"
+                  title="Show all agents that need attention in the workspace"
                   aria-pressed={filter.activity === "attention"}
                   onClick={() => toggleActivityShortcut("attention")}
                   className={`${CHIP} cursor-pointer tabular-nums transition-colors ${
@@ -231,7 +233,17 @@ export function Agents({
         }
         action={
           <>
-            {!filterOpen && filtered.hasActiveFilter && (
+            {canSearch && (
+              <div className="flex w-56 min-w-24 flex-1">
+                <FilterSearchInput
+                  label="Filter agents"
+                  placeholder="Find an agent…"
+                  value={filter.query}
+                  onChange={(query) => onFilterChange({ ...filter, query })}
+                />
+              </div>
+            )}
+            {!filterOpen && scoped && filtered.items.length > 0 && (
               <button
                 type="button"
                 className={QUIET_BUTTON}
@@ -245,7 +257,7 @@ export function Agents({
                 type="button"
                 aria-expanded={filterOpen}
                 aria-label="Filter agents"
-                className={filterOpen || filtered.hasActiveFilter ? PRESSED_BUTTON : QUIET_BUTTON}
+                className={filterOpen || scoped ? PRESSED_BUTTON : QUIET_BUTTON}
                 onClick={() => onFilterOpenChange(!filterOpen)}
               >
                 Filter
@@ -284,15 +296,9 @@ export function Agents({
       ) : (
         <>
           {canFilter && filterOpen && (
-            <div className="mt-3 space-y-2.5 rounded-xl bg-ink-100/60 p-3 dark:bg-ink-950/50">
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <div className="flex flex-wrap items-center gap-2">
-                <FilterSearchInput
-                  label="Filter agents"
-                  placeholder="Search @handle, description, model, #channel…"
-                  value={filter.query}
-                  onChange={(query) => onFilterChange({ ...filter, query })}
-                />
-                {filtered.computerOptions.length > 2 && (
+                {(filtered.computerOptions.length > 2 || effectiveComputer !== ALL_COMPUTERS_FILTER) && (
                   <Select
                     label="Filter agents by computer"
                     value={effectiveComputer}
@@ -301,7 +307,7 @@ export function Agents({
                     className={`${FILTER_SELECT} sm:min-w-36`}
                   />
                 )}
-                {filtered.runtimeOptions.length > 2 && (
+                {(filtered.runtimeOptions.length > 2 || effectiveRuntime !== ALL_RUNTIMES_FILTER) && (
                   <Select
                     label="Filter agents by runtime"
                     value={effectiveRuntime}
@@ -317,7 +323,7 @@ export function Agents({
               </div>
 
               {(activityTabs.length > 1 || filtered.hasActiveFilter) && (
-                <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-1 basis-auto flex-wrap items-center justify-between gap-2">
                   {activityTabs.length > 1 ? (
                     <div
                       role="group"
@@ -358,7 +364,7 @@ export function Agents({
                     <span />
                   )}
 
-                  {filtered.hasActiveFilter && (
+                  {filtered.hasActiveFilter && filtered.items.length > 0 && (
                     <button
                       type="button"
                       className={`${QUIET_BUTTON} text-xs`}
@@ -372,7 +378,7 @@ export function Agents({
             </div>
           )}
 
-          {filtered.items.length === 0 ? (
+          {filtered.items.length === 0 && (
             <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
               <p className="text-sm text-ink-500 dark:text-ink-400">No agents match this filter.</p>
               <div className="mt-3 flex justify-center">
@@ -385,19 +391,19 @@ export function Agents({
                 </button>
               </div>
             </div>
-          ) : (
-            <ul className={LIST}>
-              {rows.map((view) => (
-                <AgentRow
-                  key={view.agent.handle}
-                  view={view}
-                  runners={runners}
-                  open={openRows.has(view.agent.handle)}
-                  onOpenChange={(open) => setRowOpen(view.agent.handle, open)}
-                />
-              ))}
-            </ul>
           )}
+          <ul className={LIST} hidden={rows.length === 0}>
+            {[...rows, ...hiddenEditors].map((view) => (
+              <AgentRow
+                key={view.agent.handle}
+                view={view}
+                runners={runners}
+                open={openRows.has(view.agent.handle)}
+                hidden={hiddenEditors.includes(view)}
+                onOpenChange={(open) => setRowOpen(view.agent.handle, open)}
+              />
+            ))}
+          </ul>
         </>
       )}
       {archivedAgents.length > 0 && <ArchivedAgents agents={archivedAgents} />}

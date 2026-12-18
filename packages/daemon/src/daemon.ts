@@ -209,8 +209,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const background = await startBackgroundProcesses({
     pierHome: options.pierHome,
     // Before the link exists there is nobody to tell; runner:ready carries the list.
-    onChange: (processes) => {
-      if (linked) link.send({ type: "bg:snapshot", processes });
+    onChange: (processes, ended) => {
+      if (linked) link.send({ type: "bg:snapshot", processes, ended });
     },
     ...(options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs }),
   });
@@ -274,6 +274,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // A delivery the server sent as the connection went never arrives. This is how the server learns of it.
         received_through: Object.fromEntries(runIds.map((runId) => [runId, receivedThrough.get(runId) ?? 0])),
         background: background.list(),
+        background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
         features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE],
         protocols: RUNNER_PROTOCOLS,
@@ -834,6 +835,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "bg:stop":
         background.stop(frame.id).catch((error: unknown) => console.error(`Stopping background process ${frame.id} failed.`, error));
+        break;
+      case "bg:output_request":
+        void background.output(frame.id, frame.lines).then((output) => link.send({ type: "bg:output", request_id: frame.request_id, output }));
         break;
       case "ping":
       case "pong":

@@ -1,6 +1,6 @@
 /**
  * WebKit checks for the Board's bookmarks on a desktop screen (T-420): To do, Backlog and Closed fold into tabs at the
- * top corner, a tab pulled out is an ordinary column for the keyboard and Escape, what a person pulls out is kept and
+ * top corner, a tab pulled out is an ordinary list under the work for the keyboard and Escape, what a person pulls out is kept and
  * what a deep link or a new Task shows is not, and the Board says where matching Tasks went when only tabs hold them.
  */
 
@@ -68,8 +68,9 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         expect(await activeAttribute(page, "aria-label")).toBe("Fold Closed");
         expect(await column(page, "closed").getByRole("button", { name: "Fold Closed" }).getAttribute("aria-expanded")).toBe("true");
         await card(page, oldest.ref).waitFor();
+        // The desk is one list for the keys: the line after the last open one is the first closed one (T-1013).
         await card(page, underWay.ref).focus();
-        await page.keyboard.press("l");
+        await page.keyboard.press("j");
         await expect.poll(() => activeColumn(page)).toBe("board-column-closed");
 
         await page.keyboard.press("Escape");

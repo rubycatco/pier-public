@@ -76,7 +76,7 @@ describeWeb("Fixed portraits", () => {
     const edit = page.getByRole("button", { name: `Change avatar for @${handle}` });
     await edit.click();
     await dialog.getByRole("group", { name: "Cats" }).waitFor();
-    for (const name of ["Cats", "Tidepool", "Workshop"]) {
+    for (const name of ["Cats", "Tidepool", "Workshop", "Woodland Post", "Pier Diner", "Night Watch"]) {
       expect(await dialog.getByRole("group", { name }).getByRole("button").count()).toBe(12);
     }
     expect(await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
@@ -84,7 +84,7 @@ describeWeb("Fixed portraits", () => {
     expect(footer && footer.y + footer.height).toBeLessThanOrEqual(480);
     expect(await dialog.locator('[data-portrait="pier:yellow-hat"]').count()).toBe(0);
     const otherCat = original === "pier:calico" ? "pier:bell" : "pier:calico";
-    for (const next of [otherCat, "pier:otter", "pier:floppy"]) {
+    for (const next of [otherCat, "pier:otter", "pier:floppy", "pier:fox", "pier:toast", "pier:telescope"]) {
       const portrait = `[data-portrait="${next}"]`;
       const choice = dialog.locator(`button:has(${portrait})`);
       await choice.click();
@@ -96,12 +96,16 @@ describeWeb("Fixed portraits", () => {
       await edit.click();
       await choice.waitFor();
       expect(await choice.getAttribute("aria-pressed")).toBe("true");
+      // Reopening the picker should reveal the saved choice even in the last row.
+      await dialog.locator("button[aria-pressed=true]:focus").waitFor();
+      const bounds = (await choice.boundingBox())!;
+      expect(bounds.y + bounds.height).toBeLessThanOrEqual((await dialog.locator("footer").boundingBox())!.y);
     }
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await page.goto(`${server.url}/#/settings`);
     await page.getByRole("radio", { name: "Letterpress" }).click();
     await chat.locator('html[data-theme="letterpress"]').waitFor();
-    await cat.locator('[data-portrait="pier:floppy"]').waitFor();
+    await cat.locator('[data-portrait="pier:telescope"]').waitFor();
     await page.getByRole("radio", { name: "Pixel Pier" }).click();
     await page.goto(`${server.url}/#/manage?section=agents`);
     await edit.click();

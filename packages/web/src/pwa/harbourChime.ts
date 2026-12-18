@@ -278,6 +278,8 @@ interface InboxAttentionSnapshot {
   readonly mentionedConversations: ReadonlyMap<string, ConversationActivitySnapshot>;
   readonly unreadDms: ReadonlyMap<string, ConversationActivitySnapshot>;
   readonly threadsMentioned: boolean;
+  /** Requests asked in messages that wait for the reader (T-1027), by message id. */
+  readonly requests: ReadonlySet<string>;
 }
 
 function parseTimestampMs(iso: string | null | undefined): number {
@@ -317,6 +319,7 @@ function snapshotInboxAttention(inbox: InboxResponse): InboxAttentionSnapshot {
     mentionedConversations,
     unreadDms,
     threadsMentioned: inbox.threads?.mentioned === true,
+    requests: new Set((inbox.requests ?? []).map((request) => request.message.id)),
   };
 }
 
@@ -341,7 +344,8 @@ function diffInboxAttention(
     return { immediateAttention: false, inspectCandidates: [], changedIds: [] };
   }
 
-  let immediateAttention = next.threadsMentioned && !previous.threadsMentioned;
+  // A new request in a message rings as a Task's new question does.
+  let immediateAttention = (next.threadsMentioned && !previous.threadsMentioned) || [...next.requests].some((id) => !previous.requests.has(id));
   const inspectCandidates: AttentionCheckCandidate[] = [];
   const changedIds: string[] = [];
 

@@ -27,11 +27,13 @@ const MAX_SOURCE_LINES = 800;
  */
 const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-897: a Task made from a Doc (`from_doc`, `appended_to`) is part of the Tasks' wire types.
-  "packages/shared/src/protocol/tasks.ts": 805,
+  // T-1021: `quiet_since`, so the Board waits for Pier's check-in as the server does.
+  "packages/shared/src/protocol/tasks.ts": 811,
   // T-649: Claude's login gate, and passing account requests and `account_switched` on; the work lives in runtime/runtimeAccounts.ts.
   // T-737: a paused daemon tells the server what it drains for (`runner:drain`).
   // T-753: `runner:ready` names the Runs whose start is still being handled.
-  "packages/daemon/src/daemon.ts": 899,
+  // T-1055: background processes that ended, and the end of one's log when asked; both live in background/backgroundProcesses.ts.
+  "packages/daemon/src/daemon.ts": 903,
   // T-649: a session opened before a switch to another account is held from new turns and continued on the new one.
   // T-737: why a session is busy comes from service/drainStatus.ts, which reports it by kind.
   "packages/daemon/src/runs/runSession.ts": 823,
@@ -59,7 +61,8 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-752: `actors.former_handles`, its check and index; what they mean lives in server/src/actors/handles.ts.
   // T-849: the lease of the primary of several servers (`server_leader`).
   // T-887: the GitHub webhook secret made on the Manage page (`github_webhook_secret`).
-  "packages/server/src/db/schema.ts": 1387,
+  // T-1027: the partial index of requests in messages; what they are lives in server/src/messages/ownerRequests.ts.
+  "packages/server/src/db/schema.ts": 1389,
   // T-666: the hooks that draw ```mermaid blocks; drawing and checking them live in server/src/docs/publicDiagram.ts.
   // T-702: the cases that draw a Doc reference; finding and resolving them live in server/src/docs/publicDocRefs.ts.
   "packages/server/src/docs/publicMarkdown.ts": 1289,
@@ -73,13 +76,15 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // `runner:drain` for its pause, and forgets it with the pause.
   // T-737: an upgrade's announcing and stopping of busy Task Runs, in its queue; the rules live in runs/upgradeInterrupt.ts.
   // T-752: run:start keys a renamed agent by its first handle, read with the agent under the Run's lock.
-  "packages/server/src/runs/orchestrator.ts": 1642,
+  // T-1012: a pass also checks in on open Tasks nothing would bring their agent back to (tasks/checkIn.ts).
+  "packages/server/src/runs/orchestrator.ts": 1646,
   "packages/shared/src/protocol/avatar.ts": 1309,
   // T-649: the account frames in the unions, and `account_switched` on `run:turn_end`; they live in runtimeAccounts.ts.
   // T-737: `runner:drain` and `DRAIN_REPORT_FEATURE`.
   // T-752: `run:start.current_handle`, and what `agent_handle` keys on a runner.
   // T-874: `PrStatusDto.feedback`, and what a request says was said of it; the feedback itself lives in prFeedback.ts.
-  "packages/shared/src/protocol/daemonFrames.ts": 844,
+  // T-1055: what is said of background processes moved to background.ts.
+  "packages/shared/src/protocol/daemonFrames.ts": 805,
   "packages/web/src/manage/manageView.ts": 866,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-251: #/collab lights the Board tab.

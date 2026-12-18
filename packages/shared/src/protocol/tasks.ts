@@ -355,6 +355,12 @@ export interface TaskDto {
   readonly active_run?: TaskActiveRunDto | null | undefined;
   /** Its workroom needs an agent that has no Run there yet, and why; absent from older servers. */
   readonly queued_wake?: TaskQueuedWakeDto | null | undefined;
+  /**
+   * When its agent's last Run on it ended its last turn (T-1021); Pier checks in `CHECK_IN_AFTER_MS` later if nothing
+   * else brings the agent back (server's tasks/checkIn.ts). Null with no such Run, one at work, or one stopped or failed
+   * in a turn, as no check-in comes then. Absent from older servers.
+   */
+  readonly quiet_since?: string | null | undefined;
   readonly created_at: string;
   readonly updated_at: string;
 }

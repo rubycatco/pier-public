@@ -477,15 +477,34 @@ describe("checks that pass, fail when run again, and pass again on one head (D-7
     );
   });
 
-  it("say a pass of a head once while no failure is seen, however many checks are listed by then", async () => {
+  it("say a pass again when GitHub lists more checks than the pass said last, all passing, as T-960's head was read (T-1014)", async () => {
+    const { task } = await taskInWorktree();
+    // One check listed and passed (`CI Plan (shadow)`), then the full CI's nine: the second pass is news.
+    await record(task, [pr({ checks: { signature: "pass", total: 1, failed: [] } })]);
+    await record(task, [pr({ checks: { signature: "pass", total: 9, failed: [] } })]);
+    await record(task, [pr({ checks: { signature: "pass", total: 9, failed: [] } })]);
+    // Fewer listed than said last is nothing new either.
+    await record(task, [pr({ checks: { signature: "pass", total: 8, failed: [] } })]);
+    expect(await checksSaid(task)).toEqual(["pass", "pass again"]);
+    const [first, more] = (await said(task)).filter((each) => each.key.startsWith("checks:"));
+    expect(first).toMatchObject({ content: "rubycatco/pier#210: checks pass at 6f5f4fc (1/1).", wakes: ["assignee"] });
+    expect(more).toMatchObject({ content: "rubycatco/pier#210: checks pass at 6f5f4fc (9/9), 8 more than the 1 that passed before.", wakes: ["assignee"] });
+    expect(await needsIn(task)).toHaveLength(1);
+  });
+
+  it("count a pass said before they counted its checks as all of them, and the same set passing again as nothing", async () => {
     const { task } = await taskInWorktree();
     await record(task, [pr({ checks: { signature: "pass", total: 2, failed: [] } })]);
+    // As written before T-1014: a pass without its count.
+    await database.db
+      .update(messages)
+      .set({ metadata: sql`jsonb_set(${messages.metadata}, '{pr_result}', (${messages.metadata} -> 'pr_result') - 'total')` })
+      .where(and(eq(messages.conversationId, task.workroom_conversation_id), sql`${messages.metadata} ? 'pr_result'`));
     await record(task, [pr({ checks: { signature: "pass", total: 4, failed: [] } })]);
     await record(task, [pr({ checks: failed })]);
-    await record(task, [pr({ checks: failed })]);
-    await record(task, [pr({ checks: failedOther })]);
-    await record(task, [pr({ checks: failed })]);
-    expect(await checksSaid(task)).toEqual(["pass", "fail A", "fail B"]);
+    await record(task, [pr({ checks: { signature: "pass", total: 4, failed: [] } })]);
+    await record(task, [pr({ checks: { signature: "pass", total: 4, failed: [] } })]);
+    expect(await checksSaid(task)).toEqual(["pass", "fail A", "pass again"]);
   });
 
   it("are not said from a reading asked for before the last said of them, which answers late", async () => {

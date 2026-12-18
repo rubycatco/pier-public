@@ -14,6 +14,8 @@ import {
   type UpdateTaskBody,
   type TaskAnswerBody,
   type ReopenTaskBody,
+  type AskOwnerBody,
+  type RequestDecisionBody,
   DOC_LIST_STATUSES,
   DOC_REF_PATTERN,
   MAX_DOC_COMMENT_LENGTH,
@@ -77,16 +79,29 @@ export const createTaskBodySchema: z.ZodType<CreateTaskBody> = z.strictObject({
 
 export const reopenTaskBodySchema: z.ZodType<ReopenTaskBody> = z.strictObject({ note: handOff });
 
+const createAgentAction = z.strictObject({
+  kind: z.literal("create_agent"),
+  handle: nameSchema,
+  runtime: z.enum(AGENT_RUNTIMES),
+  model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).optional(),
+  effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).optional(),
+  runner: z.string().min(1).max(100).optional(),
+  channels: z.array(nameSchema).max(50).optional(),
+});
+
+/** `POST /api/conversations/:target/requests` (requests.ts): only what `MESSAGE_REQUEST_KINDS` lists. */
+export const askOwnerBodySchema: z.ZodType<AskOwnerBody> = z.strictObject({
+  action: createAgentAction,
+  reason: z.string().trim().min(1).max(MAX_TASK_NOTE_LENGTH).optional(),
+});
+
+/** `POST /api/messages/:id/approve|decline`. */
+export const requestDecisionBodySchema: z.ZodType<RequestDecisionBody> = z.strictObject({
+  note: z.string().trim().min(1).max(MAX_TASK_NOTE_LENGTH).optional(),
+});
+
 const waitingAction = z.discriminatedUnion("kind", [
-  z.strictObject({
-    kind: z.literal("create_agent"),
-    handle: nameSchema,
-    runtime: z.enum(AGENT_RUNTIMES),
-    model: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.id).optional(),
-    effort: z.string().trim().min(1).max(RUNTIME_CATALOG_LIMITS.effort).optional(),
-    runner: z.string().min(1).max(100).optional(),
-    channels: z.array(nameSchema).max(50).optional(),
-  }),
+  createAgentAction,
   z
     .strictObject({
       kind: z.literal("update_agent"),

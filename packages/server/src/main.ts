@@ -59,7 +59,8 @@ const USAGE = `Usage: pier-server <command>
                a person has to speak. Changes to Tasks, and an agent's own pier wake, go up to four times as many.
                PIER_WAKE_MAX_DELAY_HOURS (default 24, and 2160 in an open Task's workroom): the furthest ahead an agent
                may set a wake with pier wake. Set, it is the furthest everywhere, open Tasks included.
-               PIER_WAKE_MAX_PENDING (default 5): how many wakes one agent may have still to come.
+               PIER_WAKE_MAX_PENDING (default 5): how many wakes one agent may have still to come outside open Tasks,
+               and as many in each open Task's workroom.
                PIER_FRESH_SESSION_AFTER_MINUTES (default 60) and PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS (default 128000):
                an agent's session unused this long whose context holds at least this many tokens is not resumed,
                since its prompt cache has expired; a new session starts instead. A very large floor turns this off.

@@ -16,7 +16,7 @@
  *
  * The web page `#/today` (`?day=YYYY-MM-DD` for an earlier day; the Board's title is a `Board | Today` switch) groups
  * Done and Moving by Home, and for today also shows what waits on the viewer and what is stuck (the Board's
- * Unattended, and Tasks waiting on someone else or outside Pier for 24 hours), both from the Board's own data.
+ * Tasks nobody is on, and Tasks waiting on someone else or outside Pier for 24 hours), both from the Board's own data.
  */
 
 import { and, asc, desc, eq, gte, inArray, lt, max, sql } from "drizzle-orm";

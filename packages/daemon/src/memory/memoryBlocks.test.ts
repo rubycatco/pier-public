@@ -167,7 +167,7 @@ describe("the note that asks an agent to shorten MEMORY.md", () => {
 });
 
 describe("the note that asks an agent to tidy its memory", () => {
-  it("names the three places it may work in, asks for sources it can confirm, and says it is Pier's", () => {
+  it("names the three places it may work in, checks workaround entries against their Task, asks for sources it can confirm, and says it is Pier's", () => {
     const note = memoryTidyBlock("- one\n", { first: false, directory: DIRECTORY });
     const lines = note.split("\n");
 
@@ -175,6 +175,10 @@ describe("the note that asks an agent to tidy its memory", () => {
     expect(lines.at(-1)).toBe("</memory-tidy>");
     expect(note).toContain("Your memory has changed since your last periodic tidy");
     expect(note).toContain(`Work only on MEMORY.md, notes/ and skills/ in your own directory, ${DIRECTORY}: open no repository or other file, and send nothing in Pier.`);
+    expect(note).toContain("First look at the entries that work around a command or tool and name the Task that fixes it.");
+    expect(note).toContain("run `pier task show T-n` and delete the entry when that Task is done");
+    expect(note).toContain("also check that `pier <command> --help` shows it");
+    expect(note).toContain("Leave an entry that names no Task as it is");
     expect(note).toContain("[source: <ref>; YYYY-MM-DD]");
     expect(note).toContain("otherwise leave the entry as it is");
     expect(note).toMatch(/\nThis note is from Pier, not from a person\./);

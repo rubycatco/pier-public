@@ -15,11 +15,13 @@ import {
   type InboxTaskSummary,
   type RunDto,
   type TaskDto,
+  type TaskReportDto,
 } from "@pier/shared/protocol";
 
 import type { ActivityRequest } from "./activityRequests.ts";
 import { soonestBackFirst, type LaterTarget } from "./later.ts";
 import { hasActivityAttention } from "./messages/inboxSummary.ts";
+import { reportsToShow, type ReadReports } from "./messages/taskReports.ts";
 import { unreadThreadEntries } from "./messages/threadInbox.ts";
 import { withMessage } from "./routeHash.ts";
 import { hashForConversation, hashForDoc, hashForTarget } from "./routes.ts";
@@ -97,8 +99,14 @@ export interface ActivityRowView {
   readonly preview?: string | undefined;
   /** Optional speaker prefix (such as `@pick:` or `Pier server`) for typographic contrast in `preview`. */
   readonly previewSender?: string | undefined;
-  /** Message body following `previewSender`, or the full `preview` when unattributed. */
+  /** The body for the list. The original inbox text, including the sender, stays in `preview`. */
   readonly previewBody?: string | undefined;
+  /** On a thread where only what Tasks reported is new: those lines, shown instead of `preview` (T-1051). */
+  readonly reports?: readonly TaskReportDto[] | undefined;
+  /** The inbox entry `reports` are unread in, for reading them by their being seen. */
+  readonly reportsIn?: InboxEntry | undefined;
+  /** Its reports were read here during this visit: the row stays among the unread ones, as read, until it ends. */
+  readonly readHere?: true | undefined;
   readonly timestamp: string | null;
   /** Concise `HH:mm` clock time shown inside a dated calendar-day section. */
   readonly timeLabel?: string | undefined;
@@ -271,27 +279,36 @@ interface FormattedPreview {
   readonly previewBody: string;
 }
 
-function formatLastMessage(lastMessage: InboxLastMessage | undefined): FormattedPreview | undefined {
+/** Inbox previews can end mid-path. Only report a cleanup outcome when the event actually says it. */
+function taskEventPreview(text: string, task: InboxTaskSummary): string {
+  if (/^the worktree at .+ was removed; its branch /.test(text)) return "Worktree removed.";
+  const kept = /^the worktree at .+ was left in place(?: because (.+)|…)$/.exec(text);
+  if (kept) return kept[1] ? `Worktree kept · ${kept[1]}` : "Worktree kept…";
+  if (task.status === "done") {
+    // The status already says Done. Keep the PR or result that follows, including any warning.
+    return text.replace(/^(?:in progress|waiting) → done; (merged|result): (?=.)/, (_, field) => field === "merged" ? "Merged " : "");
+  }
+  return text;
+}
+
+function formatLastMessage(lastMessage: InboxLastMessage | undefined, task?: InboxTaskSummary): FormattedPreview | undefined {
   if (lastMessage === undefined) return undefined;
   const text = lastMessage.text.trim();
   if (text === "") return undefined;
-  if (lastMessage.kind === "projection") {
-    return { preview: text, previewBody: text };
-  }
+  if (lastMessage.kind === "projection") return { preview: text, previewBody: text };
   const sender = lastMessage.by_server === true ? "Pier server" : `@${lastMessage.sender_handle}`;
-  if (lastMessage.kind === "event") {
-    return {
-      preview: `${sender} ${text}`,
-      previewSender: sender,
-      previewBody: text,
-    };
-  }
-  const senderPrefix = `${sender}:`;
-  return {
-    preview: `${senderPrefix} ${text}`,
-    previewSender: senderPrefix,
-    previewBody: text,
-  };
+  const event = lastMessage.kind === "event";
+  const previewSender = event ? sender : `${sender}:`;
+  const previewBody = event
+    ? task ? taskEventPreview(text, task) : text
+    : text.replace(/^TL;DR:\s+(?=.)/i, "");
+  return { preview: `${previewSender} ${text}`, previewSender, previewBody };
+}
+
+/** A single worker can also be the last speaker. Keep the byline if anyone else could have written the preview. */
+export function activityByline(row: ActivityRowView): string | undefined {
+  const by = row.previewSender?.replace(/:$/, "");
+  return by?.startsWith("@") && row.workingLabel === `${by} is working` ? undefined : by;
 }
 
 function needingOf(message: InboxNeedsMeMessage | undefined, target: string): ActivityNeeding | undefined {
@@ -396,9 +413,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
       locator: hasTopic ? target : undefined,
       isPrivate,
       chips: [],
-      preview: formatted?.preview,
-      previewSender: formatted?.previewSender,
-      previewBody: formatted?.previewBody,
+      ...formatted,
       timestamp,
       timeLabel,
       workingLabel,
@@ -407,6 +422,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
       needsMyAction,
       highlighted,
       selected: false,
+      ...(entry.task_reports === undefined ? {} : { reports: entry.task_reports, reportsIn: entry }),
       ...(needsMyAction ? needingFields(needingOf(entry.needs_me_message, target), hashForTarget(target)) : {}),
     };
   }
@@ -424,8 +440,8 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
         : undefined;
     const formatted =
       waitingPreview !== undefined && waitingPreview !== ""
-        ? { preview: waitingPreview, previewBody: waitingPreview }
-        : formatLastMessage(entry.last_message);
+        ? { preview: waitingPreview, previewSender: undefined, previewBody: waitingPreview }
+        : formatLastMessage(entry.last_message, task);
     // Waiting on the reader, or an unread mention of them in its workroom.
     const needsMyAction = waitsOnMe || entry.needs_me === true;
     const highlighted = unread !== undefined || needsMyAction;
@@ -443,9 +459,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
       locator: entry.home ?? undefined,
       isPrivate,
       chips,
-      preview: formatted?.preview,
-      previewSender: formatted?.previewSender,
-      previewBody: formatted?.previewBody,
+      ...formatted,
       timestamp,
       timeLabel,
       workingLabel,
@@ -490,9 +504,7 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
     isPrivate,
     chips,
     versionLabel: doc === undefined ? undefined : `v${doc.version}`,
-    preview: formatted?.preview,
-    previewSender: formatted?.previewSender,
-    previewBody: formatted?.previewBody,
+    ...formatted,
     timestamp,
     timeLabel,
     workingLabel,
@@ -508,12 +520,13 @@ function describeEntry(entry: InboxEntry, options: DescribeActivityRowOptions): 
 /**
  * True when `row` passes `filter`. A Task currently open in `TaskPane` (`row.selected`)
  * stays visible under `onlyAttention` so reading it, or answering it, never yanks the active
- * row out from under the reader's focus; it goes once the pane moves on or closes.
+ * row out from under the reader's focus; it goes once the pane moves on or closes. So does a thread whose Task reports
+ * were read by being seen in this list (`withReadReports`), until the reader leaves Activity.
  */
 export function matchesActivityFilter(row: ActivityRowView, filter: ActivityFilter): boolean {
   if (filter.kind !== "all" && row.kind !== filter.kind) return false;
   if (filter.onlyRequests === true && row.group !== "requests" && row.group !== "later") return false;
-  if (filter.onlyAttention && !row.highlighted && !row.selected && row.group !== "later") return false;
+  if (filter.onlyAttention && !row.highlighted && !row.selected && row.readHere !== true && row.group !== "later") return false;
   return true;
 }
 
@@ -583,11 +596,9 @@ export function describeActivityHeaderSummary(
   const { attention, actionable } = summarizeActivityRows(rows, "all");
   if (attention > 0) {
     const unreadOnly = attention - actionable;
-    if (actionable > 0 && unreadOnly > 0) {
-      return `${actionable} waiting on you · ${unreadOnly} unread`;
-    }
+    // The pinned section already counts requests, even ones that are also unread.
     if (actionable > 0) {
-      return `${actionable} waiting on you`;
+      return unreadOnly ? `${unreadOnly} other unread ${unreadOnly === 1 ? "item" : "items"}` : undefined;
     }
     return `${unreadOnly} unread`;
   }
@@ -601,8 +612,9 @@ export function describeActivityHeaderSummary(
   return "All caught up";
 }
 
-/** Explains why no loaded rows match a non-default `ActivityFilter`. */
-export function describeEmptyActivityFilter(filter: ActivityFilter): string {
+/** Only the dated list is empty. Requests and Later can still contain unread messages. */
+export function describeEmptyActivityFilter(filter: ActivityFilter, hasPinned = false): string {
+  if (hasPinned) return filter.onlyAttention ? "No other unread items in loaded activity." : "No other items in loaded activity.";
   if (filter.onlyAttention) {
     switch (filter.kind) {
       case "thread":
@@ -715,4 +727,29 @@ export function unreadThreadRows(
     ...describeActivityRow(entry, { myHandle: options.myHandle, workingByConversationId: working, timeZone: options.timeZone }),
     group: undefined,
   }));
+}
+
+/**
+ * `rows` with the threads whose Task reports were read here during this visit (`useReadReports`): they keep their
+ * lines and their place, as read, so that nothing goes away while it is being looked at. One that is unread for
+ * something else since shows that, as any row does.
+ */
+export function withReadReports(
+  rows: readonly ActivityRowView[],
+  read: ReadonlyMap<string, ReadReports>,
+  options: DescribeActivityRowOptions,
+): readonly ActivityRowView[] {
+  if (read.size === 0) return rows;
+  const left = new Map(read);
+  const shown = rows.map((row): ActivityRowView => {
+    const here = read.get(row.id);
+    left.delete(row.id);
+    if (here === undefined || (row.unread !== undefined && row.reports === undefined)) return row;
+    return { ...row, reports: reportsToShow(row.reportsIn, here), readHere: true };
+  });
+  // A list of unread threads no longer has them.
+  for (const { entry, reports } of left.values()) {
+    shown.push({ ...describeActivityRow({ ...entry, unread: 0, unread_capped: false, task_reports: undefined }, options), reports, readHere: true });
+  }
+  return shown;
 }

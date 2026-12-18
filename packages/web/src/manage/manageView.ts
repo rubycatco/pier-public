@@ -348,8 +348,8 @@ export interface ManagedAgentView {
   readonly description: string | null;
   readonly avatarSeed: string | null;
   readonly runtimeLabel: string;
-  readonly runnerDotTone: "emerald" | "amber" | "muted" | "missing";
-  readonly runnerStateNote: "offline" | "paused" | "needs upgrade" | null;
+  readonly runner: RunnerDto | undefined;
+  readonly runnerStateNote: "offline" | "paused" | "needs upgrade" | "draining" | null;
   readonly working: ManagedAgentWorkingSummary | null;
   readonly queued: readonly ManagedAgentQueuedSummary[];
   readonly idleCount: number;
@@ -404,12 +404,13 @@ export function buildManagedAgentViews({
   readonly nowMs?: number | undefined;
 }): readonly ManagedAgentView[] {
   const actorsByHandle = new Map(actors.map((actor) => [actor.handle, actor]));
-  const runnersByName = new Map(runners.map((runner) => [runner.name, runner]));
+  const runnersById = new Map(runners.map((runner) => [runner.id, runner]));
   const activeLimits = limits.filter((limit) => isFutureLimit(limit, nowMs));
 
   return agents.map((agent): ManagedAgentView => {
     const actor = actorsByHandle.get(agent.handle);
-    const runner = agent.runner_name === null ? undefined : runnersByName.get(agent.runner_name);
+    // A second computer can take the old name before the agents query catches up with a rename.
+    const runner = agent.runner_id == null ? runners.find((r) => r.name === agent.runner_name) : runnersById.get(agent.runner_id);
     const displayName = actor?.display_name ?? agent.handle;
     const rawDescription = actor?.description?.trim() ?? "";
     const description = rawDescription === "" ? null : rawDescription;
@@ -451,25 +452,15 @@ export function buildManagedAgentViews({
         : (activeLimits.find(
             (limit) =>
               limit.runtime === agent.runtime &&
-              (runner !== undefined ? limit.runner_id === runner.id : limit.runner_name === agent.runner_name),
+              (agent.runner_id != null ? limit.runner_id === agent.runner_id : limit.runner_name === agent.runner_name),
           ) ?? null);
-
-    let runnerDotTone: ManagedAgentView["runnerDotTone"];
-    if (agent.runner_name === null) {
-      runnerDotTone = "missing";
-    } else if (runner === undefined || !runner.online) {
-      runnerDotTone = "muted";
-    } else if (runner.accepts_work) {
-      runnerDotTone = "emerald";
-    } else {
-      runnerDotTone = "amber";
-    }
 
     let runnerStateNote: ManagedAgentView["runnerStateNote"] = null;
     if (runner !== undefined) {
-      if (runner.speaks === false) runnerStateNote = "needs upgrade";
-      else if (!runner.online) runnerStateNote = "offline";
+      if (!runner.online) runnerStateNote = "offline";
+      else if (runner.speaks === false) runnerStateNote = "needs upgrade";
       else if (runner.pause !== null) runnerStateNote = "paused";
+      else if (!runner.accepts_work) runnerStateNote = "draining";
     }
 
     let configIssue: string | null = null;
@@ -500,7 +491,7 @@ export function buildManagedAgentViews({
       description,
       avatarSeed: actor?.avatar_seed ?? agent.avatar_seed ?? null,
       runtimeLabel,
-      runnerDotTone,
+      runner,
       runnerStateNote,
       working,
       queued: agentQueued,
@@ -563,7 +554,7 @@ function matchesAgentSearch(view: ManagedAgentView, tokens: readonly string[]): 
     view.runtimeLabel,
     agent.model ?? "default model",
     agent.effort === null ? null : `${agent.effort} effort`,
-    agent.runner_name ?? "no computer",
+    view.runner?.name ?? agent.runner_name ?? "no computer",
     view.role,
     ...agent.channels.map((name) => `#${name}`),
     view.working?.label,
@@ -593,7 +584,8 @@ export function filterManagedAgents(
     computerCounts.set(runner.id, { name: runner.name, count: 0 });
   }
   for (const view of views) {
-    const { runner_id: runnerId, runner_name: runnerName } = view.agent;
+    const runnerId = view.runner?.id ?? view.agent.runner_id;
+    const runnerName = view.agent.runner_name;
     if (runnerId === null) {
       noComputerCount += 1;
     } else {
@@ -651,11 +643,12 @@ export function filterManagedAgents(
     .filter((token) => token !== "");
 
   const scoped = views.filter((view) => {
+    const runnerId = view.runner?.id ?? view.agent.runner_id;
     if (effectiveComputer === NO_COMPUTER_FILTER) {
-      if (view.agent.runner_id !== null) return false;
+      if (runnerId !== null) return false;
     } else if (
       effectiveComputer !== ALL_COMPUTERS_FILTER &&
-      (view.agent.runner_id === null || computerFilterValue(view.agent.runner_id) !== effectiveComputer)
+      (runnerId === null || computerFilterValue(runnerId) !== effectiveComputer)
     ) {
       return false;
     }

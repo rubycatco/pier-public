@@ -162,4 +162,28 @@ describe("what the server handed a Run without being asked", () => {
     expect(seen.cursorFor("@owner")).toEqual({ upToSeq: 0, messageIds: ids(1) });
     expect(seen.cursorFor("#general")).toBeUndefined();
   });
+
+  describe("of the channel a thread is under", () => {
+    it("is everything up to the message the thread hangs from, read in one go", () => {
+      const seen = new SeenCursors();
+      seen.recordRead("#general", page(12, 13, 11));
+      expect([seen.parentSeenFrom("#general:12"), seen.parentSeenFrom("#general:13"), seen.parentSeenFrom("#general:14")]).toEqual([1, 1, undefined]);
+    });
+
+    it("starts after a gap, and goes back to where it was read through when the gap is filled", () => {
+      const seen = new SeenCursors();
+      seen.recordRead("#general", page(10, 12, 5));
+      expect(seen.parentSeenFrom("#general:12")).toBe(10);
+      expect(seen.parentSeenFrom("#general:9")).toBeUndefined();
+      seen.recordRead("#general", page(6, 9, 5));
+      expect(seen.parentSeenFrom("#general:12")).toBe(1);
+    });
+
+    it("is nothing for a channel it has not seen, and for what is no thread written by its channel", () => {
+      const seen = new SeenCursors();
+      expect(seen.parentSeenFrom("#general:12")).toBeUndefined();
+      seen.recordRead("#general", page(1, 12, 12));
+      for (const target of ["#general", "#general:12:3", "#other:12", "T-42:5", CONVERSATION]) expect(seen.parentSeenFrom(target)).toBeUndefined();
+    });
+  });
 });

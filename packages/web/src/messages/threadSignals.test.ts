@@ -184,6 +184,22 @@ describe("describeThreadLink", () => {
       label: "Reply in thread",
     });
 
+    // With a Task that ended as its last word, the bar stays to show what came of it (T-1051).
+    expect(
+      describeThreadLink({
+        counts: { totalEntries: 3, chatReplies: 0 }, inbox: undefined, open: false, hasOriginTasks: true, hasWorkingRun: false, hasReport: true,
+      }),
+    ).toEqual({ tone: "read", prominent: true, label: "3 updates" });
+    // Replies read before and one Task report since: what is new is an update, not a reply.
+    const report = { seq: 4, task_ref: "T-9", status: "done", text: "44px on phones." } as const;
+    expect(
+      describeThreadLink({
+        counts: { totalEntries: 4, chatReplies: 3 },
+        inbox: { unread: 1, unread_capped: false, mentioned: false, task_reports: [report] },
+        open: false, hasOriginTasks: true, hasWorkingRun: false,
+      }).label,
+    ).toBe("3 replies · 1 new update");
+
     // Projection-only thread with 2 unread projections -> shows `2 new updates` (never `2 replies`).
     expect(
       describeThreadLink({

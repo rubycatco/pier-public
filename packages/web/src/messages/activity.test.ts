@@ -7,6 +7,7 @@ import {
   describeActivityGroup,
   formatDayDivider,
   formatHourMinute,
+  groupedRemovals,
   groupedTaskUpdates,
   originMessageBatches,
   originTaskChips,
@@ -671,6 +672,34 @@ describe("an agent's wakes coming back again and again (T-629)", () => {
 
 const summaryOf = (contents: string[]) =>
   timeline(contents.map((content, index) => makeMessage(index + 1, "event", content))).flatMap((item) => (item.kind === "activity_group" ? [item.summary] : []));
+
+const removal = (seq: number, member: string, extra: Partial<MessageDto> = {}) =>
+  makeMessage(seq, "event", `removed @${member} from #home`, extra);
+const groupedEntries = (...messages: MessageDto[]) => timeline(messages).flatMap((item) => item.kind === "activity_group" ? item.entries : []);
+
+describe("the members removed from a channel (T-1003)", () => {
+  it("names the actor and removed members in order, keeping the rest behind the fold", () => {
+    const first = removal(1, "fin");
+    const second = removal(2, "bay");
+    const third = removal(3, "c-3");
+    expect(groupedRemovals(groupedEntries(first, second))).toEqual({ by: "pick", members: "fin and bay" });
+    expect(groupedRemovals(groupedEntries(first, second, third))).toEqual({ by: "pick", members: "fin, bay and c-3" });
+    expect(groupedRemovals(groupedEntries(first, second, third, removal(4, "leaf")))).toEqual({ by: "pick", members: "fin, bay, c-3 and 1 more" });
+  });
+
+  it("does not attribute mixed actions, channels or server records to one actor", () => {
+    for (const other of [
+      removal(2, "bay", { sender_id: "a-lee", sender_handle: "lee" }),
+      removal(2, "bay", { by_server: true }),
+      makeMessage(2, "event", "removed @bay from #elsewhere"),
+      makeMessage(2, "event", "left #home"),
+      makeMessage(2, "event", "removed @bay from #home; set @leaf to watch #home"),
+      makeMessage(2, "event", "removed the guide of #home"),
+    ]) {
+      expect(groupedRemovals(groupedEntries(removal(1, "fin"), other))).toBeUndefined();
+    }
+  });
+});
 
 describe("a fold of other events (T-706)", () => {
   it("says what kinds of events it holds", () => {

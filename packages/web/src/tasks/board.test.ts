@@ -15,7 +15,6 @@ import {
   arrangeBoard,
   asksAnAgent,
   BOARD_COLUMNS,
-  boardLanes,
   buildCreateTaskBody,
   cardFor,
   columnOf,
@@ -98,36 +97,14 @@ const refsOf = (columns: ReturnType<typeof arrangeBoard>) =>
 describe("the board's columns", () => {
   it("hold each open Task under its status, in the order the server lists them, and the closed ones together", () => {
     const columns = arrangeBoard({
-      open: [task(9, "todo"), task(8, "waiting"), task(7, "in_progress"), task(6, "todo"), task(5, "backlog")],
+      open: [task(9, "todo"), task(8, "waiting"), task(7, "in_progress", { assignee: "keel" }), task(6, "todo"), task(5, "backlog")],
       closed: [task(2, "canceled"), task(1, "done")],
       inbox: [],
       runs: [],
     });
 
-    expect(columns.map((column) => column.title)).toEqual(["Waiting on you", "Running", "Waiting", "Unattended", "In progress", "To do", "Backlog", "Closed"]);
-    expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], requests: [], running: [], unattended: [], waiting: ["T-8"], closed: ["T-2", "T-1"] });
-  });
-
-  it("moves vertically between Running and Unattended, and sideways to the corresponding row in Waiting", () => {
-    const groups = arrangeBoard({
-      open: [task(1, "in_progress"), task(2, "in_progress", { assignee: "keel" }), task(4, "waiting"), task(5, "waiting")],
-      closed: [],
-      inbox: [],
-      runs: [runIn("room-1", "running")],
-      viewerKind: "human",
-      agents: new Set(["keel"]),
-      queued: [],
-      wakes: [],
-    }).filter((column) => column.cards.length > 0);
-    expect(boardLanes(groups, false).map(({ top }) => top.id)).toEqual(["running", "waiting", "unattended"]);
-    const lanes = boardLanes(groups, true);
-    expect(lanes.map(({ top, bottom }) => [top.id, bottom?.id])).toEqual([["running", "unattended"], ["waiting", undefined]]);
-    expect(stepBoardCard(lanes, "T-1", "down")).toBe("T-2");
-    expect(stepBoardCard(lanes, "T-2", "up")).toBe("T-1");
-    expect(stepBoardCard(lanes, "T-2", "right")).toBe("T-5");
-    expect(stepBoardCard(lanes, "T-5", "left")).toBe("T-2");
-    expect(boardLanes(groups.filter((g) => g.id !== "running"), true).map(({ top }) => top.id)).toEqual(["waiting", "unattended"]);
-    expect(boardLanes(groups.filter((g) => g.id !== "unattended"), true).map(({ top }) => top.id)).toEqual(["running", "waiting"]);
+    expect(columns.map((column) => column.title)).toEqual(["Waiting on you", "Running", "Waiting", "Nobody on it", "In progress", "To do", "Backlog", "Closed"]);
+    expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], requests: [], running: [], nobody: [], waiting: ["T-8"], closed: ["T-2", "T-1"] });
   });
 
   it("put what an agent asked the viewer as urgent first in Waiting on you, each part in the server's order (T-699)", () => {
@@ -160,7 +137,7 @@ describe("the board's columns", () => {
   });
 
   it("are all there when there are no Tasks, and cover every status a Task can have", () => {
-    expect(refsOf(arrangeBoard({ open: [], closed: [], inbox: [], runs: [] }))).toEqual({ backlog: [], todo: [], in_progress: [], requests: [], running: [], unattended: [], waiting: [], closed: [] });
+    expect(refsOf(arrangeBoard({ open: [], closed: [], inbox: [], runs: [] }))).toEqual({ backlog: [], todo: [], in_progress: [], requests: [], running: [], nobody: [], waiting: [], closed: [] });
 
     const everyStatus = TASK_STATUSES.map((status, index) => task(index + 1, status));
     const columns = arrangeBoard({
@@ -313,7 +290,7 @@ describe("a Task that asks another agent", () => {
   const askingAPerson = task(10, "waiting", { waiting_for: "tao", waiting_for_kind: "human" });
 
   it("shares the Waiting column with other outstanding questions", () => {
-    const columns = arrangeBoard({ open: [asking, askingAPerson, task(9, "waiting", { waiting_on: "external" }), task(8, "in_progress")], closed: [], inbox: [], runs: [] });
+    const columns = arrangeBoard({ open: [asking, askingAPerson, task(9, "waiting", { waiting_on: "external" }), task(8, "in_progress", { assignee: "keel" })], closed: [], inbox: [], runs: [] });
     expect(refsOf(columns)).toMatchObject({ in_progress: ["T-8"], waiting: ["T-11", "T-10", "T-9"] });
     expect(visibleBoardColumns(columns, "all").map((col) => col.id)).toEqual(["waiting", "in_progress", "todo", "closed"]);
     expect(visibleBoardColumns(arrangeBoard({ open: [askingAPerson], closed: [], inbox: [], runs: [], me: "tao" }), "waiting_on_me").map((col) => col.id)).toEqual(["requests"]);
@@ -536,7 +513,7 @@ const wakeIn = (
 
 const formatUtcSlice = (iso: string): string => iso.slice(11, 16);
 
-describe("Board live status: scheduled wakes, queued wakes, active Runs, and unattended Tasks (T-201)", () => {
+describe("Board live status: scheduled wakes, queued wakes, active Runs, and Tasks nobody is on (T-201)", () => {
   const nowMs = Date.parse("2026-12-10T12:00:00.000Z");
   const agents = new Set(["sam", "tibo"]);
 
@@ -629,15 +606,15 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
       me: "tao",
     });
     const cardA = columns.find((col) => col.id === "waiting")?.cards.find((card) => card.task.ref === "T-201");
-    const cardB = columns.find((col) => col.id === "unattended")?.cards.find((card) => card.task.ref === "T-202");
+    const cardB = columns.find((col) => col.id === "nobody")?.cards.find((card) => card.task.ref === "T-202");
 
     expect(cardA?.scheduledWakes.map((wake) => wake.number)).toEqual([10]);
-    expect(cardA?.unattended).toBe(false);
+    expect(cardA?.ball.state).not.toBe("nobody");
     expect(cardB?.scheduledWakes).toEqual([]);
-    expect(cardB?.unattended).toBe(true);
+    expect(cardB?.ball.state).toBe("nobody");
   });
 
-  it("transitions cleanly from scheduled wake -> due -> queued (no_task_slot) -> active Run -> idle-only unattended", () => {
+  it("transitions cleanly from scheduled wake -> due -> queued (no_task_slot) -> active Run -> idle-only, nobody on it", () => {
     const current = task(201, "in_progress", { assignee: "sam", queued_wake: null });
     const liveBase = { wakes: [] as WakeDto[], agents, viewerKind: "human" as const, tasksFresh: true };
     const wake = wakeIn(50, "room-201", "sam", "2026-12-10T15:00:00.000Z", "Check CI");
@@ -647,7 +624,7 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
     expect(scheduled.working).toBe(false);
     expect(scheduled.queued).toBeUndefined();
     expect(scheduled.scheduledWakes).toEqual([wake]);
-    expect(scheduled.unattended).toBe(false);
+    expect(scheduled.ball.state).not.toBe("nobody");
 
     // 2. Wake came due and is queued because task slots are full
     const queuedSlot: QueuedWakeDto = {
@@ -666,24 +643,24 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
     expect(queuedCard.working).toBe(false);
     expect(queuedCard.queued?.reason).toBe("no_task_slot");
     expect(queuedCard.scheduledWakes).toEqual([]);
-    expect(queuedCard.unattended).toBe(false);
+    expect(queuedCard.ball.state).not.toBe("nobody");
 
     // 3. Active Run starts (takes precedence over queued and scheduled wakes)
     const running = cardFor(current, [], [runIn("room-201", "running")], [queuedSlot], "tao", { ...liveBase, wakes: [wake] });
     expect(running.working).toBe(true);
     expect(running.queued).toBeUndefined();
     expect(running.scheduledWakes).toEqual([]);
-    expect(running.unattended).toBe(false);
+    expect(running.ball.state).not.toBe("nobody");
 
-    // 4. Turn ends with only an idle process and no wake left -> unattended
+    // 4. Turn ends with only an idle process and no wake left -> nobody on it
     const idleOnly = cardFor(current, [], [runIn("room-201", "idle")], [], "tao", liveBase);
     expect(idleOnly.working).toBe(false);
     expect(idleOnly.queued).toBeUndefined();
     expect(idleOnly.scheduledWakes).toEqual([]);
-    expect(idleOnly.unattended).toBe(true);
+    expect(idleOnly.ball.state).toBe("nobody");
   });
 
-  it("never flags waiting Tasks, non-agent/blocked/other statuses, or uncertain data as unattended", () => {
+  it("never flags waiting Tasks, non-agent/blocked/other statuses, or uncertain data as nobody's", () => {
     const liveOk = { wakes: [] as WakeDto[], agents, viewerKind: "human" as const, tasksFresh: true };
     const agentInProgress = task(10, "in_progress", { assignee: "sam", queued_wake: null });
 
@@ -696,57 +673,57 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
       queued_wake: null,
     });
     expect(columnOf(cardFor(askingAgent, [], [], [], "tao", liveOk))).toBe("waiting");
-    expect(cardFor(askingAgent, [], [], [], "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(askingAgent, [], [], [], "tao", liveOk).ball.state).not.toBe("nobody");
     const askingWithWake = cardFor(askingAgent, [], [], [], "tao", {
       ...liveOk,
       wakes: [wakeIn(60, "room-11", "tibo", "2026-12-10T12:20:00.000Z", "Re-check after build")],
     });
-    expect(askingWithWake.unattended).toBe(false);
+    expect(askingWithWake.ball.state).not.toBe("nobody");
     expect(askingWithWake.scheduledWakes).toHaveLength(1);
 
-    // Waiting on person or external, todo, backlog, closed: never unattended (closed also drops scheduled wakes).
+    // Waiting on person or external, todo, backlog, closed: never nobody's (closed also drops scheduled wakes).
     const externalWaiting = task(12, "waiting", { assignee: "sam", waiting_on: "external", queued_wake: null });
-    expect(cardFor(externalWaiting, [], [], [], "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(externalWaiting, [], [], [], "tao", liveOk).ball.state).not.toBe("nobody");
     expect(
       cardFor(externalWaiting, [], [], [], "tao", {
         ...liveOk,
         wakes: [wakeIn(61, "room-12", "sam", "2026-12-10T12:30:00.000Z", "Poll deploy")],
       }).scheduledWakes,
     ).toHaveLength(1);
-    expect(cardFor(task(13, "todo", { assignee: "sam", queued_wake: null }), [], [], [], "tao", liveOk).unattended).toBe(false);
-    expect(cardFor(task(14, "backlog", { assignee: "sam", queued_wake: null }), [], [], [], "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(task(13, "todo", { assignee: "sam", queued_wake: null }), [], [], [], "tao", liveOk).ball.state).not.toBe("nobody");
+    expect(cardFor(task(14, "backlog", { assignee: "sam", queued_wake: null }), [], [], [], "tao", liveOk).ball.state).not.toBe("nobody");
     const closedWithWake = cardFor(task(15, "done", { assignee: "sam", queued_wake: null }), [], [], [], "tao", {
       ...liveOk,
       wakes: [wakeIn(62, "room-15", "sam", "2026-12-10T12:30:00.000Z", "Stale wake")],
     });
-    expect(closedWithWake.unattended).toBe(false);
+    expect(closedWithWake.ball.state).not.toBe("nobody");
     expect(closedWithWake.scheduledWakes).toEqual([]);
 
-    // Human assignee or unfinished dependency: never unattended.
-    expect(cardFor(task(16, "in_progress", { assignee: "tao", queued_wake: null }), [], [], [], "tao", liveOk).unattended).toBe(false);
+    // Human assignee or unfinished dependency: never nobody's.
+    expect(cardFor(task(16, "in_progress", { assignee: "tao", queued_wake: null }), [], [], [], "tao", liveOk).ball.state).not.toBe("nobody");
     const heldUp = task(17, "in_progress", {
       assignee: "sam",
       depends_on: [{ ref: "T-1", title: "Upstream", status: "in_progress" }],
       blocked: true,
       queued_wake: null,
     });
-    expect(cardFor(heldUp, [], [], [], "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(heldUp, [], [], [], "tao", liveOk).ball.state).not.toBe("nobody");
 
-    // Non-human viewer (agent only sees its own wakes from /api/wakes): never unattended.
-    expect(cardFor(agentInProgress, [], [], [], "sam", { ...liveOk, viewerKind: "agent" }).unattended).toBe(false);
+    // Non-human viewer (agent only sees its own wakes from /api/wakes): never nobody's.
+    expect(cardFor(agentInProgress, [], [], [], "sam", { ...liveOk, viewerKind: "agent" }).ball.state).not.toBe("nobody");
 
-    // Older server omitting both RunsResponse.queued and TaskDto.queued_wake: queue state is unknown -> never unattended.
+    // Older server omitting both RunsResponse.queued and TaskDto.queued_wake: queue state is unknown -> never nobody's.
     const olderServerTask = task(18, "in_progress", { assignee: "sam" });
     expect(olderServerTask.queued_wake).toBeUndefined();
-    expect(cardFor(olderServerTask, [], [], undefined, "tao", liveOk).unattended).toBe(false);
+    expect(cardFor(olderServerTask, [], [], undefined, "tao", liveOk).ball.state).not.toBe("nobody");
     // When TaskDto explicitly says `queued_wake: null` even if `RunsResponse.queued` was omitted, queue state is known.
-    expect(cardFor(agentInProgress, [], [], undefined, "tao", liveOk).unattended).toBe(true);
+    expect(cardFor(agentInProgress, [], [], undefined, "tao", liveOk).ball.state).toBe("nobody");
 
-    // Query failures or loading (undefined runs, wakes, agents, or stale open tasks): never unattended.
-    expect(cardFor(agentInProgress, [], undefined, undefined, "tao", liveOk).unattended).toBe(false);
-    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, wakes: undefined }).unattended).toBe(false);
-    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, agents: undefined }).unattended).toBe(false);
-    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, tasksFresh: false }).unattended).toBe(false);
+    // Query failures or loading (undefined runs, wakes, agents, or stale open tasks): never nobody's.
+    expect(cardFor(agentInProgress, [], undefined, undefined, "tao", liveOk).ball.state).not.toBe("nobody");
+    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, wakes: undefined }).ball.state).not.toBe("nobody");
+    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, agents: undefined }).ball.state).not.toBe("nobody");
+    expect(cardFor(agentInProgress, [], [], [], "tao", { ...liveOk, tasksFresh: false }).ball.state).not.toBe("nobody");
 
     // Snapshot fallback while /api/runs is loading or failed: active_run keeps card working and hides scheduled wake.
     const withActiveSnapshot = task(19, "in_progress", {
@@ -767,7 +744,7 @@ describe("Board live status: scheduled wakes, queued wakes, active Runs, and una
     });
     expect(fallbackCard.working).toBe(true);
     expect(fallbackCard.scheduledWakes).toEqual([]);
-    expect(fallbackCard.unattended).toBe(false);
+    expect(fallbackCard.ball.state).not.toBe("nobody");
   });
 });
 
@@ -794,7 +771,7 @@ describe("work grouped by the next step", () => {
     expect(refsOf(arrangeBoard({ ...human, open: [agentTask(381)], queued: [slot] })).waiting).toEqual(["T-381"]);
   });
 
-  it("uses positive evidence for Running and requires complete data before reporting an unattended Task", () => {
+  it("uses positive evidence for Running and requires complete data before saying nobody is on Task", () => {
     const open = [
       agentTask(205), agentTask(220), agentTask(274, { watched_prs: [{ pr: "pier/pier#274", last_event_at: "2026-12-12T12:00:00Z" }] }),
       agentTask(10), agentTask(11, { watched_prs: undefined }), agentTask(12), agentTask(13),
@@ -806,7 +783,7 @@ describe("work grouped by the next step", () => {
       wakes: [later(205, "2026-12-12T22:53:00Z"), later(220, "2026-12-12T14:35:00Z")], now: Date.parse("2026-12-12T12:00:00Z"),
     });
     expect(refsOf(columns)).toMatchObject({
-      waiting: ["T-205", "T-220", "T-274", "T-14"], running: ["T-12", "T-13"], unattended: ["T-10"], in_progress: ["T-11"],
+      waiting: ["T-205", "T-220", "T-274", "T-14"], running: ["T-12", "T-13"], nobody: ["T-10"], in_progress: ["T-11"],
     });
     expect(hasBoardCard(visibleBoardColumns(columns, "all"), "T-30")).toBe(false);
     expect(refsOf([...visibleBoardColumns(columns, "all", true)]).backlog).toHaveLength(24);

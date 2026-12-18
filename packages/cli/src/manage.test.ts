@@ -85,6 +85,56 @@ describe("asking an owner to approve what the server is to do", () => {
   });
 });
 
+/** A client that records what is posted and answers as given. */
+function asking(answer: Promise<unknown>) {
+  const sent: { path: string; body: unknown }[] = [];
+  const shown: string[] = [];
+  const client: Client = {
+    get: fail, put: fail, patch: fail, delete: fail, upload: fail, download: fail,
+    post: <T>(path: string, body: unknown): Promise<T> => {
+      sent.push({ path, body });
+      return answer as Promise<T>;
+    },
+  };
+  return { sent, shown, context: { client, show: <T>(response: T, asText: (response: T) => string) => void shown.push(asText(response)) } };
+}
+
+describe("asking the owner in a message, with no Task (T-1027)", () => {
+  const message = { conv_seq: 4 };
+
+  it("posts the request in the thread named, and says it waits there for the owner", async () => {
+    const { sent, shown, context } = asking(Promise.resolve({ message, replayed: false }));
+    await agentsCommand(context, ["create", "@helper", "--runtime", "codex", "--channel", "#dev", "--in", "#dev:12", "--reason", "Reviews"]);
+    expect(sent).toEqual([
+      { path: "/api/conversations/%23dev%3A12/requests", body: { action: { kind: "create_agent", handle: "helper", runtime: "codex", channels: ["dev"] }, reason: "Reviews" } },
+    ]);
+    expect(shown[0]?.split("\n")[0]).toBe(
+      "Asked in #dev:12 (message 4 there). Once the owner decides, the decision is said under it and wakes you there; approved, the server does it.",
+    );
+  });
+
+  it("says when the same request was asked already and nothing new was sent", async () => {
+    const { shown, context } = asking(Promise.resolve({ message, replayed: true }));
+    await agentsCommand(context, ["create", "helper", "--runtime", "codex", "--in", "@owner"]);
+    expect(shown).toEqual(["You asked this already (message 4 in @owner) and it still waits for the owner: nothing new was sent."]);
+  });
+
+  it("asks in one place only", async () => {
+    const { sent, context } = asking(Promise.resolve({ message, replayed: false }));
+    await expect(agentsCommand(context, ["create", "helper", "--runtime", "codex", "--in", "#dev:12", "--task", "T-7"])).rejects.toThrow(UsageError);
+    expect(sent).toEqual([]);
+  });
+
+  it("calls a server without the route older, and passes on any other 404 as it is", async () => {
+    const older = asking(Promise.reject(new ApiError(404, { error: { code: "NOT_FOUND", message: "No route for POST /api/conversations/%23dev%3A12/requests." } })));
+    await expect(agentsCommand(older.context, ["create", "helper", "--runtime", "codex", "--in", "#dev:12"])).rejects.toThrow(
+      "The server is older than this command and cannot ask in a message yet: ask in a Task with --task T-n.",
+    );
+    const unknown = asking(Promise.reject(new ApiError(404, { error: { code: "NOT_FOUND", message: "No computer mini." } })));
+    await expect(agentsCommand(unknown.context, ["create", "helper", "--runtime", "codex", "--runner", "mini", "--in", "#dev:12"])).rejects.toThrow("No computer mini.");
+  });
+});
+
 function describing() {
   const sent: { path: string; body: unknown }[] = [];
   const shown: string[] = [];

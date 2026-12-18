@@ -21,6 +21,7 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 import { isNotArchived, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
+import { REQUEST_DECISION_KEY } from "../messages/requestStanding.ts";
 import { heldUpByNothing } from "../tasks/dependencies.ts";
 
 /**
@@ -31,7 +32,7 @@ import { heldUpByNothing } from "../tasks/dependencies.ts";
 export const handledSeq: SQL<number> = sql<number>`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${readStates.lastDeliveredSeq}, 0))`;
 
 /** How far turns of the agent that ended well were given the conversation, whatever it read. Scope as for `handledSeq`. */
-const deliveredSeq: SQL<number> = sql<number>`coalesce(${readStates.lastDeliveredSeq}, 0)`;
+export const deliveredSeq: SQL<number> = sql<number>`coalesce(${readStates.lastDeliveredSeq}, 0)`;
 
 /** The agent's `read_states` row for the conversation in scope as `conversations`. */
 export const readStateOf = (agentId: string | AnyPgColumn | SQL): SQL | undefined =>
@@ -141,8 +142,16 @@ function subqueryWakeScope(agentId: string | AnyPgColumn): WakeScope {
   };
 }
 
+/**
+ * True for the owner's decision of a request the agent asked in a message (messages/ownerRequests.ts): it names the
+ * agent, and wakes it wherever it asked, whether or not it still follows the thread. A person's, so hop 0.
+ */
+const isRequestDecisionFor = (agentId: string | AnyPgColumn | SQL): SQL =>
+  sql`(${messages.kind} = 'event' AND ${messages.metadata} ? ${sql.raw(`'${REQUEST_DECISION_KEY}'`)} AND ${agentId} = ANY(${messages.mentions}))`;
+
 function chatOrWatchedWake(scope: WakeScope): SQL {
   return sql`(
+    ${isRequestDecisionFor(scope.agentId)} OR
     (${messages.kind} = 'chat'
       AND ${messages.senderId} <> ${scope.agentId}
       AND NOT (${wakesAssignee} AND ${scope.isTaskOf})
@@ -210,6 +219,7 @@ function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
  *   followed thread that does not name it (T-952): many agents following one
  *   thread would otherwise each be woken by every reply of every other.
  * - A person's new message in a channel the agent watches, whoever it names.
+ * - The owner's decision of a request the agent asked in a message (T-1027), wherever it asked.
  * - What happened to a Task the agent has, unless the Task's own Run did it,
  *   while the Task is the agent's to work on: in progress, or to do with
  *   nothing holding it up. Before that it waits, and wakes the agent when the
@@ -467,14 +477,16 @@ export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
         "m"."conversation_id" AS "conversation_id",
         max("m"."conv_seq") AS "max_conv_seq"
       FROM (
-        SELECT "msg"."conversation_id", "msg"."conv_seq", "msg"."sender_id", "msg"."kind", "msg"."mentions"
+        SELECT "msg"."conversation_id", "msg"."conv_seq", "msg"."sender_id", "msg"."kind", "msg"."mentions", "msg"."metadata"
         FROM ${messages} AS "msg"
         WHERE ("msg"."kind" = 'chat' AND cardinality("msg"."mentions") > 0 AND "msg"."wake_depth" < ${wakeDepthLimit})
            OR ("msg"."kind" = 'event' AND "msg"."metadata" @> ${selfWakeJson}::jsonb)
+           -- The owner's decision of a request names the agent that asked (messages/ownerRequests.ts).
+           OR ("msg"."kind" = 'event' AND "msg"."metadata" ? ${sql.raw(`'${REQUEST_DECISION_KEY}'`)} AND "msg"."wake_depth" < ${wakeDepthLimit})
       ) AS "m"
       CROSS JOIN LATERAL unnest(
         CASE
-          WHEN "m"."kind" = 'chat' THEN "m"."mentions"
+          WHEN "m"."kind" = 'chat' OR "m"."metadata" ? ${sql.raw(`'${REQUEST_DECISION_KEY}'`)} THEN "m"."mentions"
           ELSE ARRAY["m"."sender_id"]
         END
       ) AS "target"("actor_id")

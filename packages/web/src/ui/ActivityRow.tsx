@@ -1,9 +1,12 @@
 import type { MouseEvent } from "react";
 
-import type { ActivityKind, ActivityRowView } from "../activityFeed.ts";
-import { formatCompactSidebarTime } from "../time.ts";
+import type { InboxEntry } from "@pier/shared/protocol";
+
+import { activityByline, type ActivityKind, type ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import { ChannelIcon, CHIP, formatTime, Icon, REF, TONE, UnreadBadge, Working } from "./bits.tsx";
+import { TaskReportLines } from "./TaskReports.tsx";
+import { Who } from "./Who.tsx";
 
 const KIND_ICON: Readonly<Record<ActivityKind, "thread" | "task" | "docs">> = {
   thread: "thread",
@@ -12,77 +15,54 @@ const KIND_ICON: Readonly<Record<ActivityKind, "thread" | "task" | "docs">> = {
   doc: "docs",
 };
 
-function rowSurfaceClass(row: ActivityRowView): string {
-  if (row.selected) {
-    return "bg-ink-100 dark:bg-ink-800";
-  }
-  if (row.highlighted) {
-    return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
-  }
-  return "bg-ink-50/30 hover:bg-ink-100/70 dark:bg-transparent dark:hover:bg-ink-800/45";
-}
-
-function kindBadgeClass(row: ActivityRowView): string {
-  if (row.selected) {
-    return "bg-signal-700 text-white shadow-2xs dark:bg-signal-300 dark:text-ink-950";
-  }
-  if (row.highlighted) {
-    return "bg-ink-100 text-ink-700 dark:bg-ink-800 dark:text-ink-200";
-  }
-  return "bg-ink-100/90 text-ink-500 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-800/80 dark:text-ink-400 dark:ring-ink-700/70";
-}
-
-function ActivityKindBadge({ row, alignTop }: { readonly row: ActivityRowView; readonly alignTop: boolean }) {
+function ActivitySource({ row }: { readonly row: ActivityRowView }) {
   return (
-    <span
-      aria-hidden="true"
-      className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${alignTop ? "mt-0.5" : ""} ${kindBadgeClass(row)}`}
-    >
-      <Icon name={KIND_ICON[row.kind]} className="size-4" />
+    <span className="activity-source">
+      {row.ref && <span className={REF}>{row.ref}</span>}
+      {row.versionLabel && <span className="shrink-0">{row.versionLabel}</span>}
+      {row.isPrivate && <><ChannelIcon kind="private" className="size-3" /><span className="sr-only">Private channel</span></>}
+      {row.locator && <span className="truncate">{row.locator}</span>}
     </span>
   );
 }
 
-function ActivityMetadataCluster({ row }: { readonly row: ActivityRowView }) {
+function ActivityProgress({ row }: { readonly row: ActivityRowView }) {
+  if (!row.workingLabel && !row.chips.length) return null;
   return (
-    <>
-      {row.ref !== undefined && <span className={REF}>{row.ref}</span>}
-      {row.versionLabel !== undefined && (
-        <span className="shrink-0 font-mono text-[11px] leading-4 text-ink-500 tabular-nums dark:text-ink-400">
-          {row.versionLabel}
+    <span className="activity-progress">
+      {row.workingLabel && (
+        <span className="inline-flex min-w-0 items-center gap-1.5 font-medium text-working">
+          <Working label={row.workingLabel} />
+          <span aria-hidden className="wrap-anywhere">{row.workingLabel}</span>
         </span>
       )}
-      {row.workingLabel && (
-        <span className="max-w-full truncate text-xs font-medium text-working">{row.workingLabel}</span>
-      )}
       {row.chips.map((chip) => (
-        <span key={chip.label} title={chip.title} className={`${CHIP} max-w-full break-words ${TONE[chip.tone]}`}>
+        <span key={chip.label} title={chip.title} className={`${CHIP} max-w-full wrap-anywhere ${TONE[chip.tone]}`}>
+          {chip.tone === "emerald" && <Icon name="check" className="size-3.5 md:hidden" />}
+          {chip.label.startsWith("External") && <Icon name="clock" className="size-3.5 md:hidden" />}
           {chip.label}
         </span>
       ))}
-      {row.locator !== undefined && (
-        <span className="inline-flex max-w-[10.5rem] min-w-0 shrink-0 items-center gap-1 font-mono text-[11px] leading-4 text-ink-500 tabular-nums @[34rem]:max-w-[14rem] dark:text-ink-400">
-          {row.isPrivate && <ChannelIcon kind="private" className="size-3" />}
-          <span className="truncate">{row.locator}</span>
-        </span>
-      )}
-    </>
+    </span>
   );
 }
 
-function ActivityPreviewText({ row }: { readonly row: ActivityRowView }) {
-  if (row.previewBody === undefined) return null;
+type ReportSeen = (entry: InboxEntry, seq: number) => void;
+
+function ActivityPreview({ row, onReportSeen }: { readonly row: ActivityRowView; readonly onReportSeen: ReportSeen }) {
+  const { reports, reportsIn } = row;
+  if (reports !== undefined) {
+    return (
+      <span className="activity-preview activity-reports">
+        <TaskReportLines reports={reports} onSeen={reportsIn && row.unread ? (seq) => onReportSeen(reportsIn, seq) : undefined} />
+      </span>
+    );
+  }
+  if (!row.previewBody) return null;
+  const by = activityByline(row);
   return (
-    <span
-      className={`min-w-0 @max-4xl:truncate @4xl:col-start-2 @4xl:row-start-1 @4xl:row-span-2 @4xl:line-clamp-2 @4xl:text-[13px] @4xl:leading-5 @4xl:wrap-anywhere ${
-        row.highlighted ? "text-ink-700 dark:text-ink-200" : "text-ink-500 dark:text-ink-400"
-      }`}
-    >
-      {row.previewSender !== undefined && (
-        <span className={row.highlighted ? "font-medium text-ink-800 dark:text-ink-100" : "font-medium text-ink-600 dark:text-ink-300"}>
-          {row.previewSender}{" "}
-        </span>
-      )}
+    <span className="activity-preview" title={row.preview}>
+      {by && <strong>{by.startsWith("@") ? <Who handle={by.slice(1)} size="icon" /> : by}: </strong>}
       {row.previewBody}
     </span>
   );
@@ -92,10 +72,13 @@ export function ActivityRow({
   row,
   onRegisterRow,
   onOpenTask,
+  onReportSeen,
 }: {
   readonly row: ActivityRowView;
   onRegisterRow(target: string, element: HTMLAnchorElement | null): void;
   onOpenTask(href: string, opener: HTMLElement | null): void;
+  /** A Task's report on the row was seen: the thread is read through it (T-1051). */
+  readonly onReportSeen: ReportSeen;
 }) {
   const handleClick =
     row.kind === "task"
@@ -106,16 +89,6 @@ export function ActivityRow({
         }
       : undefined;
 
-  const hasMetadata =
-    row.workingLabel !== undefined ||
-    row.ref !== undefined ||
-    row.versionLabel !== undefined ||
-    row.chips.length > 0 ||
-    row.locator !== undefined;
-  const hasPreview = row.previewBody !== undefined;
-  const hasSecondLine = hasMetadata || hasPreview;
-  const inlinePreview = hasMetadata && hasPreview && !row.group && !row.needsMyAction;
-
   return (
     <li>
       <a
@@ -125,59 +98,24 @@ export function ActivityRow({
         data-pane-link
         data-activity-target={row.target}
         data-activity-kind={row.kind}
+        data-highlighted={row.highlighted || undefined}
         aria-current={row.selected ? "true" : undefined}
         onClick={handleClick}
-        className={`flex min-h-11 gap-2.5 px-3 py-3 sm:gap-3 sm:px-4 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none ${
-          hasSecondLine ? "items-start" : "items-center"
-        } ${rowSurfaceClass(row)}`}
+        className="activity-row min-h-11 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none"
       >
-        <ActivityKindBadge row={row} alignTop={hasSecondLine} />
-        <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 @4xl:grid-cols-[minmax(0,1fr)_min(35%,28rem)_minmax(6rem,auto)] @4xl:gap-x-4">
-          <div className="flex min-w-0 items-center gap-2">
-            {row.isPrivate && row.locator === undefined && (
-              <ChannelIcon kind="private" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
-            )}
-            <span
-              className={`min-w-0 max-w-3xl flex-1 text-[15px] leading-snug @max-4xl:truncate @4xl:line-clamp-2 @4xl:wrap-anywhere ${
-                row.highlighted || row.selected
-                  ? "font-semibold text-ink-950 dark:text-white"
-                  : "font-medium text-ink-800 dark:text-ink-200"
-              }`}
-            >
-              {row.title}
-            </span>
-            {row.isPrivate && <span className="sr-only"> (private channel)</span>}
-          </div>
-          <div className="flex items-center justify-end gap-2 @4xl:col-start-3 @4xl:row-span-2">
-            {row.workingLabel !== undefined && <Working label={row.workingLabel} />}
-            {row.timestamp !== null && (
-              <time
-                dateTime={row.timestamp}
-                title={formatTime(row.timestamp)}
-                className="shrink-0 text-xs leading-5 text-ink-500 tabular-nums dark:text-ink-400"
-              >
-                {row.group ? formatCompactSidebarTime(row.timestamp) : row.timeLabel ?? formatTime(row.timestamp)}
-              </time>
-            )}
-            <UnreadBadge unread={row.unread} />
-          </div>
-
-          {hasSecondLine && (
-            <div className={`col-span-full flex min-w-0 flex-col gap-1 @4xl:contents ${
-              inlinePreview ? "text-[13px] @[34rem]:flex-row @[34rem]:items-center @[34rem]:gap-1.5" : "text-xs"
-            }`}>
-              {hasMetadata && (
-                <div className="flex min-w-0 shrink-0 flex-wrap items-center gap-1.5 @4xl:col-start-1">
-                  <ActivityMetadataCluster row={row} />
-                </div>
-              )}
-              {inlinePreview && (
-                <span aria-hidden="true" className="hidden text-ink-300 @[34rem]:@max-4xl:inline dark:text-ink-600">·</span>
-              )}
-              <ActivityPreviewText row={row} />
-            </div>
-          )}
-        </div>
+        <span className="activity-kind"><Icon name={KIND_ICON[row.kind]} /></span>
+        <span className="activity-title">{row.title}</span>
+        <span className="activity-stamp">
+          {row.timestamp && <time dateTime={row.timestamp} title={formatTime(row.timestamp)}>{row.timeLabel ?? formatTime(row.timestamp)}</time>}
+          <UnreadBadge unread={row.unread} className={row.unread?.mentioned ? "" : "activity-unread"} />
+        </span>
+        <span className="activity-details">
+          <span className="activity-meta">
+            <ActivitySource row={row} />
+            <ActivityProgress row={row} />
+          </span>
+          <ActivityPreview row={row} onReportSeen={onReportSeen} />
+        </span>
       </a>
     </li>
   );

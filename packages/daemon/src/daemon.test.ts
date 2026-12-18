@@ -5,7 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { DaemonFrame, RuntimeCatalogDto, ServerFrame } from "@pier/shared/protocol";
+import { LOCAL_BACKGROUND_PATHS, type DaemonFrame, type RuntimeCatalogDto, type ServerFrame } from "@pier/shared/protocol";
 
 import { daemonFrameSchema, parseWith } from "@pier/shared/core";
 
@@ -79,6 +79,45 @@ const deliverNumbered = (deliverySeq: number, text: string, runId = RUN_ID): voi
 const sentOf = <T extends DaemonFrame["type"]>(type: T) =>
   server.frames().filter((frame): frame is Extract<DaemonFrame, { type: T }> => frame.type === type);
 const untilSent = (type: DaemonFrame["type"], count = 1) => server.until(() => sentOf(type).length >= count);
+
+onThisPlatform("a background process", () => {
+  it("is reported with the Run that started it, then with how it ended, and its output only when asked for", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver);
+    start();
+    deliver("deploy it");
+    const { env } = (await runtime.untilTurn(1)).options;
+    const response = await fetch(`${env?.PIER_PROXY_URL}${LOCAL_BACKGROUND_PATHS.start}`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${env?.PIER_RUN_TOKEN}`, "content-type": "application/json" },
+      body: JSON.stringify({ name: "deploy", command: ["sh", "-c", "echo building; sleep 0.3; echo live; exit 4"], cwd: home }),
+    });
+    expect(response.status).toBe(201);
+    await untilSent("bg:snapshot");
+    const id = sentOf("bg:snapshot")[0]?.processes[0]?.id ?? "";
+    expect(sentOf("bg:snapshot")[0]).toMatchObject({ processes: [{ name: "deploy", agent_handle: "scout", run_id: RUN_ID }], ended: [] });
+
+    await server.until(() => sentOf("bg:snapshot").at(-1)?.ended?.length === 1);
+    expect(sentOf("bg:snapshot").at(-1)).toMatchObject({ processes: [], ended: [{ id, name: "deploy", run_id: RUN_ID, outcome: "exited", exit_code: 4 }] });
+    expect(sentOf("bg:output")).toEqual([]);
+
+    server.send({ type: "bg:output_request", request_id: "r1", id, lines: 1 });
+    server.send({ type: "bg:output_request", request_id: "r2", id: "no-such", lines: 1 });
+    await untilSent("bg:output", 2);
+    expect(sentOf("bg:output").toSorted((a, b) => a.request_id.localeCompare(b.request_id))).toEqual([
+      { type: "bg:output", request_id: "r1", output: { lines: ["live"], truncated: true } },
+      { type: "bg:output", request_id: "r2", output: null },
+    ]);
+
+    // Told again to a server it connects to anew.
+    server.drop();
+    await untilSent("runner:ready", 2);
+    expect(sentOf("runner:ready").at(-1)).toMatchObject({ background: [], background_ended: [{ id, outcome: "exited", exit_code: 4 }] });
+    for (const frame of server.frames()) expect(parseWith(daemonFrameSchema, frame).ok).toBe(true);
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+  });
+});
 
 onThisPlatform("a Run the server starts", () => {
   it.each([0, 1])("reports its local timer and overrides it with %i minutes for just one Run", async (minutes) => {
@@ -477,8 +516,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });

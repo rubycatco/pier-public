@@ -752,7 +752,7 @@ onThisPlatform("a Run's pier bg", () => {
       await Promise.all(background.list().map((entry) => background.stop(entry.id)));
       await background.close();
     });
-    const theirs = await background.start({ name: "web", agentHandle: "wren", command: ["sleep", "30"], cwd: workspace });
+    const theirs = await background.start({ name: "web", agentHandle: "wren", runId: RUN_ID, command: ["sleep", "30"], cwd: workspace });
     const runtime = heldTurns();
     const { supervising } = await supervisor(runtime.driver, { serverUrl: (await recordingServer({ status: 200, body: {} })).url, background });
     await supervising.start(spec());
@@ -772,6 +772,8 @@ onThisPlatform("a Run's pier bg", () => {
     expect(started.status).toBe(201);
     expect(started.body.processes?.map((entry) => `${entry.agent_handle}/${entry.name}`)).toEqual(["scout/web"]);
     expect((await ask("list", {})).body.processes).toHaveLength(1);
+    // The Run that asked: the conversation it works in shows the process (T-1055).
+    expect(background.list().find((entry) => entry.agent_handle === "scout")?.run_id).toBe(RUN_ID);
 
     expect((await ask("stop", { name: "web" })).status).toBe(200);
     expect((await ask("stop", { name: "web" })).status).toBe(404);
@@ -788,7 +790,7 @@ onThisPlatform("a renamed agent's pier bg", () => {
       await background.close();
     });
     // Started by a Run of @scout, which is @ranger now: its first handle stays its key here.
-    const before = await background.start({ name: "web", agentHandle: "scout", command: ["sleep", "30"], cwd: workspace });
+    const before = await background.start({ name: "web", agentHandle: "scout", runId: RUN_ID, command: ["sleep", "30"], cwd: workspace });
     const runtime = heldTurns();
     const { supervising } = await supervisor(runtime.driver, { serverUrl: (await recordingServer({ status: 200, body: {} })).url, background });
     await supervising.start(spec({ currentHandle: "ranger" }));

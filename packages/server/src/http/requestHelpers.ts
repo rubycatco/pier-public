@@ -5,6 +5,7 @@ import type { MiddlewareHandler } from "hono";
 import {
   MAX_SEEN_MESSAGE_IDS,
   SEEN_MESSAGE_IDS_HEADER,
+  SEEN_PARENT_FROM_SEQ_HEADER,
   SEEN_UP_TO_SEQ_HEADER,
   type ApiErrorCode,
   type ApiErrorResponse,
@@ -55,4 +56,11 @@ export function parseSeenCursor(upToSeq: string | undefined, messageIds: string 
     );
   }
   return { upToSeq: Number(upToSeq), messageIds: ids };
+}
+
+/** Reads from which message on the sender has seen the conversation its thread is under. Absent: it states nothing. */
+export function parseSeenParentFrom(fromSeq: string | undefined): number | undefined {
+  if (fromSeq === undefined) return undefined;
+  if (!/^\d{1,15}$/.test(fromSeq)) throw new InvalidRequestError(`${SEEN_PARENT_FROM_SEQ_HEADER} must be a non-negative integer.`);
+  return Number(fromSeq);
 }

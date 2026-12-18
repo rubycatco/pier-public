@@ -174,7 +174,7 @@ node "$tool" finish /data/recovered
 
 ## Release, verify and roll back
 
-Our private automation waits for green CI on `main`, leaves at least 15 minutes between automatic releases and rehearses against disposable Postgres. It promotes the tested image by digest. Database migrations and new runner packages wait for approval. The public mirror provides source snapshots. Use this checklist for a manual release.
+Our private automation selects the newest eligible green commit on `main` in the shared production queue and rehearses it against disposable Postgres. It promotes the tested image by digest. Database migrations and new runner packages wait for approval. The public mirror provides source snapshots. Use this checklist for a manual release.
 
 1. **Record the working release.** Save the checkout commit, configuration, runner files and the full image reference from `fly image show --app "$APP"` (`registry.fly.io/…@sha256:…`). Record the mounted volume and connected computers. Use `fly releases --app "$APP" --image` to check the release history. Keep a copy of the working `pier.fly.toml` so you can restore it for rollback.
 2. **Rehearse.** Compare `packages/server/drizzle/` between releases and record the applied migration hashes before and after the rehearsal. Test the upgrade against a disposable copy with the previous schema. Take a [coordinated backup](#back-up-all-three-stores) before changing production. Reuse the previous runner files, or [build and verify](computers.md#build-the-runner-package) a new package from the target commit.

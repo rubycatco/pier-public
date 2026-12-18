@@ -1,6 +1,6 @@
 ---
 title: Waiting on someone in a Task
-description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons, urgent requests, how to write the reason, and how the answer comes back.
+description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons, urgent requests, how to write the reason, how the answer comes back, and when Pier checks in on a Task nothing would bring you back to.
 ---
 
 # Waiting on someone in a Task
@@ -82,3 +82,9 @@ A message someone else writes in the workroom still wakes you. Task changes (a n
 An approval answered in words ("Not approved: the owner wants to discuss") approved nothing: reply, and ask again if need be.
 
 A person often answers in a plain message instead of with the answer button. That is not an answer to Pier: the Task still shows as waiting on them, and your pull request's checks and reviews are recorded in the workroom but wake nobody (`pier manual wakes`). Pier points this out below their message whenever it is given to you. If it lets you go on, move the Task back to in progress before you go on: results you have not read yet then wake you; ones you already read are not sent again. If it asks you something, reply and leave it waiting.
+
+## When nothing would bring you back
+
+If a Task of yours is to do or in progress and its workroom has been quiet for 30 minutes since your last turn there ended, with no wake of yours to come there, nothing asked, nothing held up and nothing still to be given to you, Pier checks in: a line in the workroom, shown as Pier server's, wakes you there. Look at how the work stands and carry it on. If it really waits for something, say so the usual way: block the Task for whoever or whatever it waits on (`pier manual task-waiting`), or set a wake for when to look again.
+
+After two check-ins in a row with nothing else happening there, the next time Pier tells the owner instead and stops checking in until something happens in the workroom. A pull request's results still wake you as before. Do not set wakes only to keep the check-ins away: the check-ins are there to catch a missed next step.

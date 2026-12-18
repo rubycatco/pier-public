@@ -95,7 +95,7 @@ describe("arrangeDay", () => {
   });
 });
 
-const card = (t: TaskDto, waitsOnMe = false): TaskCard => ({
+const card = (t: TaskDto, waitsOnMe = false, ball: TaskCard["ball"] = { state: waitsOnMe ? "you" : "waiting", on: waitsOnMe ? "you" : "person" }): TaskCard => ({
   task: t,
   inbox: undefined,
   working: false,
@@ -103,7 +103,7 @@ const card = (t: TaskDto, waitsOnMe = false): TaskCard => ({
   activeRun: undefined,
   queued: undefined,
   scheduledWakes: [],
-  unattended: false,
+  ball,
   heldUpBy: [],
   waitsOnMe,
 });
@@ -127,7 +127,7 @@ describe("needsAttention", () => {
         card(task(5, "in_progress", { watched_prs: [{ pr: "o/r#1", last_event_at: ago(3 * STUCK_WAIT_MS) }] })),
       ],
     },
-    { id: "unattended", title: "Unattended", cards: [card(task(6, "in_progress"))] },
+    { id: "nobody", title: "Nobody on it", cards: [card(task(6, "in_progress"), false, { state: "nobody", on: "nobody" })] },
   ];
 
   it("lists what you put off apart, never as stuck, however long it has waited (T-687)", () => {
@@ -138,11 +138,11 @@ describe("needsAttention", () => {
     expect(attention?.stuck.map((each) => each.card.task.ref)).not.toContain("T-7");
   });
 
-  it("lists what waits on you, and as stuck the unattended and what waited on another or outside Pier a day or more", () => {
+  it("lists what waits on you, and as stuck what nobody is on and what waited on another or outside Pier a day or more", () => {
     const attention = needsAttention(columns, now, "all");
     expect(attention?.waitingOnYou.map((each) => each.task.ref)).toEqual(["T-1"]);
     expect(attention?.stuck.map((each) => [each.card.task.ref, stuckLabel(each.reason)])).toEqual([
-      ["T-6", "Unattended"],
+      ["T-6", "Nobody on it"],
       ["T-2", "Waiting on @tibo"],
       ["T-4", "Waiting outside Pier"],
     ]);

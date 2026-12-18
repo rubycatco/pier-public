@@ -4,12 +4,13 @@
  *   so a wake on one Task or channel never leaks onto another Task of the same agent.
  * - Walks one Task card through: scheduled wake (`Back HH:mm` + reason + `+N`) -> `Due now` ->
  *   queued on full task slots (`Waiting for a slot`) -> active Run (`Working` + activity).
- * - Flags only agent-assigned `in_progress` Tasks with `No follow-up scheduled` when all live signals
+ * - Flags only agent-assigned `in_progress` Tasks with `Nothing set to bring it back` when all live signals
  *   are confirmed empty; never flags `Asking @agent` (`waiting`), human-assigned
  *   Tasks, older-server payloads omitting queue state, or stale cached empty arrays after a query failure.
- * - Puts a Task nobody works on until its wake in Waiting, including when the wake is due.
- * - Puts a question to an agent under Running while that agent has a Run in the workroom, and folds a Task that only
- *   waits for a repeating wake under Waiting's Back later (D-166).
+ * - Lists a Task nobody works on until its wake under Other work, as coming back, including when the wake is due.
+ * - Says a question to an agent is being worked on while that agent has a Run in the workroom, and folds a Task that
+ *   only waits for a repeating wake under Back later (D-166).
+ * The default Board is the desk (T-1013): Waiting on you, Nobody on it (`nobody`), then Other work (`work`).
  */
 
 import { expect } from "vitest";
@@ -24,7 +25,7 @@ function centerY(box: { y: number; height: number } | null): number {
 }
 
 describeWeb("Board live Task status in WebKit (T-201)", () => {
-  it("distinguishes scheduled wake, due, queued slot wait, active Run, Asking @agent, and unattended cards without false alarms on query failures", async ({
+  it("distinguishes scheduled wake, due, queued slot wait, active Run, Asking @agent, and nobody-on-it cards without false alarms on query failures", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const reviewerHandle = "reviewer201";
@@ -101,7 +102,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     let runsMode: "ok" | "fail" | "omit-queued" = "ok";
     let runsPayload: RunsResponse = {
       runs: [
-        // Idle process on taskB: must NOT count as active work, so taskB still shows `No follow-up scheduled`.
+        // Idle process on taskB: must NOT count as active work, so taskB still shows `Nothing set to bring it back`.
         {
           id: "00000000-0000-4000-8000-000000000202",
           agent_handle: workspace.agent.handle,
@@ -206,34 +207,37 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(cardAText).toContain("Back ");
       expect(cardAText).toContain("+1");
       expect(cardAText).toContain("Check PR CI and Codex review");
-      expect(cardAText).not.toContain("No follow-up scheduled");
-      // Only the Task with a scheduled return goes to Waiting.
+      expect(cardAText).not.toContain("Nothing set to bring it back");
+      // Only the Task with a scheduled return is under way; the other is nobody's.
       const cardIn = (column: string, ref: string) =>
         page.locator(`section[aria-labelledby="board-column-${column}"] [data-task-card="${ref}"]`);
-      await expect.poll(async () => cardIn("waiting", taskA.ref).count()).toBe(1);
-      expect(await cardIn("unattended", taskB.ref).count()).toBe(1);
+      const ball = (ref: string) => card(ref).getAttribute("data-ball");
+      await expect.poll(async () => cardIn("work", taskA.ref).count()).toBe(1);
+      expect(await ball(taskA.ref)).toBe("time");
+      expect(await cardIn("nobody", taskB.ref).count()).toBe(1);
 
-      await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
-      expect((await card(taskB.ref).textContent()) ?? "").toContain("No follow-up scheduled");
+      await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("nobody");
+      expect((await card(taskB.ref).textContent()) ?? "").toContain("Nothing set to bring it back");
       expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Back ");
 
-      // A question belongs to Waiting and never triggers the unattended alert.
-      const waitingColumn = page.locator('section[aria-labelledby="board-column-waiting"]');
+      // A question is under way and never says nobody is on it.
+      const waitingColumn = page.locator('section[aria-labelledby="board-column-work"]');
       await expect.poll(async () => (await waitingColumn.textContent()) ?? "").toContain(taskAsking.ref);
       expect(await liveSlot(taskAsking.ref).count()).toBe(0);
-      expect((await card(taskAsking.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
+      expect((await card(taskAsking.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
 
-      // Human-assigned in_progress Task never triggers the unattended alert.
+      // Human-assigned in_progress Task never says nobody is on it.
       expect(await liveSlot(taskHuman.ref).count()).toBe(0);
 
       // The workroom changes while the Board is open. A PR event has no corresponding Task status change.
       hasPr = true;
       await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh PR evidence." });
-      await expect.poll(() => cardIn("waiting", taskB.ref).count()).toBe(1);
-      expect(await card(taskB.ref).textContent()).toContain("PR #274 · CI/review · last event 2h ago");
+      await expect.poll(() => cardIn("work", taskB.ref).count()).toBe(1);
+      expect(await card(taskB.ref).textContent()).toContain("PR #274 · CI/review");
+      expect(await ball(taskB.ref)).toBe("pr");
       hasPr = false;
       await api("POST", `/api/conversations/${taskB.ref}/messages`, { content: "Refresh after closing." });
-      await expect.poll(() => cardIn("unattended", taskB.ref).count()).toBe(1);
+      await expect.poll(() => cardIn("nobody", taskB.ref).count()).toBe(1);
 
       // Step 2: taskA's wake becomes due -> shows `Due now`.
       wakesPayload = {
@@ -254,9 +258,9 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
         idempotency_key: "t201-refresh-1",
       });
       await expect.poll(async () => (await liveSlot(taskA.ref).textContent()) ?? "").toContain("Due now");
-      // Due is still waiting until a Run starts.
-      expect(await cardIn("running", taskA.ref).count()).toBe(0);
-      expect(await cardIn("waiting", taskA.ref).count()).toBe(1);
+      // Due is still coming back until a Run starts.
+      expect(await ball(taskA.ref)).toBe("time");
+      expect(await cardIn("work", taskA.ref).count()).toBe(1);
 
       // Step 3: Wake fired and queued because task slots are full -> shows `Waiting for a slot`.
       wakesPayload = { wakes: [] };
@@ -281,7 +285,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await page.reload({ waitUntil: "networkidle" });
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("queued");
       expect((await card(taskA.ref).textContent()) ?? "").toContain("Waiting for a slot");
-      expect((await card(taskA.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
+      expect((await card(taskA.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
 
       // Step 4: taskA gets an active running Run -> shows pulsing Working beacon + activity text.
       runsPayload = {
@@ -309,63 +313,55 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("working");
       expect((await card(taskA.ref).textContent()) ?? "").toContain("Running pnpm test");
       expect(await card(taskA.ref).locator('[role="status"]').count()).toBeGreaterThanOrEqual(1);
-      // taskB is still unattended (even with an idle Run).
-      await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
+      // nobody is still on taskB (even with an idle Run).
+      await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("nobody");
 
-      // The stacked groups are one keyboard column. The next column is Waiting.
-      const runningBox = await page.locator("#board-column-running-list").boundingBox();
-      const unattendedBox = await page.locator("#board-column-unattended-list").boundingBox();
-      expect(unattendedBox?.x).toBe(runningBox?.x);
-      expect(unattendedBox?.y).toBeGreaterThan((runningBox?.y ?? 0) + (runningBox?.height ?? 0));
+      // What nobody is on comes above the rest, and the keys step through the desk as one list, top to bottom.
+      const nobodyBox = await page.locator("#board-column-nobody-list").boundingBox();
+      const workBox = await page.locator("#board-column-work-list").boundingBox();
+      expect((nobodyBox?.y ?? 0) + (nobodyBox?.height ?? 0)).toBeLessThanOrEqual(workBox?.y ?? 0);
+      const order = await page.locator("[data-board-desk] [data-task-card]").evaluateAll((links) => links.map((link) => link.getAttribute("data-task-card")));
+      expect(order[0]).toBe(taskB.ref);
+      expect(order.at(-1)).toBe(taskA.ref);
       const focused = () => page.evaluate('document.activeElement?.getAttribute("data-task-card")');
-      await cardIn("running", taskA.ref).focus();
-      await page.keyboard.press("j");
-      await expect.poll(focused).toBe(taskB.ref);
-      await page.keyboard.press("ArrowUp");
+      await cardIn("work", taskA.ref).focus();
+      await page.keyboard.press("k");
+      await expect.poll(focused).toBe(order.at(-2));
+      await page.keyboard.press("ArrowDown");
       await expect.poll(focused).toBe(taskA.ref);
-      await page.keyboard.press("ArrowRight");
-      await expect.poll(focused).toBe(taskAsking.ref);
 
-      // Short landscape windows need a full-height list for each group.
-      await page.setViewportSize({ width: 1280, height: 360 });
-      await expect.poll(async () => (await page.locator("#board-column-unattended-list").boundingBox())?.y).toBe(runningBox?.y);
-      await cardIn("waiting", taskAsking.ref).focus();
-      await page.keyboard.press("ArrowRight");
-      await expect.poll(focused).toBe(taskB.ref);
-      await page.setViewportSize({ width: 1280, height: 800 });
-
-      // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `No follow-up scheduled`.
+      // Step 5a: Query failure on /api/wakes while stale empty `{ wakes: [] }` is cached must suppress `Nothing set to bring it back`.
       wakesMode = "fail";
       await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
         content: "trigger wakes refetch failure",
         idempotency_key: "t201-refresh-2",
       });
       await expect.poll(async () => await liveSlot(taskB.ref).count(), { timeout: 10_000 }).toBe(0);
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
 
-      // Recover wakes -> unattended returns.
+      // Recover wakes -> nobody on it returns.
       wakesMode = "ok";
       await api("POST", `/api/conversations/${encodeURIComponent(`#${workspace.channelName}`)}/messages`, {
         content: "trigger wakes recovery",
         idempotency_key: "t201-refresh-3",
       });
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "", { timeout: 10_000 }).toBe(
-        "unattended",
+        "nobody",
       );
 
-      // Step 5b: Query failure on /api/runs while stale empty `{ runs: [], queued: [] }` is cached must also suppress `No follow-up scheduled`
+      // Step 5b: Query failure on /api/runs while stale empty `{ runs: [], queued: [] }` is cached must also suppress `Nothing set to bring it back`
       // even when TaskDto itself says `queued_wake: null`.
       taskQueuedWakeMode = "null";
       runsPayload = { runs: [], limits: [], queued: [] };
       await page.reload({ waitUntil: "networkidle" });
-      await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("unattended");
+      await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("nobody");
       runsMode = "fail";
       // Trigger live invalidation of ["runs"] via a real runner update (run:status WebSocket frame).
       await api("PATCH", `/api/runners/${workspace.runnerId}`, { task_slots: 4 });
       await expect.poll(async () => await liveSlot(taskB.ref).count(), { timeout: 10_000 }).toBe(0);
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
 
-      // Step 5c: Older server omitting both `RunsResponse.queued` and `TaskDto.queued_wake` must not raise `No follow-up scheduled`.
+      // Step 5c: Older server omitting both `RunsResponse.queued` and `TaskDto.queued_wake` must not raise `Nothing set to bring it back`.
       runsMode = "omit-queued";
       runsPayload = {
         runs: [
@@ -391,7 +387,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await page.reload({ waitUntil: "networkidle" });
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("working");
       expect(await liveSlot(taskB.ref).count()).toBe(0);
-      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("No follow-up scheduled");
+      expect((await card(taskB.ref).textContent()) ?? "").not.toContain("Nothing set to bring it back");
     } finally {
       // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
       await page.unrouteAll({ behavior: "ignoreErrors" });
@@ -399,7 +395,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     }
   }, 35_000);
 
-  it("puts a question to an agent under Running while that agent works on it, and folds routine work under Back later (D-166)", async ({
+  it("says a question to an agent is worked on while that agent works on it, and folds routine work under Back later (D-166)", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const helper = "helper891";
@@ -449,39 +445,42 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const cardIn = (column: string, ref: string) => page.locator(`section[aria-labelledby="board-column-${column}"] [data-task-card="${ref}"]`);
       const card = (ref: string) => page.locator("li").filter({ has: page.locator(`[data-task-card="${ref}"]`) });
 
-      // Nobody works on the question: it waits, handed to the agent it asks.
-      await expect.poll(() => cardIn("waiting", handed.ref).count()).toBe(1);
-      expect(await card(handed.ref).textContent()).toContain(`Handed to @${helper} · not working on it now`);
+      const ball = (ref: string) => card(ref).getAttribute("data-ball");
 
-      // The routine Task folds under Waiting, out of its cards, and says when it comes back.
-      const fold = page.locator('section[aria-labelledby="board-column-waiting"] details[data-later-fold]');
+      // Nobody works on the question: it waits on the agent it asks, saying what was asked.
+      await expect.poll(() => cardIn("work", handed.ref).count()).toBe(1);
+      expect(await ball(handed.ref)).toBe("agent");
+      expect(await card(handed.ref).textContent()).toContain("Can you check the numbers?");
+      expect(await card(handed.ref).textContent()).toContain(`@${helper}`);
+
+      // The routine Task folds under Back later, out of the lines, and says when it comes back.
+      const fold = page.locator('section[aria-labelledby="board-column-work"] details[data-later-fold]');
       await expect.poll(() => fold.locator("summary").textContent()).toContain("Back later1");
-      expect(await cardIn("waiting", routine.ref).count()).toBe(0);
+      expect(await cardIn("work", routine.ref).count()).toBe(0);
       await fold.locator("summary").click();
       const row = fold.locator(`[data-back-later-target="${routine.ref}"]`);
       expect(await row.textContent()).toContain("Back ");
       expect(await row.textContent()).toContain("every day");
 
-      // The agent it asks starts work in the workroom: the card moves to Running, still saying whose it is and for how long.
+      // The agent it asks starts work in the workroom: the line says it is at work, and on what.
       runs = { ...runs, runs: [helperRun] };
       await page.reload({ waitUntil: "networkidle" });
-      await expect.poll(() => cardIn("running", handed.ref).count()).toBe(1);
+      await expect.poll(() => ball(handed.ref)).toBe("working");
       const text = (await card(handed.ref).textContent()) ?? "";
-      expect(text).toContain(`Handed to @${helper} · working on it`);
-      expect(text).toContain(`@${helper}: Reading the numbers`);
-      expect(text).toContain(`@${workspace.agent.handle}`);
+      expect(text).toContain("Reading the numbers");
+      expect(text).toContain(`@${helper}`);
 
-      // Its Run ends: back in Waiting.
+      // Its Run ends: it waits on that agent again.
       runs = { ...runs, runs: [{ ...helperRun, status: "idle" }] };
       await page.reload({ waitUntil: "networkidle" });
-      await expect.poll(() => cardIn("waiting", handed.ref).count()).toBe(1);
+      await expect.poll(() => ball(handed.ref)).toBe("agent");
     } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
     }
   }, 35_000);
 
-  it("keeps a phone's Board header to a title line and a filter line, with the rarer actions behind More (T-355)", async ({ web: { browser, server, signIn } }) => {
+  it("keeps the phone toolbar on one line until Filters opens and the rarer actions behind More (T-355, T-1079)", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     const page = await context.newPage();
     try {
@@ -491,16 +490,24 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const title = header.getByRole("heading", { name: "Board" });
       const more = header.getByRole("button", { name: "More Board actions" });
       await more.waitFor();
+      const filters = header.getByRole("button", { name: "Filters", exact: true });
       const titleY = centerY(await title.boundingBox());
-      for (const control of [header.getByRole("button", { name: /^Waiting on me/ }), header.getByRole("button", { name: "New Task" }), more]) {
+      for (const control of [filters, header.getByRole("button", { name: /^For me/ }), header.getByRole("button", { name: "New Task" }), more]) {
         expect(Math.abs((centerY(await control.boundingBox())) - titleY)).toBeLessThanOrEqual(2);
       }
+      expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(46);
+      expect(await header.getByRole("combobox").count()).toBe(0);
+      expect(await filters.getAttribute("aria-expanded")).toBe("false");
+      await filters.tap();
+      expect(await filters.getAttribute("aria-expanded")).toBe("true");
       const filterY = centerY(await header.getByRole("combobox", { name: "Filter Tasks by assignee" }).boundingBox());
       expect(filterY - titleY).toBeGreaterThan(20);
       expect(Math.abs((centerY(await header.getByRole("combobox", { name: "Filter Tasks by Home channel" }).boundingBox())) - filterY)).toBeLessThanOrEqual(2);
       expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(84);
       expect(await header.getByRole("link", { name: "Collab" }).isVisible()).toBe(false);
 
+      await filters.tap();
+      expect(await header.getByRole("combobox").count()).toBe(0);
       await more.click();
       await page.getByRole("menuitem", { name: "Collab" }).click();
       await expect.poll(() => page.evaluate("location.hash")).toBe("#/collab");
@@ -509,26 +516,86 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     }
   }, 60_000);
 
-  it("gives a phone one nearly screen-wide column of cards at a time and shrinks empty ones to a rail (T-328)", async ({ web: { browser, server, signIn } }) => {
+  it("gives a phone the desk at full width, each Task a line saying who has it and what it waits on (T-328, T-1013)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "A long title that needs the width of the phone and room for a second line",
+      assignee: workspace.agent.handle,
+    });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_on: "external", waiting_note: "Waiting for the host." });
+    await api("POST", `/api/conversations/${task.ref}/messages`, { content: "The host will check tomorrow." }, workspace.agent.token);
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     const page = await context.newPage();
     try {
       await signIn(page);
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-      const columns = page.locator('section[aria-labelledby^="board-column-"]');
-      await columns.first().waitFor();
-      let full = 0;
-      for (const column of await columns.all()) {
-        const width = (await column.boundingBox())?.width ?? 0;
-        if ((await column.locator("[data-task-card]").count()) === 0) {
-          expect(width).toBeLessThanOrEqual(48);
-        } else {
-          full += 1;
-          expect(width).toBeGreaterThan(280);
-          expect(width).toBeLessThanOrEqual(320);
-        }
+      const line = page.locator("li").filter({ has: page.locator(`[data-task-card="${task.ref}"]`) });
+      await line.waitFor();
+      for (const section of await page.locator("[data-board-desk] section").all()) {
+        expect((await section.boundingBox())?.width ?? 0).toBeGreaterThan(330);
       }
-      expect(full).toBeGreaterThan(0);
+      expect(await line.textContent()).toContain("Waiting for the host.");
+      expect(await line.textContent()).toContain("Waiting outside Pier");
+      const title = line.locator("[data-task-card]");
+      expect((await title.boundingBox())?.width).toBeGreaterThan(330);
+      expect((await title.boundingBox())?.height).toBeGreaterThan(30);
+      expect(await title.evaluate((a) => a.scrollHeight <= a.clientHeight + 1)).toBe(true);
+      // Nothing scrolls sideways.
+      expect(await page.locator("[data-board-desk]").evaluate((desk) => desk.scrollWidth <= desk.clientWidth)).toBe(true);
+      // Even below a clamped title, the metadata belongs to the same touch target.
+      const badge = await line.locator('[aria-label*="unread"]').boundingBox();
+      if (badge === null) throw new Error("The unread count should be visible.");
+      await page.touchscreen.tap(badge.x + badge.width / 2, badge.y + badge.height / 2);
+      await page.waitForURL(`**/#/board?task=${task.ref}`);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+
+  it("keeps the full count and active filters visible when no requests match on a phone", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Which day?", assignee: workspace.agent.handle });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, workspace.agent.token);
+    await api("PATCH", `/api/tasks/${task.ref}`, {
+      status: "waiting",
+      waiting_on: "answer",
+      waiting_for: workspace.owner.handle,
+      waiting_note: "Which day should we start?",
+      waiting_options: [{ text: "Monday" }, { text: "Tuesday" }],
+    }, workspace.agent.token);
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 320, height: 750 }, isMobile: true, hasTouch: true, colorScheme: "dark" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      const requests = page.locator('[data-desk-section="requests"]');
+      const filters = page.getByRole("button", { name: "Filters", exact: true });
+      const assignee = page.getByRole("combobox", { name: "Filter Tasks by assignee" });
+      const count = page.getByRole("button", { name: "For me 1" });
+      await count.waitFor();
+      expect((await page.locator("main header").first().boundingBox())?.height).toBeLessThanOrEqual(46);
+      await filters.tap();
+      await assignee.tap();
+      await page.getByRole("option", { name: "Nobody's" }).tap();
+      await requests.getByText("No requests in this view.").waitFor();
+      expect(await count.isVisible()).toBe(true);
+      expect(await requests.innerText()).not.toMatch(/Nothing needs you|All clear/);
+      await count.tap();
+      await requests.getByText("No requests in this view.").waitFor();
+      await page.getByRole("button", { name: "Reset" }).tap();
+      await expect.poll(() => filters.evaluate((button) => button.matches(":focus"))).toBe(true);
+      await requests.getByRole("button", { name: "Monday" }).tap();
+      await requests.getByText("Nothing needs you now.").waitFor();
+
+      // A failed waiting list cannot confirm an empty Board, even when the open list loaded.
+      await page.route("**/api/tasks?waiting_for=me*", (route) => route.fulfill({ status: 500, json: { error: "unavailable" } }));
+      await page.reload();
+      await requests.getByText("Some requests may be missing.").waitFor();
+      expect(await requests.innerText()).not.toMatch(/Nothing needs you|All clear/);
     } finally {
       await context.close();
     }

@@ -21,8 +21,10 @@ export const AGENT_DETAILS_ID = "agent-details";
 /** DOM id of the Channel Details panel body, referenced by the channel header `Details` toggle. */
 export const CHANNEL_DETAILS_ID = "channel-details";
 
-const LazyRetryContext = createContext(0);
-let nextLazyGeneration = 0;
+/** One try at loading by one boundary: a new one after a failure loads again. */
+type LazyAttempt = object;
+
+const LazyAttemptContext = createContext<LazyAttempt>({});
 
 /**
  * Wraps a dynamic component import so failed chunk fetches can be retried cleanly without
@@ -32,8 +34,9 @@ export function createLazyComponent<P extends object>(
   load: () => Promise<ComponentType<P>>,
 ): ComponentType<P> {
   const loader = createRetryableLoader(load);
-  let generationForLazy = -1;
-  let LazyComponent: ComponentType<P> | undefined;
+  // Each boundary keeps its own. Sharing one, two boundaries waiting for the same chunk would replace each other's on
+  // every render, so neither would see that it failed, and both would ask for it again without end.
+  const lazyByAttempt = new WeakMap<LazyAttempt, ComponentType<P>>();
 
   return function RetryableLazyView(props: P) {
     const loaded = loader.getLoaded();
@@ -41,12 +44,12 @@ export function createLazyComponent<P extends object>(
       const Resolved = loaded;
       return <Resolved {...props} />;
     }
-    const generation = useContext(LazyRetryContext);
-    if (LazyComponent === undefined || generation !== generationForLazy) {
-      generationForLazy = generation;
-      LazyComponent = lazy(async () => ({ default: await loader.load() }));
+    const attempt = useContext(LazyAttemptContext);
+    let ActiveLazy = lazyByAttempt.get(attempt);
+    if (ActiveLazy === undefined) {
+      ActiveLazy = lazy(async () => ({ default: await loader.load() }));
+      lazyByAttempt.set(attempt, ActiveLazy);
     }
-    const ActiveLazy = LazyComponent;
     return <ActiveLazy {...props} />;
   };
 }
@@ -86,7 +89,7 @@ export interface LazySlotProps {
 
 interface LazyBoundaryState {
   readonly failed: boolean;
-  readonly generation: number;
+  readonly attempt: LazyAttempt;
 }
 
 function LazyFallbackBox({
@@ -145,7 +148,7 @@ function LazyFallbackBox({
 class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBoundaryState> {
   override state: LazyBoundaryState = {
     failed: false,
-    generation: ++nextLazyGeneration,
+    attempt: {},
   };
 
   static getDerivedStateFromError(): Partial<LazyBoundaryState> {
@@ -159,7 +162,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
   private readonly retry = (): void => {
     this.setState({
       failed: false,
-      generation: ++nextLazyGeneration,
+      attempt: {},
     });
   };
 
@@ -181,7 +184,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
 
   override render(): ReactNode {
     const { pane, compact = false, quiet = false, label = "this view", loadingLabel = "Loading…", children } = this.props;
-    const { failed, generation } = this.state;
+    const { failed, attempt } = this.state;
 
     const wrapInPane = (content: ReactNode): ReactNode =>
       pane === undefined ? (
@@ -217,9 +220,9 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
     );
 
     return (
-      <LazyRetryContext value={generation}>
+      <LazyAttemptContext value={attempt}>
         <Suspense fallback={wrapInPane(loadingNode)}>{children}</Suspense>
-      </LazyRetryContext>
+      </LazyAttemptContext>
     );
   }
 }
@@ -227,7 +230,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
 /**
  * Suspends a lazy view or secondary panel and renders a recoverable error state if its chunk fails to load.
  * Keying the boundary on `resetKey` ensures switching views immediately unmounts the previous subtree even
- * while the incoming chunk suspends, and gives every new view a fresh retry generation.
+ * while the incoming chunk suspends, and gives every new view a fresh attempt.
  */
 export function LazySlot({ resetKey, ...rest }: LazySlotProps) {
   return <LazyBoundary key={resetKey} {...rest} />;

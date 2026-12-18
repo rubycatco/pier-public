@@ -3,16 +3,18 @@
  * quick-filter matching for the narrow-screen (`< 768px`) conversation list (T-150).
  */
 
+import { summarizeThreadTopic } from "@pier/shared/protocol";
 import type {
   ActorKind,
   DocStatus,
   InboxEntry,
   InboxLastMessage,
+  ReadMessagesResponse,
   RunDto,
 } from "@pier/shared/protocol";
 
 import { dmParentOfThread, isDmThreadConversation } from "./routes.ts";
-import { channelBareName, type PinnedSidebarEntry } from "./sidebar.ts";
+import { channelBareName, type PinnedSidebarEntry, type SidebarCollapsedState } from "./sidebar.ts";
 import { compareSidebarPlaces } from "./sidebarOrder.ts";
 import { formatCompactSidebarTime } from "./time.ts";
 
@@ -159,6 +161,38 @@ export function formatMobileConversationPreview(
     return { body };
   }
   return { sender: `${sender}:`, body };
+}
+
+type MobileList = MobileConversationListModel<MobileChannelCandidate, MobileDocCandidate, MobileActorCandidate>;
+
+/** A channel or Doc can be read by immutable conversation id. A DM pin names the other actor. */
+export function pinnedPreviewTarget(entry: MobileList["quietPinned"][number]): string {
+  return entry.kind === "dm" ? `@${entry.actor.handle}` : entry.conversationId;
+}
+
+/**
+ * Only fill the first few rows that the inbox does not cover. The limit is shared across expanded
+ * sections so a long list cannot turn into a request per channel. Filtering and Active use the inbox.
+ */
+export function mobilePreviewTargets(
+  { quietPinned, quietChannels }: Pick<MobileList, "quietPinned" | "quietChannels">,
+  collapsed: SidebarCollapsedState,
+): string[] {
+  const limit = 8;
+  const pins = collapsed.pinned ? [] : quietPinned.slice(0, limit).map(pinnedPreviewTarget);
+  return collapsed.channels ? pins : pins.concat(quietChannels.slice(0, limit - pins.length).map((channel) => channel.id));
+}
+
+/** Keep only the plain-text line and its time, plus the conversation id for live updates to a pinned DM. */
+export function mobilePreviewOf({ conversation, messages }: Pick<ReadMessagesResponse, "conversation" | "messages">) {
+  const message = messages.at(-1);
+  const id = conversation.id;
+  if (message === undefined || conversation.archived_at != null) return { id };
+  const preview = formatMobileConversationPreview(
+    { ...message, text: summarizeThreadTopic(message.content, 100) ?? "" },
+    { dmHandle: conversation.kind === "dm" ? conversation.target.slice(1) : undefined },
+  );
+  return { id, preview, at: message.created_at };
 }
 
 /**
@@ -315,6 +349,10 @@ export function buildMobileConversationListModel<
     timeZone,
   } = input;
 
+  const inboxPreview = (entry: MobileInboxLookupEntry | undefined, dmHandle?: string) => ({
+    preview: formatMobileConversationPreview(entry?.last_message, { dmHandle }),
+    timeLabel: formatCompactSidebarTime(entry?.last_chat_at, now, timeZone),
+  });
   const normalizedQuery = query.trim().toLowerCase();
   const filtering = normalizedQuery !== "";
 
@@ -331,8 +369,7 @@ export function buildMobileConversationListModel<
           pinned: true,
           unread: unreadOf(inboxEntry),
           working: channelWorking.get(entry.channel.id),
-          preview: formatMobileConversationPreview(inboxEntry?.last_message),
-          timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+          ...inboxPreview(inboxEntry),
         });
       } else if (entry.kind === "doc") {
         if (!matchesDocQuery(entry.doc, normalizedQuery)) continue;
@@ -341,8 +378,7 @@ export function buildMobileConversationListModel<
           doc: entry.doc,
           unread: unreadOf(inboxEntry),
           working: channelWorking.get(entry.doc.conversation_id),
-          preview: formatMobileConversationPreview(inboxEntry?.last_message),
-          timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+          ...inboxPreview(inboxEntry),
         });
       }
     }
@@ -355,8 +391,7 @@ export function buildMobileConversationListModel<
         pinned: false,
         unread: unreadOf(inboxEntry),
         working: channelWorking.get(channel.id),
-        preview: formatMobileConversationPreview(inboxEntry?.last_message),
-        timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+        ...inboxPreview(inboxEntry),
       });
     }
 
@@ -370,8 +405,7 @@ export function buildMobileConversationListModel<
           actor,
           unread: unreadOf(inboxEntry),
           working,
-          preview: formatMobileConversationPreview(inboxEntry?.last_message, { dmHandle: actor.handle }),
-          timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+          ...inboxPreview(inboxEntry, actor.handle),
         };
       })
       .toSorted((a, b) => {
@@ -413,8 +447,7 @@ export function buildMobileConversationListModel<
           channel,
           unread,
           working,
-          preview: formatMobileConversationPreview(inboxEntry?.last_message),
-          timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+          ...inboxPreview(inboxEntry),
           lastChatAt: inboxEntry?.last_chat_at ?? null,
         });
       } else {
@@ -433,8 +466,7 @@ export function buildMobileConversationListModel<
           doc,
           unread,
           working,
-          preview: formatMobileConversationPreview(inboxEntry?.last_message),
-          timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+          ...inboxPreview(inboxEntry),
           lastChatAt: inboxEntry?.last_chat_at ?? null,
         });
       } else {
@@ -457,8 +489,7 @@ export function buildMobileConversationListModel<
           actor,
           unread,
           working: dmWork ?? anyWork,
-          preview: formatMobileConversationPreview(inboxEntry?.last_message, { dmHandle: actor.handle }),
-          timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+          ...inboxPreview(inboxEntry, actor.handle),
           lastChatAt: inboxEntry?.last_chat_at ?? null,
         });
       } else {
@@ -480,8 +511,7 @@ export function buildMobileConversationListModel<
         channel,
         unread,
         working,
-        preview: formatMobileConversationPreview(inboxEntry?.last_message),
-        timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+        ...inboxPreview(inboxEntry),
         lastChatAt: inboxEntry?.last_chat_at ?? null,
       });
     } else {
@@ -507,8 +537,7 @@ export function buildMobileConversationListModel<
         actor,
         unread,
         working: dmWork ?? anyWork,
-        preview: formatMobileConversationPreview(inboxEntry?.last_message, { dmHandle: actor.handle }),
-        timeLabel: formatCompactSidebarTime(inboxEntry?.last_chat_at, now, timeZone),
+        ...inboxPreview(inboxEntry, actor.handle),
         lastChatAt: inboxEntry?.last_chat_at ?? null,
       });
     }

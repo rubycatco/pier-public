@@ -48,6 +48,7 @@ import {
   ownMessageReceipts,
   thinkingInThread,
 } from "../messages/receipts.ts";
+import { withoutReopened } from "../messages/threadPreviews.ts";
 import {
   describeThreadLink,
   threadWorkNotOnAvatars,
@@ -66,6 +67,8 @@ import {
   type Timeline,
 } from "../messages/timeline.ts";
 import { hashForTarget, navigateHash } from "../routes.ts";
+import { liveRequests } from "../messages/ownerRequests.ts";
+import { LiveRequestsContext, RequestFooter } from "./RequestCard.tsx";
 import { mayAnswer, mayDecideApproval } from "../tasks/board.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
@@ -89,6 +92,7 @@ import { useSaveActions } from "./savedActions.ts";
 import {
   messageOf,
   useCoarsePointer,
+  useCompactViewport,
   useDisplayTimeZone,
   useInbox,
   usePageVisible,
@@ -97,7 +101,8 @@ import {
 } from "./session.ts";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
-import { FollowUpRow, showsFollowUp } from "./FollowUpRow.tsx";
+import { canceledReminder } from "../messages/followUps.ts";
+import { CanceledReminder, FollowUpRow, showsFollowUp } from "./FollowUpRow.tsx";
 import { ActivitySummary, flashRow, ReleaseRow, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
@@ -121,7 +126,7 @@ function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): b
 /** Threads under the messages of a channel: reply counts, unread signals, active Runs, and how to open one. */
 export interface ThreadControls {
   counts(message: MessageDto): ThreadReplyCounts;
-  inbox?(seq: number): Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined;
+  inbox?(seq: number): InboxEntry | undefined;
   working?(seq: number): ThreadWorkingSummary | undefined;
   /** The thread's newest repliers and last reply time, when `/threads` says. */
   summary?(seq: number): ThreadSummary | undefined;
@@ -368,6 +373,8 @@ function ThreadWorkingIndicator({
 
 function EventRow({
   entry,
+  phoneChannel,
+  locate,
   onUserBodyResize,
   debugOpen,
   onDebug,
@@ -376,6 +383,8 @@ function EventRow({
   onTouchSelect,
 }: {
   readonly entry: EventEntry;
+  readonly phoneChannel?: boolean | undefined;
+  readonly locate?: LocateMessageRequest | undefined;
   readonly onUserBodyResize: () => void;
   readonly debugOpen: boolean;
   readonly onDebug: MessageDebugHandler | undefined;
@@ -385,7 +394,9 @@ function EventRow({
 }) {
   // What the system says about a conversation: a mention joining someone, a Task transition, a Doc version, a due pier wake, a Run that failed.
   const { message, failure, wait, release } = entry;
-  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize);
+  const reminder = phoneChannel ? canceledReminder(entry.follow) : undefined;
+  const reveal = reminder && locate && (locate.seq === message.conv_seq || locate.seq === entry.follow?.absorbedSeq) ? locate.nonce : undefined;
+  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, false, reveal);
   const menu = (
     <MessageMoreMenu
       message={message}
@@ -404,6 +415,13 @@ function EventRow({
         coarsePointer={coarsePointer}
         onUserBodyResize={onUserBodyResize}
       />
+    );
+  }
+  if (reminder) {
+    return (
+      <li ref={anchor} data-conv-seq={message.conv_seq} data-reply-seq={entry.follow?.absorbedSeq} className="px-3">
+        <CanceledReminder reminder={reminder} message={message} expanded={expanded || debugOpen} toggle={toggle} disabled={debugOpen} menu={menu} />
+      </li>
     );
   }
   const join = parseJoinEvent(message.content);
@@ -688,6 +706,8 @@ function ProjectionRow({
 
 function ActivityRow({
   entry,
+  phoneChannel,
+  locate,
   debugMessageId,
   onDebug,
   coarsePointer,
@@ -696,6 +716,8 @@ function ActivityRow({
   onUserBodyResize,
 }: {
   readonly entry: ActivityEntry;
+  readonly phoneChannel?: boolean;
+  readonly locate?: LocateMessageRequest | undefined;
   readonly debugMessageId: string | undefined;
   readonly onDebug: MessageDebugHandler | undefined;
   readonly coarsePointer: boolean;
@@ -719,6 +741,8 @@ function ActivityRow({
   ) : (
     <EventRow
       entry={entry}
+      phoneChannel={phoneChannel}
+      locate={locate}
       onUserBodyResize={onUserBodyResize}
       debugOpen={debugOpen}
       onDebug={onDebug}
@@ -755,17 +779,10 @@ function ActivityGroupRows({
   readonly onUserBodyResize: () => void;
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
-  const { expanded: open, anchor, toggle } = useActivityFold(onUserBodyResize);
+  const reveal = locate && entries.some((entry) => entry.message.conv_seq === locate.seq) ? locate.nonce : undefined;
+  const { expanded: open, anchor, toggle } = useActivityFold(onUserBodyResize, false, reveal);
   const hasDebug = debugMessageId !== undefined && entries.some((entry) => entry.message.id === debugMessageId);
-  // Unfolded for each link to one of them, until the reader folds them again.
-  const [foldedAfter, setFoldedAfter] = useState<number | undefined>(undefined);
-  const forced = locate !== undefined && foldedAfter !== locate.nonce && entries.some((entry) => entry.message.conv_seq === locate.seq);
-  const expanded = open || hasDebug || forced;
-  const toggleGroup = (): void => {
-    if (!forced) return toggle();
-    setFoldedAfter(locate.nonce);
-    if (open) toggle();
-  };
+  const expanded = open || hasDebug;
   return (
     <>
       <li ref={anchor} data-conv-seq={expanded ? undefined : entries[0]?.message.conv_seq} className="px-3 py-0.5 sm:px-4">
@@ -776,7 +793,7 @@ function ActivityGroupRows({
           latestAt={latestAt}
           expanded={expanded}
           hasDebug={hasDebug}
-          toggle={toggleGroup}
+          toggle={toggle}
         />
       </li>
       {expanded && entries.map((entry) => (
@@ -800,12 +817,14 @@ interface ChatRowProps {
   readonly sender: ActorDto | undefined;
   readonly actors: ReadonlyMap<string, ActorDto>;
   readonly me: Pick<ActorDto, "id" | "handle">;
+  readonly phoneChannel: boolean;
   /** Shown without its sender's name, under the message before it. */
   readonly continued: boolean;
   readonly mentionsMe: boolean;
   readonly myId: string;
   readonly isLatestOwnReceiptMessage: boolean;
   readonly originTasks: readonly TaskDto[] | undefined;
+  readonly tasksByRef: ReadonlyMap<string, TaskDto>;
   readonly threads?: ThreadControls | undefined;
   /** Optional fragment link for copying a link to the enclosing thread when inside `Thread.tsx`. */
   readonly enclosingThreadHash?: string | undefined;
@@ -825,11 +844,13 @@ function ChatRow({
   sender,
   actors,
   me,
+  phoneChannel,
   continued,
   mentionsMe,
   myId,
   isLatestOwnReceiptMessage,
   originTasks,
+  tasksByRef,
   threads,
   enclosingThreadHash,
   located,
@@ -878,6 +899,8 @@ function ChatRow({
   const threadWorking = avatarsShowWork
     ? threadWorkNotOnAvatars(threadWorkingAll, new Set(thinkingInThread(inlineReceipts, threadWorkingAll?.runIds).keys()))
     : threadWorkingAll;
+  const listedSummary = threads?.summary?.(message.conv_seq);
+  const threadSummary = listedSummary && { ...listedSummary, preview: withoutReopened(listedSummary.preview, tasksByRef) };
   const threadPresentation =
     threads === undefined
       ? undefined
@@ -887,6 +910,7 @@ function ChatRow({
           open: threadOpen,
           hasOriginTasks,
           hasWorkingRun: threadWorkingAll !== undefined,
+          hasReport: threadSummary?.preview?.report !== undefined,
         });
   const isStarterThread = threads !== undefined && threads.readOnly !== true && threadPresentation?.tone === "starter";
   const threadHref = threads?.href(message.conv_seq);
@@ -902,7 +926,7 @@ function ChatRow({
       : enclosingThreadHash !== undefined
         ? { hash: enclosingThreadHash, label: "Copy thread link" }
         : undefined;
-  // On a phone a message with replies opens its thread wherever it is tapped (T-655); its menu sits beside the reply bar.
+  // On a phone a message with replies opens its thread wherever it is tapped (T-655).
   const showTouchActionRow =
     coarsePointer && (touchSelected || menuSelected) && (isStarterThread || continued) && !hasPersistentThreadLink;
   const tapOpensThread = coarsePointer && hasPersistentThreadLink;
@@ -917,19 +941,40 @@ function ChatRow({
           else onTouchSelect?.(message.conv_seq);
         }
       : undefined;
-  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || inlineReceipts !== undefined;
+  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || (!phoneChannel && inlineReceipts !== undefined);
+  const receipts = inlineReceipts !== undefined && (
+    <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} />
+  );
+
+  const avatar = !continued && (
+    <MemberFingerPopover
+      handle={message.sender_handle}
+      actor={sender}
+      fallbackKind={agent ? "agent" : "human"}
+      triggerProps={{
+        tabIndex: -1,
+        "aria-label": fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
+        title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
+        "data-finger-avatar-trigger": message.sender_handle,
+        className: `shrink-0 cursor-pointer self-start ${agent ? "rounded-lg" : "rounded-full"} outline-signal-500 transition-opacity hover:opacity-85 focus-visible:outline-offset-2`,
+      }}
+    >
+      <Avatar handle={message.sender_handle} agent={agent} size={phoneChannel ? "small" : "normal"} seed={sender?.avatar_seed} />
+    </MemberFingerPopover>
+  );
 
   return (
     <li
       ref={rowRef}
       data-conv-seq={message.conv_seq}
+      data-phone-topic={phoneChannel || undefined}
       data-message-located={located ? "true" : undefined}
       onClick={onRowClick}
       className={`group relative flex gap-2.5 px-3 transition-colors sm:gap-3 sm:px-4 ${
         continued ? (hasPersistentFooter ? "pt-0.5 pb-2" : "py-0.5") : "pt-2.5 pb-1.5 sm:py-2.5"
       } ${highlight}`}
     >
-      {continued ? (
+      {!phoneChannel && (continued ? (
         <span className="flex w-9 shrink-0 items-start justify-end pt-0.5 select-none">
           <time
             dateTime={message.created_at}
@@ -943,25 +988,11 @@ function ChatRow({
             {formatHourMinute(message.created_at)}
           </time>
         </span>
-      ) : (
-        <MemberFingerPopover
-          handle={message.sender_handle}
-          actor={sender}
-          fallbackKind={agent ? "agent" : "human"}
-          triggerProps={{
-            tabIndex: -1,
-            "aria-label": fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
-            title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
-            "data-finger-avatar-trigger": message.sender_handle,
-            className: `shrink-0 cursor-pointer self-start ${agent ? "rounded-lg" : "rounded-full"} outline-signal-500 transition-opacity hover:opacity-85 focus-visible:outline-offset-2`,
-          }}
-        >
-          <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
-        </MemberFingerPopover>
-      )}
+      ) : avatar)}
       <div className="min-w-0 flex-1">
         {!continued && (
-          <p className="mb-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+          <p className={phoneChannel ? "mb-1 flex min-h-[30px] items-center gap-2" : "mb-0.5 flex flex-wrap items-baseline gap-x-2 gap-y-0.5"}>
+            {phoneChannel && avatar}
             <MemberFingerPopover
               handle={message.sender_handle}
               actor={sender}
@@ -990,8 +1021,9 @@ function ChatRow({
             ) : (
               <MessageTime at={message.created_at} />
             )}
+            {phoneChannel && receipts && <span className="ml-auto flex min-w-0 max-w-[42%] pr-2">{receipts}</span>}
             {coarsePointer && (
-              <span className="ml-auto flex items-center">
+              <span className={`${phoneChannel && receipts ? "" : "ml-auto"} flex shrink-0 items-center`}>
                 <MessageMoreMenu
                   message={message}
                   selected={menuSelected}
@@ -1013,13 +1045,16 @@ function ChatRow({
           rowRef={rowRef}
           onUserResize={onUserBodyResize}
         />
+        {message.request !== undefined && <RequestFooter message={message} />}
         {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined && (
-          <div className="mt-1.5 flex">
+          <div className={phoneChannel ? "mt-2 flex" : "mt-1.5 flex"}>
             <ReplyBar
               seq={message.conv_seq}
               href={threadHref}
               presentation={threadPresentation}
-              summary={threads.summary?.(message.conv_seq)}
+              summary={threadSummary}
+              tasks={tasksByRef}
+              inbox={threads.inbox?.(message.conv_seq)}
               actors={actors}
               open={threadOpen}
               after={coarsePointer && continued ? (
@@ -1042,9 +1077,7 @@ function ChatRow({
               <ThreadWorkingIndicator working={threadWorking} threads={threads} />
             )}
             {hasOriginTasks && <OriginTaskChips tasks={originTasks} myHandle={me.handle} />}
-            {inlineReceipts !== undefined && (
-              <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} />
-            )}
+            {!phoneChannel && receipts}
           </div>
         )}
         {showTouchActionRow && (
@@ -1297,6 +1330,8 @@ export function MessageList({
     setOwnLocate((current) => ({ request: { seq, nonce: Math.min(0, current?.request.nonce ?? 0) - 1 }, over: askedLocate }));
   }, [askedLocate]);
   const coarsePointer = useCoarsePointer();
+  const kind = timeline.conversation?.kind;
+  const phoneChannel = useCompactViewport() && (kind === "channel" || kind === "private");
   const [touchActiveSeq, setTouchActiveSeq] = useState<number | undefined>();
   const toggleTouchActiveSeq = useCallback((seq: number): void => {
     setTouchActiveSeq((prev) => (prev === seq ? undefined : seq));
@@ -1310,6 +1345,8 @@ export function MessageList({
   const closeReceiptsDialog = useCallback((): void => {
     setReceiptsSnapshot(undefined);
   }, []);
+  // How each request to the owner among these messages stands, as decisions and newer requests arrive (T-1027).
+  const liveRequestStates = useMemo(() => liveRequests(timeline.messages), [timeline.messages]);
   const latestReceiptMsgId = useMemo(
     () => latestOwnReceiptMessageId(timeline.messages, myId),
     [timeline.messages, myId],
@@ -1757,6 +1794,7 @@ export function MessageList({
               {timeline.messages.length === 0 ? `Nothing has been said in ${title} yet.` : `This is the start of ${title}.`}
             </div>
           ) : null}
+          <LiveRequestsContext value={liveRequestStates}>
           <ol ref={list} className={fullWidth ? undefined : "mx-auto max-w-5xl"} aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
@@ -1773,11 +1811,13 @@ export function MessageList({
                     sender={actors.get(item.message.sender_id)}
                     actors={actors}
                     me={me}
-                    continued={item.continued}
+                    phoneChannel={phoneChannel}
+                    continued={item.continued && !phoneChannel}
                     mentionsMe={item.message.mentions.includes(myId)}
                     myId={myId}
                     isLatestOwnReceiptMessage={item.message.id === latestReceiptMsgId}
                     originTasks={visibleOriginTasks(tasksByOrigin.get(item.message.id), items[index + 1])}
+                    tasksByRef={tasksByRef}
                     threads={threads}
                     enclosingThreadHash={enclosingThreadHash}
                     located={locatedSeq === item.message.conv_seq}
@@ -1794,6 +1834,8 @@ export function MessageList({
                   <ActivityRow
                     key={item.entry.message.id}
                     entry={item.entry}
+                    phoneChannel={phoneChannel}
+                    locate={locateRequest}
                     onUserBodyResize={onUserBodyResize}
                     debugMessageId={debugMessageId}
                     onDebug={onDebug}
@@ -1844,6 +1886,7 @@ export function MessageList({
               return out;
             })}
           </ol>
+          </LiveRequestsContext>
         </div>
         {!atBottom && (
           <button

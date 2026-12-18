@@ -58,6 +58,7 @@ import {
   type LaterResponse,
   type UpdateAgentBody,
   type UpdateRunnerBody,
+  type BackgroundOutputResponse,
   type BackgroundProcessesResponse,
   type ApiErrorCode,
   type ApiErrorResponse,
@@ -86,6 +87,8 @@ import {
   type SubmitDocBody,
   type TaskAnswerBody,
   type TaskDecisionBody,
+  type RequestDecisionBody,
+  type RequestDecisionResponse,
   type TaskWaitingActionReviewResponse,
   type SubmitDocResponse,
   type InboxReadKind,
@@ -301,6 +304,8 @@ export interface Api {
   background(): Promise<BackgroundProcessesResponse>;
   /** Asks the process's machine to stop it and everything it started. */
   stopBackground(id: string): Promise<unknown>;
+  /** The last `lines` lines a background process wrote, read from its machine. */
+  backgroundOutput(id: string, lines: number): Promise<BackgroundOutputResponse>;
   messages(target: string, page: PageQuery): Promise<ReadMessagesResponse>;
   /** Sending again with the same key stores nothing new, so a send whose answer was lost can be repeated. */
   send(target: string, content: string, idempotencyKey: string): Promise<SendMessageResponse>;
@@ -363,6 +368,8 @@ export interface Api {
   answerTask(ref: string, body: TaskAnswerBody): Promise<TaskResponse>;
   /** Approves, or declines, what the Task waits for; either way it goes back to work. */
   decideTask(ref: string, verb: "approve" | "decline", body: TaskDecisionBody): Promise<TaskResponse>;
+  /** For the owner: approves, or declines, a request asked in a message (T-1027); the decision is said under it. */
+  decideRequest(messageId: string, verb: "approve" | "decline", body: RequestDecisionBody): Promise<RequestDecisionResponse>;
   /** For the owner: what the request a Task waits for holds, such as the Docs a request to publish names. */
   taskWaitingAction(ref: string): Promise<TaskWaitingActionReviewResponse>;
   /**
@@ -622,6 +629,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     cancelWake: (number) => call("POST", `/api/wakes/${number}/cancel`, {}),
     background: () => call("GET", "/api/background"),
     stopBackground: (id) => call("POST", `/api/background/${encodeURIComponent(id)}/stop`, {}),
+    backgroundOutput: (id, lines) => call("GET", `/api/background/${encodeURIComponent(id)}/output?lines=${lines}`),
     messages(target, page) {
       const query = new URLSearchParams({ peek: "true", limit: String(page.limit) });
       if (page.after !== undefined) query.set("after", String(page.after));
@@ -689,6 +697,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
     answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
     decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
+    decideRequest: (messageId, verb, body) => call("POST", `/api/messages/${encodeURIComponent(messageId)}/${verb}`, body),
     taskWaitingAction: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/waiting-action`),
     docs(query) {
       const params = new URLSearchParams();

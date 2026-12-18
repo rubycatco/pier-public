@@ -25,7 +25,7 @@ import "./computerCards.css";
 
 interface Work {
   readonly usage: readonly CachedRuntimeUsageDto[];
-  readonly agents: readonly ManagedAgentDto[];
+  readonly agents: readonly ManagedAgentDto[] | undefined;
   readonly runs: readonly RunDto[] | undefined;
   readonly queued: readonly QueuedWakeDto[];
   readonly limits: readonly CredentialLimitDto[];
@@ -35,31 +35,27 @@ interface Work {
 type Reading = ReturnType<typeof comparisonRows>[number];
 type Seeds = ReadonlyMap<string, string | null | undefined>;
 
-/**
- * One card per computer (T-744, replacing T-707's list under T-708's map): its state and what needs a hand at the
- * top, memory and disk, then each runtime with its Task slots, weekly quota and agents. Side by side when there is
- * room, one under another on a phone; nothing scrolls sideways.
- */
+/** Each computer keeps its readings and the agents on each runtime together, including in a narrow split view. */
 export function ComputerCards({
   runners,
   onFilterAgentsByComputer,
   ...work
 }: Work & { readonly runners: readonly RunnerDto[]; onFilterAgentsByComputer(runnerId: string): void }) {
   const { agents, runs, queued } = work;
-  const map = useMemo(() => buildComputerMap({ runners, agents, runs, queued }), [runners, agents, runs, queued]);
+  const map = useMemo(() => buildComputerMap({ runners, agents: agents ?? [], runs, queued }), [runners, agents, runs, queued]);
   const seeds = useSeeds();
-  const anyone = map.computers.some((computer) => computer.agentCount > 0) || map.unplaced.length > 0;
+  const anyone = map.computers.some((computer) => computer.assignedCount > 0 || computer.atWork > 0) || map.unplaced.length > 0;
 
   return (
     <>
       <ul className="computer-cards">
-        {map.computers.map(({ runner, runtimes, atWork }) => (
+        {map.computers.map(({ runner, runtimes, atWork, assignedCount }) => (
           <ComputerCard
             key={runner.id}
             runner={runner}
             drawn={runtimes}
             atWork={atWork}
-            totalComputers={runners.length}
+            agentCount={agents === undefined ? undefined : assignedCount}
             seeds={seeds}
             work={work}
             onFilterAgents={() => onFilterAgentsByComputer(runner.id)}
@@ -67,7 +63,7 @@ export function ComputerCards({
         ))}
         {map.unplaced.length > 0 && (
           <li className="computer-card">
-            <div className="card-head">
+            <div className="card-computer">
               <h3 className="card-name text-ink-500 dark:text-ink-400">Not on a computer</h3>
             </div>
             <div className="card-runtimes">
@@ -78,7 +74,7 @@ export function ComputerCards({
           </li>
         )}
       </ul>
-      {anyone && (
+      {anyone && runs !== undefined && (
         <p className="card-legend">
           <span><i className="card-dot at-work" aria-hidden="true" />At work</span>
           <span><i className="card-dot waiting" aria-hidden="true" />Waiting</span>
@@ -97,7 +93,7 @@ function ComputerCard({
   runner,
   drawn,
   atWork,
-  totalComputers,
+  agentCount,
   seeds,
   work: { usage, agents, runs, queued, limits, nowMs },
   onFilterAgents,
@@ -105,7 +101,7 @@ function ComputerCard({
   readonly runner: RunnerDto;
   readonly drawn: readonly MapRuntime[];
   readonly atWork: number;
-  readonly totalComputers: number;
+  readonly agentCount: number | undefined;
   readonly seeds: Seeds;
   readonly work: Work;
   onFilterAgents(): void;
@@ -130,50 +126,62 @@ function ComputerCard({
   const detailHref = managePaneHash(pane.base, "computer", runner.id);
   const limitsHref = managePaneHash(pane.base, "limits", runner.id);
   const selected = pane.manage?.id === runner.id && (pane.manage.kind === "computer" || pane.manage.kind === "limits");
-  const agentCount = runner.agents.length;
-  const agentCountText = agentCount === 0 ? "No agents" : `${agentCount} ${agentCount === 1 ? "agent" : "agents"}`;
   const note = !runner.online ? status.detail : runner.speaks === false ? "Cannot take work" : null;
 
   return (
     <li className={`computer-card ${runner.online ? "" : "offline"} ${selected ? "selected" : ""}`}>
-      <div className="card-head">
-        <h3 className="card-name">
-          <button
-            type="button"
-            aria-label={`Details of ${runner.name}`}
-            aria-description={status.detail}
-            aria-expanded={selected && pane.manage?.kind === "computer"}
-            title={status.detail}
-            onClick={(event) => pane.show(detailHref, event.currentTarget)}
-          >
-            <span aria-hidden="true" className={`card-status ${online ? "online" : status.dotTone === "amber" ? "amber" : ""}`} />
-            <span className="min-w-0 wrap-anywhere">{runner.name}</span>
-            <Icon name="next" className="size-4 shrink-0 text-ink-400" />
-          </button>
-        </h3>
-        <span className="card-activity">
-          {!online ? (
-            <strong className="warning"><Warning />{status.label}</strong>
-          ) : atWork > 0 ? (
-            <strong className="at-work">{atWork} at work</strong>
+      <div className="card-computer">
+        <div className="card-head">
+          <h3 className="card-name">
+            <button
+              type="button"
+              aria-label={`Details of ${runner.name}`}
+              aria-description={status.detail}
+              aria-expanded={selected && pane.manage?.kind === "computer"}
+              title={status.detail}
+              onClick={(event) => pane.show(detailHref, event.currentTarget)}
+            >
+              <span aria-hidden="true" className={`card-status ${online ? "online" : status.dotTone === "amber" ? "amber" : ""}`} />
+              <span className="min-w-0 wrap-anywhere">{runner.name}</span>
+              <Icon name="next" className="size-4 shrink-0 text-ink-400" />
+            </button>
+          </h3>
+          <span className="card-activity">
+            {!online ? (
+              <strong className="warning"><Warning />{status.label}</strong>
+            ) : atWork > 0 ? (
+              <strong className="at-work">{atWork} at work</strong>
+            ) : (
+              <span>{runs === undefined ? status.label : "Idle"}</span>
+            )}
+          </span>
+        </div>
+        <div className="card-sub">
+          {agentCount !== undefined && agentCount > 0 ? (
+            <button type="button" onClick={onFilterAgents} aria-label={`Filter agents on ${runner.name} (${agentCount})`} className={LINK}>
+              {agentCount} {agentCount === 1 ? "agent" : "agents"}
+            </button>
           ) : (
-            <span>{runs === undefined ? "—" : "Idle"}</span>
+            agentCount === 0 && <span>No agents</span>
           )}
-        </span>
+          {slots.queuedCount > 0 && <span className="waiting-count">{slots.queuedCount} waiting</span>}
+          {runner.runtimes !== null && (
+            <button
+              type="button"
+              className="card-limits"
+              aria-label={`Account limits on ${runner.name}`}
+              aria-expanded={selected && pane.manage?.kind === "limits"}
+              title={`Account limits on ${runner.name}`}
+              onClick={(event) => pane.show(limitsHref, event.currentTarget)}
+            >
+              Account limits<Icon name="next" className="size-3.5" />
+            </button>
+          )}
+        </div>
+        {note !== null && <p className="card-note">{note}</p>}
+        <Marks name={runner.name} items={marks.computer} className="card-marks" />
+        <Readings machine={machine} />
       </div>
-      <div className="card-sub">
-        {totalComputers > 1 && agentCount > 0 ? (
-          <button type="button" onClick={onFilterAgents} aria-label={`Filter agents on ${runner.name} (${agentCount})`} className={LINK}>
-            {agentCountText}
-          </button>
-        ) : (
-          <span>{agentCountText}</span>
-        )}
-        {slots.queuedCount > 0 && <span className="waiting-count">{slots.queuedCount} waiting</span>}
-        {note !== null && <span>{note}</span>}
-      </div>
-      <Marks name={runner.name} items={marks.computer} className="card-marks" />
-      <Readings machine={machine} />
       {runtimes.length > 0 && (
         <div className="card-runtimes">
           {runtimes.map(({ runtime, label, agents: placed, reading }) => (
@@ -189,18 +197,6 @@ function ComputerCard({
             />
           ))}
         </div>
-      )}
-      {runner.runtimes !== null && (
-        <button
-          type="button"
-          className="card-limits"
-          aria-label={`Account limits on ${runner.name}`}
-          aria-expanded={selected && pane.manage?.kind === "limits"}
-          title={`Account limits on ${runner.name}`}
-          onClick={(event) => pane.show(limitsHref, event.currentTarget)}
-        >
-          Account limits<Icon name="next" className="size-3.5" />
-        </button>
       )}
       {runner.pause !== null && <Paused runner={runner} runs={runs} />}
     </li>
@@ -238,7 +234,7 @@ function Clock() {
   return <ClockIcon aria-hidden="true" className="size-3 shrink-0" />;
 }
 
-/** A runtime: Task slots on its first line, its weekly quota under it, then its agents. */
+/** Slots and quota share the first line when there is room. The agents on this runtime follow. */
 function RuntimeBlock({
   runtime,
   label,
@@ -269,13 +265,10 @@ function RuntimeBlock({
           <span className="min-w-0 wrap-anywhere">{label}</span>
         </span>
         {slots && (
-          <>
-            <Meter ratio={slots.ratio} tone={slots.full ? "low" : "slots"} />
-            <span className={`card-value slot-count ${slots.full ? "warning" : slots.used ? "at-work" : ""}`} title="Task slots in use of this computer's cap">
-              <span className="sr-only">Task slots </span><b>{slots.used}</b> / {slots.cap}
-              <span className="slot-word" aria-hidden="true">{" "}slots</span>
-            </span>
-          </>
+          <span className={`card-value slot-count ${slots.full ? "warning" : slots.used ? "at-work" : ""}`} title="Task slots in use of this computer's cap">
+            <span className="sr-only">Task slots </span><b>{slots.used}</b> / {slots.cap}
+            <span aria-hidden="true"> slots</span>
+          </span>
         )}
       </div>
       {(quota !== undefined || gap !== undefined || age !== undefined) && (
@@ -286,7 +279,7 @@ function RuntimeBlock({
               <span className="quota-left"><span className="sr-only">Weekly quota </span>{quota.remaining} left</span>
               <span>this week</span>
               {quota.reset !== "—" && (
-                <span title={quota.resetAt && formatTime(quota.resetAt)}>· resets in {quota.reset}</span>
+                <span className="card-reset" title={quota.resetAt && formatTime(quota.resetAt)}>· resets in {quota.reset}</span>
               )}
             </>
           ) : gap !== undefined ? (
@@ -310,14 +303,14 @@ function RuntimeBlock({
 function AgentChip({ agent: { handle, atWork, waiting }, seed }: { readonly agent: MapAgent; readonly seed: string | null | undefined }) {
   const pane = usePane();
   const selected = pane.manage?.kind === "agent" && pane.manage.id === handle;
-  const state = atWork > 0 ? `${atWork} at work` : waiting === null ? undefined : waitingText(waiting);
+  const state = [atWork > 0 && `${atWork} at work`, waiting !== null && waitingText(waiting)].filter(Boolean).join(", ");
   return (
     <li>
       <button
         type="button"
         className={`card-agent ${atWork > 0 ? "at-work" : waiting !== null ? "waiting" : ""} ${selected ? "selected" : ""}`}
-        aria-label={`Details of @${handle}${state === undefined ? "" : `, ${state}`}`}
-        title={state === undefined ? `@${handle}` : `@${handle}, ${state}`}
+        aria-label={`Details of @${handle}${state === "" ? "" : `, ${state}`}`}
+        title={state === "" ? `@${handle}` : `@${handle}, ${state}`}
         onClick={(event) => pane.show(managePaneHash(pane.base, "agent", handle), event.currentTarget)}
       >
         <span className="relative shrink-0">
@@ -326,6 +319,7 @@ function AgentChip({ agent: { handle, atWork, waiting }, seed }: { readonly agen
         </span>
         <span className="truncate">{handle}</span>
         {atWork > 1 && <span className="card-times">×{atWork}</span>}
+        {waiting !== null && <span className="card-waiting">waiting</span>}
       </button>
     </li>
   );

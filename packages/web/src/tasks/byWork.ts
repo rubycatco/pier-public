@@ -1,22 +1,21 @@
 /**
  * The Board's By work view (D-166 ③): one row per piece of work, the Doc open Tasks are labelled `outcome=D-n` with,
- * saying first where the ball is. A row is running (●) when an agent is at work on one of its Tasks, waiting (◐) when
- * one waits on someone, something outside Pier, a pull request, a planned return or a Task of other work, and has no
- * next step (○) when none of that holds: nobody runs, nobody is waited on and nothing is scheduled. Rows with no next
- * step come first, then those waiting longest. Nothing here is stored: it reads the Board's own cards.
+ * saying first where the ball is, as each card's `ball` says it (T-1028). A row is running (●) when an agent is at work
+ * on one of its Tasks, waiting (◐) when one waits on anything (Pier's check-in included), and nobody's (○) when any of
+ * its Tasks is on nobody. Rows nobody is on come first, then those waiting longest. Nothing here is stored: it reads the
+ * Board's own cards.
  */
 
-import { outcomeOf, type TaskStatus } from "@pier/shared/protocol";
+import { outcomeOf } from "@pier/shared/protocol";
 
-import { comesBackLater } from "./backLater.ts";
 import type { TaskCard } from "./board.ts";
 import { prLabel, returnLabel, waitAge } from "./liveLabels.ts";
 
 /**
- * `unknown` stands for `none` while the page cannot confirm it: Runs or wakes did not load, or the viewer is an agent,
- * which sees only its own wakes. Absent data is no evidence that nothing is scheduled (as with Unattended).
+ * `unknown` while the page cannot tell whether anything comes back to its Tasks: Runs or wakes did not load, or the
+ * viewer is an agent, which sees only its own wakes (`ball.on` is `unseen`).
  */
-export type WorkBall = "running" | "waiting" | "none" | "unknown";
+export type WorkBall = "running" | "waiting" | "nobody" | "unknown";
 
 /** What one Task of the work does now, in a few words, with when that began for the waiting ones. */
 interface Move {
@@ -39,30 +38,9 @@ export interface WorkRow {
   readonly waitingSince?: number | undefined;
 }
 
-export interface WorkFooter {
-  /** Open Tasks that wait on the signed-in person and were not put off, of any work or none. */
-  readonly onYou: number;
-  /** Open Tasks of no work (no `outcome` label), not in Backlog, not routine and not put off. */
-  readonly standalone: number;
-  /** Of those of no work: Tasks that only wait for their own repeating wake (D-166 ②). */
-  readonly routine: number;
-  /** Of those of no work: Tasks that only wait for one return more than a day away (D-166 ②). */
-  readonly backLater: number;
-}
-
 export interface ByWork {
   readonly rows: readonly WorkRow[];
-  readonly footer: WorkFooter;
 }
-
-const STATUS_WORDS: Readonly<Record<TaskStatus, string>> = {
-  backlog: "in Backlog",
-  todo: "to do",
-  in_progress: "in progress, nobody at work",
-  waiting: "waiting",
-  done: "done",
-  canceled: "canceled",
-};
 
 const lowerFirst = (text: string): string => text.charAt(0).toLowerCase() + text.slice(1);
 const aged = (text: string, age: string | undefined): string => (age === undefined ? text : `${text} · ${age}`);
@@ -72,38 +50,62 @@ function moveOf(card: TaskCard, inWork: ReadonlySet<string>, now: number, zone: 
   const { task } = card;
   const ref = task.ref;
   const age = waitAge(task, now);
-  // As on the Board, a check-in never takes a question away from whoever owes the answer.
-  if (card.waitsOnMe) return { ball: "waiting", text: aged(`${ref} waits on you`, age), since: task.waiting_since ?? task.updated_at };
-  if (task.status === "waiting") {
-    const since = task.waiting_since ?? task.updated_at;
-    if (task.waiting_for_kind === "agent") {
-      const handed = `${ref} handed to @${task.waiting_for ?? "an agent"}`;
-      return card.handedOffAtWork ? { ball: "running", text: `${handed} · working on it` } : { ball: "waiting", text: aged(`${handed} · not working on it now`, age), since };
+  const since = task.waiting_since ?? task.updated_at;
+  switch (card.ball.on) {
+    case "you":
+      return { ball: "waiting", text: aged(`${ref} waits on you`, age), since };
+    case "working":
+      if (task.status === "waiting") return { ball: "running", text: `${ref} handed to @${task.waiting_for ?? "an agent"} · working on it` };
+      return { ball: "running", text: `@${card.activeRun?.agent_handle ?? task.active_run?.agent_handle ?? task.assignee ?? "an agent"} at work on ${ref}` };
+    case "agent":
+      return { ball: "waiting", text: aged(`${ref} handed to @${task.waiting_for ?? "an agent"} · not working on it now`, age), since };
+    case "outside":
+      return { ball: "waiting", text: aged(`${ref} waits outside Pier`, age), since };
+    case "person":
+      if (task.status !== "waiting") return { ball: "waiting", text: `${ref} up to @${task.assignee ?? "someone"}`, since: task.updated_at };
+      if (task.waiting_for === null) return { ball: "waiting", text: aged(`${ref} waits outside Pier`, age), since };
+      return { ball: "waiting", text: aged(`${ref} waits on @${task.waiting_for}${task.waiting_on === "approval" ? " for approval" : ""}`, age), since };
+    case "queue":
+      return { ball: "waiting", text: `${ref} queued for @${card.queued?.agent_handle ?? task.assignee ?? "an agent"}`, since: task.updated_at };
+    case "pr": {
+      const prs = prLabel(task.watched_prs, now);
+      return { ball: "waiting", text: `${ref} ${prs?.name ?? "pull request"} open`, since: task.updated_at };
     }
-    if (task.waiting_on === "external" || task.waiting_for === null) return { ball: "waiting", text: aged(`${ref} waits outside Pier`, age), since };
-    return { ball: "waiting", text: aged(`${ref} waits on @${task.waiting_for}${task.waiting_on === "approval" ? " for approval" : ""}`, age), since };
+    case "task": {
+      const outside = card.heldUpBy.filter((needed) => !inWork.has(needed));
+      if (outside.length === 0) return { ball: "held", text: "" };
+      return { ball: "waiting", text: `${ref} needs ${outside.join(", ")} first`, since: task.updated_at };
+    }
+    case "time": {
+      const wake = card.scheduledWakes[0];
+      if (wake === undefined) return { ball: "waiting", text: `${ref} comes back later`, since: task.updated_at };
+      const back = `${ref} ${lowerFirst(returnLabel(wake, now, zone))}`;
+      return { ball: "waiting", text: (wake.every ?? null) === null ? back : `${back}, repeating`, since: wake.created_at };
+    }
+    // Its agent's turn ended a short while ago: Pier checks in (T-1021), so it is not nobody's yet.
+    case "check_in":
+      return { ball: "waiting", text: `${ref} waits for Pier's check-in`, since: task.quiet_since ?? task.updated_at };
+    case "backlog":
+      return { ball: "waiting", text: `${ref} in Backlog`, since: task.updated_at };
+    case "start":
+      return { ball: "waiting", text: `${ref} to do, @${task.assignee ?? "someone"} to start`, since: task.updated_at };
+    case "owner":
+      return task.status === "todo" ? { ball: "waiting", text: `${ref} to do, no owner`, since: task.updated_at } : { ball: "nobody", text: `${ref} has no owner` };
+    case "unseen":
+      return { ball: "unknown", text: `${ref} with @${task.assignee ?? "someone"}` };
+    case "nobody":
+      return { ball: "nobody", text: `${ref} in progress, nobody on it` };
+    case "closed":
+      return { ball: "held", text: "" };
   }
-  if (card.working) return { ball: "running", text: `@${card.activeRun?.agent_handle ?? task.active_run?.agent_handle ?? task.assignee ?? "an agent"} at work on ${ref}` };
-  if (card.queued !== undefined) return { ball: "waiting", text: `${ref} queued for @${card.queued.agent_handle}`, since: task.updated_at };
-  const wake = card.scheduledWakes[0];
-  if (wake !== undefined) {
-    const back = `${ref} ${lowerFirst(returnLabel(wake, now, zone))}`;
-    return { ball: "waiting", text: (wake.every ?? null) === null ? back : `${back}, repeating`, since: wake.created_at };
-  }
-  const prs = prLabel(task.watched_prs, now);
-  if (prs !== undefined) return { ball: "waiting", text: `${ref} ${prs.name} open`, since: task.updated_at };
-  const outside = card.heldUpBy.filter((needed) => !inWork.has(needed));
-  if (outside.length > 0) return { ball: "waiting", text: `${ref} needs ${outside.join(", ")} first`, since: task.updated_at };
-  if (card.heldUpBy.length > 0) return { ball: "held", text: "" };
-  return { ball: "none", text: `${ref} ${STATUS_WORDS[task.status]}` };
 }
 
 const since = (move: Move): number => (move.since === undefined ? Number.POSITIVE_INFINITY : Date.parse(move.since));
 const docNumber = (doc: string): number => Number(doc.slice(2));
-const BALL_ORDER: Readonly<Record<WorkBall, number>> = { none: 0, waiting: 1, running: 2, unknown: 3 };
+const BALL_ORDER: Readonly<Record<WorkBall, number>> = { nobody: 0, waiting: 1, running: 2, unknown: 3 };
 
 /** One row of work from its open Tasks' cards. */
-function rowOf(doc: string, cards: readonly TaskCard[], now: number, zone: string | undefined, confirmed: boolean): WorkRow {
+function rowOf(doc: string, cards: readonly TaskCard[], now: number, zone: string | undefined): WorkRow {
   const inWork = new Set(cards.map((card) => card.task.ref));
   const moves = cards.map((card) => ({ card, move: moveOf(card, inWork, now, zone) }));
   const of = (ball: Move["ball"]) => moves.filter(({ move }) => move.ball === ball);
@@ -120,17 +122,20 @@ function rowOf(doc: string, cards: readonly TaskCard[], now: number, zone: strin
     byAgent.set(agent, [...(byAgent.get(agent) ?? []), card.task.ref]);
   }
   const waiting = of("waiting").toSorted((one, other) => since(one.move) - since(other.move));
-  const ball: WorkBall = running.length > 0 ? "running" : waiting.length > 0 ? "waiting" : confirmed ? "none" : "unknown";
+  // A Task nobody is on is said first however the rest of its work moves: it is the same Task the desk lists so (T-1028).
+  const nobody = of("nobody");
+  const ball: WorkBall = nobody.length > 0 ? "nobody" : running.length > 0 ? "running" : waiting.length > 0 ? "waiting" : "unknown";
   const oldest = waiting[0] === undefined ? undefined : since(waiting[0].move);
   return {
     doc,
     ball,
     moves: [
+      ...nobody.map(({ move }) => move.text),
       ...[...byAgent].map(([agent, refs]) => `${agent} at work on ${refs.join(", ")}`),
       ...handed,
       ...waiting.map(({ move }) => move.text),
-      // What nobody moves is said only when nothing else is: then it is what needs a next step.
-      ...(ball === "none" || ball === "unknown" ? of("none").map(({ move }) => move.text) : []),
+      // What the page cannot tell is said only when nothing else is.
+      ...(ball === "unknown" ? of("unknown").map(({ move }) => move.text) : []),
     ],
     heldUp: of("held").length,
     refs: cards.map((card) => card.task.ref),
@@ -140,41 +145,29 @@ function rowOf(doc: string, cards: readonly TaskCard[], now: number, zone: strin
 }
 
 /**
- * The By work view of the Board's open cards (closed ones are left out): a row for each Doc some open Task is labelled
- * `outcome=` with, those with no next step first, then those waiting longest, then those at work; and a footer line for
- * what is not part of any work.
+ * The By work rows of the Board's open cards (closed ones are left out): a row for each Doc some open Task is labelled
+ * `outcome=` with, those nobody is on first, then those waiting longest, then those at work. The desk groups its lines
+ * under them (`groupByWork`).
  */
 export function byWork(
   cards: readonly TaskCard[],
-  { now, zone, confirmed = true }: { readonly now: number; readonly zone?: string | undefined; readonly confirmed?: boolean | undefined },
+  { now, zone }: { readonly now: number; readonly zone?: string | undefined },
 ): ByWork {
   const open = cards.filter((card) => card.task.status !== "done" && card.task.status !== "canceled");
   const byDoc = new Map<string, TaskCard[]>();
-  const loose: TaskCard[] = [];
   for (const card of open) {
     const doc = outcomeOf(card.task.labels);
-    if (doc === undefined) loose.push(card);
-    else byDoc.set(doc, [...(byDoc.get(doc) ?? []), card]);
+    if (doc !== undefined) byDoc.set(doc, [...(byDoc.get(doc) ?? []), card]);
   }
   const rows = [...byDoc]
-    .map(([doc, its]) => rowOf(doc, its, now, zone, confirmed))
+    .map(([doc, its]) => rowOf(doc, its, now, zone))
     .toSorted(
       (one, other) =>
         BALL_ORDER[one.ball] - BALL_ORDER[other.ball] ||
         (one.waitingSince ?? Number.POSITIVE_INFINITY) - (other.waitingSince ?? Number.POSITIVE_INFINITY) ||
         docNumber(other.doc) - docNumber(one.doc),
     );
-  let routine = 0;
-  let backLater = 0;
-  let standalone = 0;
-  for (const card of loose) {
-    if (card.task.status === "backlog" && card.scheduledWakes.length === 0) continue;
-    if (card.later === undefined && comesBackLater(card, now)) {
-      if (card.scheduledWakes.some((wake) => (wake.every ?? null) !== null)) routine += 1;
-      else backLater += 1;
-    } else if (card.later === undefined) standalone += 1;
-  }
-  return { rows, footer: { onYou: open.filter((card) => card.waitsOnMe && card.later === undefined).length, standalone, routine, backLater } };
+  return { rows };
 }
 
 /** Every card the Board arranged, folded ones included. */

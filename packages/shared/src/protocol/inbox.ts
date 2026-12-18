@@ -1,7 +1,8 @@
 /** `GET /api/inbox` and the requests that mark conversations read. */
 
-import type { ConversationDto } from "./conversations.ts";
+import type { ConversationDto, TaskReportDto } from "./conversations.ts";
 import type { DocStatus } from "./docs.ts";
+import type { InboxRequest } from "./requests.ts";
 import type { TaskStatus, TaskWaitingOn } from "./tasks.ts";
 import type { ActorKind, MessageKind } from "./vocabulary.ts";
 
@@ -54,6 +55,9 @@ export interface InboxThreadsSummary {
   readonly mentioned: boolean;
 }
 
+/** How many unread Task reports an inbox entry holds (`InboxEntry.task_reports`); the next follow once these are read. */
+export const MAX_INBOX_TASK_REPORTS = 3;
+
 /** `GET /api/inbox` */
 export interface InboxEntry {
   readonly conversation: ConversationDto;
@@ -70,6 +74,13 @@ export interface InboxEntry {
   readonly needs_me?: boolean | undefined;
   /** With `needs_me`: the newest unread message that needs the caller (absent from older servers). */
   readonly needs_me_message?: InboxNeedsMeMessage | undefined;
+  /**
+   * On a thread whose unread messages are all reports of Tasks, for a person: the oldest of them, at most
+   * `MAX_INBOX_TASK_REPORTS`, oldest first (T-1051). Shown where the thread is listed, one that says a Task is done or
+   * canceled is read by being seen there (`MarkReadBody` up to its `seq`); one that waits stays unread until it is
+   * answered or the thread is opened. Absent when anything else is unread there, and from older servers.
+   */
+  readonly task_reports?: readonly TaskReportDto[] | undefined;
   /** While the caller has put off what waits here (`later.ts`): until when. It then goes under "Later"; unread stays. */
   readonly later_until?: string | undefined;
   readonly last_chat_at: string | null;
@@ -117,9 +128,11 @@ export interface InboxResponse {
   readonly threads?: InboxThreadsSummary | undefined;
   /** Keyset cursor (`?include_read=true&before=<cursor>`) when older participated items remain; `null` at the end. */
   readonly next_before?: string | null | undefined;
+  /** Requests in messages that wait for the caller's decision, oldest first (requests.ts); absent from older servers. */
+  readonly requests?: readonly InboxRequest[] | undefined;
 }
 
-/** The page title and device badge count conversation unreads and distinct actionable Tasks and Docs. */
+/** The page title and device badge count conversation unreads, distinct actionable Tasks and Docs, and requests in messages. */
 export function inboxAttentionCount(inbox: InboxResponse | undefined): number {
   if (inbox === undefined) return 0;
   const conversationUnreads = inbox.entries.reduce(
@@ -131,7 +144,9 @@ export function inboxAttentionCount(inbox: InboxResponse | undefined): number {
         : sum + entry.unread,
     0,
   );
-  return conversationUnreads + (inbox.threads?.unread ?? 0) + (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0);
+  // A request already counted as unread where it was asked is not counted again; one put off is not counted.
+  const requests = (inbox.requests ?? []).filter((request) => !request.counted_unread && request.later_until === undefined).length;
+  return conversationUnreads + (inbox.threads?.unread ?? 0) + (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0) + requests;
 }
 
 /**

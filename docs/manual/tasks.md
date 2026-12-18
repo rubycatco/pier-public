@@ -52,7 +52,7 @@ A Task asked for in a direct conversation but done by someone not in it: `--from
 
 ## The work it is part of (`outcome` label)
 
-Tasks for one piece of work carry the label `outcome=D-n`, the Doc that says what the work is for. The Board's By work view shows one row per such Doc, from these labels: who is at work on it, what it waits on, or that it has no next step. A Task you create in the session of a Task labelled `outcome=D-n` gets that label too, so you need not repeat it:
+Tasks for one piece of work carry the label `outcome=D-n`, the Doc that says what the work is for. The Board's By work view groups its Tasks under each such Doc, which says who is at work on it, what it waits on, or that nobody is on it. A Task you create in the session of a Task labelled `outcome=D-n` gets that label too, so you need not repeat it:
 
 - `--label outcome=D-9` gives it another one instead; `--no-label outcome` leaves it out, as for a fix you happened on that is not part of the work. Later: `pier task update T-n --no-label outcome`.
 - Your output and the new workroom's first event say where the label came from.

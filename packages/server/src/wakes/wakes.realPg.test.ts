@@ -64,8 +64,20 @@ const stillToCome = async (agentId: string) =>
 const lastWords = async (conversationId: string) =>
   (await database.db.select({ content: messages.content }).from(messages).where(eq(messages.conversationId, conversationId)).orderBy(messages.convSeq)).at(-1)?.content;
 
+/** The same agent at work in several places at once: its one Run outside Tasks, and one Run in each Task. */
+async function runOf(agent: Actor, conversationId: string, taskId: string | null): Promise<Actor> {
+  const [run] = await database.db
+    .insert(runs)
+    .values({ agentId: agent.id, runnerId: workspace.runnerId, targetConversationId: conversationId, taskId, status: "running" })
+    .returning({ id: runs.id });
+  if (run === undefined) throw new Error("No Run was written");
+  return { ...agent, run: { id: run.id, runnerId: workspace.runnerId } };
+}
+const setIn = (at: Actor, body: { in_seconds: number } | { every: string }) =>
+  database.db.transaction((tx) => setWake(tx, at, { ...body, reason: "look again" }, DEFAULT_WAKE_LIMITS, new Date()));
+
 describe("a wake in a Task's workroom, as the Task is closed, on real PostgreSQL", () => {
-  it("is called off by the closing, which says so, and reopening brings none back: an agent never has more than its limit still to come", async () => {
+  it("is called off by the closing, which says so, and reopening brings none back: an agent never has more than its limit in one Task", async () => {
     const first = await aTask("Come back in January");
     const asker = await agentAtWorkIn(first.workroom_conversation_id);
     const numbers: number[] = [];
@@ -152,5 +164,37 @@ describe("a wake in a Task's workroom, as the Task is closed, on real PostgreSQL
     const [row] = await database.db.select().from(wakes).where(eq(wakes.wakeNumber, number));
     expect(row).toMatchObject({ firedAt: null, canceledBy: workspace.ownerId });
     expect(await lastWords(task.workroom_conversation_id)).toContain(`called off @${own.handle}'s wake ${number}`);
+  });
+});
+
+describe("where a wake counts toward the limit, on real PostgreSQL (T-1037)", () => {
+  it("counts an open Task's wakes in that Task only, and the agent's others apart from every Task's", async () => {
+    const limit = DEFAULT_WAKE_LIMITS.maxPending;
+    const inChannel = await agentAtWorkIn(workspace.channelId);
+    const a = await aTask("Task A");
+    const b = await aTask("Task B");
+    const inA = await runOf(inChannel, a.workroom_conversation_id, a.id);
+    const inB = await runOf(inChannel, b.workroom_conversation_id, b.id);
+
+    for (let at = 1; at < limit; at += 1) await setIn(inChannel, { in_seconds: at * 3_600 });
+    await setIn(inA, { every: "7d" });
+    for (let at = 2; at <= limit; at += 1) await setIn(inA, { in_seconds: at * 86_400 });
+
+    // A full Task leaves room in another Task and outside Tasks…
+    expect((await setIn(inB, { in_seconds: 86_400 })).wake.number).toBeGreaterThan(0);
+    expect((await setIn(inChannel, { in_seconds: limit * 3_600 })).wake.number).toBeGreaterThan(0);
+    // …and each place refuses its own one too many, saying which wakes to call off.
+    await expect(setIn(inA, { in_seconds: 60 })).rejects.toThrow(
+      `No wake was set. You have ${limit} still to come in ${a.ref}, the most an agent may have in one Task: pier wake list ${a.ref} shows them`,
+    );
+    await expect(setIn(inChannel, { in_seconds: 60 })).rejects.toThrow(
+      `No wake was set. You have ${limit} still to come outside open Tasks, the most an agent may have there:`,
+    );
+    expect(await stillToCome(inChannel.id)).toBe(2 * limit + 1);
+
+    // Closing Task A calls its wakes off: they never move into the count outside Tasks.
+    await close(a.ref);
+    await expect(setIn(inChannel, { in_seconds: 60 })).rejects.toThrow(WakeRefusedError);
+    expect(await stillToCome(inChannel.id)).toBe(limit + 1);
   });
 });

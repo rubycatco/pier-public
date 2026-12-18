@@ -40,6 +40,13 @@ export type AtWorkRunStatus = (typeof AT_WORK_RUN_STATUSES)[number];
 export const isRunAtWork = (status: RunStatus): status is AtWorkRunStatus =>
   status === "starting" || status === "running";
 
+/**
+ * How long a Task stays quiet (`TaskDto.quiet_since`) before Pier checks in on its agent (T-1012), and how often the
+ * server looks for such Tasks. Until then no page says nobody is on it (`ball.ts`, T-1021).
+ */
+export const CHECK_IN_AFTER_MS = 30 * 60_000;
+export const CHECK_IN_LOOK_EVERY_MS = 60_000;
+
 /** Ids of actors, conversations, messages and Runs. */
 export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -60,6 +67,11 @@ export const SEEN_UP_TO_SEQ_HEADER = "x-pier-seen-seq";
 export const SEEN_MESSAGE_IDS_HEADER = "x-pier-seen-msg-ids";
 /** How many ids `x-pier-seen-msg-ids` may carry. A client holding more drops the oldest, which only makes the gate stricter. */
 export const MAX_SEEN_MESSAGE_IDS = 500;
+/**
+ * Sent by the same proxy with a write to a thread under a channel's message: the Run has seen every message of the
+ * channel from this number to the one the thread hangs from. Left out when it has not seen that one.
+ */
+export const SEEN_PARENT_FROM_SEQ_HEADER = "x-pier-seen-parent-from-seq";
 
 /**
  * Names the Run a request is made for. Sent only by a daemon, with its runner

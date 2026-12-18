@@ -563,6 +563,14 @@ export function navigateHash(hash: string, mode: "push" | "replace" = "push", st
 }
 
 /**
+ * Goes where the page goes by itself when it is opened at no place, unless the address has moved on from `drawn`, the
+ * one that was drawn: an effect can run after the reader, or a test, has opened something, and that stays (T-1055).
+ */
+export function landAt(hash: string, drawn: string): void {
+  if (location.hash === drawn) navigateHash(hash, "replace");
+}
+
+/**
  * Another view of the same visit (a Doc's Text and Links, T-593): replaces the entry and keeps its history state,
  * so where the reader came from (`pierBack`) survives.
  */

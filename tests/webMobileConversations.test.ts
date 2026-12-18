@@ -2,6 +2,7 @@
 
 import { expect } from "vitest";
 
+import type { InboxResponse, ReadMessagesResponse } from "../packages/shared/src/protocol/index.ts";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, startRun, type TestActor } from "../packages/server/src/db/testing.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
@@ -141,7 +142,7 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
     });
   }, 60_000);
 
-  it("hoists active conversations with previews, lays out 13 agents in a responsive grid, enforces 32-36px density, filters cleanly, and preserves desktop", async ({ web: { browser, server, signIn, workspace } }) => {
+  it("hoists active conversations with previews, lays out 13 agents in a responsive grid, keeps a single working shortcut, filters cleanly, and preserves desktop", async ({ web: { browser, server, signIn, workspace } }) => {
     const alertAgent = extraAgents[0]!;
     const workingChannelAgent = extraAgents[1]!;
     const dmUnreadAgent = extraAgents[2]!;
@@ -187,9 +188,9 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       await sidebar.locator("[data-mobile-conversations-header]").waitFor();
       await sidebar.locator("[data-mobile-active-section]").waitFor();
 
-      // 1. Compact single-line top bar (<= 44px) with `2 working` capsule linking to `#/runs` and >=16px filter input.
+      // 1. The wide filter and Reorder share the top bar. The one Runs count sits beside Threads.
       const headerBox = await sidebar.locator("[data-mobile-conversations-header]").boundingBox();
-      expect(headerBox?.height).toBeLessThanOrEqual(44);
+      expect(headerBox?.height).toBe(56);
       const workingPill = sidebar.locator("[data-mobile-working-pill]");
       await workingPill.waitFor();
       expect((await workingPill.textContent())?.trim()).toBe("2 working");
@@ -197,6 +198,12 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
 
       const filterInput = sidebar.getByRole("searchbox", { name: "Filter conversations" });
       await filterInput.waitFor();
+      expect((await filterInput.boundingBox())!.width).toBeGreaterThan(250);
+      const nav = page.locator("[data-mobile-bottom-nav]");
+      expect(await nav.locator("[data-mobile-nav=more]").getAttribute("aria-label")).toBe("More");
+      expect(await nav.locator("[data-mobile-nav=more]").innerText()).toBe("More");
+      expect(await nav.locator("[data-tab-indicator]").count()).toBe(1);
+      expect(await nav.locator("[data-mobile-nav=channels] [data-tab-indicator]").count()).toBe(1);
 
       // 2. Active section hoists mentioned #alerts, unread DM & #dogfooding, and working #dev — with previews & times.
       const activeSection = sidebar.locator("[data-mobile-active-section]");
@@ -233,12 +240,14 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       expect(await sidebar.locator("section").evaluateAll((sections) => sections.map((section) =>
         section.hasAttribute("data-mobile-active-section") ? "active" : section.querySelector("button")?.dataset.sidebarSection,
       ))).toEqual(["active", "pinned", "channels", "dms"]);
-      expect(await sidebar.getByRole("button", { name: "Reorder sidebar" }).innerText()).toBe("Reorder");
+      expect(await sidebar.getByRole("button", { name: "Reorder sidebar" }).isVisible()).toBe(true);
       const grid = sidebar.locator("[data-mobile-dm-grid]");
       const tiles = grid.locator("a[data-mobile-dm-tile]");
       // Direct messages fold into one row (T-693): the ones with something new are already in Active above.
       const dms = sidebar.locator('button[data-sidebar-section="dms"]');
       expect(await dms.getAttribute("aria-expanded")).toBe("false");
+      expect(await dms.innerText()).not.toMatch(/working/i);
+      expect(await dms.locator(".bg-working").count()).toBe(0);
       expect(await tiles.count()).toBe(0);
       expect(await activeSection.locator(`a[href="#/dm/${dmUnreadAgent.handle}"]`).count()).toBe(1);
       await dms.click();
@@ -267,16 +276,14 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       };
       await assertGrid(3);
 
-      // 4. Compact 32-36px density for quiet rows & section headers (no 44px bloat).
+      // 4. Quiet rows reserve room for one preview so the list does not move when it arrives.
       const sectionHeaderBox = await sidebar.locator('button[data-sidebar-section="channels"]').boundingBox();
-      expect(sectionHeaderBox?.height).toBeGreaterThanOrEqual(28);
-      expect(sectionHeaderBox?.height).toBeLessThanOrEqual(36);
+      expect(sectionHeaderBox?.height).toBe(40);
       const quietRowBox = await sidebar.locator('#sidebar-section-channels a[href="#/c/ops"]').boundingBox();
-      expect(quietRowBox?.height).toBeGreaterThanOrEqual(32);
-      expect(quietRowBox?.height).toBeLessThanOrEqual(36);
+      expect(quietRowBox?.height).toBe(60);
 
       // 5. Verify zero horizontal overflow & valid >=16px inputs without iOS zoom.
-      await assertMobileFit("Mobile high-density conversation list");
+      await assertMobileFit("Mobile conversation list");
       await page.setViewportSize({ width: 320, height: 568 });
       await assertGrid(2);
       await assertMobileFit("Narrow phone with long handles", 320);
@@ -301,6 +308,7 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       // 7. Tapping an avatar tile in the DM grid opens that DM directly.
       await grid.locator(`a[data-mobile-dm-tile="${taskBusyAgent.handle}"]`).tap();
       await page.waitForURL(`**/#/dm/${taskBusyAgent.handle}`);
+      await expect.poll(() => nav.locator("[data-mobile-nav=more]").getAttribute("aria-label")).toContain("at work");
     } finally {
       await mobileContext.close();
     }
@@ -330,6 +338,57 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       expect(await dSidebar.locator(`#sidebar-section-dms a[href="#/dm/${taskBusyAgent.handle}"]`).count()).toBe(1);
     } finally {
       await desktopContext.close();
+    }
+  }, 60_000);
+
+  it("previews caught-up conversations without marking them read and follows messages and reads from another device", async ({ web: { api, browser, server, workspace } }) => {
+    const dm = extraAgents[5]!;
+    const direct = `/api/conversations/@${dm.handle}`;
+    await api("POST", `${direct}/pin`, { pinned: true });
+    await api("POST", `${direct}/messages`, { content: "Here is the **draft**." });
+    await api("POST", "/api/conversations/%23design/messages", { content: "Ready for the design review." });
+    const ops = "/api/conversations/%23ops";
+    const peek = () => api<ReadMessagesResponse>("GET", `${ops}/messages?peek=true&limit=1`);
+    const before = await peek();
+    const context = await browser.newContext({
+      viewport: { width: 390, height: 770 }, isMobile: true, hasTouch: true, serviceWorkers: "block",
+    });
+    try {
+      const page = await context.newPage();
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        const url = new URL(request.url());
+        if (!url.pathname.startsWith("/api/conversations/")) return;
+        if (url.pathname.endsWith("/read") || (url.pathname.endsWith("/messages") && url.searchParams.get("peek") !== "true")) {
+          reads.push(url.pathname);
+        }
+      });
+      await page.goto(`${server.url}/#/`);
+      await page.getByRole("button", { name: /API token/i }).click();
+      await page.fill("input#token", workspace.owner.token);
+      await page.getByRole("button", { name: /^Sign in$/i }).click();
+      const pins = page.locator("#sidebar-section-pinned");
+      await pins.locator('a[href="#/c/design"]').filter({ hasText: "Ready for the design review." }).waitFor();
+      const pin = pins.locator(`a[href="#/dm/${dm.handle}"]`);
+      await pin.filter({ hasText: "Here is the draft." }).waitFor();
+      await api("POST", `${direct}/messages`, { content: "The draft is ready to send." });
+      await pin.filter({ hasText: "The draft is ready to send." }).waitFor();
+
+      // A fresh message supersedes a cached peek. Only the other device advances the read cursor.
+      const sent = await api<{ message: { conv_seq: number } }>(
+        "POST", `${ops}/messages`, { content: "The rollout is complete." }, extraAgents[0]!.token,
+      );
+      const active = page.locator('[data-mobile-active-section] a[href="#/c/ops"]');
+      await active.filter({ hasText: "The rollout is complete." }).waitFor();
+      expect((await peek()).last_read_seq).toBe(before.last_read_seq);
+      expect((await api<InboxResponse>("GET", "/api/inbox")).entries.find((entry) => entry.conversation.target === "#ops")?.unread).toBe(1);
+      await api("POST", `${ops}/read`, { up_to_seq: sent.message.conv_seq });
+      const quiet = page.locator('#sidebar-section-channels a[href="#/c/ops"]');
+      await quiet.filter({ hasText: "The rollout is complete." }).waitFor();
+      expect(await active.count()).toBe(0);
+      expect(reads).toEqual([]);
+    } finally {
+      await context.close();
     }
   }, 60_000);
 });

@@ -10,6 +10,7 @@ export { taskDecisionBodySchema } from "./taskWaiting.ts";
 
 export * from "./docs.ts";
 export * from "./agents.ts";
+export { backgroundOutputQuerySchema } from "./background.ts";
 export { revokeMcpGrantBodySchema } from "./mcp.ts";
 export { runtimeAccountSwitchBodySchema } from "./runtimeAccounts.ts";
 export * from "./sidebar.ts";

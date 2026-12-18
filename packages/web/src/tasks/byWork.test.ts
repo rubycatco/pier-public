@@ -67,7 +67,7 @@ const view = (open: TaskDto[], runs: RunDto[] = [], wakes: WakeDto[] = []) =>
   byWork(allCards(arrangeBoard({ open, closed: [], inbox: [], runs, queued: [], wakes, me: "ada", now: NOW })), { now: NOW, zone: "UTC" });
 
 describe("the By work view (D-166 ③)", () => {
-  it("says where the ball is for each piece of work, those with no next step first, then the longest wait", () => {
+  it("says where the ball is for each piece of work, those nobody is on first, then the longest wait", () => {
     const { rows } = view(
       [
         // D-10: an agent at work on two of its Tasks, one handed to another agent who is at work too, one held up inside.
@@ -78,7 +78,7 @@ describe("the By work view (D-166 ③)", () => {
         // D-20: waits on a person for a day, and comes back on Dec 19.
         task(5, "waiting", { ...of("D-20"), waiting_for: "bob", waiting_for_kind: "human", waiting_since: ago(26 * H) }),
         task(6, "in_progress", of("D-20")),
-        // D-30: its last Task sits in Backlog with nothing it needs left open: no next step.
+        // D-30: its last Task sits in Backlog with nothing it needs left open: it waits for a decision to start.
         task(7, "backlog", of("D-30")),
         task(8, "backlog", { ...of("D-30"), ...needs("T-7") }),
         // D-40: waits outside Pier since a week ago, the longest wait.
@@ -88,14 +88,14 @@ describe("the By work view (D-166 ③)", () => {
       [wakeIn("room-6", 4 * 24 * H)],
     );
     expect(rows.map((row) => [row.doc, row.ball])).toEqual([
-      ["D-30", "none"],
       ["D-40", "waiting"],
+      ["D-30", "waiting"],
       ["D-20", "waiting"],
       ["D-10", "running"],
     ]);
     expect(Object.fromEntries(rows.map((row) => [row.doc, row.moves]))).toEqual({
-      "D-30": ["T-7 in Backlog"],
       "D-40": ["T-9 waits outside Pier · 7d"],
+      "D-30": ["T-7 in Backlog"],
       "D-20": ["T-5 waits on @bob · 1d", "T-6 back Dec 19 20:00"],
       "D-10": ["@keel at work on T-1, T-2", "T-3 handed to @marlow · working on it"],
     });
@@ -116,8 +116,8 @@ describe("the By work view (D-166 ③)", () => {
     });
   });
 
-  it("puts what waits on the reader in its work's row and in the footer, with what belongs to no work", () => {
-    const { rows, footer } = view(
+  it("puts what waits on the reader in its work's row", () => {
+    const { rows } = view(
       [
         task(1, "waiting", { ...of("D-1"), waiting_on: "approval", waiting_for: "ada", waiting_for_kind: "human", waiting_since: ago(H) }),
         task(2, "waiting", { waiting_for: "ada", waiting_for_kind: "human", waiting_since: ago(H) }),
@@ -135,16 +135,14 @@ describe("the By work view (D-166 ③)", () => {
     // Its assignee checking in does not take the question away from the reader.
     const checkingIn = view([task(1, "waiting", { ...of("D-1"), waiting_for: "ada", waiting_for_kind: "human", waiting_since: ago(H) })], [runIn("room-1", "keel")]);
     expect(checkingIn.rows).toMatchObject([{ ball: "waiting", moves: ["T-1 waits on you · 1h"] }]);
-    // T-2 and T-4 are standalone; T-5 and T-6 routine; T-7 back later; T-3 was put off and T-8 is in Backlog.
-    expect(footer).toEqual({ onYou: 2, standalone: 2, routine: 2, backLater: 1 });
   });
 
-  it("does not say there is no next step when the Runs or wakes that would show one are not known", () => {
+  it("does not say nobody is on it when the Runs or wakes that would show someone is are not known", () => {
     const open = [task(1, "in_progress", of("D-1")), task(2, "waiting", { ...of("D-2"), waiting_on: "external", waiting_since: ago(H) })];
-    const cards = allCards(arrangeBoard({ open, closed: [], inbox: [], runs: [], queued: [], wakes: undefined, me: "ada", now: NOW }));
-    expect(byWork(cards, { now: NOW, zone: "UTC", confirmed: false }).rows).toMatchObject([
+    const cards = allCards(arrangeBoard({ open, closed: [], inbox: [], runs: [], queued: [], wakes: undefined, agents: new Set(["keel"]), viewerKind: "human", me: "ada", now: NOW }));
+    expect(byWork(cards, { now: NOW, zone: "UTC" }).rows).toMatchObject([
       { doc: "D-2", ball: "waiting" },
-      { doc: "D-1", ball: "unknown", moves: ["T-1 in progress, nobody at work"] },
+      { doc: "D-1", ball: "unknown", moves: ["T-1 with @keel"] },
     ]);
   });
 

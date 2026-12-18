@@ -194,6 +194,37 @@ describe("an agent written to directly", () => {
   });
 });
 
+describe("topics a person posts in a channel while the agent is at work elsewhere (T-1075)", () => {
+  it("wake it there once its turn ends, except the one it read and answered in its thread meanwhile", async () => {
+    const turns: { readonly conversation: string | undefined; readonly input: string }[] = [];
+    let page = "";
+    stack = await startStack({
+      agent: async (agent) => {
+        turns.push({ conversation: agent.conversation, input: agent.turn.input });
+        if (turns.length > 1) return;
+        for (const question of ["is the build green?", "and who is on call?"]) {
+          const posted = await stack.asOwner("send", stack.channel, `@${agent.handle} ${question}`);
+          if (posted.code !== 0) throw new Error(`The owner's pier send failed: ${posted.stderr}`);
+        }
+        // `pier read` and `pier send` of its own: what the Run has seen of the channel is the daemon's word.
+        page = (await agent.pier("read", stack.channel, "--unread")).stdout;
+        const answered = await agent.pier("send", `${stack.channel}:1`, "It is green.");
+        if (answered.code !== 0) throw new Error(`pier send failed: ${answered.stdout}${answered.stderr}`);
+      },
+    });
+    const { workspace, channel } = stack;
+
+    await stack.asOwner("send", `@${workspace.agent.handle}`, "a word in private");
+    await eventually(async () => (turns.length > 1 ? true : undefined), "the agent to be woken in the channel");
+    await untilQuiet();
+
+    expect(page).toContain(`  │ @${workspace.agent.handle} and who is on call?`);
+    expect(turns.map((turn) => turn.conversation)).toEqual([`@${workspace.owner.handle}`, channel]);
+    expect(turns[1]?.input).toContain("and who is on call?");
+    expect(turns[1]?.input).not.toContain("is the build green?");
+  });
+});
+
 describe("a message that arrives while the server is down", () => {
   it("still wakes the agent once the server is back and the daemon has reconnected", async () => {
     stack = await startStack({ agent: answering });
@@ -278,14 +309,17 @@ describe("a daemon that is restarted while its agent is at work", () => {
 });
 
 describe("an agent at work when something is said elsewhere", () => {
-  it("is told during its turn where to look, reads it there, and is not woken for it again", async () => {
+  it("is told during its turn where to look, reads it there, and, having said nothing there, is woken there once the turn ends (T-1075)", async () => {
+    const inputs: string[] = [];
     stack = await startStack({
       agent: async (agent) => {
+        inputs.push(agent.turn.input);
+        if (inputs.length > 1) return;
         // Works until Pier says something is new, then runs the command the notice names.
         const notice = await eventually(async () => agent.turn.steered[0], "a notice during the turn");
-        const [, target] = /pier read '([^']+)' --unread$/.exec(notice) ?? [];
+        const [, target] = /pier read '([^']+)' --unread \(/.exec(notice) ?? [];
         const read = await agent.pier("read", target ?? "", "--unread");
-        await agent.say(agent.conversation ?? "", `the notice said: ${notice}\nand there I read: ${read.stdout.split("\n").at(-2)?.trim()}`);
+        await agent.say(agent.conversation ?? "", `the notice said: ${notice}\nand there I read: ${/│ .*/.exec(read.stdout)?.[0]}`);
       },
     });
     const { workspace, channel } = stack;
@@ -297,14 +331,18 @@ describe("an agent at work when something is said elsewhere", () => {
     }, "the agent to be at work");
     await stack.asOwner("send", channel, `@${workspace.agent.handle} the deadline moved to Friday`);
     const found = await untilChat(2, direct);
+    await eventually(async () => (inputs.length > 1 ? true : undefined), "the agent to be woken in the channel");
     await untilQuiet();
 
     expect(found.at(-1)?.content).toBe(
-      `the notice said: [Pier inbox notice] New message from @${workspace.owner.handle} in ${channel}, mentioning you: pier read '${channel}' --unread\n` +
+      `the notice said: [Pier inbox notice] New message from @${workspace.owner.handle} in ${channel}, mentioning you: pier read '${channel}' --unread ` +
+        "(answer it now, or leave it: Pier wakes you there for it after this turn)\n" +
         `and there I read: │ @${workspace.agent.handle} the deadline moved to Friday`,
     );
-    // One Run did it all: the mention was read, so nothing was left to wake the agent for.
-    expect((await allRuns()).map((run) => [run.status, run.targetConversationId])).toEqual([["idle", direct]]);
+    // Read while it was busy with something else, the mention was only looked at: a Run in the channel is given it.
+    expect(inputs).toHaveLength(2);
+    expect(inputs[1]).toContain(`  │ @${workspace.agent.handle} the deadline moved to Friday`);
+    expect((await allRuns()).map((run) => [run.status, run.targetConversationId])).toEqual([["stopped", direct], ["idle", workspace.channelId]]);
   });
 });
 

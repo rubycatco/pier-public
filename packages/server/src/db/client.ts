@@ -2,6 +2,7 @@ import type { ExtractTablesWithRelations } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import type { PgDatabase, PgQueryResultHKT, PgTransaction } from "drizzle-orm/pg-core";
 import { fenceClientWrites, type FenceOptions } from "../ha/writeFence.ts";
+import { surviveLostConnections } from "./lostConnections.ts";
 import { TimedPool, timeClientQueries } from "./timedPool.ts";
 
 import * as schema from "./schema.ts";
@@ -40,8 +41,7 @@ export function connectDatabase(databaseUrl: string, options: ConnectOptions = {
     timeClientQueries(client);
     if (fence !== undefined) fenceClientWrites(client, fence);
   });
-  // pg-pool has already removed the idle client. An unhandled error would exit the process.
-  pool.on("error", () => console.warn("An idle database connection was lost."));
+  surviveLostConnections(pool, "A database connection");
   return {
     db: drizzle({ client: pool, schema }),
     close: () => pool.end(),

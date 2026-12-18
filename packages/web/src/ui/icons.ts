@@ -43,6 +43,7 @@ import {
   Terminal,
   TextAlignStart,
   Undo2,
+  Users,
   X,
 } from "lucide-react";
 
@@ -83,6 +84,7 @@ export const ICONS = {
   close: X,
   shuffle: Shuffle,
   clock: Clock,
+  members: Users,
   alert: CircleAlert,
   /** An arrow turning back: what refers here. */
   backlink: Undo2,

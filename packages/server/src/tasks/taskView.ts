@@ -32,6 +32,7 @@ import { annotateMergedPrs, mergedPrsOf, type RuntimeRelease } from "../release.
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
+import { quietSinceOf } from "./quietSince.ts";
 import { waitingActionDto } from "./waitingAction.ts";
 import { waitingOptionsOf, waitingQuestionsOf, waitingUrgentOf } from "./waitingOptions.ts";
 
@@ -131,6 +132,7 @@ export async function findTasks(
   const decisions = await decisionsOf(db, ids);
   const activeRuns = await activeRunsOf(db, rows, live.runActivity);
   const queuedWakes = await queuedWakesOf(db, rows, live.waitingWakes);
+  const quiet = await quietSinceByTask(db, rows.flatMap((row) => (row.status !== "done" && row.status !== "canceled" ? [row.id] : [])));
 
   return rows.map((row) => {
     const dependsOn = dependencies.get(row.id) ?? [];
@@ -166,6 +168,7 @@ export async function findTasks(
       watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
       queued_wake: activeRuns.has(row.id) ? null : (queuedWakes.get(row.id) ?? null),
+      quiet_since: quiet.get(row.id)?.toISOString() ?? null,
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
     };
@@ -342,6 +345,18 @@ async function activeRunsOf(
 }
 
 /** What waits longest in each Task's workroom for an agent that got no Run there in the last pass. */
+/** When each open Task's agent went quiet on it, as Pier's check-in reads it (`quietSinceOf`); left out when none did. */
+async function quietSinceByTask(db: DbPool, ids: readonly string[]): Promise<Map<string, Date>> {
+  if (ids.length === 0) return new Map();
+  const last = await db
+    .selectDistinctOn([runs.taskId], { taskId: runs.taskId, quietSince: quietSinceOf(runs).mapWith(runs.endedAt) })
+    .from(runs)
+    .innerJoin(tasks, and(eq(tasks.id, runs.taskId), eq(tasks.assigneeId, runs.agentId)))
+    .where(inArray(runs.taskId, [...ids]))
+    .orderBy(runs.taskId, desc(runs.startedAt));
+  return new Map(last.flatMap(({ taskId, quietSince }) => (taskId === null || quietSince === null ? [] : [[taskId, quietSince]])));
+}
+
 async function queuedWakesOf(
   db: DbPool,
   taskRows: readonly { readonly id: string; readonly workroomConversationId: string }[],

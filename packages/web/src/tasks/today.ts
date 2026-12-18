@@ -94,7 +94,7 @@ export function dayProjects(entries: readonly TaskDayEntryDto[]): { readonly val
 
 /** Why a Task is stuck. */
 export type StuckReason =
-  | { readonly kind: "unattended" }
+  | { readonly kind: "nobody" }
   | { readonly kind: "waiting"; readonly on: string | null; readonly since: string };
 
 export interface StuckCard {
@@ -104,7 +104,7 @@ export interface StuckCard {
 
 /**
  * What waits on the person now (the Board's Waiting on you), what they put off (Later, T-687: never stuck), and what is
- * stuck: the Board's Unattended, and Tasks waiting on someone else's answer or outside Pier for `STUCK_WAIT_MS` or
+ * stuck: the Tasks nobody is on (`ball`), and Tasks waiting on someone else's answer or outside Pier for `STUCK_WAIT_MS` or
  * longer (what was said meanwhile aside).
  */
 export function needsAttention(
@@ -115,7 +115,10 @@ export function needsAttention(
   if (columns === undefined) return undefined;
   const cards = (id: BoardColumn["id"]): TaskCard[] =>
     (columns.find((column) => column.id === id)?.cards ?? []).filter((card) => inHome(card.task, home));
-  const stuck: StuckCard[] = cards("unattended").map((card) => ({ card, reason: { kind: "unattended" } }));
+  const stuck: StuckCard[] = columns
+    .flatMap((column) => column.cards)
+    .filter((card) => card.ball.state === "nobody" && inHome(card.task, home))
+    .map((card) => ({ card, reason: { kind: "nobody" } }));
   for (const card of cards("waiting")) {
     const { task } = card;
     const since = task.waiting_since;
@@ -130,6 +133,6 @@ export function needsAttention(
 
 /** How a stuck Task's reason reads on its row. */
 export function stuckLabel(reason: StuckReason): string {
-  if (reason.kind === "unattended") return "Unattended";
+  if (reason.kind === "nobody") return "Nobody on it";
   return reason.on === null ? "Waiting outside Pier" : `Waiting on @${reason.on}`;
 }

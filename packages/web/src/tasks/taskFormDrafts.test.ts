@@ -110,15 +110,13 @@ describe("Task form drafts across sidebar card switches", () => {
 });
 
 describe("board view state across card switches and full-page round-trips", () => {
-  it("preserves filters and horizontal/per-column scroll positions until sign-out", () => {
+  it("preserves filters and per-column scroll positions until sign-out", () => {
     const view = createBoardViewStore();
     view.update({ assignee: "@max", home: "#dev", focus: "waiting_on_me" });
-    view.setHorizontalScroll(420);
     view.setColumnScroll("waiting", 180);
     view.setColumnScroll("in_progress", 95);
 
     expect(view.get()).toEqual({ focus: "waiting_on_me", assignee: "@max", home: "#dev" });
-    expect(view.getHorizontalScroll()).toBe(420);
     expect(view.getColumnScroll("waiting")).toBe(180);
     expect(view.getColumnScroll("in_progress")).toBe(95);
     expect(view.getColumnScroll("todo")).toBe(0);
@@ -129,7 +127,6 @@ describe("board view state across card switches and full-page round-trips", () =
 
     view.dispose();
     expect(view.get()).toEqual(INITIAL_BOARD_VIEW);
-    expect(view.getHorizontalScroll()).toBe(0);
     expect(view.getColumnScroll("waiting")).toBe(0);
   });
 });

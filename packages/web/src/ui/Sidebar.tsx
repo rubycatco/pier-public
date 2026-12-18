@@ -8,6 +8,7 @@ import {
   sidebarActivityIndicator,
 } from "../messages/inboxSummary.ts";
 import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
+import { boardWithRequests } from "../messages/ownerRequests.ts";
 import {
   ACTIVITY_HASH,
   BOARD_HASH,
@@ -447,7 +448,7 @@ export function Sidebar({
   const boardOpen = (place?.kind === "board" && channelView === undefined) || place?.kind === "today";
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
   const activityAction = sidebarActivityIndicator(inboxResponse);
-  const boardAction = sidebarActionIndicator(inboxResponse?.board, { open: boardOpen });
+  const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: boardOpen });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });
   const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
   const footerPlaces = useMemo(
@@ -565,7 +566,8 @@ export function Sidebar({
       >
         {liveness !== "offline" && <StaleReleaseBanner onOpenChangelog={onOpenRelease} />}
         <MobileConversationList
-          hiddenBehindPlace={place !== undefined}
+          hiddenBehindPlace={place !== undefined || resolvingMobileLanding}
+          inboxReady={inboxResponse !== undefined}
           liveness={liveness}
           atWorkCount={atWork.length}
           collapsed={collapsed}

@@ -1188,7 +1188,25 @@ export const WORKSHOP_PORTRAITS = [
   "pier:clock", "pier:tv", "pier:tape", "pier:toaster",
   "pier:fan", "pier:typewriter", "pier:telephone", "pier:floppy",
 ] as const;
-export const AGENT_PORTRAITS = [...CAT_PORTRAITS, ...TIDEPOOL_PORTRAITS, ...WORKSHOP_PORTRAITS] as const;
+export const WOODLAND_POST_PORTRAITS = [
+  "pier:fox", "pier:bunny", "pier:owl", "pier:frog",
+  "pier:hedgehog", "pier:fawn", "pier:panda", "pier:corgi",
+  "pier:chick", "pier:raccoon", "pier:bear", "pier:bat",
+] as const;
+export const DINER_PORTRAITS = [
+  "pier:riceball", "pier:toast", "pier:float", "pier:ramen",
+  "pier:bun", "pier:shortcake", "pier:burger", "pier:coffee",
+  "pier:shrimp", "pier:flan", "pier:cone", "pier:dango",
+] as const;
+export const NIGHT_WATCH_PORTRAITS = [
+  "pier:crescent", "pier:saturn", "pier:astronaut", "pier:rocket",
+  "pier:sun", "pier:visitor", "pier:saucer", "pier:star",
+  "pier:earth", "pier:comet", "pier:satellite", "pier:telescope",
+] as const;
+export const AGENT_PORTRAITS = [
+  ...CAT_PORTRAITS, ...TIDEPOOL_PORTRAITS, ...WORKSHOP_PORTRAITS,
+  ...WOODLAND_POST_PORTRAITS, ...DINER_PORTRAITS, ...NIGHT_WATCH_PORTRAITS,
+] as const;
 export type AgentPortrait = (typeof AGENT_PORTRAITS)[number];
 
 export const HUMAN_PORTRAITS = [

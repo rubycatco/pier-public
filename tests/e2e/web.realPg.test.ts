@@ -181,7 +181,8 @@ describe("a server given the built page", () => {
     expect(page.headers.get("content-security-policy")).toContain("default-src 'self'");
     expect([script.status, script.headers.get("cache-control")]).toEqual([200, "public, max-age=31536000, immutable"]);
     expect([api.status, api.headers.get("content-security-policy")]).toEqual([401, null]);
-    // The event socket still answers on the same port.
-    expect(await listenAs(stack.workspace.owner.token)).toEqual([]);
+    // The event socket still answers on the same port: this waits for its `ready`. What else it says by then is not
+    // asked, since the daemon may be connecting just then, which every page hears of as `run:status` (T-1073).
+    await listenAs(stack.workspace.owner.token);
   });
 });

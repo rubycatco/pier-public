@@ -140,22 +140,22 @@ function WakeRow({ wake, title, nowMs, timeZone }: { readonly wake: WakeDto; rea
  * The wakes agents set to come back again and again (`pier wake --every`), wherever the owner can see: by agent,
  * each with what it is for, how often in the reader's time zone, when next, and where; any can be called off.
  */
-export function RepeatingWakes({ query, showEmpty, nowMs }: { readonly query: ReturnType<typeof useWakes>; readonly showEmpty: boolean; readonly nowMs: number }) {
+export function RepeatingWakes({ query, nowMs }: { readonly query: ReturnType<typeof useWakes>; readonly nowMs: number }) {
   const { effective: timeZone } = useDisplayTimeZone();
   const all = query.data?.wakes;
   const groups = useMemo(() => repeatingWakesByAgent(all ?? []), [all]);
   const places = useMemo(() => groups.flatMap(({ wakes }) => wakes.map((wake) => wakePlace(wake.conversation))), [groups]);
   const titleOf = usePlaceTitles(places);
   const count = groups.reduce((total, { wakes }) => total + wakes.length, 0);
-  if (count === 0 && !showEmpty) return null;
   return (
     <section id="manage-repeating-wakes" aria-labelledby="manage-repeating-wakes-heading" className="border-t border-ink-200 pt-4 dark:border-ink-800">
-      <SectionHead id="manage-repeating-wakes-heading" title="Repeating wakes" count={count} />
-      <p className={`mt-1 ${NOTE}`}>
-        Agents set these with <code className="font-mono">pier wake --every</code>; each comes back until it is called off. Times are in {timeZone}.
-      </p>
-      {count === 0 && (
-        <p className={`mt-2 ${NOTE}`}>{query.isPending ? "Loading wakes…" : query.isError ? "Could not load wakes." : "No repeating wakes are scheduled."}</p>
+      <SectionHead id="manage-repeating-wakes-heading" title="Repeating wakes" count={all === undefined ? undefined : count} />
+      {count > 0 ? (
+        <p className={`mt-1 ${NOTE}`}>
+          Agents set these with <code className="font-mono">pier wake --every</code>. They repeat until called off. Times are in {timeZone}.
+        </p>
+      ) : (
+        <p className={`mt-1 ${NOTE}`}>{query.isPending ? "Loading wakes…" : query.isError ? "Could not load wakes." : "No repeating wakes are scheduled."}</p>
       )}
       <div className="mt-3 space-y-4">
         {groups.map(({ agent, wakes }) => (

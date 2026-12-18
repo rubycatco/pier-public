@@ -70,6 +70,14 @@ describeWeb("Search in WebKit", () => {
       await page.goto(`${server.url}/#/search?q=nowhere-to-be-found`, { waitUntil: "networkidle" });
       await page.getByText("Nothing matches.").waitFor();
 
+      // The scene below the notice yields to the search controls when the viewport gets shorter.
+      const scene = page.locator(".pixel-dive");
+      const hasScene = () => scene.evaluate((el) => el.ownerDocument.defaultView!.getComputedStyle(el, "::after").backgroundImage !== "none");
+      expect(await hasScene()).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 240 });
+      await expect.poll(hasScene).toBe(false);
+      expect(await input.inputValue()).toBe("nowhere-to-be-found");
+
       // A phone reaches it from the Channels list's filter.
       await signIn(mobile);
       await mobile.goto(`${server.url}/#/`, { waitUntil: "networkidle" });

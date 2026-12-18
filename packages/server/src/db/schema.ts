@@ -393,6 +393,8 @@ export const messages = pgTable(
     unique("messages_conversation_id_conv_seq_key").on(table.conversationId, table.convSeq),
     index("idx_messages_chat_conversation").on(table.conversationId).where(sql`${table.kind} = 'chat'`),
     index("idx_messages_chat_ref_keys").using("gin", sql`pier_ref_keys(${table.content})`).where(sql`${table.kind} = 'chat'`),
+    // T-1027: the few messages that ask the owner, of which those still waiting are read for the inbox (messages/requestStanding.ts).
+    index("idx_messages_requests").on(table.createdAt).where(sql`${table.kind} = 'chat' AND ${table.metadata} ? 'waiting_action'`),
     uniqueIndex("uq_messages_idempotency")
       .on(table.senderId, table.conversationId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),

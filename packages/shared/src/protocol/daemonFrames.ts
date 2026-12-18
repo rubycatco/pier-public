@@ -8,6 +8,14 @@
  * not send (docs/SUBSTRATE_AND_STACK.md §2.1).
  */
 
+import type {
+  BackgroundEndedDto,
+  BackgroundOutputFrame,
+  BackgroundOutputRequestFrame,
+  BackgroundProcessDto,
+  BackgroundSnapshotFrame,
+  BackgroundStopFrame,
+} from "./background.ts";
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
@@ -66,45 +74,6 @@ export interface ModelUsageDto {
 
 /** How many models a usage report names at most; a daemon sends the largest parts. */
 export const MODEL_USAGE_LIMIT = 16;
-
-/**
- * A process an agent started with `pier bg` to outlive its turns, such as a
- * dev server. The daemon owns it: it ends when someone stops it, not with the Run.
- */
-export interface BackgroundProcessDto {
-  /** Chosen by the daemon. */
-  readonly id: string;
-  readonly name: string;
-  readonly agent_handle: string;
-  readonly command: readonly string[];
-  readonly cwd: string;
-  readonly pid: number;
-  readonly started_at: string;
-  /** Where its output goes, on the daemon's machine. */
-  readonly log_path: string;
-}
-
-/** What `pier bg` may name a process: a word, unique among the agent's running ones. */
-export const BACKGROUND_NAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
-
-/**
- * What a background process's description may hold. A daemon starts nothing it could not report:
- * at most 50 processes of `descriptionBytes` each keep a snapshot well within one daemon frame (1 MB).
- */
-export const BACKGROUND_LIMITS = { arguments: 200, argumentLength: 10_000, pathLength: 4_096, descriptionBytes: 16_000 } as const;
-
-/**
- * A Run's requests to its daemon's proxy for `pier bg`: start `{ name, command, cwd }`,
- * stop `{ name }`, list `{}`. Each answers `BackgroundAnswer`.
- */
-export const LOCAL_BACKGROUND_PATHS = { start: "/local/bg/start", stop: "/local/bg/stop", list: "/local/bg/list" } as const;
-
-export interface BackgroundAnswer {
-  /** The agent's own background processes, after the request. */
-  readonly processes: readonly BackgroundProcessDto[];
-  /** What was started, or stopped. */
-  readonly process?: BackgroundProcessDto | undefined;
-}
 
 /**
  * One entry of a Run's transcript: what its agent was given and did. The daemon
@@ -306,12 +275,6 @@ export interface WorkspaceSettleFrame {
   readonly path: string;
 }
 
-/** Kill a background process and its process group. */
-export interface BackgroundStopFrame {
-  readonly type: "bg:stop";
-  readonly id: string;
-}
-
 /**
  * Send the Run's transcript from entry `after` on (0 is the first), or without `after` the newest entries;
  * as many as fit `RUN_LOG_LIMITS.answerBytes`. Answered by `run:logs` with the same `request_id`.
@@ -428,6 +391,7 @@ export type ServerFrame =
   | RunStopFrame
   | WorkspaceSettleFrame
   | BackgroundStopFrame
+  | BackgroundOutputRequestFrame
   | PingFrame
   | PongFrame;
 
@@ -449,6 +413,8 @@ export interface RunnerReadyFrame {
   readonly received_through?: Readonly<Record<string, number>> | undefined;
   /** The background processes running on this machine. */
   readonly background?: readonly BackgroundProcessDto[] | undefined;
+  /** Those that ended lately. Absent from older daemons. */
+  readonly background_ended?: readonly BackgroundEndedDto[] | undefined;
   /** For each Run at work here, what its agent is doing now and when its runtime last reported. */
   readonly run_activities?: Readonly<Record<string, RunActivityReport>> | undefined;
   /** What this daemon can be asked beyond what every daemon can, such as `task_prs`. Absent from older daemons. */
@@ -487,12 +453,6 @@ export type DrainBusyKind = (typeof DRAIN_BUSY_KINDS)[number];
 
 /** How often a paused daemon sends `runner:drain` when nothing changed. */
 export const DRAIN_REPORT_EVERY_MS = 30_000;
-
-/** The background processes running on this machine, sent whenever that changes. */
-export interface BackgroundSnapshotFrame {
-  readonly type: "bg:snapshot";
-  readonly processes: readonly BackgroundProcessDto[];
-}
 
 /**
  * The Run is alive and its runtime has done something since the last one: renews the Run's lease,
@@ -833,6 +793,7 @@ export type DaemonFrame =
   | TaskPrsFrame
   | TaskPrWatchFrame
   | BackgroundSnapshotFrame
+  | BackgroundOutputFrame
   | PingFrame
   | PongFrame
   | RunnerDrainingFrame

@@ -14,7 +14,7 @@ export const isBookmarkColumn = (id: BoardColumnId): id is BookmarkColumnId =>
 
 /**
  * With bookmarks these hold their place even when empty, so the Board does not shift as work moves and an empty one
- * says it is clear. Unattended and In progress are exceptions to report, so they still come only when they hold a Task.
+ * says it is clear. Nobody on it and In progress are exceptions to report, so they still come only when they hold a Task.
  */
 export const FIXED_COLUMNS = ["requests", "running", "waiting"] as const satisfies readonly BoardColumnId[];
 
@@ -24,7 +24,7 @@ export const isFixedColumn = (id: BoardColumnId): boolean => (FIXED_COLUMNS as r
 export const BOOKMARKS_MEDIA_QUERY = "(min-width: 64rem)";
 
 export interface BoardLayout {
-  /** The visible groups, before Running and Unattended share a column. */
+  /** The visible groups. */
   readonly columns: readonly BoardColumn[];
   /** All foldable groups, including the ones currently open. */
   readonly bookmarks: readonly BoardColumn[];

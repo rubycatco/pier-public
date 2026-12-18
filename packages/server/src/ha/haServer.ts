@@ -90,32 +90,6 @@ export async function startHaServer(options: HaServerOptions, fence: { attach(le
     for (const waiter of waiters) waiter();
   };
 
-  const leadership = startLeadership({
-    store: options.lease,
-    url: self,
-    ...(options.times === undefined ? {} : { times: options.times }),
-    onElected: (term) => {
-      pier = createPierApp(options, {
-        canSend: () => leadership.term() !== undefined,
-        confirm: async () => {
-          if (!(await leadership.confirm())) throw new LeadershipLostError();
-        },
-      });
-      pier.start();
-      serving = true;
-      console.log(`This server is the primary now (term ${term}).`);
-      // What was joined went to an earlier primary; what was forwarded to it gets a while to be answered.
-      for (const bridge of joined.keys()) bridge.restart();
-      abortLater(term);
-      wake();
-    },
-    onLost: (reason) => {
-      console.error(`This server is no longer the primary: ${reason}. Finishing what it was doing first.`);
-      void windDown().finally(() => (options.onLost ?? exitNow)(reason));
-    },
-  });
-  fence.attach(leadership);
-
   /**
    * Requests forwarded to a primary before `term`. One handing over answers them, forwarding them on itself; one that
    * died broke their connections already. One that hangs would hold them for good: they are cut after a while, and
@@ -128,16 +102,6 @@ export async function startHaServer(options: HaServerOptions, fence: { attach(le
       for (const forwarding of stale) if (forwards.has(forwarding)) forwarding.abort();
     }, options.staleForwardMs ?? 10_000).unref();
   };
-
-  leadership.onChange(() => {
-    const leader = leadership.leader();
-    // Once another term is known, what is joined to the one before goes over to it at once: daemons and pages reconnect.
-    if (leader !== undefined) {
-      for (const [bridge, term] of joined) if (term < leader.term) bridge.restart();
-      abortLater(leader.term);
-    }
-    wake();
-  });
 
   /** The primary to forward to, `self` once this process serves, or undefined when none came by `until`. */
   const primaryBy = async (until: number): Promise<Leader | "self" | undefined> => {
@@ -252,7 +216,6 @@ export async function startHaServer(options: HaServerOptions, fence: { attach(le
       socket.destroy();
     });
   });
-  const stopRequestCounts = startRequestCounts();
   const port = await new Promise<number>((resolve, reject) => {
     server.once("error", reject);
     server.listen(options.port, options.hostname, () => resolve((server.address() as AddressInfo).port));
@@ -284,6 +247,45 @@ export async function startHaServer(options: HaServerOptions, fence: { attach(le
     await pier.whenIdle(options.handlersMs ?? 10_000);
     await stopAccepting(Date.now() + 10_000);
   };
+
+  const stopRequestCounts = startRequestCounts();
+  // Only now, with the port open and everything above defined: a process that cannot listen never takes the lease, and
+  // one that loses its term at once winds down like any other. No request is handled before this: nothing is awaited
+  // between the port opening and here.
+  const leadership = startLeadership({
+    store: options.lease,
+    url: self,
+    ...(options.times === undefined ? {} : { times: options.times }),
+    onElected: (term) => {
+      pier = createPierApp(options, {
+        canSend: () => leadership.term() !== undefined,
+        confirm: async () => {
+          if (!(await leadership.confirm())) throw new LeadershipLostError();
+        },
+      });
+      pier.start();
+      serving = true;
+      console.log(`This server is the primary now (term ${term}).`);
+      // What was joined went to an earlier primary; what was forwarded to it gets a while to be answered.
+      for (const bridge of joined.keys()) bridge.restart();
+      abortLater(term);
+      wake();
+    },
+    onLost: (reason) => {
+      console.error(`This server is no longer the primary: ${reason}. Finishing what it was doing first.`);
+      void windDown().finally(() => (options.onLost ?? exitNow)(reason));
+    },
+  });
+  fence.attach(leadership);
+  leadership.onChange(() => {
+    const leader = leadership.leader();
+    // Once another term is known, what is joined to the one before goes over to it at once: daemons and pages reconnect.
+    if (leader !== undefined) {
+      for (const [bridge, term] of joined) if (term < leader.term) bridge.restart();
+      abortLater(leader.term);
+    }
+    wake();
+  });
 
   const host = options.hostname.includes(":") ? `[${options.hostname}]` : options.hostname;
   return {

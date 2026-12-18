@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { InboxEntry, InboxResponse, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
 
 import { DEFAULT_ACTIVITY_FILTER, filterActivityRows, groupActivityRows, isMentionRequest } from "./activityFeed.ts";
-import { buildActivityRows, countRequests } from "./liveActivity.ts";
+import { buildActivityRows, canConfirmNoRequests, countRequests } from "./liveActivity.ts";
 import { arrangeBoard } from "./tasks/board.ts";
 import { prLabel, returnLabel, waitAge, wakePreview } from "./tasks/liveLabels.ts";
 
@@ -33,6 +33,14 @@ const history: InboxEntry = {
 const inputs = { now, zone: "UTC", pages: [{ entries: [history] }, { entries: [history] }], work };
 
 describe("the live Activity overview", () => {
+  it("does not confirm an empty request list when the inbox may omit requests", () => {
+    const summary = { has_unread: true, needs_me: 1, needs_me_capped: false };
+    expect(canConfirmNoRequests({ entries: [history] })).toBe(true);
+    expect(canConfirmNoRequests({ entries: [], docs: summary })).toBe(false);
+    expect(canConfirmNoRequests({ entries: [], board: summary })).toBe(false);
+    expect(canConfirmNoRequests({ entries: Array.from({ length: 200 }, () => history) })).toBe(false);
+  });
+
   it("shows the local check-in and elapsed wait, and places a working Task by time, not by its status", () => {
     const waiting = buildActivityRows(inputs);
     expect(waiting).toHaveLength(1);
@@ -113,11 +121,11 @@ describe("Activity next to a Board whose Task list and history pages are not equ
   };
   const asksOwner: TaskDto = { ...task, waiting_for: "owner", waiting_for_kind: "human", waiting_note: "Which one?" };
 
-  it("distinguishes a request for the owner from a Task with no follow-up", () => {
+  it("distinguishes a request for the owner from a Task nobody is on", () => {
     const request = buildActivityRows({ ...inputs, pages: [], work: { ...work, open: [asksOwner], wakes: [] } });
-    const unattended = buildActivityRows({ ...inputs, pages: [page(working)], work: { ...work, open: [working], wakes: [] } });
+    const nobody = buildActivityRows({ ...inputs, pages: [page(working)], work: { ...work, open: [working], wakes: [] } });
     expect(request[0]?.chips[0]?.tone).toBe("signal");
-    expect(unattended[0]?.chips).toContainEqual({ label: "No follow-up scheduled", tone: "amber" });
+    expect(nobody[0]?.chips).toContainEqual({ label: "Nobody on it", tone: "amber" });
   });
 
   it("lists a question the Task list already has, though the loaded history still says the Task is in progress", () => {

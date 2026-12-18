@@ -57,6 +57,7 @@ import {
   PAGE_NOTICE,
   ReturningBackLink,
 } from "./bits.tsx";
+import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
@@ -74,7 +75,6 @@ import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
 import { Thread, threadsKey } from "./Thread.tsx";
 import { useThreadPreviews } from "./useThreadPreviews.ts";
-import { Wakes } from "./Wakes.tsx";
 
 const report = (error: unknown): void => console.error("Updating the conversation failed:", error);
 
@@ -451,14 +451,14 @@ function Stream({
         className="mx-4 mt-4 mb-3 max-w-2xl rounded-xl border border-ink-200/80 bg-ink-50 p-4 dark:border-ink-800 dark:bg-ink-950/40"
       >
         <div className="flex flex-wrap items-center gap-2">
-          <span
-            aria-hidden="true"
+          <span aria-hidden="true"
             className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-ink-100 text-ink-700 ring-1 ring-ink-200/90 ring-inset dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700"
           >
             <ChannelIcon kind={channelKind} className="size-4" />
           </span>
           <span className="min-w-0 truncate text-sm font-semibold">{channelBareName(channelLabel)}</span>
           <span className={`${CHIP} ${TONE.neutral}`}>{visibility.label}</span>
+          <div aria-hidden="true" className="pixel-welcome hidden" />
         </div>
         <p className="mt-2 text-[13px] leading-relaxed text-ink-600 dark:text-ink-300">
           {channelKind === "private"
@@ -488,7 +488,7 @@ function Stream({
   return (
     <>
       {!(asDetail && openThread !== undefined) && <div className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
-        <div className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
+        <div data-channel-chat={channelViews !== undefined || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
           {!asDetail && <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
             <ReturningBackLink />
             {direct === undefined && !isTask && (isChannel || target.startsWith("#")) && (
@@ -681,8 +681,7 @@ function Stream({
                     onDebug={between === undefined ? onDebugStream : undefined}
                     debugMessageId={trace}
                   />
-                  {/* A direct conversation exists from its first message: before that, nobody comes back to it. */}
-                  {timeline.data.conversation !== undefined && !readOnly && <Wakes target={addressTarget} />}
+                  <AboveComposer conversationId={timeline.data.conversation?.id} target={addressTarget} readOnly={readOnly} />
                   {between !== undefined ? (
                     <LookOnNotice between={between} />
                   ) : isArchived ? (

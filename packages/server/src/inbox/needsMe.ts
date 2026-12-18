@@ -1,12 +1,15 @@
 import { and, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
+import { MAX_INBOX_TASK_REPORTS } from "@pier/shared/protocol";
+
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docs, messages, readStates, tasks } from "../db/schema.ts";
 import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
 import { BY_SERVER, notWrittenBy } from "../messages/byServer.ts";
+import { REPORT_SOURCE_CHARS, type ReportRow } from "../tasks/taskReports.ts";
 
 /**
  * What counts as unread in the inbox, and which of it needs the reader (docs/DESIGN.md §4.7). One place, because the
@@ -32,6 +35,30 @@ export const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}
 export const isNewsWhereFollowedSql = (actorId: string): SQL =>
   sql`(${conversations.kind} <> 'thread' OR coalesce(${readStates.following}, false) OR ${actorId} = ANY(${messages.mentions}))`;
 
+const reportedTask = alias(tasks, "reported_task");
+const reportedTaskFrom = sql`${tasks} AS ${sql.identifier("reported_task")}`;
+
+/**
+ * True for a message that is news to the actor as far as Task reports go (T-1051). To a person, a report in the thread
+ * a Task came from (tasks/projection.ts) is news when the Task was done or canceled, or while it waits for what the
+ * report asks; that it was made, or asked something since answered or asked anew, is not. Worked out on reading, so
+ * `counts_unread` stays as stored and an agent's unread is as it was. In a direct conversation, a Task's or a Doc's,
+ * every report counts. With `messages` and `conversations` in scope.
+ */
+export function isNewsOfTaskSql(actor: Pick<Actor, "kind">): SQL {
+  if (actor.kind !== "human") return sql`true`;
+  return sql`(${conversations.kind} <> 'thread' OR ${messages.kind} <> 'projection' OR CASE ${messages.metadata}->>'task_status'
+    WHEN 'todo' THEN false
+    WHEN 'backlog' THEN false
+    WHEN 'waiting' THEN EXISTS (
+      SELECT 1 FROM ${reportedTaskFrom}
+       WHERE ${reportedTask.taskNumber} = substring(${messages.metadata}->>'task_ref' from 3)::bigint
+         AND ${reportedTask.status} = 'waiting'
+         AND ${reportedTask.waitingEventId}::text = ${messages.metadata}->>'waiting_event_id'
+    )
+    ELSE true END)`;
+}
+
 /**
  * Unread predicate shared across `getInbox`, `getActivityPage`, `hasUnreadOfKind`, and `markAllRead('doc')`
  * when `conversations`, `readStates` (`target_kind = 'conv'`), `docs`, and `docRead` (`target_kind = 'doc'`) are in scope:
@@ -43,6 +70,7 @@ export const isNewsWhereFollowedSql = (actorId: string): SQL =>
  * - Pure readers who pinned a Doc without following it (`NOT following AND pinned_at IS NOT NULL`) see only updates
  *   created after `pinned_at`; existing followers keep all unreads after their cursor.
  * - In a thread the actor does not follow, only what mentions it (`isNewsWhereFollowedSql`).
+ * - In a thread, for a person, only the Task reports that still tell something (`isNewsOfTaskSql`).
  */
 export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
   const docPageMatchSql =
@@ -58,7 +86,31 @@ export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL 
     AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
     AND ${isNewsWhereFollowedSql(actor.id)}
     AND ${messages.countsUnread}
-    AND ${notWrittenBy(actor.id)}`;
+    AND ${notWrittenBy(actor.id)}
+    AND ${isNewsOfTaskSql(actor)}`;
+}
+
+/**
+ * The oldest unread Task reports of a thread as a JSON array of `ReportRow`s, the oldest first, when nothing else is
+ * unread there for the person (`InboxEntry.task_reports`); otherwise null. Taken with the unread count in one
+ * statement, so a reply that comes later has a higher `conv_seq` than any of them. Same scope as `isInboxMessageUnreadSql`.
+ */
+export function unreadTaskReportsSql(actor: Pick<Actor, "id" | "kind">): SQL<readonly ReportRow[] | null> {
+  if (actor.kind !== "human") return sql<null>`NULL`;
+  const isUnread = isInboxMessageUnreadSql(actor);
+  const isReport = sql`(${messages.kind} = 'projection' AND ${messages.metadata}->>'task_status' IN ('done', 'canceled', 'waiting')
+    AND NOT ${actor.id} = ANY(${messages.mentions}))`;
+  return sql<readonly ReportRow[] | null>`(CASE WHEN ${conversations.kind} = 'thread'
+      AND NOT EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread} AND ${isReport} IS NOT TRUE)
+    THEN (SELECT json_agg(report.line ORDER BY report.seq) FROM (
+      SELECT ${messages.convSeq} AS seq, json_build_object(
+          'seq', ${messages.convSeq},
+          'task_ref', ${messages.metadata}->>'task_ref',
+          'task_status', ${messages.metadata}->>'task_status',
+          'content', left(${messages.content}, ${REPORT_SOURCE_CHARS})
+        ) AS line
+        FROM ${messages} WHERE ${isUnread} ORDER BY ${messages.convSeq} LIMIT ${MAX_INBOX_TASK_REPORTS}
+    ) AS report) END)`;
 }
 
 /** The conversations the actor's inbox lists what is new in: open, seen by it, and joined, followed or pinned. */

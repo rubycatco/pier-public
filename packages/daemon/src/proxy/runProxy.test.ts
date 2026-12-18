@@ -3,7 +3,7 @@ import { connect, type AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RUN_ID_HEADER, SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
+import { RUN_ID_HEADER, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
 
 import { startRunProxy, type RunProxy } from "./runProxy.ts";
 
@@ -179,6 +179,32 @@ describe("the Run proxy", () => {
       [SEEN_UP_TO_SEQ_HEADER]: "3",
       [SEEN_MESSAGE_IDS_HEADER]: `${messageDto(8).id},${messageDto(9).id}`,
     });
+  });
+
+  it("states from where on the Run has seen the channel when it writes in a thread under it, and only then (T-1075)", async () => {
+    const server = await fakeServer(pageOf([8, 9], 3), sent);
+    const { proxy } = await proxyTo(server.url);
+    const runToken = proxy.registerRun(RUN_ID);
+
+    await call(proxy, runToken, "GET", `${MESSAGES}?limit=2`);
+    for (const target of ["#general:9", "#general:7", "#general"]) {
+      await call(proxy, runToken, "POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content: "replying" });
+    }
+
+    expect(server.received[1]?.headers).toMatchObject({ [SEEN_PARENT_FROM_SEQ_HEADER]: "8" });
+    expect(server.received[1]?.headers).not.toHaveProperty(SEEN_UP_TO_SEQ_HEADER);
+    for (const request of server.received.slice(2)) expect(request.headers).not.toHaveProperty(SEEN_PARENT_FROM_SEQ_HEADER);
+  });
+
+  it("states what the Run has read when it asks the owner in a message, as when it writes one (T-1027)", async () => {
+    const server = await fakeServer(pageOf([1, 2, 3], 3), sent);
+    const { proxy } = await proxyTo(server.url);
+    const runToken = proxy.registerRun(RUN_ID);
+
+    await call(proxy, runToken, "GET", `${MESSAGES}?unread=true`);
+    await call(proxy, runToken, "POST", "/api/conversations/%23general/requests", { action: { kind: "create_agent" } });
+
+    expect(server.received[1]?.headers).toMatchObject({ [SEEN_UP_TO_SEQ_HEADER]: "3" });
   });
 
   it("counts what a refusal showed the Run as seen, so the held-back message can be sent", async () => {

@@ -52,7 +52,7 @@ describeWeb("Owner settings", () => {
     }
   }, 45_000);
 
-  it("downloads none of Pixel Pier's harbor or font on a device that chose Letterpress", async ({
+  it("skips Pixel Pier's scenes and font on a device that chose Letterpress", async ({
     web: { browser, server, signIn, workspace },
   }) => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 840 }, colorScheme: "light" });
@@ -66,7 +66,9 @@ describeWeb("Owner settings", () => {
       await page.locator("[data-composer-box] textarea").waitFor();
       expect(await page.locator("html").getAttribute("data-theme")).toBe("letterpress");
       expect(await page.locator(".pixel-wordmark").count()).toBe(0);
-      expect(requests.filter((url) => /assets\/(harbor-|inter-variable-)/.test(url))).toEqual([]);
+      await page.goto(`${server.url}/#/search?q=no-such-message`);
+      await page.locator("[data-search-empty]").waitFor();
+      expect(requests.filter((url) => /assets\/(harbor|inter-variable|welcome|breakfast|librarian|dive)-/.test(url))).toEqual([]);
     } finally {
       await context.close();
     }

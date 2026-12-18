@@ -13,6 +13,8 @@
 
 import pg from "pg";
 
+import { surviveLostConnections } from "../db/lostConnections.ts";
+
 export interface LeaseTimes {
   /** How long a lease lasts from the moment the database grants or renews it. */
   readonly ttlMs: number;
@@ -67,8 +69,7 @@ async function inTransaction<T>(pool: pg.Pool, settings: readonly string[], work
 
 export function leaseStore(databaseUrl: string, times: Pick<LeaseTimes, "ttlMs"> = DEFAULT_LEASE_TIMES): LeaseStore {
   const pool = new pg.Pool({ connectionString: databaseUrl, max: 2 });
-  // An idle connection that breaks must not end the process.
-  pool.on("error", () => console.warn("A connection of the lease's pool was lost."));
+  surviveLostConnections(pool, "A connection of the lease's pool");
   const ttl = intervalOf(times.ttlMs);
   // Bounded, so that a database that does not answer costs a renewal, not the loop.
   const bounded = "SET LOCAL statement_timeout = '4s'";

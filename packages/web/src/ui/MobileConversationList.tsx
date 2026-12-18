@@ -1,9 +1,14 @@
+import { useQueries } from "@tanstack/react-query";
 import { createContext, useContext, useEffect, useMemo, useState, type MouseEvent } from "react";
 
 import type { ActorDto, ChannelsResponse, DocDto } from "@pier/shared/protocol";
 
 import {
   buildMobileConversationListModel,
+  formatCompactSidebarTime,
+  mobilePreviewOf,
+  mobilePreviewTargets,
+  pinnedPreviewTarget,
   type MobileDmItem,
   type MobileInboxLookupEntry,
   describeMobileUnread,
@@ -14,7 +19,6 @@ import { describeThreadUnreadMark, type ThreadUnreadMark } from "../messages/thr
 import { CHANNELS_HASH, hashForDoc, hashForSearch, hashForTarget, isPlainLeftClick, RUNS_HASH, THREADS_HASH } from "../routes.ts";
 import {
   channelBareName,
-  summarizeCollapsedSection,
   type PinnedSidebarEntry,
   type SidebarCollapsedState,
   type SidebarSectionId,
@@ -22,10 +26,10 @@ import {
 import type { Liveness } from "../sync/eventSocket.ts";
 import { Avatar, ChannelIcon, Icon, PierMark } from "./bits.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
+import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { MobileUnreadBadge } from "./MobileCount.tsx";
 import { SECTION_HEADING, SectionCount, SidebarSection } from "./SidebarSection.tsx";
-import { MobileSidebarReorder } from "./MobileSidebarReorder.tsx";
-import { useDisplayTimeZone } from "./session.ts";
+import { useDisplayTimeZone, usePageVisible, useSession } from "./session.ts";
 import type { SidebarSections } from "./SidebarOrder.tsx";
 import { LIVENESS } from "./Sidebar.tsx";
 import { ThreadMark } from "./ThreadMark.tsx";
@@ -38,18 +42,27 @@ type RowItem = MobileRowDetails & (
   | { readonly kind: "dm"; readonly actor: ActorDto }
 );
 
-const ROW_ICON = "size-6 p-0.5 text-ink-500 dark:text-ink-400";
+const MobileSidebarReorder = createLazyComponent(async () => (await import("./MobileSidebarReorder.tsx")).MobileSidebarReorder);
+const ROW_ICON = "size-5";
 /** Unread threads by the channel or direct conversation they are under (`threadUnreadByParent`). */
 const ThreadMarks = createContext<ReadonlyMap<string, ThreadUnreadMark>>(new Map());
 const ROW_LINK =
   "rounded-lg transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-800/70 dark:active:bg-ink-800";
 
-function RowIcon({ item }: { readonly item: RowItem }) {
-  if (item.kind === "channel") {
-    return <ChannelIcon kind={item.channel.kind === "private" ? "private" : "channel"} className={ROW_ICON} />;
+function RowIcon({ item, active }: { readonly item: RowItem; readonly active: boolean }) {
+  if (item.kind === "dm") {
+    return <Avatar handle={item.actor.handle} agent={item.actor.kind === "agent"} size="normal" seed={item.actor.avatar_seed} />;
   }
-  if (item.kind === "doc") return <Icon name="docs" className={ROW_ICON} />;
-  return <Avatar handle={item.actor.handle} agent={item.actor.kind === "agent"} size="tiny" seed={item.actor.avatar_seed} />;
+  const tone = active
+    ? "bg-signal-50 text-signal-700 dark:bg-ink-800 dark:text-signal-300"
+    : "bg-ink-50 text-ink-500 dark:bg-ink-800 dark:text-ink-400";
+  return (
+    <span className={`grid size-9 shrink-0 place-items-center rounded-[11px] ${tone}`}>
+      {item.kind === "doc"
+        ? <Icon name="docs" className={ROW_ICON} />
+        : <ChannelIcon kind={item.channel.kind === "private" ? "private" : "channel"} className={ROW_ICON} />}
+    </span>
+  );
 }
 
 /** Active, filtered and quiet rows share the same icon column and text inset. */
@@ -63,7 +76,6 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
   const label = item.kind === "channel" ? channelBareName(item.channel) : item.kind === "doc" ? item.doc.title : item.actor.handle;
   const threads = useContext(ThreadMarks).get(item.kind === "channel" ? item.channel.target : item.kind === "dm" ? `@${item.actor.handle}` : "");
   const isPrivate = item.kind === "channel" ? item.channel.kind === "private" : item.kind === "doc" && item.doc.home?.kind === "private";
-  const showWorker = working !== undefined && item.kind !== "dm" && preview === undefined;
   const tone = unread !== undefined
     ? "font-semibold text-ink-900 dark:text-white"
     : item.kind === "channel" && !item.channel.member
@@ -77,45 +89,38 @@ function MobileRow({ item, activeKey }: { readonly item: RowItem; readonly activ
         title={item.kind === "doc" ? `${item.doc.ref} · ${item.doc.title}` : undefined}
         data-mobile-active-item={activeKey}
         data-mobile-row={item.kind}
-        className={`${ROW_LINK} flex items-center px-1 ${preview || showWorker ? "min-h-[52px] py-1.5" : "min-h-[34px] py-1"}`}
+        className={`${ROW_LINK} flex min-h-15 items-center py-1.5`}
       >
-        <span className="flex min-w-0 flex-1 items-center gap-2.5">
-          <RowIcon item={item} />
+        <span className="flex min-w-0 flex-1 items-center gap-3">
+          <RowIcon item={item} active={activeKey !== undefined} />
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-2">
-              <span className={`min-w-0 flex-1 truncate text-[15px] leading-5 ${tone}`}>
+              <span className={`min-w-0 flex-1 truncate text-base leading-5 ${tone}`}>
                 {item.kind === "doc" && <span className="sr-only">{item.doc.ref} </span>}
                 {label}
                 {isPrivate && <span className="sr-only"> (private channel)</span>}
                 {item.kind === "dm" && item.actor.kind === "agent" && <span className="sr-only"> (agent)</span>}
               </span>
               <ThreadMark mark={threads} open={false} />
-              {working !== undefined && !showWorker && (
-                <span
-                  role="status"
-                  aria-label={working}
-                  title={working}
-                  className="flex max-w-[40%] shrink-0 items-center gap-1.5 text-xs font-semibold text-working"
-                >
-                  <span className="size-1.5 shrink-0 rounded-full bg-working" />
-                  <span className="truncate">{item.kind === "dm" ? "Working" : working}</span>
-                </span>
-              )}
               {timeLabel !== undefined && (
                 <span className="shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">{timeLabel}</span>
               )}
               <MobileUnreadBadge unread={unread} />
             </span>
             {preview !== undefined && (
-              <span className="mt-0.5 block truncate text-[13px] leading-4.5 text-ink-500 dark:text-ink-400">
+              <span className={`mt-0.75 text-sm leading-4.75 text-ink-500 dark:text-ink-400 ${
+                activeKey === undefined ? "block truncate" : "line-clamp-2 wrap-anywhere"
+              }`}>
                 {preview.sender !== undefined && (
                   <span className="font-medium text-ink-600 dark:text-ink-300">{preview.sender} </span>
                 )}
                 {preview.body}
               </span>
             )}
-            {showWorker && (
-              <span className="mt-0.5 block truncate text-[13px] leading-4.5 font-medium text-working">{working}</span>
+            {working !== undefined && (
+              <span role="status" className="mt-0.75 block truncate text-sm leading-4.75 font-medium text-working">
+                {working}
+              </span>
             )}
           </span>
         </span>
@@ -166,6 +171,7 @@ function MobileDmTile({ item }: { readonly item: MobileDmItem<ActorDto> }) {
 export interface MobileConversationListProps {
   /** True when the list is currently hidden behind another screen (`place !== undefined`). */
   readonly hiddenBehindPlace: boolean;
+  readonly inboxReady: boolean;
   readonly liveness: Liveness;
   readonly atWorkCount: number;
   readonly collapsed: SidebarCollapsedState;
@@ -199,7 +205,6 @@ function SearchEverywhereLink({ query }: { readonly query: string }) {
   );
 }
 
-/** On phones, active conversations come first, with the owner's three sections in the same order as Reorder. */
 // Rows open their page so that its back control returns to this list with `history.back()` (`backTo.ts`).
 function openRow(event: MouseEvent<HTMLDivElement>): void {
   if (!isPlainLeftClick(event) || location.hash !== CHANNELS_HASH) return;
@@ -210,8 +215,10 @@ function openRow(event: MouseEvent<HTMLDivElement>): void {
   openFrom(href, CHANNELS_HASH);
 }
 
+/** On phones, active conversations come first, followed by pins, channels and direct messages. */
 export function MobileConversationList({
   hiddenBehindPlace,
+  inboxReady,
   liveness,
   atWorkCount,
   collapsed,
@@ -267,6 +274,28 @@ export function MobileConversationList({
     ],
   );
 
+  const { api, canSend } = useSession();
+  const visible = usePageVisible();
+  const ready = inboxReady && sections.ready.pinned;
+  const targets = ready && !hiddenBehindPlace && !reordering ? mobilePreviewTargets(model, collapsed) : [];
+  const results = useQueries({
+    queries: targets.map((target) => ({
+      queryKey: ["mobile-preview", target],
+      enabled: visible && canSend && liveness === "live",
+      staleTime: 60_000,
+      retry: false,
+      queryFn: async () => mobilePreviewOf(await api.messages(target, { limit: 1 })),
+    })),
+  });
+  const previewFor = (target: string): MobileRowDetails | undefined => {
+    const result = results[targets.indexOf(target)];
+    if (!result?.isSuccess) return undefined;
+    return {
+      preview: result.data.preview,
+      timeLabel: formatCompactSidebarTime(result.data.at, undefined, displayTimeZone),
+    };
+  };
+
   const filteredTotal =
     model.filteredChannels.length + model.filteredDocs.length + model.filteredDms.length;
 
@@ -274,14 +303,14 @@ export function MobileConversationList({
     <>
       <div
         data-mobile-conversations-header=""
-        className="flex h-11 shrink-0 items-center gap-2 border-b border-ink-200/80 px-3 max-[375px]:gap-1 max-[375px]:px-2 dark:border-ink-800/80"
+        className="flex h-14 shrink-0 items-center gap-3 bg-ink-50 px-3.5 dark:bg-ink-950"
       >
         <span
           title={`Pier — ${LIVENESS[liveness].label}`}
-          className="inline-flex shrink-0 items-center gap-1.5"
+          className="relative inline-flex shrink-0 items-center gap-1.5"
         >
-          <PierMark className="size-4.5 text-brand" />
-          <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
+          <PierMark className="size-6.75 text-brand" />
+          <span aria-hidden="true" className={`absolute bottom-0 left-5.25 size-2 rounded-full ring-2 ring-ink-50 dark:ring-ink-950 ${LIVENESS[liveness].dot}`} />
           <span
             className={
               liveness === "live"
@@ -302,12 +331,12 @@ export function MobileConversationList({
           <div className="relative flex min-w-0 flex-1 items-center">
             <Icon
               name="search"
-              className="pointer-events-none absolute left-2 size-3.5 text-ink-400 dark:text-ink-500"
+              className="pointer-events-none absolute left-2.5 size-4 text-ink-400 dark:text-ink-500"
             />
             <input
               type="search"
               aria-label="Filter conversations"
-              placeholder="Filter…"
+              placeholder="Filter conversations"
               value={filterQuery}
               onChange={(event) => setFilterQuery(event.target.value)}
               onCompositionStart={composition.onCompositionStart}
@@ -320,7 +349,7 @@ export function MobileConversationList({
                   setFilterQuery("");
                 }
               }}
-              className={`${filterQuery === "" ? "pr-1" : "pr-8"} h-8 w-full min-w-0 rounded-md border border-ink-200/90 bg-white/90 py-0.5 pl-7 text-base leading-5 text-ink-900 outline-none placeholder:text-ink-400 focus:border-ink-400 focus:ring-2 focus:ring-signal-500/20 dark:border-ink-700/80 dark:bg-ink-900/80 dark:text-ink-100 dark:placeholder:text-ink-500 [&::-webkit-search-cancel-button]:hidden`}
+              className={`${filterQuery === "" ? "pr-1" : "pr-8"} h-9 w-full min-w-0 rounded-[10px] border border-ink-200/90 bg-white py-0.5 pl-8.5 text-base leading-5 text-ink-900 outline-none placeholder:text-ink-400 focus:border-ink-400 focus:ring-2 focus:ring-signal-500/20 dark:border-ink-700/80 dark:bg-ink-900 dark:text-ink-100 dark:placeholder:text-ink-500 [&::-webkit-search-cancel-button]:hidden`}
             />
             {filterQuery !== "" && (
               <button
@@ -338,6 +367,7 @@ export function MobileConversationList({
           type="button"
           data-mobile-reorder-toggle=""
           aria-label={reordering ? undefined : "Reorder sidebar"}
+          title={reordering ? undefined : "Reorder sidebar"}
           aria-pressed={reordering}
           onClick={() => {
             setFilterQuery("");
@@ -346,34 +376,29 @@ export function MobileConversationList({
           className={
             reordering
               ? "inline-flex h-7 shrink-0 items-center rounded-md bg-ink-900 px-2.5 text-xs font-medium text-white dark:bg-ink-100 dark:text-ink-900"
-              : "inline-flex h-8 shrink-0 items-center rounded-md px-1 text-[13px] font-semibold text-ink-700 transition-colors hover:bg-ink-200/70 hover:text-ink-900 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-ink-100"
+              : "inline-flex size-8 shrink-0 items-center justify-center rounded-md text-ink-700 transition-colors hover:bg-ink-200/70 hover:text-ink-900 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-ink-100"
           }
         >
-          {reordering ? "Done" : "Reorder"}
+          {reordering ? "Done" : (
+            <>
+              <Icon name="toc" className="size-4.5" />
+              <Icon name="updown" className="-ml-1 size-4.5" />
+            </>
+          )}
         </button>
-        {atWorkCount > 0 && !reordering && (
-          <a
-            href={RUNS_HASH}
-            data-mobile-working-pill=""
-            aria-label={`View Runs, ${atWorkCount} working`}
-            className="inline-flex h-8 shrink-0 items-center gap-1 rounded-md bg-working/10 pr-1 pl-2 text-xs font-semibold text-working tabular-nums transition-colors hover:bg-working/15 dark:bg-working/15 dark:hover:bg-working/25"
-          >
-            <span aria-hidden="true" className="size-1.5 rounded-full bg-working" />
-            <span>
-              {atWorkCount}<span className={liveness === "live" ? undefined : "max-[390px]:sr-only"}> working</span>
-            </span>
-            <Icon name="next" className="size-3.5" />
-          </a>
-        )}
       </div>
 
       <div
         key={reordering ? "reorder" : model.filtering ? "filter" : "browse"}
         onClickCapture={openRow}
-        className="flex-1 space-y-2 overflow-y-auto bg-white px-3 pt-2 pb-3 dark:bg-ink-950"
+        className={`flex-1 overflow-y-auto bg-white dark:bg-ink-950 ${
+          reordering || model.filtering ? "px-3 pt-2 pb-3" : "flex flex-col px-4 [&>section]:shrink-0"
+        }`}
       >
         {reordering ? (
-          <MobileSidebarReorder sections={sections} />
+          <LazySlot resetKey="reorder" label="the sidebar order" compact>
+            <MobileSidebarReorder sections={sections} />
+          </LazySlot>
         ) : model.filtering ? (
           filteredTotal === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 py-8 text-center">
@@ -428,10 +453,10 @@ export function MobileConversationList({
           )
         ) : (
           <ThreadMarks value={threadMarks}>
-            <ThreadsRow mark={threadsMark} />
+            <ThreadsRow mark={threadsMark} atWorkCount={atWorkCount} />
             {model.active.length > 0 && (
-              <section data-mobile-active-section="">
-                <h2 className={SECTION_HEADING}>
+              <section data-mobile-active-section="" className="border-t border-ink-200/70 pb-1.5 dark:border-ink-800">
+                <h2 className="flex min-h-10 items-center gap-1.75 text-sm font-semibold text-signal-700 dark:text-signal-300">
                   Active <SectionCount count={model.active.length} />
                 </h2>
                 <ul>
@@ -447,12 +472,11 @@ export function MobileConversationList({
                 id="pinned"
                 count={model.quietPinned.length}
                 collapsed={collapsed.pinned}
-                summary={summarizeCollapsedSection(model.quietPinned)}
                 onToggle={onToggleSection}
               >
                 <ul>
                   {model.quietPinned.map((entry) => (
-                    <MobileRow key={entry.key} item={entry} />
+                    <MobileRow key={entry.key} item={{ ...entry, ...previewFor(pinnedPreviewTarget(entry)) }} />
                   ))}
                 </ul>
               </SidebarSection>
@@ -467,7 +491,7 @@ export function MobileConversationList({
               >
                 <ul>
                   {model.quietChannels.map((channel) => (
-                    <MobileRow key={channel.id} item={{ kind: "channel", channel }} />
+                    <MobileRow key={channel.id} item={{ kind: "channel", channel, ...previewFor(channel.id) }} />
                   ))}
                 </ul>
               </SidebarSection>
@@ -479,7 +503,6 @@ export function MobileConversationList({
                 id="dms"
                 count={model.directMessages.length}
                 collapsed={!dmsUnfolded}
-                summary={summarizeCollapsedSection(model.directMessages)}
                 onToggle={() => setDmsUnfolded((on) => !on)}
               >
                 <ul data-mobile-dm-grid="" className="grid grid-cols-2 min-[360px]:grid-cols-3">
@@ -489,6 +512,9 @@ export function MobileConversationList({
                 </ul>
               </SidebarSection>
             )}
+            {ready && results.every((result) => !result.isPending) && (
+              <div aria-hidden="true" className="mobile-harbor hidden" />
+            )}
           </ThreadMarks>
         )}
       </div>
@@ -496,19 +522,29 @@ export function MobileConversationList({
   );
 }
 
-/** At the top of a phone's conversation list: every thread with new replies, in Activity (T-655). */
-function ThreadsRow({ mark }: { readonly mark: ThreadUnreadMark | undefined }) {
+/** Keep both shortcuts one tap away without taking space from the filter. */
+function ThreadsRow({ mark, atWorkCount }: { readonly mark: ThreadUnreadMark | undefined; readonly atWorkCount: number }) {
   return (
-    <ul>
-      <li>
-        <a href={THREADS_HASH} data-mobile-threads="" className={`${ROW_LINK} flex min-h-[34px] items-center gap-2.5 px-1 py-1`}>
-          <Icon name="thread" className={ROW_ICON} />
-          <span className={`min-w-0 flex-1 truncate text-[15px] leading-5 ${mark === undefined ? "font-medium text-ink-800 dark:text-ink-100" : "font-semibold text-ink-900 dark:text-white"}`}>
-            Threads
-          </span>
-          <MobileUnreadBadge unread={mark === undefined ? undefined : { count: mark.threads, capped: false, mentioned: mark.mentioned }} />
+    <div className="flex h-13 shrink-0 items-center gap-3">
+      <a href={THREADS_HASH} data-mobile-threads="" className={`${ROW_LINK} flex min-h-11 min-w-0 flex-1 items-center gap-3`}>
+        <Icon name="thread" className="h-6 w-9 text-ink-500 dark:text-ink-400" />
+        <span className={`truncate text-[15px] leading-5 ${mark === undefined ? "font-medium text-ink-800 dark:text-ink-100" : "font-semibold text-ink-900 dark:text-white"}`}>
+          Threads
+        </span>
+        <MobileUnreadBadge unread={mark === undefined ? undefined : { count: mark.threads, capped: false, mentioned: mark.mentioned }} />
+      </a>
+      {atWorkCount > 0 && (
+        <a
+          href={RUNS_HASH}
+          data-mobile-working-pill=""
+          aria-label={`View Runs, ${atWorkCount} working`}
+          className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-full bg-working/10 pr-1 pl-2.5 text-[13px] font-semibold text-working tabular-nums transition-colors hover:bg-working/15 dark:bg-working/15 dark:hover:bg-working/25"
+        >
+          <span aria-hidden="true" className="size-1.5 rounded-full bg-working" />
+          {atWorkCount} working
+          <Icon name="next" className="size-3.5" />
         </a>
-      </li>
-    </ul>
+      )}
+    </div>
   );
 }

@@ -87,7 +87,7 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       expect(await mNav.locator(`[data-mobile-dm-tile="${quietAgent.handle}"]`).count()).toBe(0);
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
-      // Mobile Pinned aligns pinned agent avatar with pinned channel icon (24x24, same left edge, text start, and row height).
+      // Mobile Pinned aligns pinned agent avatar with pinned channel icon (36x36, same left edge, text start, and row height).
       const mPinnedBoxes = await mPinnedPanel.locator("a").evaluateAll((links) =>
         links.map((a) => {
           const row = a.children.item(0);
@@ -114,8 +114,8 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       expect(mAgentBox).toMatchObject({
         rowHeight: mChannelBox!.rowHeight,
         iconLeft: mChannelBox!.iconLeft,
-        iconWidth: 24,
-        iconHeight: 24,
+        iconWidth: 36,
+        iconHeight: 36,
         iconCenterY: mChannelBox!.iconCenterY,
         textLeft: mChannelBox!.textLeft,
         textCenterY: mChannelBox!.textCenterY,

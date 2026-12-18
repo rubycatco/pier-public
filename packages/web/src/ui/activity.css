@@ -1,0 +1,251 @@
+/* One link per conversation. A phone puts the source beside the time and gives the title its own line.
+   On desktop the source and status sit below the title and the preview moves alongside it when there is room. */
+.activity {
+  --paper: white;
+  --muted: var(--color-ink-500);
+  --title: var(--color-ink-950);
+  --sub: var(--color-ink-700);
+  --rule: var(--color-ink-100);
+  --tint: var(--color-ink-50);
+  --active: var(--color-signal-700);
+}
+@media (prefers-color-scheme: dark) {
+  .activity {
+    --paper: var(--color-ink-950);
+    --muted: var(--color-ink-400);
+    --title: var(--color-ink-50);
+    --sub: var(--color-ink-200);
+    --rule: var(--color-ink-800);
+    --tint: var(--color-ink-900);
+    --active: var(--color-signal-300);
+  }
+}
+
+.activity-row { color: var(--muted); font-size: 12px; line-height: 18px; }
+.activity-row:is([data-highlighted], [aria-current]) {
+  .activity-title { color: var(--title); font-weight: var(--font-weight-semibold); }
+  .activity-preview { color: var(--sub); }
+  .activity-preview strong { color: var(--title); }
+}
+.activity-row[aria-current] { background: var(--rule); }
+.activity-row:hover:not([aria-current]) { background: var(--tint); }
+.activity-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  font: var(--font-weight-medium) 15px/22px var(--font-reading);
+  color: var(--sub);
+}
+.activity-kind, .activity-stamp, .activity-source, .activity-progress, .activity-meta {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  min-width: 0;
+}
+.activity-stamp { font-variant-numeric: tabular-nums; gap: 8px; justify-content: end; }
+.activity-progress, .activity-meta { flex-wrap: wrap; max-width: 100%; }
+.activity-preview {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font: 13px/19px var(--font-reading);
+}
+.activity-preview strong { font-size: 13px; font-weight: var(--font-weight-medium); }
+/* What Tasks reported: each on its own two lines at most, none cut off, since one that is seen is read (T-1051). */
+.activity .activity-preview.activity-reports { display: block; white-space: normal; overflow-wrap: anywhere; }
+
+@media (width >= 48rem) {
+  .activity-summary { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .activity-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 12px 16px;
+  }
+  .activity-kind {
+    grid-row: 1 / span 2;
+    align-self: start;
+    width: 28px;
+    height: 28px;
+    justify-content: center;
+    background: var(--rule);
+    border-radius: var(--radius-md);
+  }
+  .activity-row[aria-current] .activity-kind { color: var(--paper); background: var(--active); }
+  .activity-details { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 4px; }
+  .activity-source { max-width: 21rem; font: 11px/16px var(--font-mono); }
+  .activity-source:empty, .activity-meta:has(.activity-source:only-child:empty) { display: none; }
+  @container (width >= 56rem) {
+    .activity-row { grid-template-columns: auto minmax(0, 1fr) min(35%, 28rem) minmax(6rem, auto); column-gap: 16px; }
+    .activity-title, .activity-meta { grid-column: 2; }
+    .activity-stamp { grid-column: 4; grid-row: 1 / span 2; }
+    .activity-details { display: contents; }
+    .activity-preview {
+      grid-column: 3;
+      grid-row: 1 / span 2;
+      display: -webkit-box;
+      -webkit-box-orient: vertical;
+      -webkit-line-clamp: 2;
+      white-space: normal;
+      overflow-wrap: anywhere;
+    }
+  }
+}
+
+@media (width < 48rem) {
+  .activity { --pad: clamp(12px, 3.6vw, 16px); background: var(--paper); }
+  .activity-list { padding-inline: var(--pad); }
+  .activity > header {
+    padding: 6px var(--pad);
+    min-height: 50px;
+    border: none;
+    background: var(--paper);
+    column-gap: 6px;
+  }
+  .activity .page-title { font-size: 22px; font-weight: var(--font-weight-bold); letter-spacing: -.6px; margin-right: 4px; }
+  .activity-summary {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0 6px;
+    font-weight: 500;
+  }
+  .activity-summary button {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    min-height: 28px;
+    color: var(--active);
+  }
+  .activity-summary span + button::before { content: "·"; margin-right: 3px; color: var(--muted); }
+  .activity-summary button::after { content: ""; position: absolute; inset-block: -6px; inset-inline: 0; }
+  /* When the roster is long, move the counts together below the title and keep the avatars beside it. */
+  @media (width < 29rem) {
+    .activity header:has(li:nth-child(3)) .activity-summary { order: 1; flex-basis: 100%; }
+  }
+  @media (width < 25rem) {
+    .activity .page-title { font-size: 20px; margin-right: 0; }
+    .activity > header { column-gap: 5px; }
+    .activity-summary { column-gap: 4px; letter-spacing: -.1px; }
+  }
+  @media (width < 23rem) {
+    .activity-summary { order: 1; flex-basis: 100%; }
+  }
+
+  .activity-filters {
+    margin: 0 calc(-1 * var(--pad));
+    padding: 0 var(--pad);
+    background: var(--paper);
+    border-bottom: 1px solid var(--rule);
+  }
+  .activity-filters > div { row-gap: 0; }
+  .activity-filters [role=group] {
+    margin-block: 9px;
+    gap: clamp(12px, 4vw, 20px);
+    padding: 0;
+    background: none;
+    box-shadow: none;
+  }
+  .activity-filters button {
+    position: relative;
+    padding: 0;
+    background: none;
+    box-shadow: none;
+    color: var(--muted);
+    font-size: 12px;
+    border-radius: 0;
+    margin-block: 9px;
+  }
+  .activity-filters button::before { content: ""; position: absolute; inset: -9px -4px; }
+  .activity-filters button[aria-pressed=true] { color: var(--active); }
+  .activity-filters [role=group] button { font-size: 13px; height: 24px; margin-block: 0; }
+  .activity-filters [role=group] button[aria-pressed=true] { font-weight: var(--font-weight-bold); }
+  .activity-filters [role=group] button[aria-pressed=true]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 -10px;
+    height: 3px;
+    background: currentColor;
+    border-radius: 3px 3px 0 0;
+  }
+  @media (width < 22rem) {
+    .activity-filters [role=group] { gap: 11px; }
+    .activity-filters [role=group] button { font-size: 12px; }
+    .activity-filters button { font-size: 11.5px; gap: 4px; }
+  }
+  .activity-check {
+    display: grid;
+    place-items: center;
+    width: 15px;
+    height: 15px;
+    border: 1px solid currentColor;
+    border-radius: 4px;
+  }
+  [aria-pressed=true] .activity-check { color: var(--paper); background: var(--active); border-color: var(--active); }
+  [aria-pressed=true] .activity-check::after {
+    content: "";
+    height: 9px;
+    width: 5px;
+    border: solid currentColor;
+    border-width: 0 2px 2px 0;
+    transform: translateY(-1px) rotate(45deg);
+  }
+  .activity [data-activity-day="Waiting on you"] { padding-top: 10px; margin-bottom: 12px; }
+  .activity-timeline { margin-inline: calc(-1 * var(--pad)); }
+  .activity-timeline section { margin: 0; }
+  .activity-timeline h2 {
+    padding: 7px var(--pad);
+    font-size: 13px;
+    background: var(--tint);
+    border-bottom: 1px solid var(--rule);
+  }
+  .activity-timeline ul {
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    background: var(--paper);
+  }
+  .activity-timeline li { margin-inline: var(--pad); border-bottom: 1px solid var(--rule); }
+  .activity-row {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px 7px;
+    padding-block: 11px 12px;
+  }
+  .activity-details, .activity-meta { display: contents; }
+  .activity-kind { flex: none; }
+  .activity-source { flex: 1; font-weight: 500; }
+  .activity-source > span:first-child {
+    font: inherit;
+    color: inherit;
+    border: none;
+    padding: 0;
+  }
+  .activity-source > span:first-child:not(:only-child) { font-weight: var(--font-weight-semibold); }
+  .activity-stamp { order: 1; }
+  .activity-unread {
+    background: color-mix(in srgb, var(--rule) 55%, var(--paper));
+    color: var(--active);
+    min-width: 20px;
+    font-size: 11.5px;
+    border-radius: 6px;
+  }
+  .activity-title { order: 2; flex-basis: 100%; text-wrap: pretty; letter-spacing: -.1px; }
+  .activity-progress { order: 3; font-size: 12.5px; }
+  .activity-progress > span { box-shadow: none; padding: 0; background: none; font-size: inherit; gap: 4px; }
+  .activity-preview { order: 4; flex: 1 1 9rem; font-size: 13.5px; }
+  .activity-meta:has(.activity-progress > :nth-child(2)) + .activity-preview, .activity-preview.activity-reports { flex-basis: 100%; }
+  .activity-meta:has(.activity-progress > :only-child) + .activity-preview::before,
+  .activity-source > span:first-child:not(:only-child) + .truncate::before {
+    content: "·";
+    margin-right: 6px;
+    color: var(--muted);
+  }
+}

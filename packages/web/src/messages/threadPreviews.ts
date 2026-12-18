@@ -2,10 +2,13 @@
  * Reply previews under the messages of a channel or a direct conversation (T-655). `/threads` itself stays light (counts,
  * last reply time, repliers) and is fetched again on any new message anywhere; the previews come from
  * `/threads?previews=<seq>,…` only for the threads under messages that are loaded, at most 50 at a time, and only
- * again for a thread whose count or last reply time has changed since. A message elsewhere costs no preview.
+ * again for a thread whose count or last reply time has changed since. A message elsewhere costs no preview. A Task
+ * that ended after the last reply is part of the preview (T-1051), so entries other than replies count too.
  */
 
-import type { MessageDto, ThreadReplyPreview, ThreadsResponse } from "@pier/shared/protocol";
+import type { MessageDto, TaskReportDto, ThreadReplyPreview, ThreadsResponse } from "@pier/shared/protocol";
+
+import { stillEnded, type KnownTasks } from "./taskReports.ts";
 
 /** `?previews=` takes at most this many message numbers. */
 export const MAX_PREVIEW_BATCH = 50;
@@ -39,17 +42,19 @@ export function loadedThreads(
 
 /** What a thread's preview was fetched against: when it changes, the preview is fetched again. */
 export function previewStamp(listed: ListedThread): string {
-  return `${listed.chat_replies ?? listed.replies}|${listed.last_reply_at ?? ""}`;
+  return `${listed.replies}|${listed.last_reply_at ?? ""}`;
 }
 
 export interface CachedPreview {
   readonly stamp: string;
   readonly replies: readonly ThreadReplyPreview[];
+  /** The Task that ended after the last of `replies`, if one did. */
+  readonly report?: TaskReportDto | undefined;
 }
 
 /**
  * The message numbers whose previews to fetch, newest first, in batches of at most `MAX_PREVIEW_BATCH`: of the threads
- * under loaded messages (`loadedThreads`), those that have `chat` replies and whose preview is missing or was fetched against another stamp. `pending`
+ * under loaded messages (`loadedThreads`), those that hold anything and whose preview is missing or was fetched against another stamp. `pending`
  * holds `seq|stamp` keys already being fetched.
  */
 export function previewBatches(
@@ -59,7 +64,7 @@ export function previewBatches(
 ): readonly (readonly number[])[] {
   const wanted = new Set<number>();
   for (const [seq, thread] of threads) {
-    if ((thread.chat_replies ?? 0) <= 0) continue;
+    if (thread.replies <= 0) continue;
     const stamp = previewStamp(thread);
     if (cache.get(seq)?.stamp === stamp || pending.has(`${seq}|${stamp}`)) continue;
     wanted.add(seq);
@@ -70,23 +75,32 @@ export function previewBatches(
   return batches;
 }
 
+/** `preview` without the Task it says ended last, when that Task is at work again (`stillEnded`). */
+export function withoutReopened(preview: CachedPreview | undefined, tasks: KnownTasks): CachedPreview | undefined {
+  return preview?.report === undefined || stillEnded(preview.report, tasks) ? preview : { ...preview, report: undefined };
+}
+
 export interface PreviewLines {
   readonly lines: readonly ThreadReplyPreview[];
   /** Replies not shown, for `N more replies` under an unread thread's lines; 0 under a read one. */
   readonly more: number;
+  /** What Tasks reported, under the replies. */
+  readonly reports: readonly TaskReportDto[];
 }
 
 /**
- * What a reply bar shows under itself: the last reply alone when the thread is read, the last three (oldest first)
- * when it has unread replies, then how many more there are.
+ * What a reply bar shows under itself. With `reports` to tell (`reportsToShow`), those alone. Otherwise, of a read
+ * thread its last word, a reply or the Task that ended after it; of one with unread replies the last three (oldest
+ * first), how many more there are, and that Task.
  */
 export function previewLines(
   preview: CachedPreview | undefined,
-  options: { readonly unread: boolean; readonly chatReplies: number },
+  options: { readonly unread: boolean; readonly chatReplies: number; readonly reports?: readonly TaskReportDto[] | undefined },
 ): PreviewLines {
+  if (options.reports !== undefined && options.reports.length > 0) return { lines: [], more: 0, reports: options.reports };
   const replies = preview?.replies.filter((reply) => reply.text !== "") ?? [];
-  if (replies.length === 0) return { lines: [], more: 0 };
-  if (!options.unread) return { lines: replies.slice(-1), more: 0 };
+  const reports = preview?.report === undefined ? [] : [preview.report];
+  if (!options.unread) return { lines: reports.length > 0 ? [] : replies.slice(-1), more: 0, reports };
   const lines = replies.slice(-3);
-  return { lines, more: Math.max(0, options.chatReplies - lines.length) };
+  return { lines, more: replies.length === 0 ? 0 : Math.max(0, options.chatReplies - lines.length), reports };
 }

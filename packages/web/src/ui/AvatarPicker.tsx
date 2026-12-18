@@ -1,12 +1,15 @@
 import type { Dialog } from "@base-ui/react/dialog";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import {
   AGENT_PORTRAITS,
   CAT_PORTRAITS,
+  DINER_PORTRAITS,
   HUMAN_PORTRAITS,
+  NIGHT_WATCH_PORTRAITS,
   TIDEPOOL_PORTRAITS,
+  WOODLAND_POST_PORTRAITS,
   WORKSHOP_PORTRAITS,
   type MeResponse,
 } from "@pier/shared/protocol";
@@ -22,6 +25,9 @@ const AGENT_GROUPS = [
   { name: "Cats", portraits: CAT_PORTRAITS },
   { name: "Tidepool", portraits: TIDEPOOL_PORTRAITS },
   { name: "Workshop", portraits: WORKSHOP_PORTRAITS },
+  { name: "Woodland Post", portraits: WOODLAND_POST_PORTRAITS },
+  { name: "Pier Diner", portraits: DINER_PORTRAITS },
+  { name: "Night Watch", portraits: NIGHT_WATCH_PORTRAITS },
 ];
 
 export function AvatarPickerDialog({
@@ -39,6 +45,7 @@ export function AvatarPickerDialog({
   const queries = useQueryClient();
   const handle = agent?.handle ?? me.handle;
   const saved = agent === undefined ? me.avatar_seed ?? null : agent.saved;
+  const savedButton = useRef<HTMLButtonElement>(null);
   const [choice, setChoice] = useState(saved);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -79,15 +86,16 @@ export function AvatarPickerDialog({
     return (
       <button
         key={id}
+        ref={saved === id ? savedButton : undefined}
         type="button"
         aria-pressed={choice === id}
         aria-label={PORTRAIT_NAMES[id]}
         title={PORTRAIT_NAMES[id]}
         disabled={saving}
         onClick={() => { setChoice(id); setError(null); }}
-        className={`relative flex items-center justify-center rounded-lg border border-ink-200 bg-white hover:bg-ink-50 aria-pressed:border-signal-500 aria-pressed:bg-signal-50 aria-pressed:ring-2 aria-pressed:ring-signal-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:aria-pressed:bg-signal-950 ${agent === undefined ? "py-2" : "py-1 max-sm:[&>[data-portrait]]:size-9"}`}
+        className={`relative flex items-center justify-center rounded-lg border border-ink-200 bg-white hover:bg-ink-50 aria-pressed:border-signal-500 aria-pressed:bg-signal-50 aria-pressed:ring-2 aria-pressed:ring-signal-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:aria-pressed:bg-signal-950 ${agent === undefined ? "py-2" : "py-1"}`}
       >
-        <Avatar handle={handle} agent={agent !== undefined} size="medium" seed={id} />
+        <Avatar handle={handle} agent={agent !== undefined} size={agent === undefined ? "medium" : "normal"} seed={id} />
         {choice === id && (
           <span className="absolute -top-1 -right-1 rounded-full bg-signal-600 p-0.5 text-white">
             <Icon name="check" className="size-3.5" />
@@ -118,15 +126,17 @@ export function AvatarPickerDialog({
   return (
     <ModalDialog
       open={open}
+      size={agent === undefined ? "default" : "medium"}
+      initialFocus={agent === undefined || saved === null ? undefined : savedButton}
       onClose={() => { if (!saving) onClose(); }}
       finalFocus={finalFocus}
       footer={agent === undefined ? undefined : footer}
       title={agent === undefined ? "Your avatar" : (
         <span className="flex items-center gap-3">
           <Avatar handle={handle} agent size="medium" seed={choice} />
-          <span className="min-w-0">
+          <span className="flex min-w-0 flex-col justify-center max-sm:min-h-14">
             Avatar for @{handle}
-            <span className="block text-sm font-normal text-ink-500 dark:text-ink-400">{previewName}</span>
+            <span className="text-sm font-normal text-ink-500 max-sm:leading-4 dark:text-ink-400">{previewName}</span>
           </span>
         </span>
       )}
@@ -143,7 +153,7 @@ export function AvatarPickerDialog({
           <div className="grid grid-cols-4 gap-2">{HUMAN_PORTRAITS.map(option)}</div>
         </div>
       ) : (
-        <div className="space-y-3 px-4 py-3">
+        <div className="grid gap-x-4 gap-y-3 px-4 py-3 sm:grid-cols-2">
           {AGENT_GROUPS.map(({ name, portraits }) => (
             <fieldset key={name} className="min-w-0">
               <legend className={`mb-1 ${GROUP_LABEL}`}>{name}</legend>

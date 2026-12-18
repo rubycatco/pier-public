@@ -136,6 +136,16 @@ export function SidePane({
     };
   }, [dragging]);
 
+  // Once a drag has moved the handle away, WebKit looks for something to drag where the press began: a link of the page
+  // the pane uncovered there would start a drag of its own, and the resize would stop halfway (T-1049).
+  useEffect(() => {
+    const keepResizing = (event: DragEvent): void => {
+      if (dragRef.current !== undefined) event.preventDefault();
+    };
+    window.addEventListener("dragstart", keepResizing, true);
+    return () => window.removeEventListener("dragstart", keepResizing, true);
+  }, []);
+
   const maxWidth = maximized ? maxSidePaneWidth(containerWidth) : maxDockedSidePaneWidth(containerWidth);
   const effectiveWidth = resolveSidePaneWidth({ docked, customWidth, maximized, containerWidth });
 

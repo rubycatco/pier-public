@@ -37,7 +37,7 @@ import {
 import { createHarbourChimeTracker, harbourChimePlayer, MENTION_PEEK_LIMIT } from "../pwa/harbourChime.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
-import { debugHashFromLocation, hashForTarget, isImplicitRootHash, navigateHash, streamOf } from "../routes.ts";
+import { debugHashFromLocation, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
 import { loadSessionKey, saveSessionActor } from "../session.ts";
 import {
   createChannelPinController,
@@ -583,9 +583,9 @@ function Shell({
   // A wide window has room for a conversation next to the list: open one instead of an empty half.
   useEffect(() => {
     if (desktopSidebar && nowhere && firstChannel !== undefined) {
-      navigateHash(hashForTarget(firstChannel), "replace");
+      landAt(hashForTarget(firstChannel), rawHash);
     }
-  }, [desktopSidebar, nowhere, firstChannel]);
+  }, [desktopSidebar, nowhere, firstChannel, rawHash]);
 
   // On a phone (`< 768px`), opening `/` without a destination hash lands on Activity when something waits or is
   // unread there, or directly on the primary channel when Activity is caught up; explicit `#/` stays on the list.
@@ -606,9 +606,9 @@ function Shell({
 
   useEffect(() => {
     if (mobileLandingHash !== undefined) {
-      navigateHash(mobileLandingHash, "replace");
+      landAt(mobileLandingHash, rawHash);
     }
-  }, [mobileLandingHash]);
+  }, [mobileLandingHash, rawHash]);
 
   useEffect(() => {
     document.title = unread > 0 ? `(${unread}) Pier` : "Pier";

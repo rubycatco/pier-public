@@ -5,6 +5,7 @@ import {
   type CachedRuntimeUsageDto, type CredentialLimitDto, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto, type RunnersResponse,
 } from "@pier/shared/protocol";
 import { describeComputerStatus, shortBuildSha } from "../manage/manageView.ts";
+import { assignedAgents } from "../manage/computerMap.ts";
 import type { ComputerMachineItem } from "../manage/computerMachine.ts";
 import { describeComputerMachine } from "../manage/computerMachine.ts";
 import { agentChanges, comparisonRows, computerAttention } from "../manage/computerSummary.ts";
@@ -46,7 +47,7 @@ export function useAgentChanges(runner: RunnerDto) {
 }
 
 interface Work {
-  readonly agents: readonly ManagedAgentDto[];
+  readonly agents: readonly ManagedAgentDto[] | undefined;
   readonly runs: readonly RunDto[] | undefined;
   readonly queued: readonly QueuedWakeDto[];
   readonly limits: readonly CredentialLimitDto[];
@@ -102,7 +103,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
           </>
         ) : (
           <ComputerDetails
-            runner={runner} totalComputers={runnersQuery.data!.runners.length} usage={runnersQuery.data?.usage ?? []}
+            runner={runner} usage={runnersQuery.data?.usage ?? []}
             onFilterAgents={onFilter ? () => onFilter(runner.id) : undefined} {...work}
           />
         )}
@@ -136,7 +137,6 @@ function quiet(group: ComputerRuntimeSlotGroup): boolean {
 
 function ComputerDetails({
   runner,
-  totalComputers,
   agents,
   runs,
   queued,
@@ -146,7 +146,6 @@ function ComputerDetails({
   onFilterAgents,
 }: Work & {
   readonly runner: RunnerDto;
-  readonly totalComputers: number;
   readonly usage: readonly CachedRuntimeUsageDto[];
   readonly onFilterAgents: (() => void) | undefined;
 }) {
@@ -183,8 +182,9 @@ function ComputerDetails({
   const busyGroups = slotGroups?.filter((group) => !quiet(group)) ?? [];
   const quietGroups = slotGroups?.filter(quiet) ?? [];
   const dot = { emerald: "bg-emerald-500", amber: "bg-amber-500", muted: "bg-ink-300 dark:bg-ink-600" }[status.dotTone];
-  const shownAgentHandles = showAllAgents ? runner.agents : runner.agents.slice(0, INITIAL_COMPUTER_AGENT_CHIPS);
-  const hiddenAgentsCount = runner.agents.length - shownAgentHandles.length;
+  const handles = onFilterAgents && agents ? assignedAgents(runner, agents).map((agent) => agent.handle) : runner.agents;
+  const shownAgentHandles = showAllAgents ? handles : handles.slice(0, INITIAL_COMPUTER_AGENT_CHIPS);
+  const hiddenAgentsCount = handles.length - shownAgentHandles.length;
 
   const pauseComputer = (event: FormEvent): void => {
     event.preventDefault();
@@ -225,9 +225,9 @@ function ComputerDetails({
   };
 
   const agentCountText =
-    runner.agents.length === 0
+    handles.length === 0
       ? "No agents"
-      : `${runner.agents.length} ${runner.agents.length === 1 ? "agent" : "agents"}`;
+      : `${handles.length} ${handles.length === 1 ? "agent" : "agents"}`;
 
   return (
     <div className="space-y-4 px-3.5">
@@ -349,7 +349,7 @@ function ComputerDetails({
       {/* Assigned agents strip */}
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span className="font-medium text-ink-500 dark:text-ink-400">
-          {runner.agents.length === 0 ? "No agents assigned" : `${agentCountText}:`}
+          {handles.length === 0 ? "No agents assigned" : `${agentCountText}:`}
         </span>
         {shownAgentHandles.map((handle) => (
           <ComputerAgent
@@ -369,7 +369,7 @@ function ComputerDetails({
             +{hiddenAgentsCount} more
           </button>
         )}
-        {showAllAgents && runner.agents.length > INITIAL_COMPUTER_AGENT_CHIPS && (
+        {showAllAgents && handles.length > INITIAL_COMPUTER_AGENT_CHIPS && (
           <button
             type="button"
             onClick={() => setShowAllAgents(false)}
@@ -378,7 +378,7 @@ function ComputerDetails({
             Show fewer
           </button>
         )}
-        {onFilterAgents && totalComputers > 1 && runner.agents.length > 0 && (
+        {onFilterAgents && agents && handles.length > 0 && (
           <button
             type="button"
             onClick={onFilterAgents}

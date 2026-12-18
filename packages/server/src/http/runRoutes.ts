@@ -9,6 +9,7 @@
 import type { Hono } from "hono";
 
 import {
+  backgroundOutputQuerySchema,
   debugReportBodySchema,
   parseWith,
   runLogsQuerySchema,
@@ -16,7 +17,14 @@ import {
   sideQuestionQuerySchema,
   wakeTracesQuerySchema,
 } from "@pier/shared/core";
-import { DEBUG_REPORT_PATH, type MessageTraceResponse, type ServerDebugReport, type WakeTracesResponse } from "@pier/shared/protocol";
+import {
+  BACKGROUND_OUTPUT_LIMITS,
+  DEBUG_REPORT_PATH,
+  type MessageTraceResponse,
+  type RunsResponse,
+  type ServerDebugReport,
+  type WakeTracesResponse,
+} from "@pier/shared/protocol";
 
 import type { DbPool } from "../db/client.ts";
 import {
@@ -49,15 +57,17 @@ export function serveRuns(
   },
 ): void {
   app.get("/api/runs", async (c) => {
-    return c.json(
-      await listLiveRuns(db, c.var.actor, {
+    const [live, processes] = await Promise.all([
+      listLiveRuns(db, c.var.actor, {
         localOnly: c.req.query("local") === "true",
         runActivity,
         waitingWakes,
         ...(isRunnerOnline === undefined ? {} : { isRunnerOnline }),
         ...(runnerPauses === undefined ? {} : { isRunnerHeld: (runnerId: string) => !runnerPauses.acceptsWork(runnerId) }),
       }),
-    );
+      background?.inConversations(c.var.actor) ?? [],
+    ]);
+    return c.json({ ...live, ...(processes.length === 0 ? {} : { background: processes }) } satisfies RunsResponse);
   });
 
   app.get("/api/background", async (c) => c.json(background === undefined ? { processes: [] } : await background.list(c.var.actor)));
@@ -66,6 +76,13 @@ export function serveRuns(
     if (background === undefined) throw new BackgroundNotFoundError(c.req.param("id"));
     const stopped = await background.stop(c.var.actor, c.req.param("id"));
     return c.json({ stopping: true, process: stopped });
+  });
+
+  app.get("/api/background/:id/output", async (c) => {
+    c.header("Cache-Control", "no-store");
+    const { lines } = valid(parseWith(backgroundOutputQuerySchema, c.req.query()));
+    if (background === undefined) throw new BackgroundNotFoundError(c.req.param("id"));
+    return c.json(await background.output(c.var.actor, c.req.param("id"), lines ?? BACKGROUND_OUTPUT_LIMITS.lines));
   });
 
   app.get("/api/runs/:id/logs", async (c) => {

@@ -33,12 +33,17 @@ export function elapsed(since: string | null | undefined, now: number): string |
 }
 
 export function returnLabel(wake: WakeDto, now: number, zone?: string): string {
-  const at = new Date(wake.due_at);
+  return backAt(wake.due_at, now, zone);
+}
+
+/** When someone is due back, briefly: `Back 15:25`, `Back Tomorrow 09:00`, `Due now`. */
+export function backAt(dueAt: string, now: number, zone?: string): string {
+  const at = new Date(dueAt);
   if (!Number.isFinite(at.getTime())) return "Coming back";
   if (at.getTime() <= now) return "Due now";
   const today = new Date(now);
-  const day = sameCalendarDay(at, today, zone) ? "" : `${formatDayDivider(wake.due_at, today, zone)} `;
-  return `Back ${day}${formatHourMinute(wake.due_at, zone)}`;
+  const day = sameCalendarDay(at, today, zone) ? "" : `${formatDayDivider(dueAt, today, zone)} `;
+  return `Back ${day}${formatHourMinute(dueAt, zone)}`;
 }
 
 /** The last recorded state is evidence of an open PR, not of a daemon being online. */

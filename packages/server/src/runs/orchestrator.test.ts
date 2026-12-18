@@ -4,6 +4,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import {
   FRESH_SESSION_FEATURE,
   RUN_ID_HEADER,
+  SEEN_MESSAGE_IDS_HEADER,
+  SEEN_UP_TO_SEQ_HEADER,
   type ChannelMembersResponse,
   type RunDeliverFrame,
   type RunnerPauseResponse,
@@ -131,6 +133,8 @@ const ready = (activeRunIds: string[] = [], receivedThrough?: Record<string, num
   });
 const starts = () => sent.filter((frame): frame is RunStartFrame => frame.type === "run:start");
 const deliveries = () => sent.filter((frame): frame is RunDeliverFrame => frame.type === "run:deliver");
+/** What a notice of a person's message that wakes the agent ends with. */
+const ANSWER_OR_LEAVE = " (answer it now, or leave it: Pier wakes you there for it after this turn)";
 const notices = () => deliveries().filter((frame) => frame.mode === "notice");
 const stops = () => sent.filter((frame): frame is RunStopFrame => frame.type === "run:stop");
 const allRuns = () => runsOf(database.db);
@@ -391,6 +395,48 @@ describe("what wakes an agent", () => {
     // Its Run waits where it was, and is not ended to make room for one in the channel.
     expect(sent).toEqual([]);
     expect((await allRuns()).map((run) => run.status)).toEqual(["idle"]);
+  });
+
+  it("what a person said where it looked while busy elsewhere, once that turn ended, and only once (T-1075)", async () => {
+    const thread = await threadTheAgentTakesPartIn();
+    await say(mention, "review this");
+    const review = (await allRuns()).find((run) => run.status !== "stopped");
+    expect(review?.targetConversationId).not.toBe(workspace.channelId);
+    await say(thread, "any news here?");
+    sent = [];
+
+    // Told of it, it reads the thread, says nothing there, and its turn ends.
+    const page = await api.read(asRunOf(review?.id ?? ""), thread, "?unread=true");
+    expect(page.body.messages.at(-1)?.content).toBe("any news here?");
+    await turnEnds(review?.id ?? "");
+    await orchestrator.reconcile();
+
+    const there = (await allRuns()).find((run) => run.status !== "stopped");
+    expect(there?.targetConversationId).toBe(page.body.conversation.id);
+    expect(there?.wakeDepth).toBe(0);
+    expect((await agentDeliveries()).map((frame) => frame.text)).toEqual([expect.stringContaining("  │ any news here?")]);
+    sent = [];
+    await turnEnds(there?.id ?? "");
+    await orchestrator.reconcile();
+    expect(sent).toEqual([]);
+  });
+
+  it("nothing a person said that it answered there while busy elsewhere (T-1075)", async () => {
+    const thread = await threadTheAgentTakesPartIn();
+    await say(mention, "review this");
+    const review = (await allRuns()).find((run) => run.status !== "stopped");
+    await say(thread, "any news here?");
+    const page = await api.read(asRunOf(review?.id ?? ""), thread, "?unread=true");
+    const through = page.body.messages.at(-1)?.conv_seq ?? 0;
+    receiptsAnnounced = [];
+    const answered = await api.send(asRunOf(review?.id ?? ""), thread, "None yet.", { [SEEN_UP_TO_SEQ_HEADER]: String(through), [SEEN_MESSAGE_IDS_HEADER]: "" });
+    expect(answered.status).toBe(201);
+    expect(receiptsAnnounced).toContain(page.body.conversation.id);
+    sent = [];
+
+    await turnEnds(review?.id ?? "");
+    await orchestrator.reconcile();
+    expect(sent).toEqual([]);
   });
 
   it("nothing in a thread it followed and can no longer see", async () => {
@@ -1836,7 +1882,7 @@ describe("an agent at work, told that something is new", () => {
 
     await say(thread, "a plain reply");
     expect(notices().map((frame) => [frame.run_id, frame.urgent, frame.text])).toEqual([
-      [run.id, true, `[Pier inbox notice] New message from @${workspace.owner.handle} in thread ${thread}: pier read '${thread}' --unread`],
+      [run.id, true, `[Pier inbox notice] New message from @${workspace.owner.handle} in thread ${thread}: pier read '${thread}' --unread${ANSWER_OR_LEAVE}`],
     ]);
     // Nothing is recorded for a notice: the message is as unread and as undelivered as before.
     expect((await allRuns())[0]?.pendingDeliveries).not.toHaveProperty(workspace.channelId);
@@ -1874,7 +1920,7 @@ describe("an agent at work, told that something is new", () => {
     await say(channel, `${mention} same from me`, asRunOf(secondRun?.id ?? ""));
 
     expect(notices().filter((frame) => frame.run_id === run.id).map((frame) => [frame.urgent, frame.text])).toEqual([
-      [true, `[Pier inbox notice] New message from @${workspace.owner.handle} in ${channel}, mentioning you: pier read '${channel}' --unread`],
+      [true, `[Pier inbox notice] New message from @${workspace.owner.handle} in ${channel}, mentioning you: pier read '${channel}' --unread${ANSWER_OR_LEAVE}`],
       [false, `[Pier inbox notice] New message from @${second.handle} in ${channel}, mentioning you: pier read '${channel}' --unread`],
     ]);
   });
@@ -3315,7 +3361,7 @@ describe("agents that watch a channel, and the others, on standby there (T-59)",
       await say(channel, "a new topic");
 
       expect(notices().map((frame) => [frame.urgent, frame.text])).toEqual([
-        [true, `[Pier inbox notice] New message from @${workspace.owner.handle} in ${channel}: pier read '${channel}' --unread`],
+        [true, `[Pier inbox notice] New message from @${workspace.owner.handle} in ${channel}: pier read '${channel}' --unread${ANSWER_OR_LEAVE}`],
       ]);
     });
 

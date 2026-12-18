@@ -1,8 +1,9 @@
 /** Runs on the HTTP API: live Runs, side questions, logs, queued wakes, and what an agent runs on and has spent. */
 
 import type { ActorDto } from "./actors.ts";
+import type { ConversationBackgroundDto } from "./background.ts";
 import type { ConversationDto } from "./conversations.ts";
-import type { BackgroundProcessDto, RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
+import type { RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
 import type { ActiveRunStatus, RunStatus } from "./vocabulary.ts";
 
 export interface RunDto {
@@ -74,11 +75,6 @@ export interface RunLogsResponse {
   readonly total: number;
 }
 
-/** `GET /api/background`: background processes on the machines the caller may manage, with where each runs. */
-export interface BackgroundProcessesResponse {
-  readonly processes: readonly (BackgroundProcessDto & { readonly runner_id: string; readonly runner_name: string })[];
-}
-
 /**
  * A runtime's account on a machine that reached a usage or rate limit: its agents start no turn before `until`,
  * and what they have to do waits; nothing counts as failed. They may start later than that, when slots are full.
@@ -145,6 +141,11 @@ export interface RunsResponse {
   readonly limits?: readonly CredentialLimitDto[];
   /** What needs an agent but has no Run yet, longest waiting first. Absent from a server older than this. */
   readonly queued?: readonly QueuedWakeDto[];
+  /**
+   * For the owner alone: what agents started with `pier bg` in conversations, running or ended in the last day.
+   * Absent for anyone else, from a server older than this, and when there is none.
+   */
+  readonly background?: readonly ConversationBackgroundDto[];
 }
 
 /** A Run of an agent, alive or ended, with what it has spent so far. */

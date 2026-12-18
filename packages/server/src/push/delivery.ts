@@ -6,7 +6,8 @@
  *
  * Eligibility is checked again just before sending, and the push is dropped if any check fails: the sign-in has not
  * ended, the subscription is still valid, and, for a question, the Task still waits on this person for the same
- * question (`waiting_event_id`) and they can still see it; for a message, its conversation still has a message that
+ * question (`waiting_event_id`) and they can still see it; for a request in a message, that it still waits for them
+ * and they can still see it (T-1027); for a message, or an event that names them, its conversation still has a message that
  * needs them (`newestNeedingMessage`), and the push tells of the newest such one. So a question already answered, a
  * Task reassigned, a message read at a computer, a mention in a Task since done or canceled, or a person removed from
  * a private channel never produces a late notification. Nor does what they put off ("Later", inbox/later.ts) while it
@@ -29,13 +30,14 @@ import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
 import { generateRequestDetails } from "web-push";
 import { inboxAttentionCount, type PierPush } from "@pier/shared/protocol";
 import { timeTick } from "../slowOperations.ts";
-import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
+import { isNotArchived, isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docComments, docs, messages, pushDeliveries, pushSubscriptions, tasks, webSessions } from "../db/schema.ts";
 import { DOC_REVIEW_DIRECT_COMMENT_KEY } from "../docs/comments.ts";
 import { getInbox } from "../inbox/getInbox.ts";
 import { returnDueLater } from "../inbox/later.ts";
 import { newestNeedingMessage, putOffSql } from "../inbox/needsMe.ts";
+import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
 import { prunePushOutcomes, recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, instanceKeys, supportedEndpoint } from "./subscriptions.ts";
 
@@ -86,6 +88,29 @@ async function taskQuestion(db: DbPool, job: Job, recipient: Recipient) {
   const content: Content = {
     ref, title: `@${current.source} requests ${current.action === "approval" ? "approval" : "an answer"} · ${ref}`,
     body: preview(current.note ?? current.title),
+  };
+  return { subscription: current.subscription, content };
+}
+
+/**
+ * A request in a message (messages/ownerRequests.ts), while it still waits for this person's decision, they can see it,
+ * and its conversation is neither archived nor put off: one decided, asked again or read does not ring late.
+ */
+async function ownerRequest(db: DbPool, job: Job, recipient: Recipient) {
+  const [current] = await db.select({
+    subscription: pushSubscriptions, content: messages.content, seq: messages.convSeq, conversation: messages.conversationId,
+    source: actors.handle, target: targetFor(recipient.id),
+  }).from(pushDeliveries).innerJoin(pushSubscriptions, eq(pushSubscriptions.id, pushDeliveries.subscriptionId))
+    .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId))
+    .innerJoin(messages, eq(messages.id, pushDeliveries.eventId)).innerJoin(actors, eq(actors.id, messages.senderId))
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId)).innerJoin(root, isRootOfConversation)
+    .where(and(currentJob(job, recipient.id), isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${recipient.id}`, stillWaits(),
+      isNotArchived, visibleTo(recipient.id), sql`NOT ${putOffSql(recipient.id, messages.conversationId)}`));
+  if (!current) return undefined;
+  const content: Content = {
+    open: { kind: "message", conversation: current.conversation, seq: current.seq },
+    title: `@${current.source} requests approval · ${current.target}`,
+    body: preview(current.content.split("\n", 1)[0] ?? ""),
   };
   return { subscription: current.subscription, content };
 }
@@ -147,16 +172,19 @@ async function send(db: DbPool, job: Job, request: typeof fetch): Promise<Attemp
   const [recipient] = await db.select({ id: actors.id, handle: actors.handle, role: actors.role, kind: actors.kind })
     .from(pushSubscriptions).innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId))
     .innerJoin(actors, eq(actors.id, webSessions.actorId)).where(eq(pushSubscriptions.id, job.subscriptionId));
-  const [event] = await db.select({ kind: messages.kind, conversationId: messages.conversationId })
+  const [event] = await db.select({ kind: messages.kind, conversationId: messages.conversationId, mentions: messages.mentions, request: isRequest })
     .from(messages).where(eq(messages.id, job.eventId));
   if (!recipient || !event) return { status: 204, answered: false };
   const inbox = await getInbox(db, recipient);
   const keys = await instanceKeys(db);
 
   // Read the privacy setting and all eligibility predicates together immediately before handing off to HTTPS.
-  const current = event.kind === "chat"
-    ? await messageNews(db, job, recipient, event.conversationId)
-    : await taskQuestion(db, job, recipient);
+  // An event that names the person, such as Pier's notice that it stops checking in on a Task (tasks/checkIn.ts), is news as a message is.
+  const current = event.request
+    ? await ownerRequest(db, job, recipient)
+    : event.kind === "chat" || event.mentions.includes(recipient.id)
+      ? await messageNews(db, job, recipient, event.conversationId)
+      : await taskQuestion(db, job, recipient);
   if (!current) return { status: 204, answered: false };
   const sub: Subscription = current.subscription;
   if (!supportedEndpoint(sub.endpoint)) return { status: 400, answered: false };

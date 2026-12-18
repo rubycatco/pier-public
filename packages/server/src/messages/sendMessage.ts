@@ -47,7 +47,8 @@ import { everyoneMentioned, MENTION_ALL_KEY, namedHandles, type MentionAllMetada
 import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoins.ts";
 import { mentionedHandles } from "./mentions.ts";
 import { selectMessages, toMessageDto } from "./queries.ts";
-import { recordRecipients, withReceipts } from "./receipts.ts";
+import { settleAnswered } from "./readElsewhere.ts";
+import { recordRecipients, withReceipts, type ReceiptChanges } from "./receipts.ts";
 import { actorsNamed } from "../actors/handles.ts";
 
 /**
@@ -98,6 +99,9 @@ function threadOfReply(text: string, senderHandle: string): { readonly thread: s
  *
  * The owner's mention in a channel, or in a thread under one, may put those it names in the channel
  * (mentionJoins.ts); `joinEvent` is the event that records it there, for the caller to announce.
+ *
+ * What an agent's Run answers while it is at work elsewhere, it is done with (`settleAnswered`): `parentSeenFrom` says
+ * what it has seen before a thread, and `changes` takes the conversations whose receipts that changed.
  */
 export async function sendMessage(
   tx: DbTx,
@@ -105,6 +109,7 @@ export async function sendMessage(
   targetText: string,
   body: SendMessageBody,
   seen: SeenCursor | undefined,
+  { parentSeenFrom, changes = new Set() }: { readonly parentSeenFrom?: number | undefined; readonly changes?: ReceiptChanges } = {},
 ): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto }> {
   // A Run that is ended while this transaction is open waits for it; one that has
   // already ended writes nothing.
@@ -192,6 +197,9 @@ export async function sendMessage(
     // Those `@all` alone reached in a thread get this message, not the replies after it (mentionAll.ts).
     if (everyone !== undefined) await notFollowing(tx, everyone, conversation.id);
   }
+  if (sender.kind === "agent" && run !== undefined) {
+    await settleAnswered(tx, sender.id, run, conversation, stored.convSeq, { seen, parentSeenFrom }, changes);
+  }
   // What people write shows whether those it was for have got it.
   if (sender.kind === "human") await recordRecipients(tx, stored, conversation);
   // After the follows above, which decide what needs whom (docs/DESIGN.md §4.7).
@@ -205,7 +213,7 @@ export async function sendMessage(
 }
 
 /** The Freshness Gate. Call it holding the conversation lock. */
-async function refuseIfUnseen(
+export async function refuseIfUnseen(
   tx: DbTx,
   senderId: string,
   conversationId: string,

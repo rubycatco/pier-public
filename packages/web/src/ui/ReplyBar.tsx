@@ -1,7 +1,8 @@
 import type { ReactNode } from "react";
 
-import type { ActorDto } from "@pier/shared/protocol";
+import type { ActorDto, InboxEntry } from "@pier/shared/protocol";
 
+import { reportSentence, reportsToShow, withoutReopenedReports, type KnownTasks } from "../messages/taskReports.ts";
 import { previewLines, type CachedPreview } from "../messages/threadPreviews.ts";
 import {
   describeLastReply,
@@ -10,6 +11,7 @@ import {
 } from "../messages/threadSignals.ts";
 import { Avatar, Icon } from "./bits.tsx";
 import { useDisplayTimeZone, useNow } from "./session.ts";
+import { TaskReportLines, useReadReports } from "./TaskReports.tsx";
 
 /** What `/threads` says about a thread beyond its counts; both absent from an older server. */
 export interface ThreadSummary {
@@ -35,7 +37,8 @@ const TONE_CLASS: Readonly<Record<Exclude<ThreadLinkPresentation["tone"], "start
 /**
  * Under a message with replies: a bar as wide as the message that opens its thread wherever it is clicked (T-655).
  * The newest repliers' avatars, the reply count (with what is new), and when the last reply came; `View thread`
- * shows on hover. Unread replies make it bold on a coral fill, a mention of the reader red. `after` sits at the
+ * shows on hover. Unread replies make it bold on a coral fill, a mention of the reader red. When all that is unread is
+ * what Tasks reported, it says what, and that a Task ended is read by being seen here (T-1051). `after` sits at the
  * bar's end, outside the link, for the message's own menu on a phone.
  */
 export function ReplyBar({
@@ -43,6 +46,8 @@ export function ReplyBar({
   href,
   presentation,
   summary,
+  tasks,
+  inbox,
   actors,
   open,
   after,
@@ -51,6 +56,9 @@ export function ReplyBar({
   readonly href: string;
   readonly presentation: ThreadLinkPresentation;
   readonly summary: ThreadSummary | undefined;
+  readonly tasks: KnownTasks;
+  /** The thread in the inbox, while something in it is unread. */
+  readonly inbox: InboxEntry | undefined;
   readonly actors: ReadonlyMap<string, ActorDto>;
   readonly open: boolean;
   readonly after?: ReactNode;
@@ -60,9 +68,18 @@ export function ReplyBar({
   const { effective: zone } = useDisplayTimeZone();
   const lastReply = describeLastReply(summary?.lastReplyAt, nowMs, zone);
   const avatars = replyBarAvatars(summary?.repliers, actors);
-  const label = [presentation.ariaLabel ?? presentation.label, lastReply && `last reply ${lastReply}`].filter(Boolean).join(", ");
   const unread = tone === "unread" || tone === "mentioned";
-  const preview = previewLines(summary?.preview, { unread, chatReplies: summary?.chatReplies ?? 0 });
+  const { read, onSeen } = useReadReports();
+  const readHere = withoutReopenedReports(read, tasks).values().next().value;
+  // What was read here stays while it is the thread's last word: not once someone replied, or the Task is at work again.
+  const stays = inbox !== undefined || readHere?.reports.at(-1)?.seq === summary?.preview?.report?.seq;
+  const preview = previewLines(summary?.preview, {
+    unread,
+    chatReplies: summary?.chatReplies ?? 0,
+    reports: reportsToShow(inbox, stays ? readHere : undefined),
+  });
+  const label = [presentation.ariaLabel ?? presentation.label, lastReply && `last reply ${lastReply}`, ...preview.reports.map(reportSentence)]
+    .filter(Boolean).join(", ");
   return (
     <div className="flex w-full min-w-0 items-center gap-1" data-reply-bar-row={seq}>
       <a
@@ -77,7 +94,7 @@ export function ReplyBar({
       >
         <span className="flex min-w-0 items-center gap-2">
           {avatars.length > 0 ? (
-            <span aria-hidden="true" className="flex shrink-0 items-center gap-0.5">
+            <span aria-hidden="true" data-repliers className="flex shrink-0 items-center gap-0.5">
               {avatars.map(({ handle, agent, seed }) => (
                 <Avatar key={handle} handle={handle} agent={agent} seed={seed} size="tiny" />
               ))}
@@ -95,7 +112,7 @@ export function ReplyBar({
             {presentation.label}
           </span>
           {lastReply !== undefined && (
-            <span className="min-w-0 truncate font-normal text-ink-500 dark:text-ink-400">
+            <span data-reply-age className="min-w-0 truncate font-normal text-ink-500 dark:text-ink-400">
               <span className="max-sm:hidden">Last reply </span>
               {lastReply}
             </span>
@@ -108,10 +125,10 @@ export function ReplyBar({
             <Icon name="next" className="size-3.5" />
           </span>
         </span>
-        {preview.lines.length > 0 && (
+        {preview.lines.length + preview.reports.length > 0 && (
           <span data-reply-preview={preview.lines.length} className="mt-0.5 mb-0.5 flex min-w-0 flex-col font-normal">
             {preview.lines.map((line, index) => (
-              <span key={index} data-reply-preview-line="" className="block min-w-0 truncate text-ink-600 dark:text-ink-300">
+              <span key={index} data-reply-preview-line={index === preview.lines.length - 1 ? "latest" : ""} className="block min-w-0 truncate text-ink-600 dark:text-ink-300">
                 <span className="font-semibold text-ink-800 dark:text-ink-100">{line.sender_handle}</span>
                 {": "}
                 {line.text}
@@ -121,6 +138,12 @@ export function ReplyBar({
               <span data-reply-preview-more="" className="text-xs text-ink-500 dark:text-ink-400">
                 {preview.more} more {preview.more === 1 ? "reply" : "replies"}
               </span>
+            )}
+            {preview.reports.length > 0 && (
+              <TaskReportLines
+                reports={preview.reports}
+                onSeen={unread && inbox?.task_reports !== undefined ? (seen) => onSeen(inbox, seen) : undefined}
+              />
             )}
           </span>
         )}

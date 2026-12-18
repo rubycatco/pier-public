@@ -1,80 +1,35 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type RefObject } from "react";
-
-import { resolveSidePaneWidth, sidePaneWidthStore } from "../sidePane.ts";
-import { usePane } from "./PaneContext.ts";
-import { scrollLeftRevealing } from "../tasks/boardScroll.ts";
+import { useCallback, useEffect, useLayoutEffect, type RefObject } from "react";
 
 /**
- * Keeps the column of the Task open beside the Board whole on screen, also once the side pane has settled its width,
- * and puts the Board back where it stood when the pane closes, unless the person scrolled it sideways or opened
- * another Task meanwhile.
+ * Keeps the Task open beside the Board in sight on it: when it opens, and when the Board's size changes, as it does
+ * side by side with the pane. A floating pane lies over the Board and changes nothing on it (T-512, T-1049).
  */
 export function useBoardPaneScroll({
   scroller,
   cards,
   openTaskRef,
   ready,
-  lastScrollLeft,
 }: {
   readonly scroller: RefObject<HTMLDivElement | null>;
   readonly cards: RefObject<Map<string, HTMLAnchorElement>>;
   readonly openTaskRef: string | undefined;
-  /** Whether the columns are drawn, so the open card can be found. */
+  /** Whether the open Task is drawn on the Board, so it can be found. */
   readonly ready: boolean;
-  /** The Board's horizontal scroll as last seen by its scroll events, before a closing pane widened it. */
-  lastScrollLeft(): number;
 }): void {
-  /** Where the Board stood before the pane opened, the Task it opened for (undefined once another was opened), and where revealing left it. */
-  const opened = useRef<{ from: number; ref: string | undefined; revealed: number } | null>(null);
-
-  const { floating, maximized } = usePane();
-  const customWidth = useSyncExternalStore(sidePaneWidthStore.subscribe, sidePaneWidthStore.get);
   const reveal = useCallback((): void => {
-    const element = scroller.current;
-    const card = openTaskRef === undefined ? undefined : cards.current.get(openTaskRef);
-    const column = card?.closest("section");
-    if (element === null || element.clientHeight === 0 || card === undefined || column == null) return;
-    const workspace = element.closest<HTMLElement>("[data-pane-workspace]")!;
-    const containerWidth = workspace.clientWidth;
-    const covered = floating ? resolveSidePaneWidth({ maximized, customWidth, containerWidth }) : 0;
-    const width = Math.min(element.clientWidth, workspace.getBoundingClientRect().right - covered - element.getBoundingClientRect().left);
-    // Extend the scroll range behind the panel without changing the flex basis of any column.
-    const inset = Number.parseFloat(getComputedStyle(element).paddingLeft) || 0;
-    element.style.setProperty("--covered", `${Math.max(0, element.clientWidth - width) + inset}px`);
-    const columnBox = column.getBoundingClientRect();
-    element.scrollLeft = scrollLeftRevealing({
-      scrollLeft: element.scrollLeft,
-      width,
-      inset,
-      columnLeft: columnBox.left - element.getBoundingClientRect().left,
-      columnWidth: columnBox.width,
-    });
-    card.scrollIntoView({ block: "nearest", inline: "nearest" });
-    if (opened.current !== null) opened.current.revealed = element.scrollLeft;
-  }, [scroller, cards, openTaskRef, floating, maximized, customWidth]);
+    if (openTaskRef === undefined || scroller.current === null || scroller.current.clientHeight === 0) return;
+    // The whole line or card, not only its title, which is what is registered.
+    cards.current.get(openTaskRef)?.closest("li")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [scroller, cards, openTaskRef]);
 
   useLayoutEffect(() => {
-    const element = scroller.current;
-    if (element === null || !ready) return;
-    if (openTaskRef === undefined) {
-      element.style.removeProperty("--covered");
-      const was = opened.current;
-      opened.current = null;
-      if (was !== null && was.ref !== undefined && Math.abs(lastScrollLeft() - was.revealed) <= 1) element.scrollLeft = was.from;
-      return;
-    }
-    if (opened.current === null) opened.current = { from: element.scrollLeft, ref: openTaskRef, revealed: element.scrollLeft };
-    else if (opened.current.ref !== openTaskRef) opened.current.ref = undefined;
-    reveal();
-  }, [scroller, openTaskRef, ready, reveal, lastScrollLeft]);
+    if (ready) reveal();
+  }, [ready, reveal]);
 
-  // The pane may settle its width after it opens: reveal again unless the person has scrolled since.
   useEffect(() => {
     const element = scroller.current;
     if (element === null || openTaskRef === undefined || !ready) return;
-    const observer = new ResizeObserver(() => {
-      if (opened.current !== null && Math.abs(element.scrollLeft - opened.current.revealed) <= 1) reveal();
-    });
+    const observer = new ResizeObserver(reveal);
     observer.observe(element);
     return () => observer.disconnect();
   }, [scroller, openTaskRef, ready, reveal]);

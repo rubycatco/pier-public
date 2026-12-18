@@ -6,6 +6,8 @@
 
 import {
   TASK_TRANSITIONS,
+  ballPlace,
+  type BallPlace,
   type ActorDto,
   type ActorKind,
   type ChannelsResponse,
@@ -30,7 +32,7 @@ export const LIVE_GROUPS = [
   { id: "requests", title: "Waiting on you" },
   { id: "running", title: "Running" },
   { id: "waiting", title: "Waiting" },
-  { id: "unattended", title: "Unattended" },
+  { id: "nobody", title: "Nobody on it" },
 ] as const;
 
 export const BOARD_COLUMNS = [
@@ -64,10 +66,11 @@ export interface TaskCard {
   /** Pending wakes with the assignee's next return first; empty for closed Tasks or while working/queued. */
   readonly scheduledWakes: readonly WakeDto[];
   /**
-   * True only for an agent-assigned `in_progress` Task with no unfinished dependencies when a human viewer has fresh
-   * live data confirming there is no active Run, queued wake, scheduled return or open PR in its workroom.
+   * Whose move it is (`ballPlace`, T-1028), read the same way everywhere it shows: `nobody` only when the signed-in
+   * person sees fresh live data with nothing coming back to it, Pier's check-in included (`checkInAt` while that is
+   * still to come).
    */
-  readonly unattended: boolean;
+  readonly ball: BallPlace;
   /** The Tasks it needs first that are not done, by reference. Empty for a closed Task. */
   readonly heldUpBy: readonly string[];
   /** True when the Task waits specifically for the signed-in person's answer or approval. */
@@ -83,8 +86,10 @@ export interface CardLiveOptions {
   readonly agents?: ReadonlySet<string> | undefined;
   /** Kind of the signed-in viewer: only humans see every agent's wakes from `/api/wakes`. */
   readonly viewerKind?: ActorKind | undefined;
-  /** False when the open Tasks query failed to refresh, so stale `in_progress` rows never trigger an unattended alert. */
+  /** False when the open Tasks query failed to refresh, so stale `in_progress` rows are never said to have nobody on them. */
   readonly tasksFresh?: boolean | undefined;
+  /** The time a check-in still to come is measured against; now when left out. */
+  readonly now?: number | undefined;
 }
 
 export interface BoardColumn {
@@ -118,7 +123,7 @@ export interface BoardSources {
   readonly agents?: ReadonlySet<string> | undefined;
   /** Kind of the signed-in viewer: only humans see every agent's wakes from `/api/wakes`. */
   readonly viewerKind?: ActorKind | undefined;
-  /** False when the open Tasks query failed to refresh, preventing false unattended alerts on stale data. */
+  /** False when the open Tasks query failed to refresh, so stale data never says nobody is on a Task. */
   readonly tasksFresh?: boolean | undefined;
   /** Handle of the signed-in person, so Tasks waiting on them are pinned and highlighted in Waiting. */
   readonly me?: string | undefined;
@@ -169,16 +174,15 @@ export const mayDecideApproval = (
  * is under Running only while that agent itself is at work in the workroom (D-166 ①), not while the assignee checks in.
  */
 export function columnOf(card: TaskCard): BoardColumnId {
-  const { task } = card;
+  const { task, ball } = card;
   if (task.status === "done" || task.status === "canceled") return "closed";
-  if (card.waitsOnMe) return "requests";
+  if (ball.state === "you") return "requests";
   if (task.status === "waiting") return card.handedOffAtWork ? "running" : "waiting";
-  if (card.working) return "running";
-  if (card.queued || card.scheduledWakes.length) return "waiting";
+  if (ball.state === "working") return "running";
+  if (ball.on === "queue" || ball.on === "time") return "waiting";
   if (task.status === "backlog") return "backlog";
-  if (task.watched_prs?.length || card.heldUpBy.length) return "waiting";
-  if (card.unattended) return "unattended";
-  // A human assignee or incomplete live data is no evidence of an unattended Task.
+  if (ball.on === "pr" || ball.on === "task") return "waiting";
+  if (ball.state === "nobody") return "nobody";
   return task.status;
 }
 
@@ -328,23 +332,31 @@ export function cardFor(
     (runs === undefined
       ? task.active_run?.agent_handle === asked
       : runs.some((run) => run.status !== "idle" && run.agent_handle === asked && run.conversation?.id === task.workroom_conversation_id));
-  // Older servers may omit both `RunsResponse.queued` and `TaskDto.queued_wake`; without either, queue state is unknown.
-  const hasQueueSignal = queued !== undefined || task.queued_wake !== undefined;
-  const unattended =
-    live?.viewerKind === "human" &&
-    live.tasksFresh !== false &&
-    task.status === "in_progress" &&
-    task.assignee !== null &&
-    live.agents !== undefined &&
-    live.agents.has(task.assignee) &&
-    heldUpBy.length === 0 &&
-    task.watched_prs?.length === 0 &&
-    runs !== undefined &&
-    live.wakes !== undefined &&
-    hasQueueSignal &&
-    !working &&
-    queuedWake === undefined &&
-    scheduledWakes.length === 0;
+  const ball = ballPlace({
+    status: task.status,
+    waiting_on: task.waiting_on,
+    waiting_for_kind: task.waiting_for_kind,
+    assignee: task.assignee,
+    assigneeIsAgent: task.assignee === null || live?.agents === undefined ? undefined : live.agents.has(task.assignee),
+    waitsOnReader: waitsOnMe(task, me),
+    handedOffAtWork,
+    working,
+    queued: queuedWake !== undefined,
+    openPrs: task.watched_prs?.length ?? 0,
+    heldUp: heldUpBy.length,
+    wakes: scheduledWakes.length,
+    quietSince: task.quiet_since,
+    // Only a person sees every agent's wakes; without any of these, nothing coming back cannot be told from not knowing.
+    seesAll:
+      live?.viewerKind === "human" &&
+      live.tasksFresh !== false &&
+      runs !== undefined &&
+      live.wakes !== undefined &&
+      // Older servers may omit both `RunsResponse.queued` and `TaskDto.queued_wake`; then queue state is unknown.
+      (queued !== undefined || task.queued_wake !== undefined) &&
+      task.watched_prs !== undefined,
+    now: live?.now ?? Date.now(),
+  });
 
   return {
     task,
@@ -354,7 +366,7 @@ export function cardFor(
     activeRun,
     queued: queuedWake,
     scheduledWakes,
-    unattended,
+    ball,
     heldUpBy,
     waitsOnMe: waitsOnMe(task, me),
     ...(waitsOnMe(task, me) && task.waiting_later_until != null ? { later: task.waiting_later_until } : {}),
@@ -391,6 +403,7 @@ export function arrangeBoard({
       agents,
       viewerKind,
       tasksFresh,
+      now,
     });
 
   const byColumn = new Map<BoardColumnId, TaskCard[]>(BOARD_COLUMNS.map(({ id }) => [id, []]));
@@ -439,29 +452,6 @@ export function visibleBoardColumns(
   if (focus === "not_in_build") return columns.filter(({ id }) => id === "closed");
   if (focus === "waiting_on_me") return columns.filter(({ id }) => id === "requests");
   return columns.filter((column) => (column.id !== "backlog" || showBacklog) && (holdsTasks(column) || column.id === "closed" || column.id === "todo"));
-}
-
-/** The two groups in a stack keep their own headings and scroll positions. The keyboard sees one sequence of cards. */
-interface BoardLane {
-  readonly top: BoardColumn;
-  readonly bottom?: BoardColumn;
-  readonly cards: readonly TaskCard[];
-}
-
-export function boardLanes(columns: readonly BoardColumn[], stack: boolean): BoardLane[] {
-  if (!stack) return columns.map((top) => ({ top, cards: top.cards }));
-  const running = columns.find((column) => column.id === "running");
-  const unattended = columns.find((column) => column.id === "unattended");
-  const lanes: BoardLane[] = [];
-  for (const column of columns) {
-    if (running && unattended && column === unattended) continue;
-    if (column === running && unattended) {
-      lanes.push({ top: running, bottom: unattended, cards: [...running.cards, ...unattended.cards] });
-    } else {
-      lanes.push({ top: column, cards: column.cards });
-    }
-  }
-  return lanes;
 }
 
 type CardColumn = Pick<BoardColumn, "cards">;

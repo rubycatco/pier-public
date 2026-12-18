@@ -177,26 +177,92 @@ html[data-theme="pixel-pier"] {
     background-color: var(--welcome);
     box-shadow: var(--shadow-xs);
   }
-  [data-channel-welcome] > div:first-child {
-    /* An empty flex item can shrink to zero without wrapping the channel name. */
-    column-gap: 0;
-  }
-  [data-channel-welcome] > div:first-child > [aria-hidden] {
+  [data-channel-welcome] > div:first-child > span[aria-hidden] {
     background: var(--active-row);
     color: white;
   }
   [data-channel-welcome] > div:first-child > span + span {
     margin-left: .5rem;
   }
-  [data-channel-welcome] > div:first-child::after {
-    content: "";
-    flex: 1 1 0;
-    min-width: 0;
-    margin-left: auto;
-    max-width: 148px;
-    height: 32px;
-    background: url("./sail.svg") right center / contain no-repeat;
+
+  /* Let the channel name and status buttons take the full row before measuring spare space. */
+  [data-channel-welcome] > div:first-child,
+  div:has(> .pixel-shelf) { column-gap: 0; }
+  .pixel-welcome, .pixel-shelf, .pixel-dive {
+    display: block;
+    position: relative;
+    /* Chrome needs a definite basis for the height query below the search notice. */
+    flex: 1 1 0px;
+    container-type: inline-size;
+    pointer-events: none;
   }
+  .pixel-welcome { height: 32px; }
+  @container (min-width: 78px) {
+    .pixel-welcome::after {
+      content: "";
+      position: absolute;
+      right: 0;
+      bottom: -1px;
+      width: min(134px, 100% - 8px);
+      aspect-ratio: 75 / 24;
+      background: url("./welcome.svg") center / contain no-repeat;
+    }
+  }
+
+  .chat-stream [data-day-divider="Today"] > span:last-child {
+    container-type: inline-size;
+    position: relative;
+    @container (min-width: 96px) {
+      &::after {
+        content: "";
+        position: absolute;
+        right: clamp(4px, 6%, 26px);
+        bottom: -1px;
+        width: min(84px, 5.25rem);
+        aspect-ratio: 42 / 11;
+        background: url("./breakfast.svg?no-inline") center / contain no-repeat;
+        pointer-events: none;
+      }
+    }
+  }
+
+  .pixel-shelf { align-self: flex-end; }
+  @container (min-width: 86px) {
+    .pixel-shelf::after {
+      content: "";
+      position: absolute;
+      right: 10px;
+      /* Cross the gap to the list and put row 16 of the 20-pixel scene on its border. */
+      top: .875rem;
+      translate: 0 -80%;
+      width: min(136px, 100% - 18px);
+      aspect-ratio: 68 / 20;
+      background: url("./librarian.svg") center / contain no-repeat;
+    }
+  }
+
+  /* Measure the unused space below the notice so the submarine never adds a scrollbar. */
+  div:has(> [data-search-empty]) {
+    display: flex;
+    flex-direction: column;
+    min-height: 100%;
+  }
+  .pixel-dive { container-type: size; }
+  @container (min-width: max(288px, 18rem)) and (min-height: 80px) {
+    .pixel-dive::after {
+      content: "";
+      position: absolute;
+      inset-inline: 0;
+      margin-inline: auto;
+      /* The waterline is centered on pixel row 24 of the 178-pixel-wide scene. */
+      --sea-width: min(356px, 100cqw);
+      width: var(--sea-width);
+      top: calc(-.5px - var(--sea-width) * 24.5 / 178);
+      aspect-ratio: 178 / 64;
+      background: url("./dive.svg") center / contain no-repeat;
+    }
+  }
+
   [data-thread-replies-divider] > span:last-child {
     height: 2px;
     position: relative;
@@ -255,6 +321,94 @@ html[data-theme="pixel-pier"] {
       --lighthouse-haze: #b9b0bd40;
       --sea-mist: #344d7666;
       --horizon-mist: #a6bee636;
+    }
+  }
+}
+
+html[data-theme="pixel-pier"] {
+  /* Only decorate spare space. A trailing action owns the entire end of the strip. */
+  @media (350px <= width < 40rem) {
+    [data-channel-views="chat"]:has(> nav:only-child)::after {
+      content: "";
+      flex: 0 1 94px;
+      height: 23px;
+      margin-right: 4px;
+      background: url("./sail.svg") right center / contain no-repeat;
+      pointer-events: none;
+    }
+  }
+  [data-phone-topic] {
+    .message-prose { font-size: .96875rem; }
+    time { font-family: var(--font-sans); }
+    [data-thread-tone="read"] { background-color: #f0f6fc; }
+    [data-thread-tone="read"]:active { background-color: var(--color-signal-100); }
+    [data-reply-age]::before { content: "· "; }
+  }
+  @media (width < 40rem) {
+    [data-channel-chat] {
+      > header {
+        border-bottom-color: transparent;
+        background: linear-gradient(#f7fcff, white);
+      }
+      > header .page-title { font-weight: var(--font-weight-bold); }
+      > header [aria-controls="channel-details"]:not([aria-pressed="true"]) {
+        background: transparent;
+        box-shadow: none;
+        border-color: transparent;
+        color: var(--color-signal-700);
+        font-size: .875rem;
+      }
+      [data-composer-box] { padding: .375rem .5rem; border-radius: 15px; }
+      [data-composer-box] > button:disabled { background: transparent; }
+      [data-channel-activity] time { font-family: var(--font-sans); font-size: .75rem; }
+      @media (prefers-color-scheme: dark) {
+        background: var(--sidebar);
+        > header, [data-channel-views] { background: var(--color-ink-900); }
+        > header [aria-controls="channel-details"]:not([aria-pressed="true"]) { color: var(--color-signal-300); }
+        [data-composer-box]:not(:focus-within) { background: #172d49; border-color: #334e6b; }
+        [data-thread-tone="read"] { background-color: #172d49; }
+        [data-thread-tone="read"]:active { background-color: #243f5c; }
+      }
+    }
+    /* Mark the current destination the same way on the list and inside a channel. */
+    & [data-mobile-bottom-nav] {
+      background: #f6fafd;
+      [data-tab-indicator] {
+        inset: 1px auto auto;
+        width: 42px;
+        height: 22px;
+        border-radius: 12px;
+        background: var(--color-signal-50);
+      }
+      [data-tab-indicator] + span { position: relative; }
+      @media (prefers-color-scheme: dark) {
+        background: var(--color-ink-900);
+        [data-tab-indicator] { background: #1b4262; }
+      }
+    }
+  }
+}
+
+/* The phone list gets the full width of the harbor, only when all the rows fit with room to spare. */
+html[data-theme="pixel-pier"] .mobile-harbor {
+  display: block;
+  flex: 1;
+  min-height: 0;
+  margin-inline: -1rem;
+  container: mobile-harbor / size;
+  position: relative;
+  pointer-events: none;
+}
+@container mobile-harbor (min-height: 100px) {
+  .mobile-harbor::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    height: min(100%, 50cqw);
+    background: url("./harbor-day.webp") left bottom / 100% auto no-repeat;
+    mask-image: linear-gradient(transparent, black min(50%, 100% - 16cqw));
+    @media (prefers-color-scheme: dark) {
+      background-image: url("./harbor-night.webp");
     }
   }
 }

@@ -1,9 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import type { ActorDto, TaskDayEntryDto, TaskDto } from "@pier/shared/protocol";
+import type { ActorDto, InboxRequest, TaskDayEntryDto, TaskDto } from "@pier/shared/protocol";
 
-import { hashForTaskView, hashForToday } from "../routes.ts";
+import { hashForTarget, hashForTaskView, hashForToday } from "../routes.ts";
+import { requestHeadline, requestsWaitingNow } from "../messages/ownerRequests.ts";
 import { arrangeBoard, waitsOnMe, type HomeFilterValue } from "../tasks/board.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
@@ -23,7 +24,7 @@ import { TodayDetail } from "./TodayDetail.tsx";
 import { Empty, LIST, NOTE, PANEL, ROW_HOVER, SectionTitle } from "./todayParts.tsx";
 import { TodayRecords } from "./TodayRecords.tsx";
 import "./today.css";
-import { messageOf, useDayRecords, useDisplayTimeZone, useNow, useSession, useTaskDay, useRunners, useManagedAgents, useRefreshWhenLimitsEnd } from "./session.ts";
+import { messageOf, useDayRecords, useDisplayTimeZone, useInbox, useNow, useSession, useTaskDay, useRunners, useManagedAgents, useRefreshWhenLimitsEnd } from "./session.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 
 const NOWRAP_CHIP = `${CHIP} whitespace-nowrap`;
@@ -60,8 +61,9 @@ export function Today({ day }: { readonly day?: string | undefined }) {
 
   const { sources, open, waiting, actors, runs } = useLiveWork();
   const roster = useMemo(() => new Map(actors.data?.actors.map((actor) => [actor.handle, actor])), [actors.data]);
+  const inbox = useInbox();
   const attention = useMemo(
-    () => (!isToday || open.data === undefined ? undefined : needsAttention(arrangeBoard({ ...sources, closed: [] }), now, home)),
+    () => (!isToday || open.data === undefined ? undefined : needsAttention(arrangeBoard({ ...sources, closed: [], now }), now, home)),
     [isToday, open.data, sources, now, home],
   );
   const full = home === "all" && me.kind === "human" && me.role === "owner";
@@ -156,7 +158,7 @@ export function Today({ day }: { readonly day?: string | undefined }) {
             <DayMetrics days={week} full={full} notInBuild={view.notInBuild} moving={read.data && view.movingCount} />
             <div className="td-pair">
               {read.data ? <Hourly hours={hours} now={now} zone={timeZone} /> : <p className="td-empty">{read.isPending ? "Loading Tasks…" : "No Task data."}</p>}
-              {isToday && <Attention key={home} items={attention} day={full ? week.at(-1) : undefined} now={now} />}
+              {isToday && <Attention key={home} items={attention} requests={requestsWaitingNow(inbox.data?.requests)} day={full ? week.at(-1) : undefined} now={now} />}
               {!isToday && full && <RequestCharts days={week} />}
             </div>
             {full && <div className="td-pair">
@@ -250,8 +252,8 @@ export function Today({ day }: { readonly day?: string | undefined }) {
   );
 }
 
-function Attention({ items, day, now }: {
-  items: ReturnType<typeof needsAttention>; day: ReportDay | undefined; now: number;
+function Attention({ items, requests, day, now }: {
+  items: ReturnType<typeof needsAttention>; requests: readonly InboxRequest[]; day: ReportDay | undefined; now: number;
 }) {
   const [expanded, setExpanded] = useState(false);
   const task = (row: TaskDto, label: string, urgent: boolean) => {
@@ -273,8 +275,15 @@ function Attention({ items, day, now }: {
   return (
     <section aria-label="Waiting on you and stuck Tasks" className="td-panel td-attention">
       {!items ? <p className="td-empty">Waiting for the Board…</p> : <>
-        {!items.waitingOnYou.length && <p className="td-empty">Nothing waits on you.</p>}
-        {items.waitingOnYou.slice(0, expanded ? undefined : 1).map(({ task: row }) => task(row, "Waiting on you", true))}
+        {!items.waitingOnYou.length && !requests.length && <p className="td-empty">Nothing waits on you.</p>}
+        {/* Asked in messages, not in a Task (T-1027): first, as they wait on the owner alone. */}
+        {requests.slice(0, expanded ? undefined : 1).map(({ message, target }) => (
+          <a key={message.id} className="td-request" href={hashForTarget(target)} data-pane-link="today" data-waiting-request={message.id}>
+            <span className="td-line"><b>Waiting on you</b><span className={REF}>{target}</span><small>@{message.sender_handle} · approval</small><Next /></span>
+            <span className="line-clamp-2">{requestHeadline(message)}</span>
+          </a>
+        ))}
+        {items.waitingOnYou.slice(0, expanded ? undefined : requests.length > 0 ? 0 : 1).map(({ task: row }) => task(row, "Waiting on you", true))}
         <LaterFoldSlot count={items.later.length} className="px-1 py-1">
           <ul aria-label="Later">
             {items.later.map(({ task: row, later }) => (
@@ -290,9 +299,9 @@ function Attention({ items, day, now }: {
         </LaterFoldSlot>
         {!items.stuck.length && <p className="td-empty">No stuck Tasks.</p>}
         {items.stuck.slice(0, expanded ? undefined : 1).map(({ card, reason }) => task(card.task, stuckLabel(reason), false))}
-        {(items.waitingOnYou.length > 1 || items.stuck.length > 1) && (
+        {(items.waitingOnYou.length + requests.length > 1 || items.stuck.length > 1) && (
           <button type="button" aria-expanded={expanded} className="td-foot" onClick={() => setExpanded(!expanded)}>
-            {expanded ? "Show fewer" : `See all · ${items.waitingOnYou.length} waiting on you · ${items.stuck.length} stuck`}
+            {expanded ? "Show fewer" : `See all · ${items.waitingOnYou.length + requests.length} waiting on you · ${items.stuck.length} stuck`}
           </button>
         )}
       </>}

@@ -19,6 +19,7 @@ import {
 import { savedFooterPlace } from "../saved/saved.ts";
 import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
+import { boardWithRequests } from "../messages/ownerRequests.ts";
 import { Avatar, Icon } from "./bits.tsx";
 import { MobileCount, MobileUnreadBadge } from "./MobileCount.tsx";
 import { POP, SURFACE } from "./kit.tsx";
@@ -41,9 +42,10 @@ function describeActionIndicator(indicator: SidebarActionIndicator): string | un
   } your attention`;
 }
 
-function tabTone(open: boolean, hasAttention: boolean): string {
-  if (open) return "font-semibold text-ink-900 dark:text-white";
-  if (hasAttention) return "font-semibold text-ink-900 dark:text-ink-100";
+const TAB = "relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden px-1 transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none";
+
+function tabTone(open: boolean): string {
+  if (open) return "font-bold text-signal-700 dark:text-signal-300";
   return "font-medium text-ink-500 hover:text-ink-800 dark:text-ink-400 dark:hover:text-ink-200";
 }
 
@@ -55,52 +57,62 @@ function CompactActionPill({ indicator }: { readonly indicator: SidebarActionInd
   return <MobileCount tone="action" count={indicator.count} capped={indicator.capped} />;
 }
 
+function MobileTabContents({
+  open,
+  sigil,
+  label,
+  children,
+}: {
+  readonly open: boolean;
+  readonly sigil: "activity" | "hash" | "board" | "docs" | "more";
+  readonly label: string;
+  readonly children?: ReactNode;
+}) {
+  return (
+    <>
+      {open && <span data-tab-indicator aria-hidden="true" className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-signal-500" />}
+      <span aria-hidden="true" className="flex h-4 max-w-full items-center justify-center gap-1">
+        <Icon name={sigil} className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
+        {children}
+      </span>
+      <span aria-hidden="true" className="max-w-full truncate text-[10px] leading-3">
+        {label}
+      </span>
+    </>
+  );
+}
+
 function MobileNavLink({
   navId,
   href,
   label,
   ariaLabel,
-  sigil,
+  action,
   open,
   current,
-  hasAttention,
   badge,
 }: {
   readonly navId: "activity" | "channels" | "board" | "docs";
   readonly href: string;
   readonly label: string;
-  readonly ariaLabel: string;
-  readonly sigil: "activity" | "hash" | "board" | "docs";
+  readonly ariaLabel?: string;
+  readonly action?: SidebarActionIndicator;
   readonly open: boolean;
   readonly current: boolean;
-  readonly hasAttention: boolean;
   readonly badge?: ReactNode;
 }) {
+  const detail = action === undefined ? undefined : describeActionIndicator(action);
   return (
     <a
       href={href}
       data-mobile-nav={navId}
-      aria-label={ariaLabel}
+      aria-label={ariaLabel ?? (detail === undefined ? label : `${label}, ${detail}`)}
       aria-current={current ? "page" : undefined}
-      className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden px-1 transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none ${tabTone(open, hasAttention)}`}
+      className={`${TAB} ${tabTone(open)}`}
     >
-      {open && <span aria-hidden="true" className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-signal-500" />}
-      <span aria-hidden="true" className="flex h-4 max-w-full items-center justify-center gap-1">
-        <Icon
-          name={sigil}
-          className={`size-4 ${
-            open
-              ? "text-signal-600 dark:text-signal-400"
-              : hasAttention
-                ? "text-ink-700 dark:text-ink-200"
-                : "text-ink-400 dark:text-ink-500"
-          }`}
-        />
-        {badge}
-      </span>
-      <span aria-hidden="true" className="max-w-full truncate text-[10px] leading-3">
-        {label}
-      </span>
+      <MobileTabContents open={open} sigil={navId === "channels" ? "hash" : navId} label={label}>
+        {action === undefined ? badge : <CompactActionPill indicator={action} />}
+      </MobileTabContents>
     </a>
   );
 }
@@ -157,7 +169,7 @@ export function MobileBottomNav({
 
   const activeTab = mobileNavActiveTab(place);
   const activityAction = sidebarActivityIndicator(inboxResponse);
-  const boardAction = sidebarActionIndicator(inboxResponse?.board, { open: place?.kind === "board" });
+  const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: place?.kind === "board" });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, {
     open: place?.kind === "docs" || place?.kind === "doc",
   });
@@ -182,23 +194,21 @@ export function MobileBottomNav({
   );
   const activeFooterPlace = activeSidebarFooterPlace(footerPlaces);
 
-  const activityDetail = describeActionIndicator(activityAction);
-  const boardDetail = describeActionIndicator(boardAction);
-  const docsDetail = describeActionIndicator(docsAction);
   const channelsParts = ["Channels"];
   if (channelsSummary.unread !== undefined && channelsSummary.unread.count > 0) {
     channelsParts.push(describeMobileUnread(channelsSummary.unread));
   }
-  if (channelsSummary.working !== undefined) {
+  if (place !== undefined && channelsSummary.working !== undefined) {
     channelsParts.push(channelsSummary.working);
   }
 
+  // On the Channels list the shortcut beside Threads already shows the count.
+  const showWork = place !== undefined && atWork.length > 0;
   const moreParts = ["More"];
   if (activeFooterPlace !== undefined) moreParts.push(activeFooterPlace.label);
-  if (atWork.length > 0) moreParts.push(`${atWork.length} at work`);
+  if (showWork) moreParts.push(`${atWork.length} at work`);
 
   const moreOpen = activeTab === "more";
-  const moreAttention = liveness === "offline" || atWork.length > 0;
 
   return (
     <nav
@@ -211,45 +221,34 @@ export function MobileBottomNav({
           navId="activity"
           href={ACTIVITY_HASH}
           label="Activity"
-          ariaLabel={activityDetail === undefined ? "Activity" : `Activity, ${activityDetail}`}
-          sigil="activity"
           open={activeTab === "activity"}
           current={place?.kind === "activity"}
-          hasAttention={activityAction.kind === "count"}
-          badge={<CompactActionPill indicator={activityAction} />}
+          action={activityAction}
         />
         <MobileNavLink
           navId="channels"
           href={CHANNELS_HASH}
           label="Channels"
           ariaLabel={channelsParts.join(", ")}
-          sigil="hash"
           open={activeTab === "channels"}
           current={place === undefined}
-          hasAttention={(channelsSummary.unread?.count ?? 0) > 0}
-          badge={<MobileUnreadBadge unread={channelsSummary.unread} compact />}
+          badge={place !== undefined && <MobileUnreadBadge unread={channelsSummary.unread} compact />}
         />
         <MobileNavLink
           navId="board"
           href={BOARD_HASH}
           label="Board"
-          ariaLabel={boardDetail === undefined ? "Board" : `Board, ${boardDetail}`}
-          sigil="board"
           open={activeTab === "board"}
           current={place?.kind === "board" && activeTab === "board"}
-          hasAttention={boardAction.kind === "count"}
-          badge={<CompactActionPill indicator={boardAction} />}
+          action={boardAction}
         />
         <MobileNavLink
           navId="docs"
           href={DOCS_HASH}
           label="Docs"
-          ariaLabel={docsDetail === undefined ? "Docs" : `Docs, ${docsDetail}`}
-          sigil="docs"
           open={activeTab === "docs"}
           current={place?.kind === "docs" && activeTab === "docs"}
-          hasAttention={docsAction.kind === "count"}
-          badge={<CompactActionPill indicator={docsAction} />}
+          action={docsAction}
         />
         <div id="kept-chat-nav" className="contents" />
         <Menu.Root
@@ -264,33 +263,17 @@ export function MobileBottomNav({
             data-mobile-nav="more"
             data-liveness={liveness}
             aria-label={moreParts.join(", ")}
-            className={`relative flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden px-1 transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset data-popup-open:bg-ink-200/60 dark:data-popup-open:bg-ink-800/70 ${tabTone(moreOpen, moreAttention)}`}
+            className={`${TAB} data-popup-open:bg-ink-200/60 dark:data-popup-open:bg-ink-800/70 ${tabTone(moreOpen)}`}
           >
-            {moreOpen && (
-              <span aria-hidden="true" className="absolute inset-x-3 top-0 h-0.5 rounded-b-full bg-signal-500" />
-            )}
-            <span aria-hidden="true" className="flex h-4 max-w-full items-center justify-center gap-1">
-              <Icon
-                name="more"
-                className={`size-4 ${
-                  moreOpen
-                    ? "text-signal-600 dark:text-signal-400"
-                    : moreAttention
-                      ? "text-ink-700 dark:text-ink-200"
-                      : "text-ink-400 dark:text-ink-500"
-                }`}
-              />
+            <MobileTabContents open={moreOpen} sigil="more" label="More">
               {liveness !== "live" && (
                 <span className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
               )}
-              {atWork.length > 0 && <MobileCount tone="working" count={atWork.length} />}
+              {showWork && <MobileCount tone="working" count={atWork.length} />}
               {liveness === "live" && atWork.length === 0 && undeployedSummary !== null && (
                 <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
               )}
-            </span>
-            <span aria-hidden="true" className="max-w-full truncate text-[10px] leading-3">
-              More
-            </span>
+            </MobileTabContents>
           </Menu.Trigger>
           <Menu.Portal>
             <Menu.Positioner

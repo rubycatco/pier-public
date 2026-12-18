@@ -30,11 +30,11 @@ export function useThreadPreviews(
       for (const key of keys) pending.current.add(key);
       api.threadPreviews(target, seqs).then(
         (response) => {
-          const found = new Map(response.threads.map((thread) => [thread.seq, thread.latest_replies ?? []]));
+          const found = new Map(response.threads.map((thread) => [thread.seq, { replies: thread.latest_replies ?? [], report: thread.latest_report }]));
           setState((current) => {
             const next = new Map(current.target === target ? current.cache : NONE);
             // A thread asked for and not returned (or an older server's answer) gets no preview, and is not asked again.
-            for (const seq of seqs) next.set(seq, { stamp: stamps.get(seq)!, replies: found.get(seq) ?? [] });
+            for (const seq of seqs) next.set(seq, { stamp: stamps.get(seq)!, ...(found.get(seq) ?? { replies: [] }) });
             return { target, cache: next };
           });
         },

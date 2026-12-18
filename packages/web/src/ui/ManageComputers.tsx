@@ -23,7 +23,6 @@ import { FORM_CARD, LABEL, NAME_RULE, NOTE, SectionHead, useRefresh } from "./Ma
 import { ComputerCards } from "./ComputerCard.tsx";
 
 export function Computers({
-  sectionRef,
   pairCode,
   runnersQuery,
   managedAgents,
@@ -33,10 +32,9 @@ export function Computers({
   nowMs,
   onFilterAgentsByComputer,
 }: {
-  readonly sectionRef: React.RefObject<HTMLElement | null>;
   readonly pairCode: string | undefined;
   readonly runnersQuery: ReturnType<typeof useRunners>;
-  readonly managedAgents: readonly ManagedAgentDto[];
+  readonly managedAgents: readonly ManagedAgentDto[] | undefined;
   readonly runs: readonly RunDto[] | undefined;
   readonly queued: readonly QueuedWakeDto[];
   readonly limits: readonly CredentialLimitDto[];
@@ -59,7 +57,6 @@ export function Computers({
 
   return (
     <section
-      ref={sectionRef}
       className="computers"
       id="manage-computers"
       aria-labelledby="manage-computers-heading"
@@ -72,8 +69,7 @@ export function Computers({
           // Each card says how many are at work there; the heading adds only what the cards do not sum up.
           (sectionSummary.alertNotes.length > 0 || sectionSummary.waitingNote !== null) && (
             <span
-              className="computer-summary flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs tabular-nums"
-              data-wrap={sectionSummary.alertNotes.length > 0}
+              className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-xs tabular-nums"
             >
               {sectionSummary.alertNotes.map((note) => (
                 <span key={note} className={`${CHIP} ${TONE.amber}`}>
@@ -81,7 +77,7 @@ export function Computers({
                 </span>
               ))}
               {sectionSummary.waitingNote !== null && (
-                <span className="text-ink-500 dark:text-ink-400">{sectionSummary.waitingNote}</span>
+                <span className="text-ink-500 @max-md:hidden dark:text-ink-400">{sectionSummary.waitingNote}</span>
               )}
             </span>
           )
@@ -91,10 +87,11 @@ export function Computers({
             ref={addButtonRef}
             type="button"
             aria-expanded={adding}
+            aria-label="Add a computer"
             className={adding ? PRESSED_BUTTON : OUTLINE_BUTTON}
             onClick={() => setAdding((open) => !open)}
           >
-            Add a computer
+            <span>Add<span className="@max-[350px]:hidden"> a computer</span></span>
           </button>
         }
       />

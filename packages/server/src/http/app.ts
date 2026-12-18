@@ -69,6 +69,7 @@ import { serveLater } from "./laterRoutes.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
 import { serveRefs } from "./refsRoutes.ts";
+import { serveRequests } from "./requestRoutes.ts";
 import { serveRunners } from "./runnerRoutes.ts";
 import { serveRuns } from "./runRoutes.ts";
 import { serveTasks } from "./taskRoutes.ts";
@@ -305,6 +306,7 @@ export function createApp({
 
   serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, notWokenBy });
   serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
+  serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded });
   serveCollab(app, { db, now });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });

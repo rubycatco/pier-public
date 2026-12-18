@@ -11,7 +11,7 @@ const SETTLE_FRAMES = 3;
  * it is on screen, and restored once `hidden` turns false again: before paint, then over the next
  * few frames, during which the reset's own scroll events are not noted.
  */
-export function useKeepScroll(hidden: boolean): (element: HTMLElement | null) => void {
+export function useKeepScroll(hidden: boolean, destination?: string): (element: HTMLElement | null) => void {
   const [element, setElement] = useState<HTMLElement | null>(null);
   const tops = useRef(new Map<Element, number>());
   const paused = useRef(false);
@@ -28,6 +28,12 @@ export function useKeepScroll(hidden: boolean): (element: HTMLElement | null) =>
     element.addEventListener("scroll", onScroll, { capture: true, passive: true });
     return () => element.removeEventListener("scroll", onScroll, { capture: true });
   }, [element]);
+
+  // An explicit jump, such as a computer panel opening its filtered list, takes priority over restoration.
+  useLayoutEffect(() => {
+    tops.current.clear();
+    paused.current = false;
+  }, [destination]);
 
   useLayoutEffect(() => {
     if (hidden) {
@@ -56,7 +62,7 @@ export function useKeepScroll(hidden: boolean): (element: HTMLElement | null) =>
       cancelAnimationFrame(frame);
       paused.current = false;
     };
-  }, [hidden, element]);
+  }, [hidden, element, destination]);
 
   return setElement;
 }

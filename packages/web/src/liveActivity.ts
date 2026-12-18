@@ -35,7 +35,7 @@ const queuedChip = (wake: Pick<QueuedWakeDto, "reason" | "agent_handle">): Activ
 });
 
 function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: string): ActivityChip[] {
-  const { task, queued, heldUpBy, scheduledWakes, unattended } = card;
+  const { task, queued, heldUpBy, scheduledWakes } = card;
   // A Task's status shows as a chip now that no group names it; in progress goes without saying.
   const chips = task.status === "in_progress" ? [] : [...row.chips];
   const age = waitAge(task, now);
@@ -49,7 +49,7 @@ function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: stri
   }
   const prs = prLabel(task.watched_prs, now);
   if (prs) chips.push({ ...prs, tone: "sea" });
-  if (unattended) chips.push({ label: "No follow-up scheduled", tone: "amber" });
+  if (card.ball.state === "nobody") chips.push({ label: "Nobody on it", tone: "amber" });
   if (!card.working && task.assignee && task.assignee !== queued?.agent_handle) {
     chips.push({ label: `@${task.assignee}`, tone: "neutral" });
   }
@@ -126,4 +126,12 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
 /** How many wait on the reader within the selected type. */
 export function countRequests(rows: readonly ActivityRowView[], kind: ActivityKindFilter): number {
   return rows.filter((row) => row.group === "requests" && (kind === "all" || row.kind === kind)).length;
+}
+
+/**
+ * The default inbox stops at the 200 newest conversations, plus pinned overflow. In particular, an older
+ * channel mention or direct message has no other way into Activity. Never claim a global zero on that evidence.
+ */
+export function canConfirmNoRequests(inbox: InboxResponse): boolean {
+  return inbox.entries.length < 200 && !inbox.board?.needs_me && !inbox.docs?.needs_me;
 }

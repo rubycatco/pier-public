@@ -144,7 +144,8 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     db: options.db,
     ...(primary === undefined ? {} : { canSend: primary.canSend }),
     onFrame: (runnerId, frame) => {
-      if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes);
+      if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes, frame.ended);
+      if (frame.type === "bg:output") return background.answered(runnerId, frame);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
       if (frame.type === "task:prs" || frame.type === "task:pr_watch") return taskPrs.answered(runnerId, frame);
       if (frame.type === "run:side_answer") {
@@ -170,7 +171,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       }
       if (frame.type === "runner:ready") {
         sideQuestions.ready(runnerId);
-        background.reported(runnerId, frame.background ?? []);
+        background.reported(runnerId, frame.background ?? [], frame.background_ended);
         taskPrs.ready(runnerId, frame.features);
         runtimeAccounts.ready(runnerId, frame.features);
         runLogs.ready(runnerId, frame.features);
@@ -193,7 +194,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     },
     ...heartbeat,
   });
-  // Shown on the Runs panel, so a change is announced the way a Run's is.
+  // Shown on the Runs panel and, with the Runs, in conversations, so a change is announced the way a Run's is.
   const background = createBackgroundRegistry({ db: options.db, send: (runnerId, frame) => daemons.send(runnerId, frame), onChange: () => browsers.runsChanged() });
   const runLogs = createRunLogs({ db: options.db, send: (runnerId, frame) => daemons.send(runnerId, frame) });
   const taskPrs = createTaskPrs({ send: (runnerId, frame) => daemons.send(runnerId, frame), isRunnerOnline: (runnerId) => daemons.isConnected(runnerId) });

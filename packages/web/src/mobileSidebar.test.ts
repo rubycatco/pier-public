@@ -6,6 +6,8 @@ import {
   describeMobileUnread,
   formatCompactSidebarTime,
   formatMobileConversationPreview,
+  mobilePreviewOf,
+  mobilePreviewTargets,
   type MobileActorCandidate,
   type MobileChannelCandidate,
   type MobileDocCandidate,
@@ -55,6 +57,38 @@ const makeActor = (
 
 const placed = (id: string, handle: string, place: number | null): MobileActorCandidate =>
   makeActor(id, handle, "agent", handle, { sidebar_position: place });
+
+describe("previews after catching up", () => {
+  it("shares eight slots across expanded pins and channels in the owner's order, without looking up the DM grid", () => {
+    const pinned_at = "2026-12-08T10:00:00Z";
+    const quietPinned = buildPinnedSidebarEntries(
+      [makeChannel("pin", "planning", { pinned_at })],
+      [makeDoc("guide", "D-3", "Guide", { pinned_at })],
+      [makeActor("peer", "keel", "agent", "Keel", { pinned_at })],
+    );
+    const quietChannels = Array.from({ length: 10 }, (_, i) => makeChannel(`c${i}`, `place-${i}`));
+    const targets = (pinned: boolean, channels: boolean) =>
+      mobilePreviewTargets({ quietPinned, quietChannels }, { pinned, channels, dms: false });
+    expect(targets(false, false)).toEqual(["pin", "conv-guide", "@keel", "c0", "c1", "c2", "c3", "c4"]);
+    expect(targets(true, false)).toEqual(["c0", "c1", "c2", "c3", "c4", "c5", "c6", "c7"]);
+    expect(targets(false, true)).toEqual(["pin", "conv-guide", "@keel"]);
+    expect(targets(true, true)).toEqual([]);
+  });
+
+  it("keeps plain text, time and the real DM id, including an empty pin's id for the first update", () => {
+    const conversation = { id: "dm", kind: "dm", name: null, target: "@keel" } as const;
+    const message = {
+      id: "message", conversation_id: "dm", conv_seq: 1, sender_id: "agent", sender_handle: "keel",
+      kind: "chat", content: "**Review** the [draft](https://example.com).", mentions: [], created_at: "2026-12-09T04:00:00Z",
+    } as const;
+    expect(mobilePreviewOf({ conversation, messages: [] })).toEqual({ id: "dm" });
+    expect(mobilePreviewOf({ conversation, messages: [message] })).toEqual({
+      id: "dm", at: message.created_at, preview: { body: "Review the draft." },
+    });
+    expect(mobilePreviewOf({ conversation: { ...conversation, archived_at: message.created_at }, messages: [message] })).toEqual({ id: "dm" });
+    expect(mobilePreviewOf({ conversation, messages: [{ ...message, sender_handle: "me" }] }).preview?.sender).toBe("@me:");
+  });
+});
 
 describe("formatCompactSidebarTime", () => {
   const now = new Date(2026, 11, 8, 16, 30, 0);

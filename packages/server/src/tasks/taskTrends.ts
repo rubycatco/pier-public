@@ -9,6 +9,7 @@ import { isRootOfConversation, root, visibleTo } from "../conversations/access.t
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, tasks } from "../db/schema.ts";
 import { isByServer } from "../messages/byServer.ts";
+import { isRequest, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { parseUsageTimeZone, reportDay, shiftDateKey, startOfDayInZone } from "../usage/workspaceUsage.ts";
 import { readDay } from "./taskDay.ts";
 
@@ -49,6 +50,19 @@ export async function getTaskTrends(
       .leftJoin(actors, eq(actors.id, messages.senderId))
       .where(and(visible, eq(messages.kind, "event")))
       .orderBy(asc(messages.createdAt), asc(messages.convSeq));
+
+    // Requests in messages (T-1027) are asks too: waited for until decided, or asked again, or the day's end.
+    const askedInMessages = await tx.select({
+      from: actors.handle, at: messages.createdAt, index: bucket,
+      endedAt: sql<string | null>`(SELECT min("request_end"."created_at") FROM "messages" AS "request_end"
+        WHERE "request_end"."conversation_id" = ${messages.conversationId} AND "request_end"."conv_seq" > ${messages.convSeq}
+          AND (("request_end"."kind" = 'event' AND "request_end"."metadata" -> 'request_decision' ->> 'request_id' = ${messages.id}::text)
+            OR ("request_end"."kind" = 'chat' AND "request_end"."sender_id" = ${messages.senderId} AND "request_end"."metadata" ? 'waiting_action')))`,
+    }).from(messages)
+      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+      .innerJoin(root, isRootOfConversation)
+      .innerJoin(actors, eq(actors.id, messages.senderId))
+      .where(and(visible, isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${reader.id}`));
 
     const requests = new Map<string, { handle: string; asks: number; waited_ms: number }>();
     const daily = days.map(() => ({
@@ -96,6 +110,19 @@ export async function getTaskTrends(
             row.waited_ms += ms;
             requests.set(reach.from, row);
           }
+        }
+      }
+      for (const ask of askedInMessages) {
+        if (ask.index !== index) continue;
+        const end = ask.endedAt === null ? until : new Date(Math.min(new Date(ask.endedAt).getTime(), until.getTime()));
+        const ms = Math.max(0, end.getTime() - ask.at.getTime());
+        asks++;
+        waited += ms;
+        if (date === selected) {
+          const row = requests.get(ask.from) ?? { handle: ask.from, asks: 0, waited_ms: 0 };
+          row.asks++;
+          row.waited_ms += ms;
+          requests.set(ask.from, row);
         }
       }
       return { date, done, merged: merged.size, truncated, asks, waited_ms: waited };

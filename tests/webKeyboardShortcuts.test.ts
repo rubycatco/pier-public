@@ -19,6 +19,7 @@ import type { Browser } from "playwright";
 import { expect } from "vitest";
 
 import { startDaemon, type Daemon } from "../packages/daemon/src/daemon.ts";
+import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { scriptedDriver } from "../packages/daemon/src/runtime/testing.ts";
 import {
   setAgentRuntime,
@@ -713,8 +714,10 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await expect.poll(async () => activeElementText(page)).toBe("New Task");
       const firstCard = page.locator("li").filter({ hasText: "First dialog Task" });
       await firstCard.waitFor();
-      expect((await firstCard.textContent()) ?? "").toContain(`@${workspace.agent.handle}`);
-      expect((await firstCard.textContent()) ?? "").toContain(channel.slice(1));
+      expect((await firstCard.textContent()) ?? "").toContain(workspace.agent.handle);
+      // The desk's line says who has it; its Home is on the Task (T-1013).
+      const firstRef = (await firstCard.locator("[data-task-card]").getAttribute("data-task-card")) ?? "";
+      expect((await api<TaskResponse>("GET", `/api/tasks/${firstRef}`)).task.home?.target).toBe(channel);
 
       // 3. Reopening in the same Board session clears only the title while preserving the chosen assignee and Home channel.
       await page.keyboard.press("Enter");
@@ -731,8 +734,9 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await dialog.waitFor({ state: "detached" });
       const secondCard = page.locator("li").filter({ hasText: "Second dialog Task in same channel" });
       await secondCard.waitFor();
-      expect((await secondCard.textContent()) ?? "").toContain(`@${workspace.agent.handle}`);
-      expect((await secondCard.textContent()) ?? "").toContain(channel.slice(1));
+      expect((await secondCard.textContent()) ?? "").toContain(workspace.agent.handle);
+      const secondRef = (await secondCard.locator("[data-task-card]").getAttribute("data-task-card")) ?? "";
+      expect((await api<TaskResponse>("GET", `/api/tasks/${secondRef}`)).task.home?.target).toBe(channel);
     } finally {
       await context.close();
     }

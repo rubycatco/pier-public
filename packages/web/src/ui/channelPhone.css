@@ -1,0 +1,86 @@
+/* The channel's views share one strip. Leave room for “All channels” on Board and Docs. */
+.channel-phone-tabs {
+  display: flex;
+  flex-shrink: 0;
+  gap: clamp(0px, 6vw - 20px, 12px);
+}
+.channel-phone-tabs a {
+  position: relative;
+  display: grid;
+  place-items: center;
+  height: 2.75rem;
+  padding-inline: clamp(5px, 3vw, 14px);
+  color: var(--color-ink-500);
+  font-size: .875rem;
+  font-weight: var(--font-weight-medium);
+  text-decoration: none;
+}
+.channel-phone-tabs a[aria-current] {
+  color: var(--color-signal-600);
+  font-weight: var(--font-weight-bold);
+}
+.channel-phone-tabs a[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 4px -1px;
+  height: 3px;
+  background: currentColor;
+  border-radius: 3px 3px 0 0;
+}
+@media (width < 23rem) {
+  .channel-phone-tabs a { padding-inline: 6px; }
+}
+@media (prefers-color-scheme: dark) {
+  .channel-phone-tabs a[aria-current] { color: var(--color-signal-300); }
+}
+
+/* Keep “canceled” in view even with a long handle or dates on both times. Expanding shows every word. */
+[data-channel-activity="clock"][aria-expanded="false"] .channel-event-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  > span {
+    display: inline-block;
+    max-width: 35%;
+    vertical-align: bottom;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+
+/* The avatar and the receipt controls share the byline, so the entire row is available to the message. */
+[data-phone-topic] {
+  padding-inline: clamp(13px, 6vw - 10px, 16px);
+  [data-finger-avatar-trigger] { align-self: center; }
+  [data-finger-trigger] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  [data-seq-anchor] { flex: none; }
+  time { font-size: .75rem; }
+  [data-message-receipts] { row-gap: .5rem; }
+  :is([data-receipt-avatar], [data-repliers]) [data-portrait] { width: 20px; height: 20px; }
+  [data-repliers] { gap: 0; }
+  [data-reply-bar] {
+    padding: 9px clamp(10px, 5vw - 10px, 12px) 8px;
+    border-radius: 12px;
+  }
+  [data-thread-tone="read"] { background: var(--color-ink-50); }
+  [data-reply-count] {
+    flex-shrink: 1;
+    font-weight: var(--font-weight-semibold);
+  }
+  [data-reply-age] { font-size: .75rem; }
+  [data-reply-preview] { font-size: .875rem; }
+  [data-reply-preview-line="latest"] {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 2;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  [data-phone-topic] [data-thread-tone="read"] { background: var(--color-ink-800); }
+}

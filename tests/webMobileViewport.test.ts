@@ -602,9 +602,10 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(boardHeaderBox).not.toBeNull();
       expect(firstBoardColumnBox).not.toBeNull();
       expect((firstBoardColumnBox?.y ?? 999) - ((boardHeaderBox?.y ?? 0) + (boardHeaderBox?.height ?? 0))).toBeLessThanOrEqual(20);
+      await page.getByRole("button", { name: "Filters", exact: true }).click();
       const boardAssigneeFilter = page.locator('[aria-label="Filter Tasks by assignee"]');
       const boardAssigneeBox = await boardAssigneeFilter.boundingBox();
-      const boardWaitingBox = await page.getByRole("button", { name: /^Waiting on me/ }).boundingBox();
+      const boardWaitingBox = await page.getByRole("button", { name: /^For me/ }).boundingBox();
       const boardNewTaskButton = page.getByRole("button", { name: "New Task" });
       const boardNewTaskBox = await boardNewTaskButton.boundingBox();
       expect(boardAssigneeBox?.height).toBeGreaterThanOrEqual(24);
@@ -931,7 +932,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await cardLink.waitFor();
       const cardItem = page.locator("li", { has: cardLink });
       const cardText = (await cardItem.textContent()) ?? "";
-      expect(cardText).toContain(`@${busyAgentHandle}: ${expectedNote}`);
+      // The desk's line says it short, the place linked first (T-1013).
+      expect(cardText).toContain(`busy in ${threadTarget}, then here`);
+      expect(cardText).toContain(busyAgentHandle);
       expect(cardText).not.toContain("Agent busy elsewhere");
 
       const boardBusyLink = cardItem.locator(`a[href="${expectedThreadHash}"]`);
@@ -1056,7 +1059,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       // 1. Mobile Board: turning on "Waiting on me" collapses empty columns so the Waiting card is immediately visible.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /Waiting on me/i }).click();
+      await page.getByRole("button", { name: /^For me/ }).click();
       const cardLi = page.locator("li", { has: page.locator(`a[data-task-card="${t48Ref}"]`) });
       await expect.poll(async () => (await cardLi.textContent()) ?? "").toContain(`@${workspace.agent.handle} asks you`);
       expect(await cardLi.textContent()).toContain("PR #81 已就绪，等合并：");
@@ -1117,7 +1120,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         await route.continue();
       });
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: /Waiting on me/i }).click();
+      await page.getByRole("button", { name: /^For me/ }).click();
       const boardDeferredCard = page.locator("li", { has: page.locator(`a[data-task-card="${t48Ref}"]`) });
       await boardDeferredCard.waitFor();
       expect(await boardDeferredCard.locator("img").count()).toBe(0);
@@ -1493,12 +1496,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       const headerText = (await page.locator("main header").first().textContent()) ?? "";
       expect(headerText).toContain(`@${longDisplayAgent.handle} in ${mentionedThread}`);
 
-      // Projection-only row shows OriginTaskChips (`Done ✓`) and `starter` (`Reply in thread`), never fake `4 replies`!
+      // Projection-only row shows OriginTaskChips (`Done ✓`) and how the last Task ended (T-1051), never fake `4 replies`!
       const projectionRow = page.locator(`li[data-conv-seq="${projectionRoot.message.conv_seq}"]`);
       await expect.poll(async () => (await projectionRow.textContent()) ?? "").toContain("Done ✓");
       const projectionLink = page.locator(`a[data-thread-trigger="${projectionRoot.message.conv_seq}"]`);
-      expect(await projectionLink.getAttribute("data-thread-tone")).toBe("starter");
-      expect((await projectionLink.textContent())?.trim()).toBe("Reply in thread");
+      await expect.poll(() => projectionLink.getAttribute("data-thread-tone")).toBe("read");
+      expect((await projectionLink.textContent()) ?? "").toMatch(/4 updates.*is done: Completed\./);
       expect((await projectionRow.textContent()) ?? "").not.toContain("4 replies");
 
       // Reply bars (`read`, `unread`, `mentioned`) are as wide as their message's text, so a click anywhere opens the

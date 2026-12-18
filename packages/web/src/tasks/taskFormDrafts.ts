@@ -348,8 +348,6 @@ export interface BoardViewStore {
   get(): BoardViewState;
   update(patch: Partial<BoardViewState>): void;
   subscribe(listener: () => void): () => void;
-  getHorizontalScroll(): number;
-  setHorizontalScroll(left: number): void;
   getColumnScroll(columnId: BoardColumnId): number;
   setColumnScroll(columnId: BoardColumnId, top: number): void;
   dispose(): void;
@@ -357,7 +355,6 @@ export interface BoardViewStore {
 
 export function createBoardViewStore(): BoardViewStore {
   let state: BoardViewState = INITIAL_BOARD_VIEW;
-  let horizontalScroll = 0;
   const columnScroll = new Map<BoardColumnId, number>();
   const listeners = new Set<() => void>();
   let disposed = false;
@@ -381,10 +378,6 @@ export function createBoardViewStore(): BoardViewStore {
         listeners.delete(listener);
       };
     },
-    getHorizontalScroll: () => horizontalScroll,
-    setHorizontalScroll(left) {
-      if (!disposed) horizontalScroll = left;
-    },
     getColumnScroll: (columnId) => columnScroll.get(columnId) ?? 0,
     setColumnScroll(columnId, top) {
       if (!disposed) columnScroll.set(columnId, top);
@@ -392,7 +385,6 @@ export function createBoardViewStore(): BoardViewStore {
     dispose() {
       disposed = true;
       state = INITIAL_BOARD_VIEW;
-      horizontalScroll = 0;
       columnScroll.clear();
       notify();
     },

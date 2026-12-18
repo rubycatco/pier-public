@@ -866,6 +866,16 @@ describe("harbour chime attention tracker", () => {
     ).toEqual({ kind: "none" });
   });
 
+  it("rings for a new request in a message that waits on the reader, and not again for the same one", () => {
+    const tracker = createHarbourChimeTracker({ cooldownMs: 0 });
+    const observe = (inbox: InboxResponse, at: number) =>
+      tracker.observe({ enabled: true, hidden: true, live: true, inbox, inboxUpdatedAt: at, waitingOnMeTasks: [], waitingUpdatedAt: 1, now: at });
+    expect(observe(inboxWith([]), 100)).toEqual({ kind: "none" });
+    expect(observe(inboxWith(["r1"]), 200)).toEqual({ kind: "ring" });
+    expect(observe(inboxWith(["r1"]), 300)).toEqual({ kind: "none" });
+    expect(observe(inboxWith([]), 400)).toEqual({ kind: "none" });
+  });
+
   it("rings for newly arrived DM thread replies without an explicit @mention, just like DM main-stream replies", () => {
     const tracker = createHarbourChimeTracker({ cooldownMs: 10_000 });
     const emptyInbox: InboxResponse = {
@@ -965,3 +975,19 @@ describe("harbour chime attention tracker", () => {
     ).toEqual({ kind: "ring" });
   });
 });
+
+function listedRequest(id: string): NonNullable<InboxResponse["requests"]>[number] {
+  return {
+    message: {
+      id, conversation_id: "thread", conv_seq: 2, sender_id: "ada-id", sender_handle: "ada", kind: "chat",
+      content: "Create agent @keel:", mentions: ["me"], created_at: "2026-12-17T10:00:00.000Z",
+      request: { kind: "create_agent", options: [], state: "open" },
+    },
+    target: "#dev:1",
+    counted_unread: false,
+  };
+}
+
+function inboxWith(ids: readonly string[]): InboxResponse {
+  return { entries: [], threads: { unread: 0, unread_capped: false, mentioned: false }, requests: ids.map(listedRequest) };
+}

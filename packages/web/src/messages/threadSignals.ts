@@ -84,10 +84,12 @@ export type ThreadLinkTone = "starter" | "read" | "open" | "unread" | "mentioned
 
 export interface ThreadLinkInput {
   readonly counts: ThreadReplyCounts;
-  readonly inbox?: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined;
+  readonly inbox?: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "task_reports"> | undefined;
   readonly open: boolean;
   readonly hasOriginTasks: boolean;
   readonly hasWorkingRun: boolean;
+  /** A Task ended in the thread after its last reply (`CachedPreview.report`): the bar stays, to show what it said (T-1051). */
+  readonly hasReport?: boolean | undefined;
 }
 
 export interface ThreadLinkPresentation {
@@ -108,7 +110,7 @@ const pluralUpdates = (count: number): string => `${count} ${count === 1 ? "upda
  * (matching `Sidebar`) so the badge does not flash while `markRead` settles.
  */
 export function describeThreadLink(input: ThreadLinkInput): ThreadLinkPresentation {
-  const { counts, inbox, open, hasOriginTasks, hasWorkingRun } = input;
+  const { counts, inbox, open, hasOriginTasks, hasWorkingRun, hasReport = false } = input;
   const { totalEntries, chatReplies } = counts;
   const rawUnread = open ? 0 : Math.max(0, inbox?.unread ?? 0);
   const unreadCapped = !open && rawUnread > 0 && inbox?.unread_capped === true;
@@ -117,8 +119,12 @@ export function describeThreadLink(input: ThreadLinkInput): ThreadLinkPresentati
   if (rawUnread > 0) {
     const unreadText = `${rawUnread}${unreadCapped ? "+" : ""}`;
     let label: string;
+    const updates = `${unreadText} new ${rawUnread === 1 && !unreadCapped ? "update" : "updates"}`;
     if (chatReplies === 0) {
-      label = `${unreadText} new ${rawUnread === 1 && !unreadCapped ? "update" : "updates"}`;
+      label = updates;
+    } else if (inbox?.task_reports !== undefined) {
+      // Only what Tasks reported is new, no reply.
+      label = `${pluralReplies(chatReplies)} · ${updates}`;
     } else if (rawUnread > chatReplies || unreadCapped) {
       label = `${pluralReplies(chatReplies)} · ${unreadText} new updates`;
     } else {
@@ -148,7 +154,7 @@ export function describeThreadLink(input: ThreadLinkInput): ThreadLinkPresentati
     };
   }
 
-  if (totalEntries > 0 && !hasOriginTasks) {
+  if (totalEntries > 0 && (!hasOriginTasks || hasReport)) {
     return {
       tone: "read",
       prominent: true,

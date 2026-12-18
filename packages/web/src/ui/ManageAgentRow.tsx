@@ -4,10 +4,12 @@ import { limitNote } from "../agents/agentDetails.ts";
 import { modelLabel } from "../agents/modelChoices.ts";
 import { groupQueuedWaits } from "../manage/agentRows.ts";
 import { type ManagedAgentView } from "../manage/manageView.ts";
+import { managePaneHash } from "../paneRoute.ts";
 import { hashForAgentDetails, hashForConversation, hashForTarget } from "../routes.ts";
 import { CHIP, formatTime, Icon, LINK, PRESSED_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
 import { AgentAvatarButton, AgentSettingsForm } from "./AgentSettingsForm.tsx";
 import { ArchiveAgent } from "./ManageAgentArchive.tsx";
+import { usePane } from "./PaneContext.ts";
 
 const INITIAL_AGENT_CHANNELS_SHOWN = 8;
 /** Conversations named beside one wait before the rest are counted. */
@@ -21,26 +23,29 @@ export function AgentRow({
   view,
   runners,
   open,
+  hidden,
   onOpenChange,
 }: {
   readonly view: ManagedAgentView;
   readonly runners: readonly RunnerDto[];
   readonly open: boolean;
+  readonly hidden: boolean;
   onOpenChange(open: boolean): void;
 }) {
   const { agent } = view;
+  const pane = usePane();
   const [showAllChannels, setShowAllChannels] = useState(false);
-  const agentRunner = runners.find((r) => r.id === agent.runner_id);
+  const agentRunner = view.runner;
 
   const shownChannels = showAllChannels ? agent.channels : agent.channels.slice(0, INITIAL_AGENT_CHANNELS_SHOWN);
   const hiddenChannelsCount = agent.channels.length - shownChannels.length;
 
   return (
-    <li className={open ? "bg-ink-50 dark:bg-ink-900/60" : undefined}>
-      <div className="flex items-start gap-2.5 px-3 py-2.5 sm:px-3.5">
+    <li hidden={hidden} className={open ? "bg-ink-50 dark:bg-ink-900/60" : undefined}>
+      <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-2.5 gap-y-1 px-3 py-2.5 wrap-anywhere @2xl:grid-cols-[auto_minmax(0,1fr)_35%_auto] @2xl:px-3.5">
         <AgentAvatarButton handle={agent.handle} seed={view.avatarSeed} size="small" />
 
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0">
           {/* Who, and whether it is at work now. */}
           <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
             <a
@@ -65,9 +70,29 @@ export function AgentRow({
               {view.description}
             </p>
           )}
+        </div>
 
-          {/* Where it runs and on what, named as the form names them. */}
-          <div className="mt-1 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs sm:gap-x-1.5 text-ink-500 dark:text-ink-400">
+        <div className="col-span-3 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-ink-500 @2xl:col-span-1 @2xl:block dark:text-ink-400">
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1">
+            {agentRunner ? (
+              <button
+                type="button"
+                className={`${LINK} text-left text-[13px]`}
+                aria-label={`Open ${agentRunner.name} for @${agent.handle}`}
+                onClick={(event) => pane.show(managePaneHash(pane.base, "computer", agentRunner.id), event.currentTarget)}
+              >
+                {agentRunner.name}
+              </button>
+            ) : agent.runner_name !== null ? (
+              <span>{agent.runner_name}</span>
+            ) : (
+              <span className="font-medium text-amber-700 dark:text-amber-400">No computer</span>
+            )}
+            {view.runnerStateNote !== null && (
+              <span className="font-medium text-amber-700 dark:text-amber-400">{view.runnerStateNote}</span>
+            )}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 @2xl:mt-0.5">
             {agent.runtime === null ? (
               <span className="font-medium text-amber-700 dark:text-amber-400">{view.runtimeLabel}</span>
             ) : (
@@ -88,23 +113,12 @@ export function AgentRow({
                 <span>{agent.effort} effort</span>
               </>
             )}
-            <Dot />
-            {agent.runner_name === null ? (
-              <span className="font-medium text-amber-700 dark:text-amber-400">No computer</span>
-            ) : (
-              <span>
-                on <span className="text-ink-700 dark:text-ink-300">{agent.runner_name}</span>
-                {view.runnerStateNote !== null && (
-                  <span className="text-amber-700 dark:text-amber-400"> ({view.runnerStateNote})</span>
-                )}
-              </span>
-            )}
           </div>
         </div>
 
         <button
           type="button"
-          className={`${open ? PRESSED_BUTTON : QUIET_BUTTON} -my-0.5 shrink-0`}
+          className={`${open ? PRESSED_BUTTON : QUIET_BUTTON} col-start-3 row-start-1 -my-0.5 shrink-0 @2xl:col-start-4`}
           aria-expanded={open}
           onClick={() => onOpenChange(!open)}
           aria-label={`Edit @${agent.handle}`}
@@ -194,7 +208,7 @@ function AgentState({ view }: { readonly view: ManagedAgentView }) {
   return (
     <>
       {view.working !== null && (
-        <span className="inline-flex flex-wrap items-center gap-1.5 text-xs">
+        <span className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-xs">
           <Working label={`@${agent.handle} is working`} />
           <span className={`${CHIP} ${TONE.sea}`}>
             {view.working.count > 1 ? `${view.working.count} working` : "Working"}
@@ -208,7 +222,7 @@ function AgentState({ view }: { readonly view: ManagedAgentView }) {
       )}
 
       {groupQueuedWaits(view.queued).map((group) => (
-        <span key={group.label} className="inline-flex flex-wrap items-center gap-1 text-xs">
+        <span key={group.label} className="inline-flex min-w-0 flex-wrap items-center gap-1 text-xs">
           <span className={`${CHIP} ${TONE.amber}`}>{group.label}</span>
           {group.conversations.slice(0, WAIT_LINKS_SHOWN).map((conversation, index, shown) => (
             <span key={conversation.id}>

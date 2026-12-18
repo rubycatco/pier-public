@@ -170,7 +170,7 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       roots.push(root);
       for (let reply = 1; reply <= 5; reply += 1) await post(api, `${channel}:${root.conv_seq}`, longReply(reply), agent.token);
     }
-    // A thread with only Task updates in it shows no preview.
+    // A thread that only says a Task was made is asked about too (a Task may have ended there, T-1051), and shows no preview.
     const taskRoot = await post(api, channel, "Make this a Task");
     await api("POST", "/api/tasks", { title: "From a message", assignee: agent.handle, home: channel, from_message: { target: channel, seq: taskRoot.conv_seq } });
 
@@ -205,7 +205,7 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       // Loading the channel may take more than one page of messages, so more than one batch; no thread is asked twice.
       const askedSeqs = previewCalls().flatMap((call) => new URL(call.url).searchParams.get("previews")!.split(","));
       expect(new Set(askedSeqs).size).toBe(askedSeqs.length);
-      expect(askedSeqs).toHaveLength(30);
+      expect(askedSeqs).toHaveLength(31);
       expect(first.previewBytes).toBeLessThan(40_000);
 
       // A message in another conversation: /threads is fetched again, the previews are not.

@@ -580,6 +580,15 @@
               "maxItems": 500
             },
             "description": "Additional seen message IDs, comma-separated. Requires x-pier-seen-seq."
+          },
+          {
+            "name": "x-pier-seen-parent-from-seq",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "pattern": "^[0-9]{1,15}$"
+            },
+            "description": "For a thread: the sender has seen every message of the channel from this sequence to the one the thread hangs from."
           }
         ],
         "requestBody": {
@@ -1211,6 +1220,46 @@
                     "seq",
                     "created_at"
                   ]
+                },
+                "task_reports": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "seq": {
+                        "type": "integer",
+                        "minimum": 0,
+                        "maximum": 9007199254740991
+                      },
+                      "task_ref": {
+                        "type": "string"
+                      },
+                      "status": {
+                        "type": "string",
+                        "enum": [
+                          "done",
+                          "canceled",
+                          "waiting"
+                        ]
+                      },
+                      "waiting_on": {
+                        "type": "string",
+                        "enum": [
+                          "answer",
+                          "approval"
+                        ]
+                      },
+                      "text": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "seq",
+                      "task_ref",
+                      "status",
+                      "text"
+                    ]
+                  }
                 },
                 "last_chat_at": {
                   "anyOf": [

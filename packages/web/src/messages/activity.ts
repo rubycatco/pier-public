@@ -330,6 +330,25 @@ function formatRefs(refs: readonly string[], maxShown = 3): string {
   return `${refs.slice(0, maxShown).join(", ")} +${refs.length - maxShown}`;
 }
 
+/** A channel change names the acting member as its sender. Only summarize a whole run of like removals. */
+export function groupedRemovals(entries: readonly ActivityEntry[]) {
+  const first = entries[0]?.message;
+  if (!first || entries.length < 2) return undefined;
+  const handles: string[] = [];
+  let channel: string | undefined;
+  for (const { kind, message } of entries) {
+    if (kind !== "event" || message.by_server || message.sender_id !== first.sender_id || message.sender_handle !== first.sender_handle) return undefined;
+    const match = /^removed @([a-z0-9][a-z0-9_-]{0,31}) from #([^\s#]+)$/.exec(message.content);
+    if (!match || (channel !== undefined && channel !== match[2])) return undefined;
+    channel = match[2];
+    handles.push(match[1]!);
+  }
+  const members = handles.length > 3
+    ? `${handles.slice(0, 3).join(", ")} and ${handles.length - 3} more`
+    : `${handles.slice(0, -1).join(", ")} and ${handles.at(-1)}`;
+  return { by: first.sender_handle, members };
+}
+
 /** Summary line shown on a folded run of 2 or more consecutive activity rows. */
 export function describeActivityGroup(entries: readonly ActivityEntry[]): string {
   const count = entries.length;

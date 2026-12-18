@@ -32,7 +32,7 @@ describe("the computer map", () => {
     ]);
     expect(mini?.runtimes[1]?.agents).toEqual([{ handle: "bob", atWork: 2, waiting: null }, { handle: "nell", atWork: 0, waiting: null }]);
     expect(mini?.runtimes[2]?.agents[0]?.waiting).toBe("Machine offline");
-    expect([mini?.agentCount, mini?.atWork, pro?.agentCount, pro?.atWork]).toEqual([4, 2, 1, 0]);
+    expect([mini?.assignedCount, mini?.atWork, pro?.assignedCount, pro?.atWork]).toEqual([4, 2, 1, 0]);
     expect(map.unplaced).toEqual([]);
   });
 
@@ -43,11 +43,24 @@ describe("the computer map", () => {
       runs: [run("ada", "id-mini", "claude")],
       queued: [],
     });
+    expect(map.computers.map((item) => item.assignedCount)).toEqual([1, 1]);
     expect(map.computers[0]?.runtimes.map((group) => [group.runtime, group.agents.map((one) => [one.handle, one.atWork])])).toEqual([
       ["claude", [["ada", 1]]], ["codex", [["keel", 0]]],
     ]);
     expect(map.computers[1]?.runtimes[0]?.agents).toEqual([{ handle: "ada", atWork: 0, waiting: null }]);
     expect(map.unplaced).toEqual([{ runtime: null, label: "No runtime", agents: [{ handle: "bob", atWork: 0, waiting: null }], atWork: 0 }]);
+  });
+
+  it("puts computers that cannot take new work first without changing the order of choices in forms", () => {
+    const runners = [
+      computer("studio"),
+      { ...computer("travel"), accepts_work: false, online: false },
+      computer("mini"),
+      { ...computer("old"), accepts_work: false, speaks: false },
+    ];
+    const map = buildComputerMap({ runners, agents: [], runs: [run("keel", "mini", "claude")], queued: [] });
+    expect(map.computers.map(({ runner }) => runner.name)).toEqual(["travel", "old", "studio", "mini"]);
+    expect(runners[0]?.name).toBe("studio");
   });
 
   it("shows nobody at work while the Runs are still loading", () => {

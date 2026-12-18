@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ACTIVITY_HASH,
@@ -31,6 +31,7 @@ import {
   isDmThreadConversation,
   isImplicitRootHash,
   isPlainLeftClick,
+  landAt,
   MANAGE_HASH,
   MANAGE_USAGE_HASH,
   placeFromHash,
@@ -472,5 +473,34 @@ describe("one channel's Chat, Board and Docs (T-913)", () => {
     expect(hashForDocs({ home: "#a:12" })).toBe("#/docs");
     expect(placeFromHash("#/board?home=")).toEqual({ kind: "board" });
     expect(placeFromHash("#/docs?home=a%2Fb")).toEqual({ kind: "docs" });
+  });
+});
+
+/** A page at `hash`; what it goes to is replaced in place, and it is told. */
+function pageAt(hash: string) {
+  const page = { hash };
+  const told = vi.fn();
+  vi.stubGlobal("location", page);
+  vi.stubGlobal("history", { replaceState: (_state: unknown, _title: string, next: string) => void (page.hash = next) });
+  vi.stubGlobal("window", { dispatchEvent: told });
+  vi.stubGlobal("PopStateEvent", Event);
+  return { page, told };
+}
+
+describe("landing by itself (T-1055)", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("goes there from the address it was drawn for", () => {
+    const { page, told } = pageAt("");
+    landAt("#/c/general", "");
+    expect(page.hash).toBe("#/c/general");
+    expect(told).toHaveBeenCalledOnce();
+  });
+
+  it("leaves what was opened since it was drawn", () => {
+    const { page, told } = pageAt("#/c/general:12");
+    landAt("#/c/general", "");
+    expect(page.hash).toBe("#/c/general:12");
+    expect(told).not.toHaveBeenCalled();
   });
 });

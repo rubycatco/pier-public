@@ -69,6 +69,8 @@ export interface PrResultMark {
   readonly head: string;
   /** When the server asked for the reading. */
   readonly asked_at: string;
+  /** Of a pass of the checks, how many checks it counted; absent from those said before T-1014, which count as all. */
+  readonly total?: number;
 }
 
 /** What is watched: Tasks still being worked on, by an agent. */
@@ -149,6 +151,8 @@ interface PrResult {
    * or closed. `person`: the owner wrote on it (prFeedback.ts).
    */
   readonly kind: "said" | "result" | "ended" | "person";
+  /** Of a pass of the checks, how many checks it counted (`PrResultMark.total`). */
+  readonly total?: number;
 }
 
 const short = (sha: string): string => sha.slice(0, 7);
@@ -220,15 +224,19 @@ export function resultsOf(pr: PrStatusDto, ref: string, before: PrBefore, signer
   return results;
 }
 
-/** Keys of what is said of the checks on a head: `checks:<head>:<signature>`, and `:<asked_at>` after that when said again. */
+/**
+ * Keys of what is said of the checks on a head: `checks:<head>:<signature>`, and `:<asked_at>` after that when said
+ * again, or when a pass counts more checks than the one said before it.
+ */
 const CHECKS = "checks:";
 const isChecks = (key: string): boolean => key.startsWith(CHECKS);
 
 /**
  * What can be said of the checks on the pull request's head, from what was said of them before (D-74 A1). A pass is
- * said the first time, and again once a failure was said after it; each failure the first time, and again once a
- * pass was said after it. Said again, a result's key has the reading's time, as a pull request's that is opened
- * again does. What was said of them last is what a reading asked for last saw: a reading asked for before that one
+ * said the first time, again once a failure was said after it, and again when GitHub lists more checks than the pass
+ * said last counted, all passing: checks created after the first pass are news (T-1014); each failure the first
+ * time, and again once a pass was said after it. Said again, a result's key has the reading's time, as a pull
+ * request's that is opened again does. What was said of them last is what a reading asked for last saw: a reading asked for before that one
  * says nothing of them, so an answer that comes late neither says they pass again nor hides a newer result.
  */
 function checksResult(pr: PrStatusDto, name: string, before: PrBefore): PrResult | undefined {
@@ -241,16 +249,23 @@ function checksResult(pr: PrStatusDto, name: string, before: PrBefore): PrResult
   const last = marks.reduce<PrResultMark | undefined>((latest, mark) => (latest === undefined || mark.asked_at >= latest.asked_at ? mark : latest), undefined);
   if (last !== undefined && last.asked_at > before.asked_at) return undefined;
   const passes = signature === "pass";
+  const lastPassed = last !== undefined && is(last.key, "pass");
   const said = marks.some((mark) => is(mark.key, signature));
-  const again = said && last !== undefined && is(last.key, "pass") !== passes;
-  if (said && !again) return undefined;
+  const again = said && last !== undefined && lastPassed !== passes;
+  // A pass said before counts were kept counted every check.
+  const passedBefore = lastPassed && typeof last.total === "number" ? last.total : Number.POSITIVE_INFINITY;
+  const more = passes && lastPassed && total > passedBefore;
+  if (said && !again && !more) return undefined;
   // Only the checks GitHub listed then are counted: `pier manual wakes` says so once, not every pass.
   return {
-    key: again ? `${ofHead}${signature}:${before.asked_at}` : `${ofHead}${signature}`,
+    key: again || more ? `${ofHead}${signature}:${before.asked_at}` : `${ofHead}${signature}`,
     kind: "result",
-    content: passes
-      ? `${name}: checks pass ${again ? "again " : ""}at ${short(pr.head)} (${total}/${total})${again ? ", after failing" : ""}.`
-      : `${name}: checks fail ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after passing" : ""}. Failed: ${failed.map(failedName).join(", ")}.`,
+    content: more
+      ? `${name}: checks pass at ${short(pr.head)} (${total}/${total}), ${total - passedBefore} more than the ${passedBefore} that passed before.`
+      : passes
+        ? `${name}: checks pass ${again ? "again " : ""}at ${short(pr.head)} (${total}/${total})${again ? ", after failing" : ""}.`
+        : `${name}: checks fail ${again ? "again " : ""}at ${short(pr.head)}${again ? ", after passing" : ""}. Failed: ${failed.map(failedName).join(", ")}.`,
+    ...(passes ? { total } : {}),
   };
 }
 
@@ -340,7 +355,7 @@ export async function recordPrResults(
         // result while the Task waits for something outside Pier, at once, without answering what the Task waits
         // for. That it is watched wakes nobody.
         const now = mayWake && waits && result.kind !== "said" && (result.kind === "ended" || result.kind === "person" || task.waitingOn === "external");
-        const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: askedAt };
+        const mark: PrResultMark = { pr: id, key: result.key, head: pr.head, asked_at: askedAt, ...(result.total === undefined ? {} : { total: result.total }) };
         await appendMessage(tx, {
           conversationId: task.workroomId,
           // Under the agent's name, as its own wake is: no person said it, and it is no person's word that starts the hops over.

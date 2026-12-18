@@ -67,12 +67,30 @@ function freezable(store: LeaseStore): LeaseStore & { freeze(): void } {
   };
 }
 
+/**
+ * A port nobody listens on, from below the range the system hands out by itself (Linux: from 32768, macOS: from 49152):
+ * one from that range may go to any connection or `listen(0)` before the server gets to it (T-1073).
+ */
+async function freePort(): Promise<number> {
+  for (;;) {
+    const port = 20_000 + Math.floor(Math.random() * 12_000);
+    const probe = createNetServer();
+    const free = await new Promise<boolean>((resolve) => {
+      probe.once("error", () => resolve(false));
+      probe.listen(port, "127.0.0.1", () => resolve(true));
+    });
+    if (!free) continue;
+    await new Promise((resolve) => probe.close(resolve));
+    return port;
+  }
+}
+
 async function start(name: string, holdMs = 8_000): Promise<Process> {
   const { database, attach } = fencedDatabase(postgres.url);
   const lease = freezable(leaseStore(postgres.url, TIMES));
   const lost: string[] = [];
-  // The port is known only once it listens; the address the others forward to is read from the lease.
-  const port = 20_000 + Math.floor(Math.random() * 20_000);
+  // Picked before it listens: the address the others forward to, which the lease names, has it.
+  const port = await freePort();
   const server = await startHaServer(
     {
       db: database.db,
@@ -152,7 +170,9 @@ it("serves through a standby, survives the primary stalling, and hands over on a
   const me = `@${workspace.agent.handle}`;
   expect((await owner(b.server.url, "send", `#${workspace.channelName}`, `${me} ping`)).code).toBe(0);
   await eventually(async () => ((await repliesIn(workspace.channelId, "pong 1")) === 1 ? true : undefined), "the agent's first reply", 20_000);
-  // What the standby answers is the primary's: the same Runs, wherever the request lands.
+  // What the standby answers is the primary's: the same Runs, wherever the request lands. Asked once the turn that
+  // replied has ended, so that nothing changes between the two requests (T-1073).
+  await eventually(async () => ((await liveRunsOf()).every((run) => run.status === "idle") ? true : undefined), "the agent's turn to end");
   const runsA = await fetch(`${a.server.url}/api/runs`, { headers: { authorization: `Bearer ${workspace.owner.token}` } }).then((r) => r.json());
   const runsB = await fetch(`${b.server.url}/api/runs`, { headers: { authorization: `Bearer ${workspace.owner.token}` } }).then((r) => r.json());
   expect(runsB).toEqual(runsA);

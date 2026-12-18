@@ -54,6 +54,15 @@ export interface FollowUp {
   readonly absorbedSeq?: number | undefined;
 }
 
+/** Only an explicit cancellation supplies both the canceling actor and the time shown on a reminder. */
+export function canceledReminder(follow: FollowUp | undefined) {
+  if (!follow) return undefined;
+  const start = follow.start;
+  const outcome = follow.ends?.[0]?.outcome;
+  if (start?.kind !== "wake" || outcome?.kind !== "called_off") return undefined;
+  return { start, outcome, absorbed: outcome.seq === follow.absorbedSeq, backs: follow.backs };
+}
+
 interface Row {
   readonly seq: number;
   readonly handle: string;

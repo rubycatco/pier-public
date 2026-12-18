@@ -8,7 +8,7 @@
 import type { Hono } from "hono";
 
 import { markAllReadBodySchema, parseWith, pinChannelBodySchema, receiptsQuerySchema, watchBodySchema } from "@pier/shared/core";
-import { SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, type WatchResponse } from "@pier/shared/protocol";
+import { SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, type WatchResponse } from "@pier/shared/protocol";
 
 import { setWatching } from "../conversations/attention.ts";
 import { listThreads } from "../conversations/listThreads.ts";
@@ -23,7 +23,7 @@ import { followersNotWoken } from "../runs/notWoken.ts";
 import { apiV1 } from "./apiV1.ts";
 import type { AppDependencies } from "./app.ts";
 import type { DocsRoutesOptions } from "./docsRoutes.ts";
-import { jsonBody, parseSeenCursor, valid, type Env } from "./requestHelpers.ts";
+import { jsonBody, parseSeenCursor, parseSeenParentFrom, valid, type Env } from "./requestHelpers.ts";
 
 export function serveMessages(
   app: Hono<Env>,
@@ -102,14 +102,17 @@ export function serveMessages(
   app.on(...apiV1.sendMessage.route, async (c) => {
     const body = valid(parseWith(apiV1.sendMessage.body, await jsonBody(c.req)));
     const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
+    const parentSeenFrom = parseSeenParentFrom(c.req.header(SEEN_PARENT_FROM_SEQ_HEADER));
+    const changes: ReceiptChanges = new Set();
     const { joinEvent, ...result } = await messageTransaction(db, async (tx) => {
-      const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen);
+      const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen, { parentSeenFrom, changes });
       // A message sent again was answered for the first time it was sent.
       if (sent.replayed) return sent;
       const followers = await followersNotWoken(tx, sent.message.id);
       return { ...sent, ...(await notWokenBy(tx, [sent.message.id])), ...(followers === undefined ? {} : { not_woken_followers: followers }) };
     }, { durable: (sent) => sent.joinEvent !== undefined }); // Putting someone in a channel changes who sees it.
     if (!result.replayed) onMessageSent?.(result.message);
+    tellReceipts(changes);
     // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.
     if (joinEvent !== undefined) onMessageSent?.(joinEvent);
     return c.json(result, result.replayed ? 200 : 201);

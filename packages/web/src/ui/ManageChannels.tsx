@@ -44,15 +44,16 @@ import { messageOf, useManagedChannels, useSession } from "./session.ts";
 import { FilterSearchInput, FORM_CARD, LABEL, LIST, NAME_RULE, NOTE, useRefresh } from "./ManageShared.tsx";
 
 export function Channels({
-  initiallyOpen,
+  channelsOpen,
+  setChannelsOpen,
   channelsQuery,
   managedAgents,
 }: {
-  readonly initiallyOpen: boolean;
+  readonly channelsOpen: boolean;
+  setChannelsOpen(open: boolean): void;
   readonly channelsQuery: ReturnType<typeof useManagedChannels>;
   readonly managedAgents: readonly ManagedAgentDto[];
 }) {
-  const [channelsOpen, setChannelsOpen] = useState(initiallyOpen);
   const [adding, setAdding] = useState(false);
   // Keyed by immutable `channel.id` so renaming, archiving, or unarchiving keeps its panel expanded.
   const [openId, setOpenId] = useState<string>();
@@ -93,14 +94,14 @@ export function Channels({
     <section
       id="manage-channels"
       aria-labelledby="manage-channels-heading"
-      className="border-t border-ink-200 pt-4 pb-6 dark:border-ink-800"
+      className="border-t border-ink-200 pt-4 dark:border-ink-800"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <button
           type="button"
           aria-expanded={channelsOpen}
           aria-controls="manage-channels-body"
-          onClick={() => setChannelsOpen((open) => !open)}
+          onClick={() => setChannelsOpen(!channelsOpen)}
           className="group -ml-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-1 pointer-coarse:min-h-11 text-left transition-colors hover:bg-ink-100/80 dark:hover:bg-ink-800/60"
         >
           <Icon

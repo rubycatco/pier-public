@@ -58,7 +58,7 @@ const unreadIn = (number: number, mentioned = false): InboxEntry => ({
 
 const board = (): BoardColumn[] =>
   arrangeBoard({
-    open: [task(1, "waiting"), task(2, "in_progress"), task(3, "todo"), task(4, "backlog"), task(5, "backlog")],
+    open: [task(1, "waiting"), task(2, "in_progress", { assignee: "keel" }), task(3, "todo"), task(4, "backlog"), task(5, "backlog")],
     closed: [task(6, "done")],
     inbox: [unreadIn(4), unreadIn(5, true), unreadIn(2)],
     runs: [],
@@ -97,7 +97,7 @@ describe("Board bookmarks", () => {
   });
 
   it("shows an empty column that was pulled out, and keeps the fixed columns in place whatever they hold", () => {
-    const columns = arrangeBoard({ open: [task(1, "in_progress")], closed: [], inbox: [], runs: [] });
+    const columns = arrangeBoard({ open: [task(1, "in_progress", { assignee: "keel" })], closed: [], inbox: [], runs: [] });
     expect(ids(layOutBoard(columns, "all", { wide: true, out: new Set(["backlog"]) }).columns)).toEqual([
       "requests",
       "running",
@@ -105,12 +105,12 @@ describe("Board bookmarks", () => {
       "in_progress",
       "backlog",
     ]);
-    // Empty, partly full, and full: the fixed columns are the same first three each time; Unattended and In progress
+    // Empty, partly full, and full: the fixed columns are the same first three each time; Nobody on it and In progress
     // come only while they hold a Task.
     const empty = arrangeBoard({ open: [], closed: [], inbox: [], runs: [] });
     expect(ids(layOutBoard(empty, "all", { wide: true, out: none }).columns)).toEqual([...FIXED_COLUMNS]);
     expect(ids(layOutBoard(board(), "all", { wide: true, out: none }).columns).slice(0, 3)).toEqual([...FIXED_COLUMNS]);
-    expect(isFixedColumn("unattended")).toBe(false);
+    expect(isFixedColumn("nobody")).toBe(false);
   });
 
   it("leaves a narrow screen and the focus filters as they were", () => {

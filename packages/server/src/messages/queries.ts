@@ -7,6 +7,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages } from "../db/schema.ts";
 import { isByServer } from "./byServer.ts";
 import { mentionAllOf } from "./mentionAll.ts";
+import { requestDecisionOf, requestDtoOf, requestStandingSql, type RequestStanding } from "./requestStanding.ts";
 
 /** A message as the API returns it, before its field names are put on the wire. */
 export interface MessageRow {
@@ -24,6 +25,8 @@ export interface MessageRow {
   readonly threadReplies?: number | null;
   /** How many `chat` replies the thread under this message has; null or absent when it has no thread. */
   readonly threadChatReplies?: number | null;
+  /** On a request to the owner (ownerRequests.ts): whether it was decided or asked again; null or absent otherwise. */
+  readonly requestStanding?: RequestStanding | null;
 }
 
 /** The thread under a message, if it has one. */
@@ -45,6 +48,7 @@ export function selectMessages(db: DbPool) {
       createdAt: messages.createdAt,
       threadReplies: thread.lastSeq,
       threadChatReplies: sql<number | null>`CASE WHEN ${thread.id} IS NULL THEN NULL ELSE (SELECT count(*)::int FROM ${messages} AS "thread_reply" WHERE "thread_reply"."conversation_id" = ${thread.id} AND "thread_reply"."kind" = 'chat') END`,
+      requestStanding: requestStandingSql,
     })
     .from(messages)
     .innerJoin(actors, eq(actors.id, messages.senderId))
@@ -62,6 +66,8 @@ export function toMessageDto(row: MessageRow): MessageDto {
   // How many a person's `@all` reached (mentionAll.ts).
   const mentionAll = row.kind === "chat" ? mentionAllOf(row.metadata) : undefined;
   const wakeReturn = wakeReturnOf(row);
+  const request = requestDtoOf(row);
+  const requestDecision = requestDecisionOf(row);
   return {
     id: row.id,
     conversation_id: row.conversationId,
@@ -79,6 +85,8 @@ export function toMessageDto(row: MessageRow): MessageDto {
       : {}),
     ...(isByServer(row.metadata) ? { by_server: true as const } : {}),
     ...(wakeReturn === undefined ? {} : { wake_return: wakeReturn }),
+    ...(request === undefined ? {} : { request }),
+    ...(requestDecision === undefined ? {} : { request_decision: requestDecision }),
     created_at: row.createdAt.toISOString(),
     ...(!hasThread
       ? {}

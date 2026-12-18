@@ -58,6 +58,15 @@ describeWeb("Manage › GitHub", () => {
       await section.getByTestId("github-rejected").waitFor();
       await section.getByTestId("github-state").getByText("Working").waitFor();
 
+      // Switching sections keeps agent edits, but must discard the one-time secret and pending confirmation.
+      await section.getByRole("button", { name: "Disconnect" }).click();
+      await section.getByTestId("github-confirm").waitFor();
+      await page.getByRole("navigation", { name: "Manage sections" }).getByRole("link", { name: "Agents" }).click();
+      await section.getByRole("link", { name: "GitHub settings" }).click();
+      await section.getByRole("button", { name: "Disconnect" }).waitFor();
+      expect(await section.getByTestId("github-confirm").count()).toBe(0);
+      expect(await section.getByTestId("github-secret-value").count()).toBe(0);
+
       // Shown once: not after the page is opened again.
       await page.reload();
       await section.getByTestId("github-state").getByText("Working").waitFor();

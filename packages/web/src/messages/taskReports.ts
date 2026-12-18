@@ -1,0 +1,86 @@
+/**
+ * What Tasks reported in a thread, shown where the thread is listed (its reply bar in the channel, its row in
+ * Activity) so that nobody opens it for that (T-1051). The server gives them only while nothing else is unread there
+ * (`InboxEntry.task_reports`). A Task done or canceled is read by being seen; one that waits for a person is not.
+ */
+
+import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
+
+/** How long a report must stay in view to count as seen, so that scrolling past reads nothing. */
+export const REPORT_SEEN_AFTER_MS = 1_000;
+
+/** What a report says of its Task, before its text. */
+export function reportLead(report: TaskReportDto): string {
+  switch (report.status) {
+    case "done": return "is done";
+    case "canceled": return "was canceled";
+    case "waiting": return report.waiting_on === "approval" ? "waits for your approval" : "waits for your answer";
+  }
+}
+
+export const reportSentence = (report: TaskReportDto): string =>
+  `${report.task_ref} ${reportLead(report)}${report.text === "" ? "" : `: ${report.text}`}`;
+
+/**
+ * How far a thread is read once the reports in `seen` were: through the last of them with every one before it seen
+ * too, stopping short of one that still waits for a person. Undefined when that reads nothing.
+ */
+export function readThrough(reports: readonly TaskReportDto[], seen: ReadonlySet<number>): number | undefined {
+  let through: number | undefined;
+  for (const report of reports) {
+    if (report.status === "waiting" || !seen.has(report.seq)) break;
+    through = report.seq;
+  }
+  return through;
+}
+
+/** A thread whose reports were read where it is listed: they stay there while the reader does. */
+export interface ReadReports {
+  readonly entry: InboxEntry;
+  readonly reports: readonly TaskReportDto[];
+}
+
+/** The Tasks the page knows of, by their `T-n`. */
+export type KnownTasks = ReadonlyMap<string, Pick<TaskDto, "status">>;
+
+/**
+ * False once a Task that was reported done or canceled is at work again. That posts nothing in the thread, so neither
+ * the thread's preview nor what was read here would change by itself. A Task the page does not know counts as ended.
+ */
+export function stillEnded(report: TaskReportDto, tasks: KnownTasks): boolean {
+  const task = tasks.get(report.task_ref.toUpperCase());
+  return report.status === "waiting" || task === undefined || task.status === report.status;
+}
+
+/** `one` and `other` as one list by their place in the thread, each report once. */
+export function joinReports(one: readonly TaskReportDto[], other: readonly TaskReportDto[]): readonly TaskReportDto[] {
+  const bySeq = new Map([...one, ...other].map((report) => [report.seq, report]));
+  return [...bySeq.values()].toSorted((a, b) => a.seq - b.seq);
+}
+
+/** What is kept of `entry` once it is read through `through`, with what was kept of it before. */
+export function keepRead(before: ReadReports | undefined, entry: InboxEntry, through: number): ReadReports {
+  return { entry, reports: joinReports(before?.reports ?? [], (entry.task_reports ?? []).filter((report) => report.seq <= through)) };
+}
+
+/** `read` without the Tasks at work again since (`stillEnded`), nor the threads that leaves nothing of. */
+export function withoutReopenedReports(read: ReadonlyMap<string, ReadReports>, tasks: KnownTasks): ReadonlyMap<string, ReadReports> {
+  const kept = new Map<string, ReadReports>();
+  for (const [id, { entry, reports }] of read) {
+    const ended = reports.filter((report) => stillEnded(report, tasks));
+    if (ended.length > 0) kept.set(id, { entry, reports: ended });
+  }
+  return kept;
+}
+
+/**
+ * The reports to show for a thread: the unread ones, after those read here during this visit. None while something
+ * else is unread in it, such as a reply: it then shows as any unread thread does.
+ */
+export function reportsToShow(
+  entry: Pick<InboxEntry, "unread" | "task_reports"> | undefined,
+  read: ReadReports | undefined,
+): readonly TaskReportDto[] {
+  if (entry !== undefined && entry.unread > 0 && entry.task_reports === undefined) return [];
+  return joinReports(read?.reports ?? [], entry?.task_reports ?? []);
+}
