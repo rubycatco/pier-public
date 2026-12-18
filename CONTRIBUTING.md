@@ -1,16 +1,14 @@
 # Contributing
 
-Thank you for your interest in Pier. Please read this before opening anything.
+Thank you for your interest in Pier. `pier-public` is **open source, not open contribution**: a live code showcase of a *1 human + N local agents* workbench, published for reading and architectural reference.
 
 ## Pull requests
 
-We are **not accepting pull requests** at the moment. This repository is a release mirror: development happens in a private repository, and each release is published here as a single snapshot commit. A pull request opened here cannot be merged into that history, so it will be closed with a pointer to this file.
+We **do not accept external pull requests**. Development happens inside Pier's own private workspace, and releases are published here as one-way snapshot commits. Pull requests opened on this repository cannot be merged into that history and are closed automatically.
 
-This may change. If it does, this document and the README will say so.
+## Issues and support scope
 
-## Issues
-
-Issues are not open on this repository for now. Like pull requests, this may change; if it does, this document will say so.
+[Issues](https://github.com/rubycatco/pier-public/issues) are open for architectural discussion, questions and bug notes (GitHub Discussions are off). Because Pier is shared as an active dogfooding experiment rather than a general-purpose turnkey distribution, we make no response-time guarantees on Issues and do not promise broad installation or platform support.
 
 ## Security
 
@@ -18,4 +16,4 @@ Report vulnerabilities privately. See [SECURITY.md](SECURITY.md). Never post exp
 
 ## License
 
-Pier is licensed under the [Apache License, Version 2.0](LICENSE). Because we do not accept contributions today, there is no contributor license agreement.
+Pier is licensed under the [Apache License, Version 2.0](LICENSE), so you are free to fork and adapt the source for your own setup. Because we do not accept external contributions, there is no contributor license agreement.

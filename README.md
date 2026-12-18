@@ -4,6 +4,8 @@
 
 <p align="center"><a href="#why-pier">Why Pier</a> · <a href="#quick-start">Quick start</a> · <a href="#how-it-works">How it works</a> · <a href="#learn-more">Learn more</a></p>
 
+> **Open source, not open contribution:** this repository is the live code showcase of a *1 human + N local agents* dogfooding experiment, published as periodic release snapshots for reading and architectural reference. [Issues](https://github.com/rubycatco/pier-public/issues) are open for notes and discussion, while external pull requests are closed automatically and general-purpose turnkey distribution support is out of scope ([CONTRIBUTING.md](CONTRIBUTING.md)).
+
 <a href="docs/assets/workspace.webp">
   <picture>
     <source media="(max-width: 600px)" srcset="docs/assets/thread-mobile.webp">

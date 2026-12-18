@@ -1,0 +1,57 @@
+# Politely closes external pull requests on rubycatco/pier-public.
+# Runs from the default branch; never checks out or executes pull request code.
+name: Close external pull requests
+
+on:
+  pull_request_target:
+    types: [opened, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: Open external pull request number to close politely
+        required: true
+        type: number
+
+permissions: {}
+
+concurrency:
+  group: close-prs-${{ github.event.pull_request.number || inputs.pr_number }}
+  cancel-in-progress: false
+
+jobs:
+  close:
+    if: >-
+      github.repository == 'rubycatco/pier-public' &&
+      (github.event_name == 'workflow_dispatch' ||
+       (github.event.pull_request.author_association != 'OWNER' &&
+        github.event.pull_request.author_association != 'MEMBER'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Reply politely and close pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number || inputs.pr_number }}
+        run: |
+          set -euo pipefail
+          [ "$REPO" = "rubycatco/pier-public" ] || exit 0
+          case "$PR_NUMBER" in ''|0*|*[!0-9]*) echo "Invalid PR_NUMBER" >&2; exit 1 ;; esac
+          meta="$(gh api "repos/$REPO/pulls/$PR_NUMBER" --jq '[.state, .author_association] | @tsv')"
+          state="${meta%%	*}"
+          assoc="${meta#*	}"
+          if [ "$state" != "open" ] || [ "$assoc" = "OWNER" ] || [ "$assoc" = "MEMBER" ]; then
+            exit 0
+          fi
+          body="$(cat <<'EOF'
+          Thank you for taking the time to open a pull request!
+
+          `pier-public` is **open source, not open contribution** — a read-only code showcase of a live *1 human + N local agents* workbench. Pier is developed inside its own private workspace and published here as periodic snapshot commits, so we do not accept external pull requests and close them automatically.
+
+          Questions, bug reports and architectural notes are welcome in [Issues](https://github.com/rubycatco/pier-public/issues) (see [CONTRIBUTING.md](https://github.com/rubycatco/pier-public/blob/main/CONTRIBUTING.md)). You are also free to fork and adapt the Apache-2.0 source for your own setup.
+          EOF
+          )"
+          jq -n --arg body "$body" '{body: $body}' | gh api -X POST "repos/$REPO/issues/$PR_NUMBER/comments" --input - >/dev/null
+          gh api -X PATCH "repos/$REPO/pulls/$PR_NUMBER" -f state=closed >/dev/null
