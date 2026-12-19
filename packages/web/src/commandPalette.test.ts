@@ -94,7 +94,7 @@ describe("palette entries", () => {
     // The place on screen is left out; a Task the lists no longer hold still opens by ref; an archived channel does not.
     expect(sections[0]?.items.map((item) => item.id)).toEqual(["task:T-425", "task:T-999", `dm:${KEEL}`]);
     expect(sections[0]?.items[1]).toMatchObject({ label: "T-999", run: { go: "#/t/T-999" } });
-    expect(labels(sections[1]?.items ?? [])).toEqual(["Activity", "Board", "Today", "Docs", "Saved", "Search", "Runs", "Manage", "Settings"]);
+    expect(labels(sections[1]?.items ?? [])).toEqual(["Activity", "Board", "Docs", "Saved", "Search", "Runs", "Manage", "Settings"]);
     expect(sections[1]?.items[1]?.keys).toEqual(["G", "B"]);
     expect(labels(sections[2]?.items ?? [])).toEqual([
       "New Task",

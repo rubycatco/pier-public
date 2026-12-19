@@ -2,8 +2,8 @@
  * What the daemon needs from an agent runtime, in Pier's own terms.
  *
  * Everything outside this directory talks to these types. Only `oarAdapter.ts`
- * knows the library behind them, so replacing or upgrading that library changes
- * one file.
+ * and `oarEvents.ts` know the library behind them, so replacing or upgrading
+ * that library stays there.
  */
 
 import type { LimitResetOutcome, RunLogEntry, RuntimeCatalogDto, RuntimeUsageDto } from "@pier/shared/protocol";
@@ -51,9 +51,10 @@ export interface OpenSessionOptions {
   readonly mcpServers?: readonly McpServerEntry[];
   /**
    * The Run's directory, where its runtime is started in a sandbox of its own that lets its processes signal only
-   * each other (runtime/signalSandbox.ts). Given only where that is possible: on macOS.
+   * each other and change no main checkout of a repository with a Task worktree under `pierHome`
+   * (runtime/signalSandbox.ts). Given only where that is possible: on macOS.
    */
-  readonly signalSandbox?: { readonly directory: string };
+  readonly signalSandbox?: { readonly directory: string; readonly pierHome: string };
 }
 
 /** One MCP server a session is given: its name there, where it is, and the headers each request to it carries. */
@@ -125,17 +126,23 @@ export type RuntimeEvent =
    */
   | { readonly kind: "turn_ended"; readonly outcome: TurnOutcome; readonly inputIds?: readonly string[] }
   /**
-   * The runtime reports a turn at work. Also one it began on its own: with input it held for after the turn before,
-   * such as input that came as that turn was ending. Reported again during a turn as the runtime sees fit.
+   * The runtime reports a turn at work, or took input it had held in its queue (`inputIds`). Also one it began on its
+   * own: with input it held for after the turn before, such as input that came as that turn was ending. Reported again
+   * during a turn as the runtime sees fit.
    */
-  | { readonly kind: "turn_began" }
+  | { readonly kind: "turn_began"; readonly inputIds?: readonly string[] }
+  /** Input the runtime or its queue had accepted was dropped without running (`inputId`), for the cause in `outcome`. */
+  | { readonly kind: "input_dropped"; readonly outcome: TurnOutcome; readonly inputId?: string }
   | { readonly kind: "compaction_ended" }
   /** The runtime's process ended. A turn that was running ends with it, and no `turn_ended` follows. */
   | { readonly kind: "exited"; readonly code: number | null };
 
 export type InputResult =
-  /** The runtime took the input. `landed` says where: a new turn, the running turn, or its queue for after that turn. */
-  | { readonly accepted: true; readonly landed: "new_turn" | "running_turn" | "queued" }
+  /**
+   * The runtime took the input. `landed` says where: a new turn, the running turn, or its queue for after that turn.
+   * `adapterQueued` is true when the adapter itself holds the queue entry until it dispatches a prompt carrying it.
+   */
+  | { readonly accepted: true; readonly landed: "new_turn" | "running_turn" | "queued"; readonly adapterQueued?: boolean }
   /**
    * The runtime did not take the input, and the caller still owns it.
    * `reopenMayHelp` is false when the same input would be refused by a new

@@ -14,14 +14,12 @@ let database: Database;
 let api: ApiClient;
 let workspace: Workspace;
 let outsider: TestActor;
-let reviewer: TestActor;
 beforeAll(async () => {
   server = await createRealPgDatabase();
   database = server.connect({ maxConnections: 4 });
   api = apiClient(createApp({ db: database.db, isDraining: () => false }));
   workspace = await database.db.transaction(seedWorkspace);
   outsider = await database.db.transaction((tx) => createActor(tx, "agent"));
-  reviewer = await database.db.transaction((tx) => createActor(tx, "agent"));
 });
 afterAll(async () => {
   await server.drop();
@@ -220,51 +218,6 @@ describe("GET /api/links", () => {
     expect(crowded.truncated).toBe(true);
   });
 
-  it("says who had each Task in turn, whom it waited on and how that ended, and Codex's reviews as Pier said them", async () => {
-    const { owner, agent } = workspace;
-    const made = await task({ title: "worked on together", home: null });
-    // Handed to the reviewer and back.
-    ok(await api.updateTask(owner, made.ref, { assignee: reviewer.handle }));
-    ok(await api.updateTask(owner, made.ref, { assignee: agent.handle }));
-    ok(await api.updateTask(agent, made.ref, { status: "in_progress" }));
-    // Asked the reviewer, then asked the owner instead: the first wait moved on without an answer.
-    ok(await api.updateTask(agent, made.ref, { status: "waiting", waiting_on: "answer", waiting_for: reviewer.handle, waiting_note: "which way?" }));
-    ok(await api.updateTask(agent, made.ref, { waiting_for: owner.handle }));
-    ok(await api.read(owner, made.ref));
-    ok(await api.answerTask(owner, made.ref, { answer: "the first way" }));
-    ok(await api.updateTask(agent, made.ref, { status: "waiting", waiting_on: "approval", waiting_note: "merge it?" }));
-    ok(await api.decideTask(owner, made.ref, "decline", { note: "not yet" }));
-    // The owner makes it wait for their own approval, and gives it.
-    ok(await api.updateTask(owner, made.ref, { status: "waiting", waiting_on: "approval", waiting_for: owner.handle, waiting_note: "my call" }));
-    ok(await api.decideTask(owner, made.ref, "approve", { note: "go" }));
-    ok(await api.updateTask(agent, made.ref, { status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "now?" }));
-
-    // Codex reviewed one pull request twice, at two heads; the second reading was said twice. A general answer is no review.
-    const said = (key: string, head: string) =>
-      sayPrResult(database.db, Number(made.ref.slice(2)), "o/r#7", key, head, `sees Codex's code review of o/r#7 at ${head.slice(0, 7)}.`);
-    const first = "a".repeat(40);
-    const second = "b".repeat(40);
-    await said(`review:code:${first}:completed`, first);
-    await said(`checks:${first}:sig`, first);
-    await said(`review:code:${second}:failed`, second);
-    await said(`review:code:${second}:failed`, second);
-
-    const collab = taskAt(ok(await api.links(owner, made.ref)), made.ref).collab;
-    expect(collab?.holders).toEqual([agent.handle, reviewer.handle, agent.handle]);
-    expect(collab?.asks.map(({ from, to, waiting_on, state, by }) => ({ from, to, waiting_on, state, by }))).toEqual([
-      { from: agent.handle, to: reviewer.handle, waiting_on: "answer", state: "moved_on", by: agent.handle },
-      { from: agent.handle, to: owner.handle, waiting_on: "answer", state: "answered", by: owner.handle },
-      { from: agent.handle, to: owner.handle, waiting_on: "approval", state: "declined", by: owner.handle },
-      { from: owner.handle, to: owner.handle, waiting_on: "approval", state: "approved", by: owner.handle },
-      { from: agent.handle, to: owner.handle, waiting_on: "answer", state: "waiting", by: undefined },
-    ]);
-    expect(collab?.asks.every((ask) => ask.at.startsWith(`${made.ref}:`))).toBe(true);
-    expect(collab?.reviews).toEqual([
-      { pr: "o/r#7", url: "https://github.com/o/r/pull/7", kind: "code", head: "aaaaaaa", status: "completed" },
-      { pr: "o/r#7", url: "https://github.com/o/r/pull/7", kind: "code", head: "bbbbbbb", status: "failed" },
-    ]);
-  });
-
   it("shows only what the reader may see, and what it may not see is as missing as what does not exist", async () => {
     const { owner, agent } = workspace;
     const secret = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
@@ -275,7 +228,6 @@ describe("GET /api/links", () => {
     const seen = ok(await api.links(outsider, open.ref));
     // A dependency it may not see: its number and status, as the Task itself lists it, and nothing further.
     expect(taskAt(seen, hidden.ref)).toMatchObject({ title: null, status: "todo", assignee: null, prs: [], reports: [] });
-    expect(taskAt(seen, hidden.ref).collab).toBeUndefined();
     const fromNamed = ok(await api.links(outsider, named.ref));
     expect(ids(fromNamed)).toEqual([named.ref]);
 

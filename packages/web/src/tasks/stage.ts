@@ -1,7 +1,7 @@
 /**
- * Which step a Task is at (T-918, D-173 ①): one line under its title, the same step on its Board card and as the head
- * of its Map. Derived each time from what the Task already says (status, what it waits on, what it needs first, its
- * pull requests and whether this server's build lists them), so the three places never disagree; nothing is stored.
+ * Which step a Task is at (T-918, D-173 ①): one line under its title and the same step on its Board card. Derived each
+ * time from what the Task already says (status, what it waits on, what it needs first, its pull requests and whether
+ * this server's build lists them), so the places never disagree; nothing is stored.
  *
  * Only steps that happened are drawn, then the one it is at, then `Done` while it is not. The step it is at is read
  * from the Task alone. On the Task page the workroom's own pull request events add what the checks and Codex said of
@@ -99,7 +99,7 @@ function openPrDetail(key: string, events: readonly TimedPrEvent[]) {
   };
 }
 
-/** What a waiting Task waits for, said as the Map says it, with whom from the reader's side. */
+/** What a waiting Task waits for, with whom from the reader's side. */
 function waitingLabel(task: TaskDto, me: string): string {
   if (task.waiting_on === "external") return "Waiting outside Pier";
   const who = task.waiting_for;

@@ -331,7 +331,7 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       expect(await dSidebar.locator("[data-mobile-dm-grid]").count()).toBe(0);
       // The desktop sidebar has no Activity row (T-1206); Threads leads its places.
       expect(await dSidebar.locator('a[href="#/activity"]').count()).toBe(0);
-      expect(await dSidebar.locator('a[href="#/activity?kind=thread"]').isVisible()).toBe(true);
+      expect(await dSidebar.locator('a[href="#/threads"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('#sidebar-section-pinned a[href="#/c/dogfooding"]').count()).toBe(1);
       expect(await dSidebar.locator('#sidebar-section-channels a[href="#/c/ops"]').count()).toBe(1);
       // A direct message with nothing new waits behind the fold row (T-693).

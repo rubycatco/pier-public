@@ -123,7 +123,6 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/KeptChatWindow-",
   "/assets/TaskPane-",
   "/assets/TaskPanel-",
-  "/assets/TaskFlow-",
   "/assets/CommandPalette-",
   "/assets/NewTaskDialog-",
   "/assets/MobileSidebarReorder-",

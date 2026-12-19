@@ -581,9 +581,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.locator('input[aria-label="Title of the new Task"]').count()).toBe(0);
       const boardHeaderBox = await page.locator("main header").first().boundingBox();
       const firstBoardColumnBox = await page.locator('section[aria-labelledby^="board-column-"]').first().boundingBox();
+      // The owner's figures for today (T-1192) come right under the header, and the work right under them.
+      const metricsBox = await page.locator("[data-board-metrics]").boundingBox();
       expect(boardHeaderBox).not.toBeNull();
       expect(firstBoardColumnBox).not.toBeNull();
-      expect((firstBoardColumnBox?.y ?? 999) - ((boardHeaderBox?.y ?? 0) + (boardHeaderBox?.height ?? 0))).toBeLessThanOrEqual(20);
+      expect((metricsBox?.y ?? 999) - ((boardHeaderBox?.y ?? 0) + (boardHeaderBox?.height ?? 0))).toBeLessThanOrEqual(20);
+      expect((firstBoardColumnBox?.y ?? 999) - ((metricsBox?.y ?? 0) + (metricsBox?.height ?? 0))).toBeLessThanOrEqual(20);
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       const boardAssigneeFilter = page.locator('[aria-label="Filter Tasks by assignee"]');
       const boardAssigneeBox = await boardAssigneeFilter.boundingBox();
@@ -1471,7 +1474,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await rowWorking.waitFor();
       expect((await rowWorking.textContent()) ?? "").toContain(`@${longDisplayAgent.handle}`);
       const headerText = (await page.locator("main header").first().textContent()) ?? "";
-      expect(headerText).toContain(`@${longDisplayAgent.handle} in ${mentionedThread}`);
+      expect(headerText).toContain(`@${longDisplayAgent.handle} in #${mentionedRoot.message.conv_seq}`);
 
       // Projection-only row shows OriginTaskChips (`Done ✓`) and how the last Task ended (T-1051), never fake `4 replies`!
       const projectionRow = page.locator(`li[data-conv-seq="${projectionRoot.message.conv_seq}"]`);
@@ -1499,16 +1502,15 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       }
 
       // T-133: Channel welcome card, desktop quick-open thread toolbar action on existing threads,
-      // top-bar unread threads capsule prioritizing @mentioned threads, universal Copy actions, and Channel Details Threads list.
+      // top-bar unread threads (T-1193: a list, @mentioned threads first), universal Copy actions, and Channel Details Threads list.
       expect(await page.locator(`[data-channel-welcome="${signalChannel}"]`).count()).toBe(1);
       expect(await page.locator(`a[data-thread-quick-open="${readRoot.message.conv_seq}"]`).count()).toBe(1);
-      const headerUnreadPill = page.locator(`[data-header-unread-threads="${mentionedRoot.message.conv_seq}"]`);
-      await headerUnreadPill.waitFor();
-      expect((await headerUnreadPill.textContent()) ?? "").toContain("2 unread threads");
-      const headerUnreadBox = await headerUnreadPill.boundingBox();
+      const headerUnread = page.locator("main header [data-header-unread-threads]");
+      await headerUnread.waitFor();
+      expect(await headerUnread.getAttribute("aria-label")).toBe(`2 unread threads in ${signalChannel}, 1 mentions you`);
+      const headerUnreadBox = await headerUnread.boundingBox();
       expect(headerUnreadBox).not.toBeNull();
-      expect(headerUnreadBox!.height).toBeLessThanOrEqual(22);
-      expect(Math.abs(headerUnreadBox!.height - desktopTaskChipBox!.height)).toBeLessThanOrEqual(1);
+      expect(headerUnreadBox!.height).toBeLessThanOrEqual(30);
       const desktopDetailsBox = await page.getByRole("button", { name: "Details", exact: true }).boundingBox();
       expect(desktopDetailsBox?.height).toBeGreaterThanOrEqual(24);
       expect(desktopDetailsBox?.height).toBeLessThanOrEqual(30);
@@ -1595,12 +1597,9 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         const previewHeight = (await preview.count()) === 0 ? 0 : (await preview.boundingBox())!.height + 4;
         expect(barBox!.height - previewHeight).toBeLessThanOrEqual(44);
       }
-      const mHeaderUnreadBox = await mPage
-        .locator(`[data-header-unread-threads="${mentionedRoot.message.conv_seq}"]`)
-        .boundingBox();
+      const mHeaderUnreadBox = await mPage.locator("main header [data-header-unread-threads]").boundingBox();
       expect(mHeaderUnreadBox).not.toBeNull();
-      expect(mHeaderUnreadBox!.height).toBeLessThanOrEqual(22);
-      expect(Math.abs(mHeaderUnreadBox!.height - mobileTaskChipBox!.height)).toBeLessThanOrEqual(1);
+      expect(mHeaderUnreadBox!.height).toBeLessThanOrEqual(30);
       const mobileDetailsBox = await mPage.getByRole("button", { name: "Details", exact: true }).boundingBox();
       expect(mobileDetailsBox?.height).toBeGreaterThanOrEqual(24);
       expect(mobileDetailsBox?.height).toBeLessThanOrEqual(30);
@@ -3210,7 +3209,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await nav.locator('button[data-sidebar-section="threads"]').count()).toBe(0);
       // The desktop sidebar has no Activity row (T-1206): what its badge summed shows on Threads, Board and Docs.
       expect(await nav.locator('a[href="#/activity"]').count()).toBe(0);
-      const threadsNav = nav.locator('a[href="#/activity?kind=thread"]');
+      const threadsNav = nav.locator('a[href="#/threads"]');
       const boardNav = nav.locator('a[href="#/board"]');
       const docsNav = nav.locator('a[href="#/docs"]');
       const openActivity = () => page.evaluate('location.hash = "#/activity"');

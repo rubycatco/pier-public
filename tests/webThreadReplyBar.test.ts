@@ -4,7 +4,7 @@
  * reply bar, a mark beside its channel or direct conversation in the sidebar, and the sidebar's Threads entry.
  */
 
-import type { Page } from "playwright";
+import type { Locator, Page } from "playwright";
 import { expect } from "vitest";
 
 import { legacyDirectReply } from "../packages/server/src/db/testing.ts";
@@ -12,10 +12,40 @@ import type { MessageDto, ReadMessagesResponse } from "../packages/shared/src/pr
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
-const THREADS_HASH = "#/activity?kind=thread";
+const THREADS_HASH = "#/threads";
 
 /** A long Chinese reply, as agents write them: a TL;DR line, then far more than one line of text. */
 const longReply = (n: number) => `TL;DR: 第 ${n} 条回复的结论。\n\n${"这是一段很长的中文回复，用来测预览只取一行。".repeat(40)}`;
+
+/** A section of a long Chinese reply, shaped like the one in T-1211's screenshot: a bold heading, a paragraph, a numbered list. */
+const replySection = (n: number) => [
+  `**${n}. 第 ${n} 节先说结论，再列出量到的数**`, "",
+  `这一节说明为什么要先读到底再往上翻：\`code\` 和表格都要画出来，不能空着上半截。`, "",
+  ...Array.from({ length: 10 }, (_, i) => `${i + 1}. 第 ${i + 1} 条：从末尾往回读时，这一行也要在屏幕上。`), "",
+];
+
+/**
+ * How each row is painted on a phone: `whole` when it is one layer, or when layers on parts of its text hold every block
+ * (T-1131, T-1211). Each layer, with how far it reaches past its part, is no taller than WebKit paints whole (1,024 px).
+ * `none` without layers or reaches.
+ */
+const painting = (rows: Locator) =>
+  rows.evaluateAll((nodes) => nodes.map((row) => {
+    const view = row.ownerDocument.defaultView!;
+    type Node = Parameters<typeof view.getComputedStyle>[0];
+    const layered = (node: Node) => view.getComputedStyle(node).willChange === "opacity";
+    // A computed shadow reads `rgba(0, 0, 0, 0) 0px 240px 0px 0px`: its second length is how far down it reaches.
+    const reach = (node: Node) => Math.abs(Number(view.getComputedStyle(node).boxShadow.match(/-?[\d.]+(?=px)/g)?.[1] ?? 0));
+    const height = (node: Node) => node.getBoundingClientRect().height + reach(node);
+    if (layered(row)) return height(row) <= 1024 ? "whole" : "one layer too tall";
+    const body = row.querySelector(".message-prose > .markdown");
+    const parts = body === null ? [] : [...body.querySelectorAll("*")].filter(layered);
+    if (body !== null && [...body.querySelectorAll("*")].some((node) => !layered(node) && reach(node) > 0)) return "a reach without a layer";
+    if (body === null || parts.length === 0) return "none";
+    if (parts.some((part) => height(part) > 1024)) return "a part too tall";
+    const loose = [...body.querySelectorAll("p, li, table, h1, h2, h3, pre")].filter((block) => !parts.some((part) => part.contains(block)));
+    return loose.length === 0 ? "whole" : `${loose.length} blocks without a layer`;
+  }));
 
 // The socket's initial ready event refreshes every active list. Measure channel opens after that refresh starts.
 async function waitForLiveSidebar(page: Page) {
@@ -77,31 +107,42 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       // The direct conversation's own count leaves its thread out.
       expect(await sidebar.locator(`a[data-sidebar-row][href="${hashForTarget(dm)}"]`).getAttribute("data-sidebar-unread")).toBeNull();
 
-      // Threads lists both, the latest reply first, with nothing pinned above as waiting on the reader.
+      // Threads lists both, the one that mentions the reader first, without Activity's filters; the first opens beside the
+      // list on its own (T-1213) at the reply that mentions the reader (the thread's first), read-only as a direct
+      // conversation's thread is, and is read there by the usual rule.
       await threadsEntry.click();
-      await expect.poll(() => page.evaluate("location.hash")).toBe(THREADS_HASH);
-      const rows = page.locator("a[data-activity-target]");
-      await expect.poll(() => rows.evaluateAll((links) => links.map((link) => link.getAttribute("data-activity-target")))).toEqual([
+      await expect.poll(() => page.evaluate("decodeURIComponent(location.hash)")).toBe(`${THREADS_HASH}?pane=${hashForTarget(dmThread).slice(1)}?m=1`);
+      expect(await page.locator("h1").first().textContent()).toBe("Threads");
+      const rows = page.locator("a[data-thread-row]");
+      await expect.poll(() => rows.evaluateAll((links) => links.map((link) => link.getAttribute("data-thread-row")))).toEqual([
         dmThread,
         channelThread,
       ]);
+      // Kept from a direct conversation: named by who it is with, without a channel's sign.
+      expect(await rows.first().locator("[data-thread-place]").getAttribute("data-thread-place")).toBe("direct");
+      expect(await rows.nth(1).locator("[data-thread-place]").getAttribute("data-thread-place")).toBe("channel");
       expect(await page.locator('section[aria-label="Waiting on you"]').count()).toBe(0);
-      expect(await page.getByRole("button", { name: "Threads", exact: true }).getAttribute("aria-pressed")).toBe("true");
+      expect(await page.getByRole("group", { name: "Filter activity by type" }).count()).toBe(0);
+      const dmThreadPane = page.locator(`section[aria-label^="Thread under message ${dmRoot.conv_seq}"]`);
+      await dmThreadPane.getByText("Read-only scope").waitFor();
+      // Kept to read: no composer, and a way back to the conversation itself.
+      expect(await dmThreadPane.getByRole("textbox", { name: "Reply…" }).count()).toBe(0);
+      expect(await dmThreadPane.locator("[data-direct-thread-notice] a").getAttribute("href")).toBe(hashForTarget(dm));
+      await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads1");
+      // Read, it keeps its place in the list until the page is opened again.
+      await expect.poll(() => rows.first().getAttribute("data-read")).toBe("true");
+      expect(await rows.nth(1).getAttribute("data-read")).toBeNull();
+      expect(await dmMark.count()).toBe(0);
 
-      // Reading the channel's thread from the far end of its bar (no text there) clears it everywhere; the other stays.
+      // Reading the channel's thread from the far end of its bar (no text there) clears it everywhere.
       await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
       const box = (await channelBar.boundingBox())!;
       await page.mouse.click(box.x + box.width - 6, box.y + box.height / 2);
       await page.locator(`section[aria-label^="Thread under message ${channelRoot.conv_seq}"]`).getByText("Phones should get 44px.").waitFor();
-      await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads@1");
-      await threadsEntry.click();
-      await expect.poll(() => rows.evaluateAll((links) => links.map((link) => link.getAttribute("data-activity-target")))).toEqual([
-        dmThread,
-      ]);
+      await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads");
       expect(await channelMark.count()).toBe(0);
-      expect(await dmMark.count()).toBe(1);
 
-      // In the direct conversation the bar opens its thread too; then nothing is unread anywhere.
+      // In the direct conversation the bar opens its thread too.
       await page.goto(`${server.url}/${hashForTarget(dm)}`, { waitUntil: "networkidle" });
       // A direct conversation has no threads (T-669): a message without replies offers none, even on hover.
       const plainRow = page.locator(`li[data-conv-seq="${dmPlain.conv_seq}"]`);
@@ -109,16 +150,10 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       expect(await plainRow.locator("[data-thread-trigger]").count()).toBe(0);
       expect(await plainRow.getByRole("link", { name: /Reply in thread/ }).count()).toBe(0);
       const dmBar = page.locator(`a[data-reply-bar="${dmRoot.conv_seq}"]`);
-      await expect.poll(() => dmBar.getAttribute("data-thread-tone")).toBe("mentioned");
+      await expect.poll(() => dmBar.getAttribute("data-thread-tone")).toBe("read");
       const dmBox = (await dmBar.boundingBox())!;
       await page.mouse.click(dmBox.x + dmBox.width - 6, dmBox.y + dmBox.height / 2);
-      const dmThreadPane = page.locator(`section[aria-label^="Thread under message ${dmRoot.conv_seq}"]`);
       await dmThreadPane.getByText("Read-only scope").waitFor();
-      // Kept to read: no composer, and a way back to the conversation itself.
-      expect(await dmThreadPane.getByRole("textbox", { name: "Reply…" }).count()).toBe(0);
-      expect(await dmThreadPane.locator("[data-direct-thread-notice] a").getAttribute("href")).toBe(hashForTarget(dm));
-      await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads");
-      expect(await dmMark.count()).toBe(0);
       await threadsEntry.click();
       await page.getByText("No unread threads.").waitFor();
     } finally {
@@ -140,17 +175,16 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       const threadsRow = mPage.locator("a[data-mobile-threads]");
       await expect.poll(async () => (await threadsRow.textContent())?.replace(/\s+/g, "")).toBe("Threads1");
 
-      // Threads, then the thread, then its back control: the same filter and history entry, and the read thread gone from it.
+      // Threads, then the thread, then its back control: the same history entry, and the read thread gone from it.
       await threadsRow.click();
       const historyLength = Number(await mPage.evaluate("history.length"));
-      const row = mPage.locator(`a[data-activity-target="${channelThread}"]`);
+      const row = mPage.locator(`a[data-thread-row="${channelThread}"]`);
       await row.click();
       await mPage.locator(`section[aria-label^="Thread under message ${channelRoot.conv_seq}"]`).getByText("Measured on an iPhone: 44px fits.").waitFor();
       await mPage.getByRole("link", { name: "Back to Threads" }).click();
       await expect.poll(() => mPage.evaluate("location.hash")).toBe(THREADS_HASH);
       // It went back to the list's entry rather than pushing the list again.
       expect(await mPage.evaluate("history.length")).toBe(historyLength + 1);
-      expect(await mPage.getByRole("button", { name: "Threads", exact: true }).getAttribute("aria-pressed")).toBe("true");
       await mPage.getByText("No unread threads.").waitFor();
 
       // On a phone, tapping the message itself (not only its bar) opens its thread.
@@ -354,14 +388,14 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       const box = page.locator("[data-side-pane] [data-message-scroller]");
       const rows = box.locator("ol > li[data-conv-seq]");
       await rows.last().locator("table").waitFor();
-      // Check the layer hint directly because screenshots can force WebKit to paint missing tiles.
-      const hints = () => rows.evaluateAll((nodes) => nodes.map((node) => node.ownerDocument.defaultView?.getComputedStyle(node).willChange));
+      // Check the layer hints directly because screenshots can force WebKit to paint missing tiles.
+      const hints = () => painting(rows);
       await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-      await expect.poll(async () => (await hints()).at(-1)).toBe("opacity");
-      expect((await hints())[0]).toBe("auto");
+      await expect.poll(async () => (await hints()).at(-1)).toBe("whole");
+      expect((await hints())[0]).toBe("none");
       const height = await box.evaluate((el) => el.scrollHeight);
       await box.evaluate((el) => { el.scrollTop -= 650; });
-      await expect.poll(async () => (await hints()).at(-1)).toBe("opacity");
+      await expect.poll(async () => (await hints()).at(-1)).toBe("whole");
       expect(await box.evaluate((el) => el.scrollHeight)).toBe(height);
       expect(await rows.last().evaluate((el) => el.offsetParent === el.closest("[data-message-scroller]"))).toBe(true);
 
@@ -371,15 +405,106 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       await rows.nth(4).locator("table").waitFor();
       expect(await box.evaluate((el) => el.scrollTop)).toBe(top);
       await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-      await expect.poll(async () => (await hints())[4]).toBe("opacity");
+      await expect.poll(async () => (await hints())[4]).toBe("whole");
 
       await box.evaluate((el) => { el.scrollTop = 0; });
-      await expect.poll(async () => (await hints())[0]).toBe("opacity");
-      expect((await hints()).at(-1)).toBe("auto");
+      await expect.poll(async () => (await hints())[0]).toBe("whole");
+      expect((await hints()).at(-1)).toBe("none");
       await rows.nth(1).scrollIntoViewIfNeeded();
-      await expect.poll(async () => (await hints())[1]).toBe("auto");
+      await expect.poll(async () => (await hints())[1]).toBe("none");
       await page.setViewportSize({ width: 1280, height: 800 });
-      await expect.poll(hints).toEqual(["auto", "auto", "auto", "auto", "auto"]);
+      await expect.poll(hints).toEqual(["none", "none", "none", "none", "none"]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+  it("paints a reply too tall for one layer in a few groups of its blocks that WebKit paints whole (T-1211)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const channel = `#${workspace.channelName}`;
+    const root = await post(api, channel, "手机上长回复会不会只画出下半截？");
+    const thread = `${channel}:${root.conv_seq}`;
+    // Taller than one layer WebKit paints whole: headings, paragraphs, long numbered lists and a table.
+    const reply = [
+      "TL;DR: 长回复在手机上要整条画出来；请照下面的数复测。", "",
+      ...replySection(1), ...replySection(2), ...replySection(3), ...replySection(4),
+      "| 场景 | 结果 |", "| --- | --- |", "| 点 New messages 后往上读 | 不缺块 |",
+    ].join("\n");
+    await post(api, thread, reply, workspace.agent.token);
+    await post(api, thread, "Short reply.");
+    const context = await browser.newContext({
+      viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, serviceWorkers: "block",
+    });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${hashForTarget(thread)}`);
+      const box = page.locator("[data-side-pane] [data-message-scroller]");
+      const rows = box.locator("ol > li[data-conv-seq]");
+      const tall = rows.first();
+      // A long reply opens on its summary; the reader shows the rest.
+      await tall.getByText("Show full message").click();
+      await tall.locator("table").waitFor();
+      expect(await tall.evaluate((row) => row.getBoundingClientRect().height)).toBeGreaterThan(1300);
+
+      // From the end, as after New messages, back up into the tall reply.
+      await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await box.evaluate((el) => { el.scrollTop -= 400; });
+      await expect.poll(async () => (await painting(rows))[0]).toBe("whole");
+      expect(await tall.evaluate((row) => row.ownerDocument.defaultView?.getComputedStyle(row).willChange)).toBe("auto");
+      // Each layer reaches into the next part, and the last into the part before, so a part just off screen stays painted.
+      const reaches = await tall.evaluate((row) => {
+        const view = row.ownerDocument.defaultView!;
+        return [...row.querySelectorAll(".message-prose *")]
+          .filter((node) => view.getComputedStyle(node).willChange === "opacity")
+          .map((node) => Number(view.getComputedStyle(node).boxShadow.match(/-?[\d.]+(?=px)/g)?.[1] ?? 0));
+      });
+      expect(reaches.length).toBeGreaterThan(1);
+      expect(reaches.length).toBeLessThanOrEqual(4);
+      expect(reaches[0]).toBeGreaterThan(0);
+      expect(reaches.at(-1)).toBeLessThan(0);
+
+      await rows.last().scrollIntoViewIfNeeded();
+      await box.evaluate((el) => { el.scrollTop = 0; });
+      await expect.poll(async () => (await painting(rows))[0]).toBe("whole");
+      await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect.poll(() => painting(rows)).toEqual(["none", "none"]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  it("keeps a code block the reader opened open when the phone turns, with layers only while it is narrow (T-1211)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const channel = `#${workspace.channelName}`;
+    const root = await post(api, channel, "How do I run these steps?");
+    const thread = `${channel}:${root.conv_seq}`;
+    const code = Array.from({ length: 45 }, (_, i) => `Step ${i + 1} starts.`).join("\n");
+    const steps = Array.from({ length: 9 }, (_, i) => `${i + 5}. Step ${i + 5}`).join("\n");
+    await post(api, thread, ["These are the steps.", "The code follows.", `\`\`\`text\n${code}\n\`\`\``, "In order, follow:", steps, "Finished."].join("\n\n"));
+    const context = await browser.newContext({
+      viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, serviceWorkers: "block",
+    });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${hashForTarget(thread)}`);
+      const box = page.locator("[data-side-pane] [data-message-scroller]");
+      const rows = box.locator("ol > li[data-conv-seq]");
+      const reply = rows.last();
+      await reply.getByText("Show all 45 lines").click();
+      const fold = reply.locator("[data-code-fold]");
+      await expect.poll(() => fold.getAttribute("data-code-fold")).toBe("expanded");
+      await expect.poll(async () => (await painting(rows)).at(-1)).toBe("whole");
+
+      await page.setViewportSize({ width: 956, height: 440 });
+      await expect.poll(async () => (await painting(rows)).every((row) => row === "none")).toBe(true);
+      expect(await fold.getAttribute("data-code-fold")).toBe("expanded");
+      await page.setViewportSize({ width: 440, height: 956 });
+      await expect.poll(async () => (await painting(rows)).at(-1)).toBe("whole");
+      expect(await fold.getAttribute("data-code-fold")).toBe("expanded");
     } finally {
       await context.close();
     }

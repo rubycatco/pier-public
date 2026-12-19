@@ -394,7 +394,7 @@ describe("a running Run", () => {
     const { supervising } = await supervisor(runtime.driver, { signalSandbox });
     await supervising.start(spec());
     await supervising.deliver(RUN_ID, { text: "work", urgent: true, deliverySeq: 1 });
-    expect(runtime.options?.signalSandbox).toEqual(signalSandbox ? { directory: join(home, "runs", RUN_ID) } : undefined);
+    expect(runtime.options?.signalSandbox).toEqual(signalSandbox ? { directory: join(home, "runs", RUN_ID), pierHome: home } : undefined);
   });
 
   it("has seen the messages of a delivery once a turn of its has them, and not while they are held for it", async () => {

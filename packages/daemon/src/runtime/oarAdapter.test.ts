@@ -12,7 +12,7 @@ import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { changes } from "../testing.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { PI_PACKAGES_MISSING } from "./piPackages.ts";
-import { runtimeEvent } from "./oarEvents.ts";
+import { observeCarriedDispatches, runtimeEvent } from "./oarEvents.ts";
 import { SIGNAL_SANDBOX_PROFILE } from "./signalSandbox.ts";
 import { antigravityNotice, loadRuntimeDriver, logEntry, oarDriver, PI_SIGNED_OUT, saysWhyPiIsMissing, usageByModelOf, usageDto, usageFromTotals, wholeTokens, type ToolCall } from "./oarAdapter.ts";
 import {
@@ -89,7 +89,7 @@ describe("opening a session", () => {
       // The owner's own settings are not this machine's.
       const options = { ...OPTIONS, cwd: directory, env: { ...OPTIONS.env, HOME: directory, CLAUDE_CONFIG_DIR: null } };
 
-      await open(runtime, { ...options, signalSandbox: { directory } });
+      await open(runtime, { ...options, signalSandbox: { directory, pierHome: directory } });
       expect(started).toEqual([join(directory, "sandboxed-claude")]);
       expect(await readFile(join(directory, "sandboxed-claude"), "utf8")).toBe(
         `#!/bin/sh\nexec /usr/bin/sandbox-exec -p '${SIGNAL_SANDBOX_PROFILE}' '/opt/example/bin/claude' "$@"\n`,
@@ -99,7 +99,7 @@ describe("opening a session", () => {
       await open(runtime, options);
       await mkdir(join(directory, ".claude"));
       await writeFile(join(directory, ".claude", "settings.json"), JSON.stringify({ sandbox: { enabled: true } }));
-      await open(runtime, { ...options, signalSandbox: { directory } });
+      await open(runtime, { ...options, signalSandbox: { directory, pierHome: directory } });
       expect(started.slice(1)).toEqual(["/opt/example/bin/claude", "/opt/example/bin/claude"]);
       expect(log).toHaveBeenCalledWith(`claude runs in no sandbox of Pier's: ${join(directory, ".claude", "settings.json")} turns Claude Code's own sandbox on.`);
     } finally {
@@ -592,7 +592,22 @@ describe("a session's input and state", () => {
 
   it("reports a turn the runtime says is at work, its own too, and what a turn's end says it ran (T-1180)", () => {
     expect(mapped({ kind: "turn_active" })).toEqual({ kind: "turn_began" });
-    expect(mapped({ kind: "turn_active", inputId: "in-1" })).toEqual({ kind: "turn_began" });
+    expect(mapped({ kind: "turn_active", inputId: "in-1" })).toEqual({ kind: "turn_began", inputIds: ["in-1"] });
+    expect(mapped({ kind: "user_message", input: "hi", evidence: "turn_item", inputId: "in-1" })).toEqual({
+      kind: "turn_began",
+      inputIds: ["in-1"],
+    });
+    expect(mapped({ kind: "user_message", input: "hi", evidence: "acknowledged", inputId: "in-1" })).toBeUndefined();
+    expect(mapped({ kind: "input_dropped", reason: "turn_interrupted", inputId: "in-2" })).toEqual({
+      kind: "input_dropped",
+      outcome: { kind: "aborted" },
+      inputId: "in-2",
+    });
+    expect(mapped({ kind: "input_dropped", reason: "runtime_refused", failure: "quota", message: "limit hit", inputId: "in-2" })).toEqual({
+      kind: "input_dropped",
+      outcome: { kind: "failed", failure: "quota", reason: "limit hit" },
+      inputId: "in-2",
+    });
     // A prompt that began a turn is known from its answer; a refused one begins none.
     expect(mapped({ kind: "turn_started", requestId: "r-1", input: "hello" })).toBeUndefined();
     expect(mapped({ kind: "turn_active", agentPath: ["researcher"] })).toBeUndefined();
@@ -609,6 +624,42 @@ describe("a session's input and state", () => {
       outcome: { kind: "failed", failure: "unknown", reason: "no" },
       inputIds: ["in-1"],
     });
+  });
+
+  it("reports carried adapter-queue dispatches only once they are accepted, and drops carried refusals once (T-1219)", () => {
+    const observers: ((record: RawEvent) => void)[] = [];
+    const seen: RuntimeEvent[] = [];
+    observeCarriedDispatches(
+      { id: "s-1", rawEvents: (observer) => (observers.push(observer), () => {}) },
+      (event) => seen.push(event),
+    );
+    const emit = (record: Record<string, unknown>) => {
+      for (const observer of observers) observer({ sessionId: "s-1", agentPath: [], seq: 1, receivedAt: 0, ...record } as unknown as RawEvent);
+    };
+
+    // Accepted carried prompt begins the queued turn with its carried inputIds.
+    emit({ kind: "request", id: "req-ok", direction: "toRuntime", body: { kind: "prompt", input: "d2", carries: ["in-2"] } });
+    expect(seen).toEqual([]);
+    emit({ kind: "response", requestId: "req-ok", body: { kind: "accepted" } });
+    expect(seen).toEqual([{ kind: "turn_began", inputIds: ["in-2"] }]);
+
+    // Rejected carried prompt without an input_dropped frame emits input_dropped from the response.
+    emit({ kind: "request", id: "req-err", direction: "toRuntime", body: { kind: "prompt", input: "d3", carries: ["in-3"] } });
+    emit({ kind: "response", requestId: "req-err", body: { kind: "rejected", code: "error", reason: "broken pipe" } });
+    expect(seen.at(-1)).toEqual({
+      kind: "input_dropped",
+      inputId: "in-3",
+      outcome: { kind: "failed", failure: "error", reason: "broken pipe" },
+    });
+
+    // When recordHeldRefusal already emitted an input_dropped frame with inputId, the rejected response does not repeat it.
+    emit({ kind: "request", id: "req-dup", direction: "toRuntime", body: { kind: "prompt", input: "d4", carries: ["in-4"] } });
+    emit({
+      kind: "frame",
+      body: { type: "kimi/held_refused", native: {}, events: [{ kind: "input_dropped", reason: "runtime_refused", requestId: "req-dup", inputId: "in-4", message: "no" }] },
+    });
+    emit({ kind: "response", requestId: "req-dup", body: { kind: "rejected", code: "runtime_refused", reason: "no" } });
+    expect(seen).toHaveLength(2);
   });
 
   it("names each input as Pier asks, for a prompt and for input handed into a running turn", async () => {

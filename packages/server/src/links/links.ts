@@ -46,9 +46,7 @@ import { findDocs } from "../docs/docView.ts";
 import { ConversationNotFoundError, DocNotFoundError, InvalidRequestError, TaskNotFoundError } from "../errors.ts";
 import type { RuntimeRelease } from "../release.ts";
 import { writtenForms } from "../refs/refs.ts";
-import { workroomEvents } from "../tasks/taskFlow.ts";
 import { findTasks, namedBy } from "../tasks/taskView.ts";
-import { collabOf } from "./linkCollab.ts";
 import {
   briefsNaming,
   briefsOf,
@@ -182,7 +180,7 @@ export async function getLinks(
   db: DbPool,
   reader: Actor,
   centerText: string,
-  { now = new Date(), release }: { readonly now?: Date; readonly release?: RuntimeRelease | undefined } = {},
+  { release }: { readonly release?: RuntimeRelease | undefined } = {},
 ): Promise<LinksResponse> {
   const center = centerText.trim();
   const graph = new Graph();
@@ -245,7 +243,6 @@ export async function getLinks(
   linkOutcomes(graph);
   addPrs(graph, release);
   await addReports(db, reader, graph);
-  await addCollab(db, graph, now);
   return graph.response(centerId);
 }
 
@@ -575,15 +572,5 @@ async function addReports(db: DbPool, reader: Actor, graph: Graph): Promise<void
   for (const [ref, found] of reports) {
     const node = graph.nodes.get(ref);
     if (node?.kind === "task") graph.nodes.set(ref, { ...node, reports: found });
-  }
-}
-
-/** How each Task in the graph the reader may see was worked on, from its workroom's events, read in one query. */
-async function addCollab(db: DbPool, graph: Graph, now: Date): Promise<void> {
-  const shown = [...graph.tasks.values()];
-  const events = await workroomEvents(db, shown.map((task) => task.workroom_conversation_id));
-  for (const task of shown) {
-    const node = graph.nodes.get(task.ref);
-    if (node?.kind === "task") graph.nodes.set(task.ref, { ...node, collab: collabOf(task.ref, events.get(task.workroom_conversation_id) ?? [], now) });
   }
 }

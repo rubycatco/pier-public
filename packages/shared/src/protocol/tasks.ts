@@ -532,22 +532,7 @@ export interface TaskResponse {
   readonly not_woken_archived?: readonly string[] | undefined;
 }
 
-/**
- * Who had a Task's next move during a stretch of its life (T-250): its assignee while it is to do or in progress,
- * whom it waits for while it waits for an answer or approval. Worked out when read from the workroom's events.
- *
- * - `actor`: that agent or person.
- * - `person`: a person's answer or approval, in an old record that does not say whose.
- * - `nobody`: to do, and nobody has it. `backlog`: put away.
- * - `outside`: waits for something outside Pier.
- * - `done`, `canceled`: closed; nobody's time.
- * - `unclear`: the record does not say for sure; counted for nobody.
- */
-export type TaskFlowHolder =
-  | { readonly kind: "actor"; readonly handle: string }
-  | { readonly kind: "person" | "nobody" | "backlog" | "outside" | "done" | "canceled" | "unclear" };
-
-/** One thing a workroom event says happened to the Task, as far as its flow goes. Free text is cut to 200 characters. */
+/** One thing a workroom event says happened to the Task (T-250), as `readEvent` reads it. Free text is cut to 200 characters. */
 export type TaskFlowChange =
   | { readonly kind: "created"; readonly assignee: string | null }
   | { readonly kind: "assigned"; readonly to: string | null }
@@ -568,107 +553,22 @@ export type TaskFlowChange =
   /** An event about the Task whose words could not be read for sure: its text, cut. */
   | { readonly kind: "unclear"; readonly text: string };
 
-/** A workroom event that changed the Task's flow. */
-export interface TaskFlowNodeDto {
-  /** Its number in the workroom: `T-n:seq`. */
-  readonly seq: number;
-  readonly at: string;
-  /** Handle of who did it; null when the Pier server says it. */
-  readonly by: string | null;
-  readonly changes: readonly TaskFlowChange[];
-}
-
-/** A stretch during which the same one had the Task's next move. */
-export interface TaskFlowStretchDto {
-  /** The event that began it. */
-  readonly from_seq: number;
-  readonly from: string;
-  /** When the next began; null for the one it is in now. */
-  readonly to: string | null;
-  readonly holder: TaskFlowHolder;
-}
-
-/**
- * `GET /api/tasks/:ref/flow` (T-250): how a Task went, read from its workroom's events, oldest first. Seen by
- * whoever sees the Task, like its workroom.
- */
-export interface TaskFlowResponse {
-  readonly ref: string;
-  readonly status: TaskStatus;
-  readonly created_at: string;
-  /** The server's clock, which the stretch it is in now runs up to. */
-  readonly now: string;
-  /** The message it came from, as the reader names it (`#general:12`, `dm:a+b:7`); null when none or not theirs to see. */
-  readonly origin: string | null;
-  /** Where it is now, from the Task itself. */
-  readonly current: {
-    readonly holder: TaskFlowHolder;
-    /** Since when; null when the record does not say. */
-    readonly since: string | null;
-    readonly waiting_on: TaskWaitingOn | null;
-    readonly waiting_note: string | null;
-    /** What it needs done first and is not done yet. */
-    readonly needs: readonly TaskLinkDto[];
-  };
-  readonly nodes: readonly TaskFlowNodeDto[];
-  readonly stretches: readonly TaskFlowStretchDto[];
-}
-
-/** The longest span `GET /api/tasks/day` answers for: a calendar day, 25 hours on the day clocks go back. */
-export const TASK_DAY_MAX_HOURS = 25;
-/** At most this many Tasks are in one answer of `GET /api/tasks/day`, the latest active first. */
-export const TASK_DAY_LIMIT = 500;
-
-/**
- * What a Task's day was, as `GET /api/tasks/day` reads it from its workroom: closed in the span (`done` or `canceled`,
- * by the last change of status in it, if that left it closed at the span's end), or still open at the span's end
- * (`moving`: in progress or waiting) with something said in its workroom in the span.
- */
-export type TaskDayKind = "done" | "canceled" | "moving";
-
-export interface TaskDayEntryDto {
-  /** The Task as it is now. */
-  readonly task: TaskDto;
-  readonly kind: TaskDayKind;
-  /** When the event that closed it was said; for `moving`, the last thing said in its workroom in the span. */
-  readonly at: string;
-  /** Chat messages in its workroom in the span (events not counted). */
-  readonly messages: number;
-  /**
-   * The pull requests found merged when it was done in the span, each once, as `task.merged_prs` names them (with
-   * `deployed`). Empty for `moving` and `canceled`. When a pull request was merged on GitHub is not kept.
-   */
-  readonly merged_prs: readonly TaskMergedPrDto[];
-}
-
-/**
- * `GET /api/tasks/day?since=&until=` (T-422): the Tasks the reader sees whose workroom had something said in the span,
- * that the span closed or left moving; the latest first, at most `TASK_DAY_LIMIT`. Read when asked; nothing is stored.
- */
-export interface TaskDayResponse {
-  readonly since: string;
-  readonly until: string;
-  readonly entries: readonly TaskDayEntryDto[];
-  /** True when more Tasks were active in the span than `entries` holds. */
-  readonly truncated: boolean;
-  /** As on `TasksResponse`: whether `merged_prs[].deployed` can say if a pull request is in this server's build. */
-  readonly release_tracked: boolean;
-}
-
-/** The last seven calendar days through the selected date, available to the owner's web session. */
+/** One calendar day of `GET /api/tasks/day/trends`, as the owner's web session sees it (T-422, T-1192). */
 export interface TaskTrendDay {
   readonly date: string;
+  /** Tasks the day closed as done. */
   readonly done: number;
+  /** Pull requests those closings recorded as merged, each once. */
   readonly merged: number;
-  readonly truncated: boolean;
+  /** Answers and approvals asked of the viewer that day, in Tasks and in messages. */
   readonly asks: number;
+  /** How long they waited in all: until answered, asked again, the day's end or now, whichever came first. */
   readonly waited_ms: number;
 }
 
+/** `GET /api/tasks/day/trends?day=&tz=`: the seven calendar days through `day` in `tz`, oldest first. */
 export interface TaskTrendsResponse {
   readonly days: readonly TaskTrendDay[];
-  /** Formal requests for the viewer on the selected day, including requests still open at the cutoff. */
-  readonly by_agent: readonly { readonly handle: string; readonly asks: number; readonly waited_ms: number }[];
 }
 
 /** `GET /api/tasks`: newest first. */

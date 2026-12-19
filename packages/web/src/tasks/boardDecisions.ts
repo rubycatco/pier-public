@@ -61,6 +61,29 @@ export function nestedSources(direct: readonly CitedItem[], messages: readonly s
   return [...found.values()];
 }
 
+/**
+ * The order the decision page offers what a request cites, the first opened (D-237 1a): the messages of this Task
+ * that the request names itself come first, the asker's before others' answers, since an old review on top reads as
+ * still to be acted on; everything else follows as it was found, so what turns up one hop further, once a cited
+ * message has loaded, only ever joins the end. `senders` holds the messages the request names itself, by key:
+ * `undefined` while one is being read counts as the asker's, so the first tab only moves off a message still loading.
+ */
+export function sourcesInOrder<T extends CitedItem>(
+  items: readonly T[],
+  own: string,
+  asker: string | null | undefined,
+  senders: ReadonlyMap<string, string | null | undefined>,
+): T[] {
+  const ownRef = own.toUpperCase();
+  const by = asker?.toLowerCase();
+  const rank = (item: T) => {
+    if (item.kind !== "message" || item.in?.toUpperCase() !== ownRef || !senders.has(item.key)) return 2;
+    const sender = senders.get(item.key);
+    return sender === undefined || by === undefined || sender?.toLowerCase() === by ? 0 : 1;
+  };
+  return items.map((item) => ({ item, rank: rank(item) })).toSorted((a, b) => a.rank - b.rank).map(({ item }) => item);
+}
+
 const GITHUB_PR = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#([1-9]\d*)$/;
 
 /** A link alone does not say whether the PR is open, merged or has passed CI. */

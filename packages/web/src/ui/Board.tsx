@@ -33,7 +33,7 @@ import { BOOKMARK_COLUMNS, columnHolding, foldedTaskCount, isBookmarkColumn, lay
 import { boardBackground } from "../tasks/boardBackground.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { BackLink, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { BackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
   messageOf,
@@ -51,7 +51,8 @@ import { TaskSidebarContext } from "./TaskLink.tsx";
 import { BoardBookmarkStrip, focusBookmark, useBoardBookmarks } from "./BoardBookmarks.tsx";
 import { BoardIcon } from "./BoardIcon.tsx";
 import { BoardHeaderActions } from "./BoardHeaderActions.tsx";
-import { BoardViewSwitch } from "./BoardViewSwitch.tsx";
+import { BoardMetrics, useBoardMetrics } from "./BoardMetrics.tsx";
+import { waitingFigure } from "../tasks/boardMetrics.ts";
 import { ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { BoardDesk } from "./BoardDesk.tsx";
 import { requestsWaitingNow } from "../messages/ownerRequests.ts";
@@ -449,6 +450,13 @@ export function Board({
   const filtersOn = hasDropdownFilters || byWork || outcome !== undefined;
   const showFilters = !phone || filtersOn || revealFilters;
   const waitingCount = waitingOnMe.filter((task) => task.waiting_later_until == null).length + waitingRequests.length;
+  // The owner's figures for today (T-1192) sit above all work, not over one channel's, one Doc's, a focus or a filter,
+  // whose sections would not add up to them.
+  const figures = useBoardMetrics(home === undefined && tabbed && !hasDropdownFilters);
+  const showClosed = () => {
+    if (out.has("closed")) document.getElementById("board-column-closed-list")?.scrollIntoView({ block: "start" });
+    else bookmarks.toggle("closed");
+  };
   const requestNote = emptyRequestNote({
     scoped: home !== undefined || outcome !== undefined || hasDropdownFilters,
     loading: inbox === undefined || waiting.data === undefined,
@@ -478,7 +486,7 @@ export function Board({
           <header className="shrink-0 border-ink-200 bg-white border-b dark:border-ink-800 dark:bg-ink-900">
             <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:py-1 @min-[40rem]:px-5">
               <BackLink><ChevronLeft aria-hidden="true" className="size-4.5" /></BackLink>
-              {home === undefined ? <BoardViewSwitch current="board" phone={phone} /> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
+              {home === undefined ? <h1 className={`${PAGE_TITLE} ${phone ? "flex-1" : "mr-2 shrink-0"}`}>Board</h1> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
               <BoardHeaderActions
                 focus={outcome === undefined && !byWork ? effectiveFocus : "all"}
                 phone={phone}
@@ -575,6 +583,7 @@ export function Board({
           {desk !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>
               <BoardDesk
+                metrics={figures && <BoardMetrics figures={figures} waiting={waitingFigure(waitingOnMe, waitingRequests, now)} onShowClosed={showClosed} />}
                 overview={desk.overview}
                 decisions={{ items, cursor, select }}
                 background={background}

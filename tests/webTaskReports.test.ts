@@ -1,6 +1,6 @@
 /**
  * WebKit coverage of T-1051: what Tasks reported in a thread is read where the thread is listed, its reply bar in the
- * channel or its row in Activity, and being seen there for a moment clears it from every place that counts it. A Task
+ * channel or its row in Activity or Threads, and being seen there for a moment clears it from every place that counts it. A Task
  * that waits for the reader, and a thread with a reply, stay unread until they are answered or opened.
  */
 
@@ -10,7 +10,7 @@ import type { InboxResponse, MessageDto, TaskDto } from "../packages/shared/src/
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
-const THREADS_HASH = "#/activity?kind=thread";
+const THREADS_HASH = "#/threads";
 
 const helpers = (api: WebApi, agent: { readonly handle: string; readonly token: string }, channel: string) => {
   const post = async (target: string, content: string, token?: string) =>
@@ -140,7 +140,69 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
     }
   }, 120_000);
 
-  it("reads an ending on its row in Activity, where the row stays until the reader leaves", async ({
+  it("stops asking on a Threads row once the request is approved elsewhere, and keeps the row (T-1213:17)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { agent, owner } = workspace;
+    const channel = `#${workspace.channelName}`;
+    const { post, update, makeTask } = helpers(api, agent, channel);
+    const root = await post(channel, "Can we deploy build 41 today?");
+    const ref = await makeTask(root.conv_seq, "Deploy build 41");
+    await update(ref, { status: "waiting", waiting_on: "approval", waiting_for: owner.handle, waiting_note: "May I deploy build 41?" });
+    const target = `${channel}:${root.conv_seq}`;
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${THREADS_HASH}`, { waitUntil: "networkidle" });
+      const row = page.locator(`a[data-thread-row="${target}"]`);
+      // Asking is not read by being seen.
+      await expect.poll(() => row.locator("[data-task-report]").allTextContents()).toEqual([`${ref} waits for your approval: May I deploy build 41?`]);
+      await page.waitForTimeout(1_500);
+      expect(await row.getAttribute("data-read")).toBeNull();
+
+      // Approved on another device: the row stays, read, and asks nothing any more.
+      await api("POST", `/api/tasks/${ref}/approve`, {});
+      await expect.poll(() => row.getAttribute("data-read")).toBe("true");
+      await expect.poll(() => row.locator("[data-task-report]").count()).toBe(0);
+      await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("In progress");
+    } finally {
+      await context.close();
+    }
+  }, 120_000);
+
+  it("keeps an ending read on a Threads row there as the next one comes in (Codex on 1a65608)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const channel = `#${workspace.channelName}`;
+    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
+    const root = await post(channel, "Two parts to the header fix.");
+    const [one, two] = [await makeTask(root.conv_seq, "Header height"), await makeTask(root.conv_seq, "Composer growth")];
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await update(one, { status: "done", result: "The header is 44px." });
+      await page.goto(`${server.url}/${THREADS_HASH}`, { waitUntil: "networkidle" });
+      const row = page.locator(`a[data-thread-row="${channel}:${root.conv_seq}"]`);
+      const lines = () => row.locator("[data-task-report]").allTextContents();
+      await expect.poll(() => row.getAttribute("data-read"), { timeout: 15_000 }).toBe("true");
+      expect(await lines()).toEqual([`${one} is done: The header is 44px.`]);
+
+      // The next ending makes the thread unread again; the inbox gives only it, and the row keeps the first above it.
+      await update(two, { status: "done", result: "The composer no longer grows." });
+      await expect.poll(lines).toEqual([`${one} is done: The header is 44px.`, `${two} is done: The composer no longer grows.`]);
+      await expect.poll(() => unreadOf(root.conv_seq), { timeout: 15_000 }).toBe(0);
+      await expect.poll(() => row.getAttribute("data-read")).toBe("true");
+      expect(await lines()).toEqual([`${one} is done: The header is 44px.`, `${two} is done: The composer no longer grows.`]);
+    } finally {
+      await context.close();
+    }
+  }, 120_000);
+
+  it("reads an ending on its row in Activity and in Threads, where the row stays until the reader leaves", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const { agent } = workspace;
@@ -161,21 +223,33 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
         await signIn(page);
         expect(await unreadOf(root.conv_seq)).toBe(1);
         await page.goto(`${server.url}/${hash}`, { waitUntil: "networkidle" });
-        const row = page.locator(`a[data-activity-target="${target}"]`);
+        const threads = hash === THREADS_HASH;
+        const row = page.locator(threads ? `a[data-thread-row="${target}"]` : `a[data-activity-target="${target}"]`);
         await expect.poll(() => unreadOf(root.conv_seq), { timeout: 15_000 }).toBe(0);
-        await expect.poll(() => row.getAttribute("data-highlighted")).toBeNull();
+        if (threads) await expect.poll(() => row.getAttribute("data-read")).toBe("true");
+        else await expect.poll(() => row.getAttribute("data-highlighted")).toBeNull();
         expect(await row.locator("[data-task-report]").allTextContents()).toEqual([`${ref} is done: The header is 44px at ${viewport.width}.`]);
+        if (threads) {
+          // Reopened elsewhere, which says nothing in the thread: the kept row stops saying it is done (T-1213:12).
+          await update(ref, { status: "todo" });
+          await expect.poll(() => row.locator("[data-task-report]").count()).toBe(0);
+          await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("To do");
+          expect(await row.getAttribute("data-read")).toBe("true");
+        }
 
         await page.goto(`${server.url}/${hashForTarget(channel)}`);
         await page.locator(`li[data-conv-seq="${root.conv_seq}"]`).waitFor();
         await page.goto(`${server.url}/${hash}`);
         // Once the list has loaded again, the row is gone from it.
-        await expect.poll(() => page.locator(".activity-list").textContent()).not.toContain("Loading…");
+        // The file's other tests may leave threads of their own unread here, so the list need not be empty.
+        if (threads) await page.locator('ul[aria-label="Unread threads"]').or(page.getByText("No unread threads.")).waitFor();
+        else await expect.poll(() => page.locator(".activity-list").textContent()).not.toContain("Loading…");
         await expect.poll(() => row.count()).toBe(0);
       } finally {
         await context.close();
       }
-      await update(ref, { status: "todo" });
+      // Threads, the last, reopened it already.
+      if (hash !== THREADS_HASH) await update(ref, { status: "todo" });
       await update(ref, { status: "in_progress" });
     }
   }, 120_000);

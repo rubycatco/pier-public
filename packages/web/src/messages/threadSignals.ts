@@ -332,7 +332,8 @@ export function summarizeChannelHeaderThreadWork(
   if (ordered.length === 1) {
     return {
       href: hashForTarget(newest.target),
-      text: `${newest.inlineText} in ${newest.target}`,
+      // The channel is the one on screen: the thread's number says where (T-1193).
+      text: `${newest.inlineText} in #${newest.seq}`,
       label: newest.label,
     };
   }
@@ -348,94 +349,6 @@ export function summarizeChannelHeaderThreadWork(
     href: hashForTarget(newest.target),
     text: `${formatCompactHandles(allHandles)} in ${ordered.length} threads`,
     label: `${who} ${allHandles.length === 1 ? "is" : "are"} working in ${targets}`,
-  };
-}
-
-export interface ChannelHeaderUnreadThreads {
-  readonly threadCount: number;
-  readonly unreadCount: number;
-  readonly unreadCapped: boolean;
-  readonly mentioned: boolean;
-  /** Priority target thread (`mentioned` first, then newest `seq`) opened on click. */
-  readonly nextSeq: number;
-  readonly href: string;
-  /** Compact capsule label shown in the channel top bar. */
-  readonly text: string;
-  /** Accessible description and hover tooltip. */
-  readonly label: string;
-}
-
-/**
- * Summarizes unread threads in `channel` for a compact top-bar navigation pill,
- * excluding `openThreadSeq` while it is actively open beside the channel so the
- * badge does not flicker before `markRead` completes.
- */
-export function summarizeChannelHeaderUnreadThreads(
-  channel: string | undefined,
-  inboxBySeq: ReadonlyMap<number, Pick<InboxEntry, "unread" | "unread_capped" | "mentioned" | "topic">>,
-  openThreadSeq?: number | undefined,
-): ChannelHeaderUnreadThreads | null {
-  if (channel === undefined || (!channel.startsWith("#") && !channel.startsWith("@")) || inboxBySeq.size === 0) return null;
-
-  const entries: {
-    readonly seq: number;
-    readonly unread: number;
-    readonly capped: boolean;
-    readonly mentioned: boolean;
-    readonly topic: string | undefined;
-  }[] = [];
-
-  for (const [seq, entry] of inboxBySeq) {
-    if (seq === openThreadSeq || entry.unread <= 0) continue;
-    const topic = entry.topic?.trim();
-    entries.push({
-      seq,
-      unread: entry.unread,
-      capped: entry.unread_capped,
-      mentioned: entry.mentioned,
-      topic: topic !== undefined && topic !== "" ? topic : undefined,
-    });
-  }
-  if (entries.length === 0) return null;
-
-  entries.sort((a, b) => {
-    if (a.mentioned !== b.mentioned) return a.mentioned ? -1 : 1;
-    return b.seq - a.seq;
-  });
-
-  const primary = entries[0]!;
-  const rawTotal = entries.reduce((sum, item) => sum + item.unread, 0);
-  const unreadCapped = rawTotal > 99 || entries.some((item) => item.capped);
-  const unreadCount = Math.min(99, rawTotal);
-  const mentioned = entries.some((item) => item.mentioned);
-  const nextTarget = `${channel}:${primary.seq}`;
-  const href = hashForTarget(nextTarget);
-  const unreadText = `${unreadCount}${unreadCapped ? "+" : ""}`;
-
-  if (entries.length === 1) {
-    const topicPart = primary.topic === undefined ? "" : ` — ${primary.topic}`;
-    const mentionPart = mentioned ? ", you are mentioned" : "";
-    return {
-      threadCount: 1,
-      unreadCount,
-      unreadCapped,
-      mentioned,
-      nextSeq: primary.seq,
-      href,
-      text: `${unreadText} unread`,
-      label: `${nextTarget}${topicPart} (${unreadText} unread${mentionPart})`,
-    };
-  }
-
-  return {
-    threadCount: entries.length,
-    unreadCount,
-    unreadCapped,
-    mentioned,
-    nextSeq: primary.seq,
-    href,
-    text: `${entries.length} unread threads`,
-    label: `${entries.length} unread threads in ${channel} (${unreadText} unread${mentioned ? ", you are mentioned" : ""}) — open ${nextTarget}`,
   };
 }
 

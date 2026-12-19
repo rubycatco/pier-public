@@ -621,7 +621,6 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "activity" })).toBe("activity");
     expect(mobileNavActiveTab({ kind: "push", actorId: "a", target: { kind: "task", ref: "T-1" } })).toBe("activity");
     expect(mobileNavActiveTab({ kind: "board" })).toBe("board");
-    expect(mobileNavActiveTab({ kind: "today", day: "2026-12-11" })).toBe("board");
     expect(mobileNavActiveTab({ kind: "docs" })).toBe("docs");
     expect(mobileNavActiveTab({ kind: "doc", ref: "D-2" })).toBe("docs");
     expect(mobileNavActiveTab({ kind: "runs" })).toBe("more");

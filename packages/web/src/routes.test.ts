@@ -14,14 +14,11 @@ import {
   hashForChannelTask,
   hashForChannelView,
   hashForDoc,
-  hashForDocLinks,
   hashForManageUsage,
   hashForManageSection,
   hashForSearch,
   hashForTarget,
   hashForCollab,
-  hashForToday,
-  hashForTaskView,
   INBOX_HASH,
   hashForDocs,
   internalHashFromHref,
@@ -82,9 +79,15 @@ describe("the place in the URL", () => {
     expect(placeFromHash("#/activity?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
     expect(placeFromHash("#/inbox?task=t-112")).toEqual({ kind: "activity", taskRef: "T-112" });
     expect(placeFromHash("#/activity?task=T-0")).toEqual({ kind: "activity" });
-    // The sidebar's Threads entry (T-655): Activity with its unread threads.
+    // The sidebar's Threads entry (T-655), its own page since T-1213; its old address as Activity's filter still opens it.
+    expect(THREADS_HASH).toBe("#/threads");
     expect(placeFromHash(THREADS_HASH)).toEqual({ kind: "activity", threads: true });
+    expect(placeFromHash("#/threads?task=t-3")).toEqual({ kind: "activity", taskRef: "T-3", threads: true });
+    expect(placeFromHash("#/activity?kind=thread")).toEqual({ kind: "activity", threads: true });
     expect(placeFromHash("#/activity?kind=thread&task=t-3")).toEqual({ kind: "activity", taskRef: "T-3", threads: true });
+    // A Task opened beside Threads keeps Threads behind it.
+    expect(hashForActivity("t-3", THREADS_HASH)).toBe("#/threads?task=T-3");
+    expect(hashForActivity("t-3", `${THREADS_HASH}?pane=/c/general:3`)).toBe("#/threads?task=T-3");
     expect(placeFromHash("#/activity?kind=task")).toEqual({ kind: "activity" });
     expect(placeFromHash(BOARD_HASH)).toEqual({ kind: "board" });
     expect(placeFromHash(RUNS_HASH)).toEqual({ kind: "runs" });
@@ -337,9 +340,9 @@ describe("Doc section links and same-origin hash normalization", () => {
     );
 
     expect(placeFromHash("#/d/D-7")).toEqual({ kind: "doc", ref: "D-7" });
-    expect(placeFromHash("#/d/d-7?v=links")).toEqual({ kind: "doc", ref: "D-7", view: "links" });
+    // The retired Map (T-1210): an old link opens the text.
+    expect(placeFromHash("#/d/d-7?v=links")).toEqual({ kind: "doc", ref: "D-7" });
     expect(placeFromHash("#/d/D-7?v=flow")).toEqual({ kind: "doc", ref: "D-7" });
-    expect(hashForDocLinks("d-7")).toBe("#/d/D-7?v=links");
     expect(placeFromHash("#/d/d-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF")).toEqual({
       kind: "doc",
       ref: "D-7",
@@ -398,25 +401,20 @@ describe("a message brought into view (?m=, T-212)", () => {
   });
 });
 
-describe("a Task's Map (?v=links, T-679)", () => {
-  it("opens a Task's page on its Map, also from the old Flow link, and only a Task's", () => {
-    expect(hashForTaskView("t-42", "links")).toBe("#/t/T-42?v=links");
-    expect(hashForTaskView("T-42", "conversation")).toBe(hashForTarget("T-42"));
-    expect(placeFromHash("#/t/T-42?v=links")).toEqual({ kind: "conversation", target: "T-42", view: "links" });
-    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42", view: "links" });
+describe("a Task's retired Map (?v=links, T-679, retired in T-1210)", () => {
+  it("opens the Task's conversation from an old Map or Flow link", () => {
+    expect(placeFromHash("#/t/T-42?v=links")).toEqual({ kind: "conversation", target: "T-42" });
+    expect(placeFromHash("#/t/T-42?v=flow")).toEqual({ kind: "conversation", target: "T-42" });
     expect(placeFromHash("#/t/D-12?v=flow")).toEqual({ kind: "conversation", target: "D-12" });
-    expect(placeFromHash("#/t/T-42?v=other")).toEqual({ kind: "conversation", target: "T-42" });
+    expect(placeFromHash("#/t/T-42?v=links&m=5")).toEqual({ kind: "conversation", target: "T-42", message: 5 });
   });
 });
 
-describe("what a day did (#/today, T-422)", () => {
-  it("names a day before today, and nothing for today or a day it cannot read", () => {
-    expect(hashForToday()).toBe("#/today");
-    expect(hashForToday("2026-12-11")).toBe("#/today?day=2026-12-11");
-    expect(hashForToday("yesterday")).toBe("#/today");
-    expect(placeFromHash("#/today")).toEqual({ kind: "today" });
-    expect(placeFromHash("#/today?day=2026-12-11")).toEqual({ kind: "today", day: "2026-12-11" });
-    expect(placeFromHash("#/today?day=2026-13-01")).toEqual({ kind: "today" });
+describe("the retired Today page (T-422, removed in T-1192)", () => {
+  it("opens the Board from an old link, whatever day or panel it named", () => {
+    for (const hash of ["#/today", "#/today?day=2026-12-11", "#/today?day=2026-12-11&pane=hour-3", "#/today?pane=week"]) {
+      expect(placeFromHash(hash)).toEqual({ kind: "board" });
+    }
   });
 });
 

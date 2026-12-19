@@ -112,10 +112,7 @@ import {
   type SendMessageResponse,
   type SendPreviewResponse,
   type LinksResponse,
-  type TaskFlowResponse,
   type CollabResponse,
-  type TaskDayResponse,
-  type DayRecordsResponse,
   type TaskTrendsResponse,
   type CollabItemsResponse,
   type TaskResponse,
@@ -223,7 +220,7 @@ export interface Api {
   /** The conversation against others of its kind and size over the last 30 days. */
   conversationPeers(conversationId: string): Promise<ConversationPeersResponse>;
   /** Daily token consumption across the workspace by model, agent, runtime, and computer. Owners only. */
-  workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string; readonly ending?: string }): Promise<WorkspaceUsageResponse>;
+  workspaceUsage(options?: { readonly period?: WorkspaceUsagePeriod; readonly tz?: string }): Promise<WorkspaceUsageResponse>;
   /** An agent's memory: the files `main` holds. For the agent and the workspace's owner. */
   agentMemory(handle: string): Promise<AgentMemoryResponse>;
   agentMemoryFile(handle: string, rev: string, path: string): Promise<AgentMemoryFileResponse>;
@@ -349,15 +346,10 @@ export interface Api {
   taskView(query: string): Promise<TasksResponse>;
   task(ref: string): Promise<TaskResponse>;
   /** How the Task went: who had its next move, from when to when (T-250). */
-  taskFlow(ref: string): Promise<TaskFlowResponse>;
   /** The work around a Task or a thread (`T-42`, `<conversation id>:12`), read from what Pier records (T-591). */
   links(center: string): Promise<LinksResponse>;
   /** Visible work and formal requests over seven calendar days ending on the selected date. */
   taskTrends(day: string, tz: string): Promise<TaskTrendsResponse>;
-  /** What the day from `since` to `until` did to the Tasks the caller sees (T-422). */
-  taskDay(span: { readonly since: string; readonly until: string }): Promise<TaskDayResponse>;
-  /** The Docs a day changed and the owners' decisions in it (T-558). */
-  dayRecords(span: { readonly since: string; readonly until: string }): Promise<DayRecordsResponse>;
   collab(since: string): Promise<CollabResponse>;
   /** Each time `from` reached `to`, over the span `collab` answered for. */
   collabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string }): Promise<CollabItemsResponse>;
@@ -545,7 +537,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     workspaceUsage(filter) {
       const query = new URLSearchParams();
       if (filter?.period !== undefined) query.set("period", filter.period);
-      if (filter?.ending !== undefined) query.set("ending", filter.ending);
       if (filter?.tz !== undefined && filter.tz !== "") query.set("tz", filter.tz);
       const suffix = query.size === 0 ? "" : `?${query.toString()}`;
       return call("GET", `/api/usage${suffix}`);
@@ -687,11 +678,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     tasksUndeployed: () => call("GET", "/api/tasks?status=done&undeployed=true&limit=200"),
     taskView: (query) => call("GET", `/api/tasks?${query}`),
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
-    taskFlow: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/flow`),
     links: (center) => call("GET", `${LINKS_PATH}?${new URLSearchParams({ center }).toString()}`),
     taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
-    taskDay: (span) => call("GET", `/api/tasks/day?${new URLSearchParams(span).toString()}`),
-    dayRecords: (span) => call("GET", `/api/day?${new URLSearchParams(span).toString()}`),
     collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
     collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
     createTask: (body) => call("POST", "/api/tasks", body),

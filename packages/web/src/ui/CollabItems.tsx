@@ -1,8 +1,8 @@
 import type { CollabItemDto, CollabKind } from "@pier/shared/protocol";
 
 import { withMessage } from "../routeHash.ts";
-import { hashForTarget, hashForTaskView } from "../routes.ts";
-import { formatSpan } from "../tasks/flow.ts";
+import { hashForTarget } from "../routes.ts";
+import { formatSpan } from "../tasks/span.ts";
 import { ALERT, CHIP, formatTime, LINK, TONE } from "./bits.tsx";
 import { messageOf, useCollabItems, useDisplayTimeZone } from "./session.ts";
 
@@ -70,11 +70,6 @@ function CollabItem({ item, until }: { readonly item: CollabItemDto; readonly un
           <span className={item.open ? `${CHIP} ${TONE.amber}` : "text-ink-500 dark:text-ink-400"}>
             {item.open ? `still waiting · ${formatSpan(item.waited_ms)}` : `waited ${formatSpan(item.waited_ms)}`}
           </span>
-        )}
-        {item.kind === "ask" && item.task !== null && (
-          <a href={hashForTaskView(item.task, "links")} className={LINK}>
-            Flow
-          </a>
         )}
       </p>
       <p className="mt-1.5 line-clamp-2 text-sm leading-5 wrap-anywhere text-ink-700 dark:text-ink-200">{item.excerpt}</p>

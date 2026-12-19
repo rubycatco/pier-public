@@ -223,7 +223,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       expect(await dPage.locator('nav[aria-label="Workspace"]').isVisible()).toBe(false);
       const dSidebar = dPage.locator('nav[aria-label="Conversations"]');
       expect(await dSidebar.locator('a[href="#/activity"]').count()).toBe(0);
-      expect(await dSidebar.locator('a[href="#/activity?kind=thread"]').isVisible()).toBe(true);
+      expect(await dSidebar.locator('a[href="#/threads"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('a[href="#/board"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('a[href="#/docs"]').isVisible()).toBe(true);
       expect(await dSidebar.getByRole("button", { name: `@${workspace.owner.handle}` }).isVisible()).toBe(true);

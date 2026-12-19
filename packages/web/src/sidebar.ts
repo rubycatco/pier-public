@@ -676,8 +676,7 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
     case "push":
       return "activity";
     case "board":
-    case "collab": // Both reached from the Board's header.
-    case "today":
+    case "collab": // Reached from the Board's header.
       return "board";
     case "docs":
     case "doc":

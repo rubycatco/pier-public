@@ -584,7 +584,7 @@ describe("pier, used by an agent inside a Run", () => {
     expect(references).toMatch(new RegExp(`^${task} is referred to once, newest first:\n  ${channel}:\\d+  @${workspace.agent.handle}  `));
     expect(`Recorded around ${recorded}`).toBe(
       [
-        `Recorded around ${task}, as the web's Links draws it:`,
+        `Recorded around ${task}:`,
         `  origin   ${channel}:${root}:${reply}  @${workspace.owner.handle}  The importer, then.`,
         `  needs    ${first}  todo  Importer first`,
         `  outcome  ${doc}  Outcome plan`,
@@ -596,7 +596,7 @@ describe("pier, used by an agent inside a Run", () => {
     expect(Object.keys(JSON.parse(json.stdout) as object)).toEqual(["ref", "conversation", "sources", "total", "offset"]);
 
     // A Doc lists the Tasks under it; a message a thread hangs from, the Tasks made in that thread, by the reply.
-    expect((await asOwner(["read", doc, "--refs"])).stdout).toContain(`\n\nRecorded around ${doc}, as the web's Links draws it:\n  outcome  ${task}  todo  Importer\n  outcome  ${first}  todo  Importer first\n`);
+    expect((await asOwner(["read", doc, "--refs"])).stdout).toContain(`\n\nRecorded around ${doc}:\n  outcome  ${task}  todo  Importer\n  outcome  ${first}  todo  Importer first\n`);
     const thread = (await asOwner(["read", `${channel}:${root}`, "--refs"])).stdout;
     expect(thread).toContain(`\n  made here     ${task}  todo  Importer  (from ${channel}:${root}:${reply})\n  reports here  ${task}  todo  Importer  (created ${channel}:${root}:${reply + 1})\n`);
     // A direct message named in its lasting form is asked about as the server resolved it.

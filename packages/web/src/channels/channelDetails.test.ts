@@ -10,6 +10,7 @@ import {
   channelVisibilityCopy,
   deriveAgentLiveStatus,
   DOCS_LISTED_CAP,
+  describeChannelAttention,
   formatChannelAttentionCounts,
   partitionChannelMembers,
   THREADS_LISTED_CAP,
@@ -107,6 +108,16 @@ describe("channel attention counts and visibility copy", () => {
     expect(formatChannelAttentionCounts({ watching_count: 0, standby_count: 6 })).toBe("0 watching · 6 standby");
     expect(formatChannelAttentionCounts({ watching_count: 1, standby_count: 5 })).toBe("1 watching · 5 standby");
     expect(formatChannelAttentionCounts({ watching_count: 2, standby_count: 4 })).toBe("2 watching · 4 standby");
+  });
+
+  it("says what a new topic wakes and what a mention adds, for the top bar's Details button (T-1193)", () => {
+    expect(describeChannelAttention(undefined)).toBeUndefined();
+    expect(describeChannelAttention({ watching_count: 0, standby_count: 0 })).toBeUndefined();
+    expect(describeChannelAttention({ watching_count: 1, standby_count: 4 })).toBe("Your new topics wake 1 agent. Mention any of the other 4 to wake them too.");
+    expect(describeChannelAttention({ watching_count: 2, standby_count: 1 })).toBe("Your new topics wake 2 agents. Mention the other agent to wake it too.");
+    expect(describeChannelAttention({ watching_count: 2, standby_count: 0 })).toBe("Your new topics wake 2 agents.");
+    expect(describeChannelAttention({ watching_count: 0, standby_count: 1 })).toBe("Your new topics wake no agent. Mention the agent here to wake it.");
+    expect(describeChannelAttention({ watching_count: 0, standby_count: 6 })).toBe("Your new topics wake no agent. Mention any of the 6 here to wake them.");
   });
 
   it("explains public and private channel read visibility and Home inheritance accurately", () => {

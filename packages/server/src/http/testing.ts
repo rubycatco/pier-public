@@ -49,11 +49,8 @@ import {
   type SendPreviewResponse,
   type TaskBlockedResponse,
   type LinksResponse,
-  type TaskFlowResponse,
   type TaskTrendsResponse,
   type CollabResponse,
-  type TaskDayResponse,
-  type DayRecordsResponse,
   type CollabItemsResponse,
   type TaskResponse,
   type TaskWaitingActionReviewResponse,
@@ -208,15 +205,9 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<TaskResponse>(caller.token, "GET", `/api/tasks/${reference}`, { headers: credentials(caller) }),
     links: (caller: Caller, center: string) =>
       call<LinksResponse>(caller.token, "GET", `/api/links?center=${encodeURIComponent(center)}`, { headers: credentials(caller) }),
-    taskFlow: (caller: Caller, reference: string) =>
-      call<TaskFlowResponse>(caller.token, "GET", `/api/tasks/${reference}/flow`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?since=…`. */
     taskTrends: (caller: PublicationCaller, query: string) =>
       call<TaskTrendsResponse>(bearerOf(caller), "GET", `/api/tasks/day/trends${query}`, { headers: credentials(caller) }),
-    taskDay: (caller: PublicationCaller, query: string) =>
-      call<TaskDayResponse>(bearerOf(caller), "GET", `/api/tasks/day${query}`, { headers: credentials(caller) }),
-    day: (caller: PublicationCaller, query: string) =>
-      call<DayRecordsResponse>(bearerOf(caller), "GET", `/api/day${query}`, { headers: credentials(caller) }),
     collab: (caller: PublicationCaller, query: string) =>
       call<CollabResponse>(bearerOf(caller), "GET", `/api/collab${query}`, { headers: credentials(caller) }),
     collabItems: (caller: PublicationCaller, query: string) =>

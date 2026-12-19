@@ -12,6 +12,7 @@ import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx"
 import { messageRefFor } from "../messages/messageRef.ts";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { ownMessageReceipts } from "../messages/receipts.ts";
+import { isUnreadThread, readThroughStep, unreadThreadQueue, unreadThreadsEverywhere } from "../messages/unreadThreadQueue.ts";
 import {
   describeThreadRepliesHeading,
   formatThreadComposerPlaceholder,
@@ -38,8 +39,6 @@ import {
   type ChannelVisibilityKind,
   ICON_BUTTON,
   LINK,
-  OUTLINE_BUTTON,
-  PRESSED_BUTTON,
   TONE,
   Working,
   PAGE_NOTICE,
@@ -50,7 +49,6 @@ import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { KeepOpenButton, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { Tip, type MenuAction } from "./kit.tsx";
-import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
 import { bringIntoView } from "./focusMessage.ts";
 import {
   copySelfMentionHandle,
@@ -62,8 +60,9 @@ import {
 } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
-import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useTimelineTasks } from "./session.ts";
+import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useThreadInbox, useTimelineTasks } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
+import { NextUnreadThread, useOpenedFromThreads } from "./UnreadThreads.tsx";
 
 /** The thread's starting message is a message: its long blocks of code fold, as in the stream (T-321). */
 const ROOT_CODE_FOLD: CodeFold = {};
@@ -226,6 +225,26 @@ export function Thread({
   const readOnly = isArchived || lookOn !== undefined;
   /** The target of the conversation the root message is in, for its reference: the channel's id once read-only. */
   const rootRefTarget = readOnly && channelId !== undefined ? channelId : channel;
+  // T-1193: a thread opened unread offers the next unread one at its foot once it is read. Whether it was unread is
+  // settled once, as its messages arrive and before any is seen; whether it still is follows the thread inbox, which
+  // drops it once its newest is seen. Nothing is offered while `channel` is still the parent's id (an immutable link).
+  const threadInbox = useThreadInbox().data?.entries;
+  const [openedUnread, setOpenedUnread] = useState<boolean | undefined>(undefined);
+  const unreadNow = isUnreadThread(threadInbox, threadId);
+  if (openedUnread === undefined && unreadNow !== undefined) setOpenedUnread(unreadNow);
+  const named = channel.startsWith("#") || channel.startsWith("@");
+  // Opened from the Threads page, it offers the next unread thread anywhere, in that page's order (T-1213).
+  const fromThreads = useOpenedFromThreads();
+  const readThrough = useMemo(
+    () =>
+      onClose === undefined || readOnly || !named
+        ? undefined
+        : readThroughStep(
+            fromThreads ? unreadThreadsEverywhere(threadInbox, threadTarget(channel, seq)) : unreadThreadQueue(threadInbox, channel, seq),
+            { wasUnread: openedUnread === true, isUnread: unreadNow },
+          ),
+    [onClose, readOnly, named, fromThreads, threadInbox, channel, seq, openedUnread, unreadNow],
+  );
   const addresses = useMemo(
     () =>
       resolveThreadAddresses({
@@ -320,9 +339,6 @@ export function Thread({
 
   const rootReceiptsOpenerRef = useRef<HTMLElement | null>(null);
   const [rootReceiptsOpen, setRootReceiptsOpen] = useState(false);
-  // The thread's Links (T-591), in place of its replies, which stay mounted with the draft and where the list was.
-  const [showLinks, setShowLinks] = useState(false);
-  const mayLink = channelId !== undefined && lookOn === undefined && onClose !== undefined;
   const liveRootMessage = root.data ?? undefined;
   // A phone's header keeps back, where the thread is, More and close; the rest is in More (T-853).
   const phone = useCompactViewport() && onClose !== undefined;
@@ -332,7 +348,6 @@ export function Thread({
   const refsMore = useReferencesAction(rootRef, phone && lookOn === undefined);
   const usageMore = useConversationUsageAction(threadId, phone);
   const more: MenuAction[] = [];
-  if (mayLink && !showLinks) more.push({ label: "Show the Map", onSelect: () => setShowLinks(true) });
   if (refsMore.action) more.push(refsMore.action);
   if (usageMore.action) more.push(usageMore.action);
   if (onLocateRoot !== undefined) more.push({ label: `Show #${seq} in ${channel}`, onSelect: onLocateRoot });
@@ -408,6 +423,7 @@ export function Thread({
         locateRequest={locateRequest}
         head={<ImageSizesContext value={liveRootMessage?.image_sizes}>{head}</ImageSizesContext>}
       />
+      <NextUnreadThread parent={fromThreads ? undefined : channel} step={readThrough} />
       <AboveComposer conversationId={threadId} target={addresses.actionTarget} readOnly={readOnly} />
       {lookOn !== undefined ? (
         <LookOnNotice between={lookOn} />
@@ -485,19 +501,7 @@ export function Thread({
               <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
             </p>
           )}
-          {mayLink && (!phone || showLinks) && (
-            <button
-              type="button"
-              aria-pressed={showLinks}
-              data-thread-links
-              title={showLinks ? "Back to the replies" : "How Tasks flow through this thread"}
-              onClick={() => setShowLinks((now) => !now)}
-              className={`mr-1 ${showLinks ? PRESSED_BUTTON : OUTLINE_BUTTON}`}
-            >
-              Map
-            </button>
-          )}
-          {!phone && keepAddress && <KeepOpenButton compact address={keepAddress} />}
+          {!phone && keepAddress && <KeepOpenButton address={keepAddress} />}
           {!phone && onLocateRoot !== undefined && (
             <Tip label={`Show #${seq} in ${channel}`}>
               <button
@@ -525,8 +529,7 @@ export function Thread({
     >
       {refsMore.dialog}
       {usageMore.dialog}
-      {showLinks && mayLink && <LazyTaskLinksSlot center={`${channelId}:${seq}`} name={`the thread under message ${seq} of ${channel}`} mentionsOf={rootRef} />}
-      <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${showLinks && mayLink ? "hidden" : ""}`}>{content}</div>
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
     </SidePane>
   );
 }

@@ -1,0 +1,205 @@
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+
+import { activityStepForKey, stepActivityTarget } from "../activityFeed.ts";
+import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
+import { openFrom } from "../backTo.ts";
+import { buildHarbourWatchLog } from "../harbourWatch.ts";
+import { isEditableTarget, isImeComposing } from "../keyboard.ts";
+import { describeThreadsPage, liveThreadsPage, tasksOfThread, threadsForVisit, threadsPageQueue, type ThreadsPageItem } from "../messages/threadsPage.ts";
+import { isPlainLeftClick, THREADS_HASH } from "../routes.ts";
+import { BackLink, EMPTY_LIST, HEADER, LIST_PANEL, PAGE_TITLE, PRIMARY_BUTTON } from "./bits.tsx";
+import { subscribePaneLayout, usePane, widePaneLayout } from "./PaneContext.ts";
+import { messageOf, useActors, useChannels, useRuns, useSession, useThreadInbox } from "./session.ts";
+import { useReadReports } from "./TaskReports.tsx";
+import { ThreadRow } from "./ThreadRow.tsx";
+import { useThreadRoots, useThreadsPageTasks } from "./useThreadsPageData.ts";
+import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
+
+const OPEN_BLOCKING_LAYER_SELECTOR =
+  '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
+
+/**
+ * Every thread with unread replies (T-1213), the sidebar's first entry: a list on the left and, on a wide screen, the
+ * thread being read beside it, opened on the first one when the page opens. A thread read here stays in the list, as
+ * read, until the page is opened again, and its foot offers the next unread one. j and k (or the arrows) move through
+ * the list. On a phone a thread opens as a page whose back control returns here, where the list stood.
+ */
+export function Threads() {
+  const { api } = useSession();
+  const inbox = useThreadInbox();
+  const runs = useRuns().data?.runs;
+  const actors = useActors().data?.actors;
+  const channels = useChannels().data?.channels;
+  const queue = useMemo(() => threadsPageQueue(inbox.data?.entries), [inbox.data]);
+  // What was shown keeps its place during the visit: the previous list goes into the next (`threadsForVisit`).
+  const [shown, setShown] = useState<{ readonly queue: typeof queue; readonly items: readonly ThreadsPageItem[] }>({ queue: [], items: [] });
+  if (shown.queue !== queue) setShown({ queue, items: threadsForVisit(shown.items, queue) });
+  const items = shown.items;
+  const summary = describeThreadsPage(items);
+  const privateChannels = useMemo(
+    () => new Set((channels ?? []).flatMap((channel) => (channel.kind === "private" ? [channel.target] : []))),
+    [channels],
+  );
+  const channelIds = useMemo(() => (channels === undefined ? undefined : new Map(channels.map((channel) => [channel.target, channel.id]))), [channels]);
+  const watchLog = useMemo(
+    () => (actors && runs ? buildHarbourWatchLog({ actors, runs, maxCritters: MAX_AVATARS }) : undefined),
+    [actors, runs],
+  );
+  const { step, detail, open, docked, setDocked } = usePane();
+  const wide = useSyncExternalStore(subscribePaneLayout, widePaneLayout);
+  const selected = detail?.kind === "conversation" ? detail.target : undefined;
+  const { read: readReports, onSeen: onReportSeen } = useReadReports();
+
+  const listRef = useRef<HTMLDivElement>(null);
+  const rows = useRef(new Map<string, HTMLAnchorElement>());
+  // Rows that came near the list's view: only those ask for the message their thread is under.
+  const [near, setNear] = useState<ReadonlySet<string>>(() => new Set());
+  const watch = useRef<IntersectionObserver | null>(null);
+  const register = useCallback((target: string, element: HTMLAnchorElement | null) => {
+    const before = rows.current.get(target);
+    if (before !== undefined && before !== element) watch.current?.unobserve(before);
+    if (element === null) rows.current.delete(target);
+    else {
+      rows.current.set(target, element);
+      watch.current?.observe(element);
+    }
+  }, []);
+  useEffect(() => {
+    const list = listRef.current;
+    if (list === null) return;
+    const observer = new IntersectionObserver((records) => {
+      const came = records.flatMap((record) => {
+        const target = record.isIntersecting && record.target instanceof HTMLElement ? record.target.dataset.threadRow : undefined;
+        return target === undefined ? [] : [target];
+      });
+      if (came.length > 0) setNear((current) => (came.every((target) => current.has(target)) ? current : new Set([...current, ...came])));
+    }, { root: list, rootMargin: "50% 0px" });
+    watch.current = observer;
+    for (const row of rows.current.values()) observer.observe(row);
+    return () => {
+      observer.disconnect();
+      watch.current = null;
+    };
+  }, []);
+  const targets = useMemo(() => items.map((item) => item.target), [items]);
+
+  // A wide screen reads beside the list: the first thread opens when the page does, once, and the pane sits beside
+  // the list rather than over it each time one opens (its own control still floats it).
+  const [started, setStarted] = useState<{ readonly opening: string | undefined }>();
+  useEffect(() => {
+    if (started !== undefined || inbox.data === undefined) return;
+    const first = items[0]?.target;
+    const opening = wide && !open && first !== undefined ? first : undefined;
+    setStarted({ opening });
+    // In place of the page's own entry, so going back leaves Threads rather than closing what nobody opened.
+    const link = rows.current.get(opening ?? "");
+    if (link !== undefined) step(link.getAttribute("href")!);
+  }, [started, wide, inbox.data, items, open, step]);
+  // The rows ask for the messages their threads are under only once the thread being read has its own: it goes to
+  // the server first, however long the list.
+  const reading = selected ?? started?.opening;
+  const [letGo, setLetGo] = useState(false);
+  const { roots, asking } = useThreadRoots(items, near, !letGo, reading, channelIds);
+  // Let go once the rows near the view are known too, so their Tasks are asked for once, with all of theirs.
+  if (!letGo && started !== undefined && (near.size > 0 || targets.length === 0) && (reading === undefined || !targets.includes(reading) || roots.has(reading))) {
+    setLetGo(true);
+  }
+  // Their Tasks are asked for once the rows near the view have their messages, all together.
+  const tasks = useThreadsPageTasks(roots, asking || !letGo);
+  const shownRows = useMemo(
+    () => liveThreadsPage(items, { runs, privateChannels, tasks: tasks.byRef, read: readReports }),
+    [items, runs, privateChannels, tasks, readReports],
+  );
+  const wasOpen = useRef(false);
+  useEffect(() => {
+    if (open && !wasOpen.current && wide && !docked) setDocked(true);
+    wasOpen.current = open;
+  }, [open, wide, docked, setDocked]);
+
+  // Coming back from a thread a row opened on a phone: where the list stood, and that row (or the one in its place).
+  const [returning] = useState(() => returningActivity(api));
+  const pendingReturn = useRef(returning);
+  useLayoutEffect(() => {
+    const visit = pendingReturn.current;
+    const list = listRef.current;
+    if (visit === undefined || list === null || inbox.data === undefined) return;
+    pendingReturn.current = undefined;
+    list.scrollTop = visit.scrollTop;
+    rows.current.get(returnTarget(visit, targets) ?? "")?.focus({ preventScroll: true });
+  }, [inbox.data, targets]);
+
+  const openOutside = (event: MouseEvent<HTMLDivElement>) => {
+    if (!isPlainLeftClick(event) || widePaneLayout() || listRef.current === null) return;
+    const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-thread-row]") : null;
+    const target = link?.dataset.threadRow;
+    const href = link?.getAttribute("href");
+    if (link == null || target === undefined || !href?.startsWith("#/")) return;
+    rememberActivityVisit(api, { hash: location.hash, target, index: targets.indexOf(target), scrollTop: listRef.current.scrollTop });
+    event.preventDefault();
+    openFrom(href, THREADS_HASH);
+  };
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || isImeComposing(event)) return;
+      const delta = activityStepForKey(event.key);
+      const list = listRef.current;
+      if (delta === undefined || targets.length === 0 || list === null || list.clientHeight === 0) return;
+      if (document.querySelector(OPEN_BLOCKING_LAYER_SELECTOR) !== null) return;
+      const focused = document.activeElement;
+      if (focused instanceof HTMLElement && isEditableTarget(focused)) return;
+      // The thread beside the list keeps its own keys; arrows step the list only from within it (or from nowhere).
+      if (focused instanceof Element && focused.closest("[data-side-pane], [data-kept-chat]")) return;
+      if (event.key.startsWith("Arrow") && focused !== null && focused !== document.body && !list.contains(focused)) return;
+      const current = focused instanceof HTMLElement && list.contains(focused) ? focused.dataset.threadRow : selected;
+      const next = stepActivityTarget(targets, current, delta);
+      const row = next === undefined ? undefined : rows.current.get(next);
+      if (row === undefined) return;
+      event.preventDefault();
+      row.focus({ preventScroll: true });
+      row.scrollIntoView({ block: "nearest" });
+      if (open && next !== selected) step(row.getAttribute("href")!);
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [targets, selected, open, step]);
+
+  return (
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      <header className={HEADER}>
+        <BackLink />
+        <h1 className={PAGE_TITLE}>Threads</h1>
+        {summary && <span className="min-w-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
+        {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
+      </header>
+      <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4">
+        {inbox.isError && (
+          <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+            {messageOf(inbox.error)}
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => void inbox.refetch()}>Try again</button>
+          </div>
+        )}
+        {items.length === 0 ? (
+          !inbox.isError && <div className={EMPTY_LIST}>{inbox.data === undefined ? "Loading…" : "No unread threads."}</div>
+        ) : (
+          <ul aria-label="Unread threads" className={LIST_PANEL}>
+            {shownRows.map((row) => {
+              const root = roots.get(row.target);
+              return (
+                <ThreadRow
+                  key={row.id}
+                  row={row}
+                  root={root}
+                  tasks={tasksOfThread(root?.id, row.entry.task_reports, tasks)}
+                  selected={row.target === selected}
+                  onRegister={register}
+                  onReportSeen={onReportSeen}
+                />
+              );
+            })}
+          </ul>
+        )}
+      </div>
+    </div>
+  );
+}

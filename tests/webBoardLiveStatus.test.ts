@@ -543,10 +543,10 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const more = header.getByRole("button", { name: "More Board actions" });
       await more.waitFor();
       const filters = header.getByRole("button", { name: "Filters", exact: true });
-      const today = header.getByRole("link", { name: "Today" });
-      expect(await today.getAttribute("href")).toBe("#/today");
+      // Today is gone from the header with its page (T-1192).
+      expect(await header.getByRole("link", { name: "Today" }).count()).toBe(0);
       const titleY = centerY(await title.boundingBox());
-      for (const control of [today, filters, header.getByRole("button", { name: /^For me/ }), header.getByRole("button", { name: "New Task" }), more]) {
+      for (const control of [filters, header.getByRole("button", { name: /^For me/ }), header.getByRole("button", { name: "New Task" }), more]) {
         expect(Math.abs((centerY(await control.boundingBox())) - titleY)).toBeLessThanOrEqual(2);
       }
       expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(46);
@@ -642,19 +642,22 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await page.getByRole("option", { name: "Nobody's" }).tap();
       await requests.getByText("No requests in this view.").waitFor();
       expect(await count.isVisible()).toBe(true);
-      expect(await requests.innerText()).not.toMatch(/Nothing needs you|All clear/);
+      expect(await requests.innerText()).not.toMatch(/All clear|Nothing waits on you/);
       await count.tap();
       await requests.getByText("No requests in this view.").waitFor();
       await page.getByRole("button", { name: "Reset" }).tap();
       await expect.poll(() => filters.evaluate((button) => button.matches(":focus"))).toBe(true);
       await requests.getByRole("button", { name: "Answer: Monday" }).tap();
-      await requests.getByText("Nothing needs you now.").waitFor();
+      const clear = requests.getByRole("status").filter({ hasText: "All clear. Nothing waits on you." });
+      await clear.waitFor();
+      // The scene is decoration: only the sentence is read out.
+      expect(await clear.locator("[aria-hidden=true]").count()).toBe(1);
 
       // A failed waiting list cannot confirm an empty Board, even when the open list loaded.
       await page.route("**/api/tasks?waiting_for=me*", (route) => route.fulfill({ status: 500, json: { error: "unavailable" } }));
       await page.reload();
       await requests.getByText("Some requests may be missing.").waitFor();
-      expect(await requests.innerText()).not.toMatch(/Nothing needs you|All clear/);
+      expect(await requests.innerText()).not.toMatch(/All clear|Nothing waits on you/);
     } finally {
       await context.close();
     }

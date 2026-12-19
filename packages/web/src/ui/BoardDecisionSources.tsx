@@ -4,7 +4,7 @@ import { useState, type ReactNode } from "react";
 
 import type { MessageDto, TaskDto } from "@pier/shared/protocol";
 import { previewedMessage } from "../messages/refPreview.ts";
-import { decisionPrs, nestedSources } from "../tasks/boardDecisions.ts";
+import { decisionPrs, nestedSources, sourcesInOrder } from "../tasks/boardDecisions.ts";
 import type { CitedItem } from "../tasks/decisionContext.ts";
 import { SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { CitedDocCard, CitedMessageCard, CitedTaskCard, messageQuery } from "./DecisionContextCards.tsx";
@@ -43,7 +43,8 @@ export function BoardDecisionSources({ task, direct, children }: {
   }));
   const texts = [...found.values()].map((message) => message?.content ?? "");
   const all = nestedSources(direct, texts, task.ref, me.handle);
-  const sources = all.filter((item) => item.kind !== "pr");
+  const senders = new Map([...found].map(([key, message]) => [key, message === undefined ? undefined : message?.sender_handle ?? null]));
+  const sources = sourcesInOrder(all.filter((item) => item.kind !== "pr"), task.ref, task.waiting_by ?? task.assignee, senders);
   const [selected, setSelected] = useState<string>();
   const shown = sources.find((item) => item.key === selected) ?? sources[0];
   const links = useQuery({

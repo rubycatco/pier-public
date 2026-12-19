@@ -24,7 +24,6 @@ import {
   SAVED_HASH,
   SETTINGS_HASH,
   SEARCH_HASH,
-  TODAY_HASH,
 } from "./routes.ts";
 
 export type PaletteActionId = "new-task" | "new-doc" | "mark-tasks-read" | "mark-docs-read" | "copy-link" | "shortcuts";
@@ -76,7 +75,6 @@ export const PALETTE_RECENT_SHOWN = 8;
 const PAGES: readonly PaletteItem[] = [
   page("activity", "Activity", ACTIVITY_HASH, ["G", "A"], ["inbox", "unread"]),
   page("board", "Board", BOARD_HASH, ["G", "B"], ["tasks"]),
-  page("today", "Today", TODAY_HASH, undefined, ["what the day did", "board"]),
   page("docs", "Docs", DOCS_HASH, ["G", "D"], ["documents"]),
   page("saved", "Saved", SAVED_HASH, ["G", "S"], ["bookmarks"]),
   page("search", "Search", SEARCH_HASH, ["/"], ["find"]),

@@ -530,7 +530,7 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     const login = options.loginOf?.(spec.runtime);
     const session = new RunSession({
       // Each session the Run opens starts its runtime in the Run's sandbox, where there is one.
-      driver: options.signalSandbox === true ? { ...driver, open: (opening, report) => driver.open({ ...opening, signalSandbox: { directory } }, report) } : driver,
+      driver: options.signalSandbox === true ? { ...driver, open: (opening, report) => driver.open({ ...opening, signalSandbox: { directory, pierHome } }, report) } : driver,
       ...(login === undefined ? {} : { login }),
       onLog: (entry) => transcript.append(entry),
       onActivityChanged: () => options.onActivityChanged?.(runId),

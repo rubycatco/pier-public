@@ -106,13 +106,13 @@ function docCenter(count: number, truncated: boolean): LinksResponse {
 describe("formatRecorded", () => {
   it("starts with a blank line and aligns its rows", () => {
     expect(formatRecorded("D-3", { links: docCenter(2, false) })).toBe(
-      "\n\nRecorded around D-3, as the web's Links draws it:\n  outcome  T-10  done  Work T-10\n  outcome  T-11  done  Work T-11",
+      "\n\nRecorded around D-3:\n  outcome  T-10  done  Work T-10\n  outcome  T-11  done  Work T-11",
     );
   });
 
   it("says some may be missing only when the graph was cut at its limit", () => {
     const full = formatRecorded("D-3", { links: docCenter(LINKS_MAX_NODES - 1, true) });
-    expect(full.endsWith(`\nThe web's Links stops at ${LINKS_MAX_NODES} nodes, so some may be missing here.`)).toBe(true);
+    expect(full.endsWith(`\nPier reads at most ${LINKS_MAX_NODES} nodes around it, so some may be missing here.`)).toBe(true);
     // Cut deeper than the center's own neighbours: nothing listed here is missing.
     expect(formatRecorded("D-3", { links: docCenter(3, true) })).not.toContain("missing");
     // Exactly at the limit with nothing cut.

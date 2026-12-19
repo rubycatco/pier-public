@@ -1,0 +1,212 @@
+/**
+ * The Threads page (T-1213): every thread with unread replies, wherever it is, in the order to read them, and what
+ * each row says about it at a glance (where it is, whether it mentions the reader, who is at work in it). The threads
+ * come from the thread inbox (`threadInbox.ts`), as the sidebar's mark and a channel's unread threads do, so all three
+ * agree on what is unread; a thread opened from the page offers the next one in the same order (`unreadThreadQueue.ts`).
+ */
+
+import {
+  isRunAtWork,
+  MAX_ORIGIN_MESSAGES_QUERIED,
+  type InboxEntry,
+  type RunDto,
+  type TaskDto,
+  type TaskReportDto,
+} from "@pier/shared/protocol";
+
+import { threadOf } from "../routes.ts";
+import { joinReports, reportStillHolds, type ReadReports } from "./taskReports.ts";
+import { oneLineTopic } from "./threadTopic.ts";
+import { needsMeSeqOf, unreadThreadEntries } from "./threadInbox.ts";
+
+/** A thread on the page as the thread inbox gave it, kept in its place during the visit (`threadsForVisit`). */
+export interface ThreadsPageItem {
+  /** The thread's conversation id. */
+  readonly id: string;
+  /** What the thread inbox said of it, for reading its Task reports where it is listed (`useReadReports`). */
+  readonly entry: InboxEntry;
+  /** `#general:12`. */
+  readonly target: string;
+  /** The conversation the thread is under: `#general`, `@keel` for one kept from a direct conversation, or an id. */
+  readonly parent: string;
+  /** The `conv_seq` of the message the thread is under. */
+  readonly seq: number;
+  /** What the message it is under says, on one line, links shortened; undefined when it has no text. */
+  readonly topic: string | undefined;
+  /** The newest message in the thread, on one line, when it is something said (not a Task's report). */
+  readonly latest: { readonly sender: string; readonly text: string } | undefined;
+  readonly unread: number;
+  readonly capped: boolean;
+  readonly mentioned: boolean;
+  /** The newest unread message that needs the reader (a mention), to open the thread at. */
+  readonly needsMeSeq: number | undefined;
+  readonly lastChatAt: string | null;
+  /** When everything unread in it is a Task's report: those reports (T-1051). */
+  readonly reports: readonly TaskReportDto[] | undefined;
+  /** Read during this visit: kept in its place, as read, until the page is opened again. */
+  readonly readHere?: true | undefined;
+}
+
+/**
+ * Where a thread is: a channel (`general`), a private one, or a direct conversation it was kept from before those
+ * lost their threads (T-669), named by the other participant (`@keel`) or, read by the owner, by both of them.
+ */
+export interface ThreadPlace {
+  readonly kind: "channel" | "private" | "direct";
+  readonly name: string;
+}
+
+/** A row of the page: the item with what changes without the thread inbox saying so. */
+export interface ThreadsPageRow extends ThreadsPageItem {
+  readonly place: ThreadPlace;
+  /** Handles of the agents at work in it now. */
+  readonly working: readonly string[];
+}
+
+const oneLine = (text: string | undefined): string | undefined => {
+  const line = text?.replace(/\s+/g, " ").trim();
+  return line === undefined || line === "" ? undefined : line;
+};
+
+/** Agents at work in each conversation, by its id. */
+function workingByConversation(runs: readonly RunDto[] | undefined): ReadonlyMap<string, readonly string[]> {
+  const result = new Map<string, string[]>();
+  for (const run of runs ?? []) {
+    if (!isRunAtWork(run.status) || run.conversation === null) continue;
+    const list = result.get(run.conversation.id) ?? [];
+    if (!list.includes(run.agent_handle)) list.push(run.agent_handle);
+    result.set(run.conversation.id, list);
+  }
+  return result;
+}
+
+/**
+ * Every thread with unread replies, in the order to read them, as a channel's unread threads are ordered (T-1193):
+ * those that mention the reader first, then the one with the latest reply.
+ */
+export function threadsPageQueue(entries: readonly InboxEntry[] | undefined): readonly ThreadsPageItem[] {
+  const items: ThreadsPageItem[] = [];
+  for (const entry of unreadThreadEntries(entries)) {
+    const where = threadOf(entry.conversation.target);
+    if (where === undefined) continue;
+    const latest = entry.last_message;
+    // A Task's report is said by its row's report line, or by nothing once it no longer holds (`liveThreadsPage`).
+    const latestText = latest?.kind === "projection" ? undefined : oneLine(latest?.text);
+    items.push({
+      id: entry.conversation.id,
+      entry,
+      target: entry.conversation.target,
+      parent: where.channel,
+      seq: where.seq,
+      topic: oneLineTopic(entry.topic),
+      latest: latest === undefined || latestText === undefined ? undefined : { sender: latest.sender_handle, text: latestText },
+      unread: entry.unread,
+      capped: entry.unread_capped,
+      mentioned: entry.mentioned,
+      needsMeSeq: needsMeSeqOf(entry),
+      lastChatAt: entry.last_chat_at,
+      reports: entry.task_reports,
+    });
+  }
+  // Latest reply first already; a stable sort keeps that order among the mentioned and among the rest.
+  return items.toSorted((a, b) => Number(b.mentioned) - Number(a.mentioned));
+}
+
+/**
+ * The threads to show during one visit of the page. What was shown keeps its place: a thread read here stays, as
+ * read (`readHere`), so that nothing moves under the reader, and one that turns unread after the page opened is put
+ * on top. `shown` is what the previous call returned (empty on opening).
+ */
+export function threadsForVisit(
+  shown: readonly ThreadsPageItem[],
+  queue: readonly ThreadsPageItem[],
+): readonly ThreadsPageItem[] {
+  const unread = new Map(queue.map((item) => [item.id, item]));
+  const kept = shown.map((item): ThreadsPageItem => {
+    const now = unread.get(item.id);
+    unread.delete(item.id);
+    if (now !== undefined) return now;
+    return item.readHere ? item : { ...item, readHere: true, unread: 0, capped: false, mentioned: false, needsMeSeq: undefined };
+  });
+  return [...unread.values(), ...kept];
+}
+
+/** What the page knows besides the thread inbox, to show each thread as it stands now. */
+export interface ThreadsPageNow {
+  readonly runs: readonly RunDto[] | undefined;
+  /** The private channels' targets (`#ops`), from the channel list: the thread inbox does not say. */
+  readonly privateChannels: ReadonlySet<string>;
+  /** The Tasks the page knows of, by `T-n`, to tell a report that no longer holds (`reportStillHolds`). */
+  readonly tasks: ReadonlyMap<string, Pick<TaskDto, "status" | "waiting_on">>;
+  /** The reports read where they are listed during this visit, by thread id (`useReadReports`). */
+  readonly read?: ReadonlyMap<string, ReadReports> | undefined;
+}
+
+function placeOf(item: ThreadsPageItem, privateChannels: ReadonlySet<string>): ThreadPlace {
+  const { parent } = item;
+  if (parent.startsWith("#")) return { kind: privateChannels.has(parent) ? "private" : "channel", name: parent.slice(1) };
+  if (parent.startsWith("@")) return { kind: "direct", name: parent };
+  const between = item.entry.conversation.between;
+  return between === undefined ? { kind: "channel", name: parent } : { kind: "direct", name: between.map((handle) => `@${handle}`).join(" and ") };
+}
+
+/**
+ * `items` as they stand now: where each is and who is at work in it. Its reports are those read here during the visit
+ * (`now.read`), which the thread inbox no longer gives, then the unread ones, as Activity shows them (`reportsToShow`),
+ * so a row does not lose a report while it is read. Of those read, and of all in a row read during the visit, only the
+ * ones that still hold (`reportStillHolds`): a Task at work again, or a question answered or approval given elsewhere,
+ * posts nothing in the thread, so the row would otherwise go on saying it is done or asking.
+ */
+export function liveThreadsPage(items: readonly ThreadsPageItem[], now: ThreadsPageNow): readonly ThreadsPageRow[] {
+  const working = workingByConversation(now.runs);
+  const holds = (report: TaskReportDto) => reportStillHolds(report, now.tasks);
+  return items.map((item) => {
+    const readHere = now.read?.get(item.id)?.reports.filter(holds) ?? [];
+    // A reply unread with them: the row shows it as any unread thread, and the reports wait for the thread to be opened.
+    const replyFirst = !item.readHere && item.unread > 0 && item.reports === undefined;
+    const unread = item.reports === undefined ? [] : item.readHere ? item.reports.filter(holds) : item.reports;
+    const reports = replyFirst ? [] : joinReports(readHere, unread);
+    return {
+      ...item,
+      reports: reports.length === 0 ? undefined : reports,
+      place: placeOf(item, now.privateChannels),
+      working: working.get(item.id) ?? [],
+    };
+  });
+}
+
+/**
+ * The ids of the messages threads are under, in as few requests for the Tasks made from them as the server takes, the
+ * same ids in the same requests however the rows were loaded, so that a change to any Task asks again once per request
+ * rather than once per row.
+ */
+export function originRequests(rootIds: readonly string[]): readonly (readonly string[])[] {
+  const ids = [...new Set(rootIds)].toSorted();
+  const requests: string[][] = [];
+  for (let at = 0; at < ids.length; at += MAX_ORIGIN_MESSAGES_QUERIED) requests.push(ids.slice(at, at + MAX_ORIGIN_MESSAGES_QUERIED));
+  return requests;
+}
+
+/** The Tasks a thread led to: those made from the message it is under (`rootId`), then those reporting in it, each once. */
+export function tasksOfThread(
+  rootId: string | undefined,
+  reports: readonly TaskReportDto[] | undefined,
+  tasks: { readonly byOrigin: ReadonlyMap<string, readonly TaskDto[]>; readonly byRef: ReadonlyMap<string, TaskDto> },
+): readonly TaskDto[] {
+  const result = new Map<string, TaskDto>();
+  for (const task of rootId === undefined ? [] : tasks.byOrigin.get(rootId) ?? []) result.set(task.ref.toUpperCase(), task);
+  for (const report of reports ?? []) {
+    const ref = report.task_ref.toUpperCase();
+    const task = tasks.byRef.get(ref);
+    if (task !== undefined && !result.has(ref)) result.set(ref, task);
+  }
+  return [...result.values()];
+}
+
+/** What the page's header says: `3 unread · 1 mentions you`; undefined when nothing is unread. */
+export function describeThreadsPage(items: readonly ThreadsPageItem[]): string | undefined {
+  const unread = items.filter((item) => !item.readHere);
+  if (unread.length === 0) return undefined;
+  const mentions = unread.filter((item) => item.mentioned).length;
+  return `${unread.length} unread${mentions === 0 ? "" : ` · ${mentions} ${mentions === 1 ? "mentions" : "mention"} you`}`;
+}

@@ -1,6 +1,6 @@
 import type { CollabEdgeDto, CollabResponse } from "@pier/shared/protocol";
 
-import { formatSpan } from "../tasks/flow.ts";
+import { formatSpan } from "../tasks/span.ts";
 import { totalOf } from "./graph.ts";
 
 export type Selected = { readonly kind: "edge"; readonly from: string; readonly to: string } | { readonly kind: "actor"; readonly handle: string };

@@ -432,7 +432,7 @@ const refsOf = (client: Client, target: string, limit: number): Promise<RefsResp
   client.get<RefsResponse>(refsPath(target, 0, limit, REFS_GROUP_PLACE));
 
 /**
- * What Pier recorded around `target`, as the web's Links reads it. It never fails: the references are printed
+ * What Pier recorded around `target`. It never fails: the references are printed
  * whether or not this could be read, with why it could not.
  */
 const recordedAround = (client: Client, target: string): Promise<{ readonly links: LinksResponse } | { readonly error: string }> =>

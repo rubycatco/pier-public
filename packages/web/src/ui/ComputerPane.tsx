@@ -82,7 +82,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
       title={name}
       ariaLabel={limits ? `Account limits on ${name}` : `Details of ${name}`}
       backHref={base}
-      backLabel={onFilter ? "Back to Manage" : "Back to Today"}
+      backLabel="Back to Manage"
       closeLabel="Close computer panel"
       maximizeLabel="Maximize computer panel"
       restoreLabel="Restore computer panel width"

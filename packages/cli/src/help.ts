@@ -28,7 +28,7 @@ export const HELP = `Usage: pier <command> [options]
       --before <seq>               messages before this one
       --limit <n>                  at most this many (default 50)
       --refs                       instead of messages, each reference to it you can see, newest first; in text,
-                                   then what is recorded around it, as the web's Links draws it
+                                   then what is recorded around it
   send <target> [message...]     Send a message; without one, it is read from standard input. A message over about
                                  400 characters or 12 lines must start with "TL;DR: " and one sentence: the conclusion,
                                  and what the reader should do (pier manual reading-and-sending)

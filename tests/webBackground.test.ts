@@ -3,7 +3,7 @@
  * - A thread shows a running process with the last line it wrote, read again by itself, then how it ended, without a
  *   message and without anything unread; unfolded, the end of its log in one click
  * - Output is read only while it is on screen: not for the channel beneath an open thread on a phone, nor for a
- *   conversation under a floating panel or behind a Task's Map, nor in a background tab
+ *   conversation under a floating panel, nor in a background tab
  * - A machine that went away does not leave it running, and nothing of its output is asked for
  */
 
@@ -256,7 +256,7 @@ describeWeb("background processes where they were started, in WebKit (T-1055)", 
     }
   }, 60_000);
 
-  it("reads no output while a Task shows its Map, nor for a page opened in a background tab", async ({ web: { browser, server, signIn, workspace, api } }) => {
+  it("reads no output for a page opened in a background tab", async ({ web: { browser, server, signIn, workspace, api } }) => {
     const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Deploy it" });
     const { conversation } = await api<ReadMessagesResponse>("GET", `/api/conversations/${task.ref}/messages?peek=true`);
     const state = {
@@ -280,10 +280,6 @@ describeWeb("background processes where they were started, in WebKit (T-1055)", 
     try {
       await signIn(page);
       const strip = page.locator(`main ${STRIP}`);
-      await page.goto(`${server.url}/#/t/${task.ref}?v=links`);
-      await strip.waitFor({ state: "attached" });
-      await played.later();
-      expect(played.asked).toEqual([]);
       await page.goto(`${server.url}/#/t/${task.ref}`);
       await expect.poll(() => strip.textContent()).toContain("uploading");
 

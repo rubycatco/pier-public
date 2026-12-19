@@ -151,7 +151,7 @@ function describeWorld(world: SnapWorld): string {
     `Signed in as @${SNAP_NAMES.owner}; agents @${SNAP_NAMES.agent} and @${world.secondAgent}.`,
     `${world.channel} has a thread under message ${world.threadSeq}.`,
     `Tasks: ${world.tasks.todo} todo, ${world.tasks.inProgress} in progress, ${world.tasks.answer} waits for an answer, ${world.tasks.approval} for an approval, ${world.tasks.questions} for a card of questions (${world.tasks.answeredQuestions} answered one), ${world.tasks.done} done.`,
-    `${world.tasks.plan} is a plan with work made from it and a follow-up that names it: its Links (#/t/${world.tasks.plan}?v=links).`,
+    `${world.tasks.plan} is a plan with work made from it and a follow-up that names it.`,
     `${world.tasks.watched} has a pull request's checks and Codex reviews through three pushes.`,
     `Doc ${world.doc}.`,
   ].join("\n");
@@ -165,7 +165,7 @@ Screenshots of the first screen of each route against an in-memory Pier with exa
 A route is a fragment (#/board), a path (/runs), @handle, or a reference (T-3, #general:3, D-1).
 The example data: #general with a thread under message 3, a DM with @keel, Tasks T-1 to T-7
 (todo, in progress, waiting for an answer, waiting for an approval, a card of questions answered,
-a card of questions waiting, done), a chain of Tasks T-8 to T-12 for the Links view, Doc D-1, Docs D-5 and D-6 with
+a card of questions waiting, done), a chain of Tasks T-8 to T-12, Doc D-1, Docs D-5 and D-6 with
 pier-view blocks, a Task whose pull request was watched through three pushes, Runs.
 
   --out <dir>   Where the pictures go (default: .snap in the repository), as <dir>/<route>/<size>-<color-scheme>.png.

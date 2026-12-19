@@ -8,7 +8,6 @@ import { useState } from "react";
 
 import { statusLabel } from "../tasks/board.ts";
 import { CHIP, TONE } from "./bits.tsx";
-import { openMentionsInLinks } from "./openMentions.ts";
 import { ReferencesChip } from "./References.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
 import { useTaskStage } from "./TaskStage.tsx";
@@ -29,7 +28,7 @@ export function TaskPhoneStrip({ taskRef }: { readonly taskRef: string }) {
           <p title={task.title} className="min-w-0 flex-1 truncate text-xs font-medium text-ink-700 dark:text-ink-300">
             {task.title}
           </p>
-          <ReferencesChip refText={task.ref} compact onOpen={() => openMentionsInLinks(task.ref)} />
+          <ReferencesChip refText={task.ref} compact />
         </div>
       )}
       {showWaiting && (

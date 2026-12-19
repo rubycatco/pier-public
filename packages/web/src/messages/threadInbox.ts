@@ -7,7 +7,18 @@
 
 import type { InboxEntry } from "@pier/shared/protocol";
 
-import { threadOf } from "../routes.ts";
+import { withMessage } from "../routeHash.ts";
+import { hashForTarget, threadOf } from "../routes.ts";
+
+/** The newest unread message in a thread that needs the reader (a mention of them), if one does. */
+export const needsMeSeqOf = (entry: Pick<InboxEntry, "needs_me" | "needs_me_message">): number | undefined =>
+  entry.needs_me === true ? entry.needs_me_message?.seq : undefined;
+
+/**
+ * Where an unread thread opens from the Threads page, by its row or by the foot of the one read before it (T-1213): at
+ * the message that needs the reader when one does (`needsMeSeqOf`), else as a thread opens.
+ */
+export const unreadThreadHref = (target: string, needsMeSeq: number | undefined): string => withMessage(hashForTarget(target), needsMeSeq);
 
 const isUnread = (entry: Pick<InboxEntry, "unread" | "unread_capped">): boolean => entry.unread > 0 || entry.unread_capped;
 

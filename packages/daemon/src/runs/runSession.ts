@@ -43,7 +43,7 @@ import {
   type TurnOutcome,
 } from "../runtime/runtimeSession.ts";
 import type { Delivery, DeliveryResult, McpCallable, RunSessionOptions } from "./runSessionTypes.ts";
-import { TurnAccounts } from "./turnAccounts.ts";
+import { placeHandOverStep, runtimeWentOn, TurnAccounts, type HandOverStep, type ReportedStep } from "./turnAccounts.ts";
 
 interface OpenSession {
   readonly session: RuntimeSession;
@@ -59,6 +59,8 @@ interface OpenSession {
   exited: boolean;
   /** The turn now running began with a note of Pier's own about the memory. */
   maintenanceTurn: boolean;
+  /** Failure of a numbered queued or steered input dropped while another turn was open, reported once that turn ends. */
+  droppedOutcome: { readonly outcome: TurnOutcome; readonly endedAt: number } | undefined;
   /** The remote MCP servers it was opened with an entry for, and the tools each had for it then. */
   readonly mcp: readonly McpCallable[];
   /** The generation of the sign-in it was opened on (loginGate.ts). */
@@ -84,11 +86,8 @@ const RUNTIME_EXITED: TurnOutcome = {
  */
 export const WENT_ON_WITHIN_MS = 1_000;
 
-/** What the runtime reported, as it is taken up: in the order it came. */
-type Reported =
-  | { readonly kind: "ended"; readonly open: OpenSession; readonly outcome: TurnOutcome; readonly endedAt: number; readonly inputIds?: readonly string[] }
-  | { readonly kind: "began"; readonly open: OpenSession }
-  | { readonly kind: "exited"; readonly open: OpenSession };
+type Reported = ReportedStep<OpenSession>;
+type TakenUp = HandOverStep<OpenSession>;
 
 export class RunSession {
   readonly #options: RunSessionOptions;
@@ -107,12 +106,11 @@ export class RunSession {
   #modelOfEarlierSessions: string | undefined;
   #unreadNoticePending = false;
   #held: Delivery[] = [];
-  /** Which turn each numbered delivery the runtime took belongs to. */
+  #flushQueued = false;
+  /** Which turn each delivery the runtime took belongs to, with any queued `onGiven` callback. */
   readonly #accounts = new TurnAccounts();
   /** Input is being handed to the runtime, and which turn it goes to is not known yet. */
   #handingOver = false;
-  /** What to call when the running turn ends: the runtime has queued input for the turn after it. */
-  #givenAfterTurn: (() => void)[] = [];
   /** A turn was reported as begun whose end has not been reported. */
   #turnReportedOpen = false;
   /** The number of the last turn reported as begun, counted on across every session the Run opens. */
@@ -120,7 +118,7 @@ export class RunSession {
   /** What the runtime reported meanwhile, taken up in order once it is known where the input went. */
   #reportedDuringHandOver: Reported[] = [];
   /** The end of a turn that may have left input for a turn the runtime begins itself, until that is known. */
-  #endHeld: { readonly end: Extract<Reported, { kind: "ended" }>; readonly timer: NodeJS.Timeout } | undefined;
+  #endHeld: { readonly end: Extract<Reported, { kind: "ended" }>; readonly timer: NodeJS.Timeout; due: boolean } | undefined;
   #idleTimer: NodeJS.Timeout | undefined;
   #tidyTimer: NodeJS.Timeout | undefined;
   #closed = false;
@@ -142,13 +140,7 @@ export class RunSession {
    * delivery handed over, or anything reported by the runtime), what its
    * root agent is doing right now in an open turn, and how full its context is.
    */
-  get activity(): {
-    readonly atWork: boolean;
-    readonly lastActivityAt: number;
-    readonly summary: string | null;
-    readonly lastRuntimeEventAt: number | null;
-    readonly context: ContextReading | null;
-  } {
+  get activity(): { readonly atWork: boolean; readonly lastActivityAt: number; readonly summary: string | null; readonly lastRuntimeEventAt: number | null; readonly context: ContextReading | null } {
     const open = this.#open;
     const live = open !== null && !open.exited;
     const atWork = live && open.session.state() !== "idle";
@@ -211,7 +203,7 @@ export class RunSession {
   #busyBetweenTurns(live: OpenSession | null): string | undefined {
     if (this.#endHeld !== undefined) return BUSY.turn;
     if (this.#workPending > 0 || this.#handingOver) return BUSY.inputOnItsWay;
-    if (this.#held.length > 0 || this.#givenAfterTurn.length > 0) return BUSY.inputWaits;
+    if (this.#held.length > 0 || (live !== null && this.#accounts.inSession)) return BUSY.inputWaits;
     if (live !== null && live.session.unfinishedTasks() > 0) return BUSY.background;
     return undefined;
   }
@@ -242,11 +234,22 @@ export class RunSession {
     return result;
   }
 
+  #mustHold(): boolean {
+    const open = this.#open;
+    if (open === null || open.exited) return false;
+    const state = open.session.state();
+    return state === "compacting" || (state !== "idle" && this.#onEarlierLogin(open));
+  }
+
   async #deliver(delivery: Delivery): Promise<DeliveryResult> {
+    if (this.#closed) return "closed";
+    if (this.#held.length > 0 && !this.#mustHold()) await this.#flushHeld();
+    return this.#deliverOne(delivery, false);
+  }
+
+  async #deliverOne(delivery: Delivery, fromFlush: boolean): Promise<DeliveryResult> {
     const { text, urgent } = delivery;
     if (this.#closed) return "closed";
-    // Reported first, and nothing it may have left for the next turn is counted as run: what it was given waits on.
-    this.#releaseEnd({ wentOn: false });
     if (delivery.mcp !== undefined) this.#mcp = delivery.mcp;
     this.#lastDeliveryAt = Date.now();
     // What a busy session is to be shown above the input is worked out first: nothing may be awaited between reading
@@ -254,10 +257,14 @@ export class RunSession {
     const busy = this.#open !== null && !this.#open.exited && this.#open.session.state() !== "idle" ? this.#open : undefined;
     const above = busy === undefined ? undefined : await this.#above(busy, delivery);
     if (this.#closed) return "closed";
+    if (!fromFlush && this.#held.length > 0 && !this.#mustHold()) {
+      await this.#flushHeld();
+      return this.#deliverOne(delivery, false);
+    }
     const state = this.#open === null || this.#open.exited ? "idle" : this.#open.session.state();
     if (state === "idle") return this.#startTurn(delivery);
     // It was at rest a moment ago, or is another session now: look again.
-    if (above === undefined || this.#open !== busy) return this.#deliver(delivery);
+    if (above === undefined || this.#open !== busy) return this.#deliverOne(delivery, fromFlush);
 
     if (!urgent) {
       if (this.#unreadNoticePending) return "folded";
@@ -273,6 +280,7 @@ export class RunSession {
     const result = await this.#handOver(above.delivery, { open, toIdleSession: false }, (given) => open.session.deliverNow(input, given));
     if (!result.accepted) {
       if (!urgent) this.#unreadNoticePending = false;
+      this.#accounts.lost(delivery.deliverySeq ?? 0);
       return "refused";
     }
     return "added_to_turn";
@@ -280,8 +288,8 @@ export class RunSession {
 
   /**
    * Hands input to the runtime, named so that a turn's end can say whether it ran it, and records where it went. The
-   * runtime may report a turn's end, a turn it began, or its exit before it says where the input landed: those are
-   * taken up afterwards, in the order they came, with the turn this input began among them.
+   * runtime may report a turn's end, a turn it began, a dropped input, or its exit before it says where the input
+   * landed: those are taken up afterwards in chronological order with this delivery's placement among them.
    */
   async #handOver(
     { deliverySeq = 0, onGiven }: Delivery,
@@ -297,35 +305,34 @@ export class RunSession {
     } finally {
       this.#handingOver = false;
       const reported = this.#reportedDuringHandOver.splice(0);
-      if (result?.accepted === true) {
-        this.#accounts.took(deliverySeq, inputId, result.landed);
-        if (onGiven !== undefined && result.landed === "queued") this.#givenAfterTurn.push(onGiven);
-        else onGiven?.();
-        // The turn it began: in an idle session, before whatever the runtime reported meanwhile. Meant for a running
-        // turn, after that turn's end: the turn had just ended.
-        const at = toIdleSession ? 0 : reported.findIndex((each) => each.kind === "ended") + 1;
-        if (result.landed === "new_turn") reported.splice(at, 0, { kind: "began", open });
+      const stillRunning = !open.exited && open.session.state() !== "idle";
+      const took = result?.accepted === true
+        ? ({ kind: "took" as const, open, seq: deliverySeq, inputId, landed: result.landed, adapterQueued: result.adapterQueued === true, ...(onGiven === undefined ? {} : { onGiven }) })
+        : undefined;
+      this.#takeUp(took === undefined ? reported : placeHandOverStep(reported, { toIdleSession, stillRunning }, took));
+      const lastTurn = reported.findLast((each) => each.kind === "ended" || each.kind === "began");
+      if (took?.landed === "queued" && !stillRunning && !open.exited && lastTurn?.kind === "ended" && lastTurn.outcome.kind !== "completed") {
+        this.#accounts.dropped();
       }
-      this.#takeUp(reported);
+      if (this.#endHeld?.due === true) this.#releaseEnd({ wentOn: false, rested: true });
     }
   }
 
-  /**
-   * What the runtime reported, in order. Whether it went on after a turn's end is what it reported next; after the last
-   * thing it reported, its state now says.
-   */
-  #takeUp(reported: readonly Reported[]): void {
-    for (const [index, each] of reported.entries()) {
-      if (each.kind === "began") this.#began(each.open);
+  /** Replays buffered runtime reports and accepted deliveries in chronological order. */
+  #takeUp(steps: readonly TakenUp[]): void {
+    for (const [index, each] of steps.entries()) {
+      if (each.kind === "began") this.#began(each.open, each.inputIds);
+      else if (each.kind === "dropped") this.#inputDropped(each);
       else if (each.kind === "exited") this.#exited(each.open);
-      else {
-        const next = reported[index + 1];
-        this.#turnEnded(each, next === undefined ? !each.open.exited && each.open.session.state() !== "idle" : next.kind === "began");
-      }
+      else if (each.kind === "took") {
+        this.#accounts.took(each.seq, each.inputId, each.landed, { adapterQueued: each.adapterQueued, ...(each.onGiven === undefined ? {} : { onGiven: each.onGiven }) });
+        if (each.landed === "new_turn") this.#began(each.open, [each.inputId]);
+      } else this.#turnEnded(each, runtimeWentOn(steps, index + 1));
     }
   }
 
   async #startTurn(delivery: Delivery): Promise<DeliveryResult> {
+    const seq = delivery.deliverySeq ?? 0;
     const { memory } = this.#options;
     await memory?.bringUpToDate();
     let refusal: Extract<InputResult, { accepted: false }> | undefined;
@@ -340,29 +347,28 @@ export class RunSession {
         if (attempt === "first" && stale && this.#open !== null && this.#isQuiet(this.#open)) await this.#disposeOpenSession();
         open = this.#open ?? (await this.#openSession());
       } catch (error) {
-        // A session the runtime refused for a cause it names, such as a used-up limit, is reported by that cause.
         const code = error instanceof RuntimeRefusedError ? error.failure : "open_failed";
-        return this.#startFailed(code, error instanceof Error ? error.message : String(error));
+        return this.#startFailed(code, error instanceof Error ? error.message : String(error), seq);
       }
 
       let result: InputResult;
       try {
         result = await this.#prompt(open, delivery);
       } catch (error) {
-        // The input could not be put together, such as when MEMORY.md cannot be read. Reported like a refusal,
-        // so that the server ends the Run and gives its messages to a later one.
-        return this.#startFailed("input_failed", error instanceof Error ? error.message : String(error));
+        return this.#startFailed("input_failed", error instanceof Error ? error.message : String(error), seq);
       }
       if (result.accepted) return "started_turn";
       // The session is fine and busy: someone else's turn. Nothing a new session would change.
-      if (!result.reopenMayHelp) return "refused";
+      if (!result.reopenMayHelp) {
+        this.#accounts.lost(seq);
+        return "refused";
+      }
       refusal = result;
-      // Not left for a new session while it holds input it has not run, which would be lost: the Run fails instead,
-      // and the server gives that input again.
-      if (attempt === "first" && !this.#accounts.waiting) await this.#disposeOpenSession();
+      // Not left for a new session while it holds input it has not run, which would be lost: the Run fails instead.
+      if (attempt === "first" && !this.#accounts.holdingDelivery) await this.#disposeOpenSession();
       else break;
     }
-    return this.#startFailed(refusal?.code ?? "refused", refusal?.reason ?? "The runtime refused the input.");
+    return this.#startFailed(refusal?.code ?? "refused", refusal?.reason ?? "The runtime refused the input.", seq);
   }
 
   /**
@@ -377,7 +383,6 @@ export class RunSession {
       await this.#disposeOpenSession();
     }
     this.#resume = undefined;
-    // Said again: the new session does not know where it works, or why.
     this.#startNoteGiven = false;
   }
 
@@ -387,13 +392,10 @@ export class RunSession {
     return login !== undefined && open.login !== login.generation();
   }
 
-  /**
-   * Nothing of the session's would be lost by closing it: no turn, no input waiting for it (held, or taken by the
-   * runtime for a turn it has not yet run), no task of the runtime's.
-   */
+  /** Nothing of the session's would be lost by closing it: no turn, no held or queued input, no task of the runtime's. */
   #isQuiet(open: OpenSession): boolean {
-    const waits = this.#held.length > 0 || this.#givenAfterTurn.length > 0 || this.#accounts.waiting;
-    return open.session.state() === "idle" && !waits && open.session.unfinishedTasks() === 0;
+    const waits = this.#held.length > 0 || this.#accounts.inSession;
+    return open.session.state() === "idle" && this.#endHeld === undefined && !waits && open.session.unfinishedTasks() === 0;
   }
 
   /**
@@ -404,19 +406,14 @@ export class RunSession {
     const { text } = delivery;
     const { memory } = this.#options;
     const shown = await (open.awaitsFirstInput ? memory?.indexBlock() : memory?.updateBlockFor(open.memorySeenAs));
-    // The memory first, then the versions and the guide, then what the input is about.
     const above = await this.#above(open, delivery);
     const withAbove = this.#withAbove(above.text, text);
-    const input = shown === undefined || shown.text === "" ? withAbove : `${shown.text}
-
-${withAbove}`;
-    // From here on the runtime may have the input, whatever happens next.
+    const input = shown === undefined || shown.text === "" ? withAbove : `${shown.text}\n\n${withAbove}`;
     if (handOver !== undefined) handOver.reached = true;
     const result = await this.#handOver(above.delivery, { open, toIdleSession: true }, (given) => open.session.prompt(input, given));
     if (result.accepted) {
       open.awaitsFirstInput = false;
       open.memorySeenAs = open.session.id;
-      // As of what the input showed: another session may have taken in more while the runtime was given it.
       await memory?.markSeen(open.session.id, shown?.asOf);
       await this.#named(open.session.id);
       this.#resume = open.session.id;
@@ -434,7 +431,6 @@ ${withAbove}`;
     const { guides, releases, startNote } = this.#options;
     const fresh = open.awaitsFirstInput;
     const note = startNote === undefined || this.#startNoteGiven || open.maintenanceTurn ? "" : startNote;
-    // Under the id the session has had so far: a runtime may give a session it continues a new one once it takes input.
     const seenAs = open.memorySeenAs;
     const release: ReleaseBlock = releases === undefined || open.maintenanceTurn ? { text: "" } : await releases.blockFor(seenAs, { fresh });
     const guide = (await guides?.blockFor(seenAs, delivery.guide, { fresh })) ?? "";
@@ -458,30 +454,25 @@ ${withAbove}`;
   }
 
   /**
-   * The session has been at rest for a while. When it still is, with nothing held for it, and its agent's
-   * memory is due to be tidied or its MEMORY.md to be shortened, it gets a turn for that. A runtime that
-   * will not take the note is left alone; the memory is told which, and decides when to ask again.
+   * The session has been at rest for a while. When it still is, with nothing held or waiting in it, and its agent's
+   * memory is due to be tidied or its MEMORY.md to be shortened, it gets a turn for that.
    */
   async #tidyMemoryAtRest(open: OpenSession): Promise<void> {
     const { memory } = this.#options;
-    this.#releaseEnd({ wentOn: false });
     const atRest =
-      !this.#closed && !this.#draining && open === this.#open && !open.exited && open.session.state() === "idle" && this.#held.length === 0 && !this.#onEarlierLogin(open);
+      !this.#closed && !this.#draining && open === this.#open && !open.exited &&
+      open.session.state() === "idle" && this.#endHeld === undefined && this.#held.length === 0 && !this.#accounts.inSession && !this.#onEarlierLogin(open);
     if (memory === undefined || !atRest) return;
     const note = await memory.takeMaintenance(open.session.id);
     if (note === undefined) return;
-    // A note of Pier's own is no delivery of the server's, and has no number.
     const handOver = { reached: false };
     let outcome: NoteOutcome;
-    // Before the hand-over: the runtime may end the turn before it says that it took the note.
     open.maintenanceTurn = true;
     try {
       outcome = (await this.#prompt(open, { text: note.text, urgent: true }, handOver)).accepted ? "accepted" : "refused";
     } catch {
-      // Before the hand-over, the input could not be put together and the runtime never saw it. During it, who knows.
       outcome = handOver.reached ? "unknown" : "refused";
     }
-    // Before the turn's end is recorded: that is queued behind this.
     await note.settle(outcome);
     if (outcome !== "accepted") {
       open.maintenanceTurn = false;
@@ -490,7 +481,9 @@ ${withAbove}`;
     this.#lastDeliveryAt = Date.now();
   }
 
-  #startFailed(code: string, reason: string): DeliveryResult {
+  #startFailed(code: string, reason: string, deliverySeq = 0): DeliveryResult {
+    this.#releaseEnd({ wentOn: false });
+    this.#accounts.lost(deliverySeq);
     this.#options.onEvent({ kind: "start_failed", code, reason, ...this.#spending() });
     return "refused";
   }
@@ -522,7 +515,6 @@ ${withAbove}`;
         if (this.#turnReportedOpen) this.#options.onActivityChanged?.();
       },
     };
-    // Events arrive while `open` is still being assigned, so they find it through this holder.
     const holder: { open?: OpenSession } = {};
     const onEvent = (event: RuntimeEvent): void => {
       if (holder.open !== undefined) this.#onRuntimeEvent(holder.open, event);
@@ -534,7 +526,6 @@ ${withAbove}`;
         return await driver.open(resumed ? { ...base, resume: this.#resume as string } : base, onEvent);
       } catch (error) {
         if (!(resumed && error instanceof ResumeTargetMissingError)) throw error;
-        // The runtime no longer has the conversation. A new one, with the memory index, is the best that is left.
         resumed = false;
         this.#resume = undefined;
         return await driver.open(base, onEvent);
@@ -548,12 +539,12 @@ ${withAbove}`;
       turnOpen: false,
       exited: false,
       maintenanceTurn: false,
+      droppedOutcome: undefined,
       memorySeenAs: resumed ? (this.#resume as string) : session.id,
       mcp,
       login,
     };
     this.#open = holder.open;
-    // Known before the session has any input: a Run that ends before its first turn leaves the record behind.
     await this.#named(session.id);
     return holder.open;
   }
@@ -562,7 +553,6 @@ ${withAbove}`;
     const open = this.#open;
     if (open === null) return;
     this.#open = null;
-    // What it took and did not run, no turn of the next session runs: never counted as run.
     this.#accounts.dropped();
     this.#usageOfEarlierSessions = addUsage(this.#usageOfEarlierSessions, open.session.usage() ?? NO_USAGE);
     const byModel = open.session.usageByModel?.() ?? [];
@@ -571,14 +561,41 @@ ${withAbove}`;
     await open.session.dispose();
   }
 
-  /** A turn began, the runtime's own or one Pier began: what the runtime held for its next turn is this one's. */
-  #began(open: OpenSession): void {
-    // The turn before it ended, and the runtime went on: what it may have left for the next turn is this one's.
+  /** A turn began, the runtime's own or one Pier began: what the runtime took for this turn is now its. */
+  #began(open: OpenSession, inputIds?: readonly string[]): void {
     this.#releaseEnd({ wentOn: true });
-    if (open.turnOpen || open.exited) return;
+    if (open.exited) return;
+    if (open.turnOpen) {
+      if (inputIds !== undefined && inputIds.length > 0) this.#accounts.began(inputIds);
+      return;
+    }
     open.turnOpen = true;
-    this.#accounts.began();
+    this.#accounts.began(inputIds);
     this.#reportTurnBegan();
+  }
+
+  /** Input the runtime or its queue had accepted was dropped without running (`input_dropped`). */
+  #inputDropped({ open, outcome, endedAt, inputId }: Extract<Reported, { kind: "dropped" }>): void {
+    const dropped = this.#accounts.dropInput(inputId);
+    if (dropped === undefined) return;
+    if (dropped.wasTurn && open.turnOpen && !dropped.anyTurnLeft) {
+      open.turnOpen = false;
+      this.#accounts.resolveUnsure("gone");
+      this.#accounts.dropped();
+      this.#reportEnd(open, outcome, endedAt);
+      return;
+    }
+    if (!open.turnOpen) {
+      if (dropped.seq > 0) {
+        this.#releaseEnd({ wentOn: false });
+        this.#accounts.dropped();
+        this.#reportEnd(open, outcome, endedAt);
+      } else {
+        this.#unreadNoticePending = false;
+      }
+      return;
+    }
+    if (dropped.seq > 0) open.droppedOutcome = { outcome, endedAt };
   }
 
   /** The runtime's process ended. A turn it ran fails; so does input it held for a turn, which nothing will run now. */
@@ -586,19 +603,24 @@ ${withAbove}`;
     open.exited = true;
     this.#releaseEnd({ wentOn: false });
     if (open.turnOpen) this.#turnEnded({ kind: "ended", open, outcome: RUNTIME_EXITED, endedAt: Date.now() }, false);
-    else if (this.#accounts.waiting) this.#reportEnd(open, RUNTIME_EXITED, Date.now(), false);
+    else if (this.#accounts.holdingDelivery || open.droppedOutcome !== undefined) {
+      open.droppedOutcome = undefined;
+      this.#reportEnd(open, RUNTIME_EXITED, Date.now());
+    }
+    this.#accounts.dropped();
   }
 
   #onRuntimeEvent(open: OpenSession, event: RuntimeEvent): void {
-    // A session that was replaced or closed may still report; its Run has moved on.
     if (open !== this.#open) return;
     if (event.kind === "compaction_ended") return this.#sendHeld();
     const reported: Reported =
       event.kind === "turn_ended"
         ? { kind: "ended", open, outcome: event.outcome, endedAt: Date.now(), ...(event.inputIds === undefined ? {} : { inputIds: event.inputIds }) }
         : event.kind === "turn_began"
-          ? { kind: "began", open }
-          : { kind: "exited", open };
+          ? { kind: "began", open, ...(event.inputIds === undefined ? {} : { inputIds: event.inputIds }) }
+          : event.kind === "input_dropped"
+            ? { kind: "dropped", open, outcome: event.outcome, endedAt: Date.now(), ...(event.inputId === undefined ? {} : { inputId: event.inputId }) }
+            : { kind: "exited", open };
     if (this.#handingOver) this.#reportedDuringHandOver.push(reported);
     else this.#takeUp([reported]);
   }
@@ -628,67 +650,77 @@ ${withAbove}`;
   }
 
   /**
-   * A turn ended, and the runtime went on to another or not. It settles what it ran. Input handed into it that it may
-   * have left for the next turn (`TurnAccounts`) is the next turn's when the runtime went on. When it is at rest after a
-   * turn that ended well, its end is held a while to see whether it begins a turn of its own; the end of a turn that
-   * went wrong is reported at once.
+   * A turn ended, and the runtime went on to another or not. Completed turns settle what they ran; failed turns leave
+   * their deliveries unsettled for retry. Ambiguous steers are held up to `WENT_ON_WITHIN_MS` while at rest.
    */
   #turnEnded(end: Extract<Reported, { kind: "ended" }>, wentOn: boolean): void {
     const { open, outcome, inputIds } = end;
-    // A turn ran after the one held: the runtime went on.
+    const endedWell = outcome.kind === "completed";
     this.#releaseEnd({ wentOn: true });
-    // One that ran unseen still ran what waited for it.
-    if (!open.turnOpen) this.#accounts.began();
+    if (!open.turnOpen) this.#began(open, inputIds);
     open.turnOpen = false;
-    this.#accounts.ended(inputIds);
-    if (this.#accounts.unsure && !wentOn && !open.exited && outcome.kind === "completed") {
-      const timer = setTimeout(() => this.#releaseEnd({ wentOn: false, rested: true }), WENT_ON_WITHIN_MS);
+    this.#accounts.ended(inputIds, endedWell);
+    if (this.#accounts.unsure && !wentOn && !open.exited && endedWell && open.droppedOutcome === undefined) {
+      const timer = setTimeout(() => {
+        if (this.#handingOver) {
+          if (this.#endHeld !== undefined) this.#endHeld.due = true;
+          return;
+        }
+        this.#releaseEnd({ wentOn: false, rested: true });
+      }, WENT_ON_WITHIN_MS);
       timer.unref();
-      this.#endHeld = { end, timer };
+      this.#endHeld = { end, timer, due: false };
       return;
     }
-    this.#accounts.resolveUnsure(wentOn ? "next" : "settled");
-    this.#reportEnd(open, outcome, end.endedAt, wentOn);
+    this.#accounts.resolveUnsure(wentOn ? "next" : endedWell && open.droppedOutcome === undefined ? "settled" : "gone");
+    if (!endedWell && !wentOn) this.#accounts.dropped();
+    this.#reportEnd(open, outcome, end.endedAt);
   }
 
   /**
    * Reports the end that was held. Input it may have left for the next turn counts as run only when the runtime has
    * rested since; otherwise it waits for the next turn, which the runtime began (`wentOn`) or Pier is about to begin.
    */
-  #releaseEnd({ wentOn, rested = false }: { readonly wentOn: boolean; readonly rested?: boolean }): void {
+  #releaseEnd({ rested = false }: { readonly wentOn: boolean; readonly rested?: boolean }): void {
     const held = this.#endHeld;
     if (held === undefined) return;
     this.#endHeld = undefined;
     clearTimeout(held.timer);
     this.#accounts.resolveUnsure(rested ? "settled" : "next");
-    this.#reportEnd(held.end.open, held.end.outcome, held.end.endedAt, wentOn);
+    this.#reportEnd(held.end.open, held.end.outcome, held.end.endedAt);
   }
 
-  #reportEnd(open: OpenSession, outcome: TurnOutcome, endedAt: number, wentOn: boolean): void {
-    this.#unreadNoticePending = false;
+  #emitTurnEnded(open: OpenSession, outcome: TurnOutcome, endedAt: number, turnSeq?: number): void {
     this.#options.onEvent({
       kind: "turn_ended",
       outcome,
       sessionId: open.session.id,
       ...this.#spending(),
       deliveredThrough: this.#accounts.through,
-      ...(this.#turnReportedOpen ? { turnSeq: this.#turnSeq } : {}),
+      ...(turnSeq === undefined ? {} : { turnSeq }),
       contextTokens: open.session.contextTokens?.() ?? null,
       endedAt,
       ...(this.#onEarlierLogin(open) ? { accountSwitched: true as const } : {}),
     });
+  }
+
+  #reportEnd(open: OpenSession, outcome: TurnOutcome, endedAt: number): void {
+    this.#unreadNoticePending = false;
+    this.#emitTurnEnded(open, outcome, endedAt, this.#turnReportedOpen ? this.#turnSeq : undefined);
     this.#turnReportedOpen = false;
-    // A runtime that goes straight on with what it had queued is in its next turn already: that one is open now.
-    if (wentOn) this.#began(open);
-    // What the runtime had queued is the next turn's input. A process that ended runs nothing more.
-    const given = this.#givenAfterTurn.splice(0);
-    if (!open.exited) for (const tell of given) tell();
-    // Before whatever comes next for this session: what the turn wrote is recorded as known to it.
-    const { memory } = this.#options;
     const endedWell = outcome.kind === "completed";
+    const pendingDrop = open.droppedOutcome;
+    open.droppedOutcome = undefined;
+    if (endedWell && pendingDrop !== undefined) {
+      this.#accounts.dropped();
+      this.#emitTurnEnded(open, pendingDrop.outcome, pendingDrop.endedAt);
+      clearTimeout(this.#tidyTimer);
+      this.#armIdleTimer();
+      return;
+    }
+    const { memory } = this.#options;
     if (memory !== undefined) void this.#inOrder(() => memory.afterTurn(open.session.id, endedWell));
     this.#sendHeld();
-    // A turn about the memory does not lead to another: the next comes after a turn of the agent's own.
     const maintained = open.maintenanceTurn;
     open.maintenanceTurn = false;
     if (maintained) clearTimeout(this.#tidyTimer);
@@ -696,24 +728,28 @@ ${withAbove}`;
     this.#armIdleTimer();
   }
 
-  /** What was held during a compaction goes out as one input: into the running turn, or as a new one. */
+  /** Schedules an in-order flush of `#held` without clearing `#held` ahead of already-queued `#inOrder` deliveries. */
   #sendHeld(): void {
-    if (this.#held.length === 0) return;
-    const held = this.#held;
-    this.#held = [];
+    if (this.#held.length === 0 || this.#flushQueued) return;
+    this.#flushQueued = true;
+    void this.#inOrder(async () => {
+      this.#flushQueued = false;
+      await this.#flushHeld();
+    });
+  }
+
+  /** Sends everything held during compaction as one urgent delivery once the session can take input again. */
+  async #flushHeld(): Promise<void> {
+    if (this.#closed || this.#held.length === 0 || this.#mustHold()) return;
+    const held = this.#held.splice(0);
     const text = held.map((delivery) => delivery.text).join("\n\n");
     const deliverySeq = Math.max(0, ...held.map((delivery) => delivery.deliverySeq ?? 0));
     const onGiven = (): void => {
       for (const delivery of held) delivery.onGiven?.();
     };
-    // The guide as the latest of them that said anything of it found it: a null there counts as much as a Doc.
     const guide = held.findLast((delivery) => delivery.guide !== undefined)?.guide;
-    // Urgent, so that it is not folded: it was already counted as the turn's notice when it was held.
-    void this.#inOrder(async () => {
-      const result = await this.#deliver({ text, urgent: true, deliverySeq, onGiven, ...(guide === undefined ? {} : { guide }) });
-      // Whoever sent a delivery was told only that it was held. Notices may be lost; the server's messages may not.
-      if (result === "refused" && deliverySeq > 0) this.#options.onEvent({ kind: "delivery_refused" });
-    });
+    const result = await this.#deliverOne({ text, urgent: true, deliverySeq, onGiven, ...(guide === undefined ? {} : { guide }) }, true);
+    if (result === "refused" && deliverySeq > 0) this.#options.onEvent({ kind: "delivery_refused" });
   }
 
   /** Counts from the end of a turn that ended well: after one that went wrong, the Run is about to be ended. */

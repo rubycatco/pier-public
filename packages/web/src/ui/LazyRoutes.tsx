@@ -20,8 +20,17 @@ const LazyNotificationTarget = createLazyComponent(
 );
 const LazyRuns = createLazyComponent(async () => (await import("./Runs.tsx")).Runs);
 const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).Saved);
-const LazyToday = createLazyComponent(async () => (await import("./Today.tsx")).Today);
 const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")).Search);
+const LazyThreads = createLazyComponent(async () => (await import("./Threads.tsx")).Threads);
+
+/** The Threads page (T-1213), loaded when first opened. */
+export function LazyThreadsPage() {
+  return (
+    <LazySlot resetKey="threads" label="Threads">
+      <LazyThreads />
+    </LazySlot>
+  );
+}
 
 /** Renders any lazy-loaded top-level route inside a recoverable error and loading boundary. */
 export function LazyPlaceView({
@@ -47,8 +56,6 @@ export function LazyPlaceView({
         <LazyDocs folder={place.folder} status={place.status} home={place.home} />
       ) : place.kind === "runs" ? (
         <LazyRuns />
-      ) : place.kind === "today" ? (
-        <LazyToday day={place.day} />
       ) : place.kind === "collab" ? (
         <LazyCollab period={place.period} />
       ) : place.kind === "saved" ? (
@@ -62,7 +69,7 @@ export function LazyPlaceView({
       ) : place.kind === "manage_usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (
-        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} heading={place.heading} view={place.view} />
+        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} heading={place.heading} />
       )}
     </LazySlot>
   );

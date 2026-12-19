@@ -1,6 +1,6 @@
 /**
  * `pier read <ref> --refs` in text: after each reference to it, what Pier recorded around it (D-91 §5 item 3, T-626),
- * read from `GET /api/links` as the web's Links draws it. Only the relations that touch the center itself are listed,
+ * read from `GET /api/links`. Only the relations that touch the center itself are listed,
  * and of those only the recorded ones: a name written in a brief or a result is a reference, listed above already or
  * not at all. Which of them the reader may see is the server's to judge; this only picks rows from its answer.
  */
@@ -107,9 +107,9 @@ export function formatRecorded(ref: string, answer: { readonly links: LinksRespo
   const { links } = answer;
   const rows = recordedRows(links);
   // Cut at exactly the limit can still hold every node: say only that some may be missing.
-  const cut = links.truncated && links.nodes.length >= LINKS_MAX_NODES ? `\nThe web's Links stops at ${LINKS_MAX_NODES} nodes, so some may be missing here.` : "";
+  const cut = links.truncated && links.nodes.length >= LINKS_MAX_NODES ? `\nPier reads at most ${LINKS_MAX_NODES} nodes around it, so some may be missing here.` : "";
   if (rows.length === 0) return `\n\nNothing is recorded around ${ref} beyond the references above.${cut}`;
   const width = Math.max(...rows.map((row) => row.label.length));
   const lines = rows.map((row) => `  ${row.label.padEnd(width)}  ${row.text}`);
-  return `\n\nRecorded around ${ref}, as the web's Links draws it:\n${lines.join("\n")}${cut}`;
+  return `\n\nRecorded around ${ref}:\n${lines.join("\n")}${cut}`;
 }

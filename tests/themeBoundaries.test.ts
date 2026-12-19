@@ -15,8 +15,6 @@ const standaloneDocuments = new Set(["messages/diagram.ts", "pwa/beaconFavicon.t
 
 // Keep each exception local to its file and count repeated uses. Delete it when the use goes away.
 const existing: Record<string, string[]> = {
-  // Today still has its own chart series, dark separators and warning text.
-  "ui/today.css": ["#008879", "#7154c5", "#493949", "#372b38", "#241d28", "#22acaa", "#957af2", "#a14300", "#ffbd7b"],
   // The sidebar and its sticky headings share a surface. The selected row and its badge have their own contrast.
   "ui/DesktopSidebar.tsx": ["#fbf8f9", "#201921"],
   "ui/SidebarSection.tsx": ["#fbf8f9", "#201921"],

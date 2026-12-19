@@ -1,6 +1,9 @@
-/** Seven calendar days for Today. Read visible workrooms once, without loading seven sets of Task details. */
+/**
+ * Seven calendar days of Tasks done, pull requests merged and requests made of the owner, for the Board's figures
+ * (T-422, T-1192). Read from the visible workrooms' events once, without loading any Task's details.
+ */
 import { and, asc, eq, gte, lt, sql } from "drizzle-orm";
-import { TASK_DAY_LIMIT, type TaskTrendsResponse } from "@pier/shared/protocol";
+import type { TaskTrendsResponse } from "@pier/shared/protocol";
 
 import { requireOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
@@ -31,18 +34,9 @@ export async function getTaskTrends(
     sql`when ${messages.createdAt} < ${until.toISOString()}::timestamptz then ${i}::int`), sql` `)} end`;
   const visible = and(gte(messages.createdAt, since), lt(messages.createdAt, lastEnd), visibleTo(reader.id));
   return db.transaction(async (tx) => {
-    // Match the daily list's cap and ordering, including rooms whose latest message was a chat.
-    const active = await tx.select({ room: conversations.id, index: bucket.as("day_index"), prs: tasks.mergedPrs })
-      .from(messages)
-      .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-      .innerJoin(root, isRootOfConversation)
-      .innerJoin(tasks, eq(tasks.workroomConversationId, conversations.id))
-      .where(visible)
-      .groupBy(conversations.id, tasks.id, sql`day_index`)
-      .orderBy(sql`max(${messages.createdAt}) desc`, sql`${tasks.taskNumber} desc`);
     const events = await tx.select({
       room: conversations.id, by: actors.handle, at: messages.createdAt, content: messages.content,
-      metadata: messages.metadata, index: bucket,
+      metadata: messages.metadata, index: bucket, prs: tasks.mergedPrs,
     }).from(messages)
       .innerJoin(conversations, eq(conversations.id, messages.conversationId))
       .innerJoin(root, isRootOfConversation)
@@ -53,7 +47,7 @@ export async function getTaskTrends(
 
     // Requests in messages (T-1027) are asks too: waited for until decided, or asked again, or the day's end.
     const askedInMessages = await tx.select({
-      from: actors.handle, at: messages.createdAt, index: bucket,
+      at: messages.createdAt, index: bucket,
       endedAt: sql<string | null>`(SELECT min("request_end"."created_at") FROM "messages" AS "request_end"
         WHERE "request_end"."conversation_id" = ${messages.conversationId} AND "request_end"."conv_seq" > ${messages.convSeq}
           AND (("request_end"."kind" = 'event' AND "request_end"."metadata" -> 'request_decision' ->> 'request_id' = ${messages.id}::text)
@@ -64,69 +58,44 @@ export async function getTaskTrends(
       .innerJoin(actors, eq(actors.id, messages.senderId))
       .where(and(visible, isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${reader.id}`));
 
-    const requests = new Map<string, { handle: string; asks: number; waited_ms: number }>();
-    const daily = days.map(() => ({
-      rooms: new Map<string, WorkroomEvent<null>[]>(), shown: new Set<string>(), truncated: false,
-    }));
-    const recorded = new Map<string, (typeof active)[number]["prs"]>();
-    for (const { room, index, prs } of active) {
+    const daily = days.map(() => new Map<string, WorkroomEvent<null>[]>());
+    const recorded = new Map<string, (typeof events)[number]["prs"]>();
+    for (const { room, by, at, content, metadata, index, prs } of events) {
       recorded.set(room, prs);
-      const day = daily[index]!;
-      if (day.shown.size < TASK_DAY_LIMIT) day.shown.add(room);
-      else day.truncated = true;
-    }
-    for (const { room, by, at, content, metadata, index } of events) {
-      const rooms = daily[index]!.rooms;
+      const rooms = daily[index]!;
       const list = rooms.get(room) ?? [];
       list.push({ by: isByServer(metadata) ? null : by, at, content, metadata, where: null });
       rooms.set(room, list);
     }
     const result = days.map(({ date, until }, index) => {
-      const { shown, rooms, truncated } = daily[index]!;
       const merged = new Set<string>();
       let done = 0;
       let asks = 0;
       let waited = 0;
-      for (const [room, list] of rooms) {
-        if (shown.has(room)) {
-          const reading = readDay(list, undefined, until);
-          if (reading.kind === "done") {
-            done++;
-            for (const pr of recorded.get(room) ?? []) {
-              const key = `${pr.repo.toLowerCase()}#${pr.number}`;
-              if (reading.merged.has(key)) merged.add(key);
-            }
+      for (const [room, list] of daily[index]!) {
+        const reading = readDay(list, undefined, until);
+        if (reading.kind === "done") {
+          done++;
+          for (const pr of recorded.get(room) ?? []) {
+            const key = `${pr.repo.toLowerCase()}#${pr.number}`;
+            if (reading.merged.has(key)) merged.add(key);
           }
         }
         // Requests count across all visible rooms, just as on the collaboration map.
         for (const reach of eventReaches(list, until)) {
           if (reach.kind !== "ask" || reach.to !== reader.handle) continue;
-          const ms = reach.waitedMs ?? 0;
           asks++;
-          waited += ms;
-          if (date === selected) {
-            const row = requests.get(reach.from) ?? { handle: reach.from, asks: 0, waited_ms: 0 };
-            row.asks++;
-            row.waited_ms += ms;
-            requests.set(reach.from, row);
-          }
+          waited += reach.waitedMs ?? 0;
         }
       }
       for (const ask of askedInMessages) {
         if (ask.index !== index) continue;
         const end = ask.endedAt === null ? until : new Date(Math.min(new Date(ask.endedAt).getTime(), until.getTime()));
-        const ms = Math.max(0, end.getTime() - ask.at.getTime());
         asks++;
-        waited += ms;
-        if (date === selected) {
-          const row = requests.get(ask.from) ?? { handle: ask.from, asks: 0, waited_ms: 0 };
-          row.asks++;
-          row.waited_ms += ms;
-          requests.set(ask.from, row);
-        }
+        waited += Math.max(0, end.getTime() - ask.at.getTime());
       }
-      return { date, done, merged: merged.size, truncated, asks, waited_ms: waited };
+      return { date, done, merged: merged.size, asks, waited_ms: waited };
     });
-    return { days: result, by_agent: [...requests.values()] };
+    return { days: result };
   }, { isolationLevel: "repeatable read", accessMode: "read only" });
 }

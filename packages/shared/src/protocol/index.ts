@@ -30,7 +30,6 @@ export * from "./collab.ts";
 export * from "./commands.ts";
 export * from "./daemonFrames.ts";
 export * from "./prFeedback.ts";
-export * from "./day.ts";
 export * from "./debugReport.ts";
 export * from "./docOutline.ts";
 export * from "./docPassage.ts";

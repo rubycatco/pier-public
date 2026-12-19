@@ -20,7 +20,7 @@ import {
   type WorkspaceUsageSeriesDto,
 } from "@pier/shared/protocol";
 
-import { requireOwnerOrAgent, requireOwnerWebSession } from "../auth/permissions.ts";
+import { requireOwnerOrAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, runners, runs, type ModelTokens } from "../db/schema.ts";
@@ -337,17 +337,12 @@ class DimensionAccumulator {
 }
 
 /** Today counts the lifetime of every Run that started in the window, including idle time. */
-function runElapsedMs(start: Date, end: Date | null, until: Date): number {
-  return Math.max(0, Math.min((end ?? until).getTime(), until.getTime()) - start.getTime());
-}
-
 interface UsageQuery {
   readonly period?: string | undefined;
   readonly tz?: string | undefined;
-  readonly ending?: string | undefined;
 }
 
-/** The date must round-trip. A calendar can skip a day when its zone changes. */
+/** A day asked for by `YYYY-MM-DD`, up to today (the trends' last day). It must round-trip: a calendar can skip a day when its zone changes. */
 export function reportDay(day: string, formatter: Intl.DateTimeFormat, now: Date): string {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || day < "1000-01-01" || day > wallPartsInZone(now, formatter).dateKey ||
       shiftDateKey(day, 0) !== day || wallPartsInZone(startOfDayInZone(day, formatter), formatter).dateKey !== day) {
@@ -362,11 +357,7 @@ export async function getWorkspaceUsage(
   options: UsageQuery = {},
   now = new Date(),
 ): Promise<WorkspaceUsageResponse> {
-  if (options.ending !== undefined) {
-    requireOwnerWebSession(caller, "Only the signed-in owner can read dated usage with Run times.");
-    if (options.period !== "7d") throw new InvalidRequestError("Dated usage requires period=7d.");
-  }
-  // The original undated report contains no conversation data and remains available to every agent (T-408).
+  // The report contains no conversation data and is available to every agent (T-408).
   requireOwnerOrAgent(caller, "Only the owner, or an agent, may read the workspace's usage.");
   return await db.transaction(async (tx) => await readWorkspaceUsage(tx, options, now), {
     isolationLevel: "repeatable read",
@@ -383,7 +374,7 @@ async function readWorkspaceUsage(
   const { timeZone, formatter } = parseUsageTimeZone(options.tz);
   const dayCount = PERIOD_DAYS[period];
 
-  const todayKey = options.ending === undefined ? wallPartsInZone(now, formatter).dateKey : reportDay(options.ending, formatter, now);
+  const todayKey = wallPartsInZone(now, formatter).dateKey;
   const dateKeys = Array.from({ length: dayCount }, (_, index) => shiftDateKey(todayKey, index - (dayCount - 1)));
   const firstDayKey = dateKeys[0]!;
   const tomorrowKey = shiftDateKey(todayKey, 1);
@@ -394,7 +385,6 @@ async function readWorkspaceUsage(
     .select({
       id: runs.id,
       startedAt: runs.startedAt,
-      endedAt: runs.endedAt,
       agentHandle: actors.handle,
       agentDisplayName: actors.displayName,
       agentAvatarSeed: actors.avatarSeed,
@@ -423,11 +413,6 @@ async function readWorkspaceUsage(
   const runtimes = new DimensionAccumulator();
   const computers = new DimensionAccumulator();
 
-  const elapsed = new Map<string, number>();
-  const dayEnds = new Map(options.ending === undefined ? [] : dateKeys.map((date) => {
-    const end = startOfDayInZone(shiftDateKey(date, 1), formatter);
-    return [date, end < now ? end : now] as const;
-  }));
   for (const row of found) {
     const rawDateKey = wallPartsInZone(row.startedAt, formatter).dateKey;
     const dateKey = dayContributions.has(rawDateKey)
@@ -436,10 +421,6 @@ async function readWorkspaceUsage(
         ? firstDayKey
         : todayKey;
     const agentKey = `agent:${row.agentHandle}`;
-    if (options.ending !== undefined) {
-      const key = dateKey + ":" + agentKey;
-      elapsed.set(key, (elapsed.get(key) ?? 0) + runElapsedMs(row.startedAt, row.endedAt, dayEnds.get(dateKey)!));
-    }
     const counts = countsOfRun(row);
     const byModel = row.usageByModel ?? [];
     const cost = costOf({ counts, byModel }, row.priceVersion);
@@ -520,9 +501,7 @@ async function readWorkspaceUsage(
     date,
     total: summaryOf(dayContributions.get(date) ?? []),
     by_model: models.daySlices(date),
-    by_agent: options.ending === undefined ? agents.daySlices(date) : agents.daySlices(date).map((slice) => ({
-      ...slice, elapsed_ms: elapsed.get(date + ":" + slice.key) ?? 0,
-    })),
+    by_agent: agents.daySlices(date),
     by_runtime: runtimes.daySlices(date),
     by_computer: computers.daySlices(date),
   }));

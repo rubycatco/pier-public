@@ -12,11 +12,8 @@ import { MessageList } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
 import type { MenuAction } from "./kit.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
-import { askForMentions } from "../tasks/mentionsFocus.ts";
 import { messageOf, useActors, useCompactViewport, useRuns, useSession } from "./session.ts";
 import { SidePane } from "./SidePane.tsx";
-import { LazyTaskLinksSlot } from "./LazyPanels.tsx";
-import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
@@ -55,9 +52,6 @@ export function TaskPane({
   const queries = useQueryClient();
   const upperRef = taskRef.toUpperCase();
   const actions = useTaskActions(upperRef);
-  // Conversation or Flow (T-250); a Task opened anew starts on its conversation.
-  const [view, setView] = useState<{ readonly ref: string; readonly view: TaskView }>({ ref: upperRef, view: "conversation" });
-  const shown: TaskView = view.ref === upperRef ? view.view : "conversation";
   const {
     task,
     busy,
@@ -147,15 +141,11 @@ export function TaskPane({
     );
     observer.observe(element);
     return () => observer.disconnect();
-  }, [task?.id, hasTimeline, mayDecide, answerable, shown]);
+  }, [task?.id, hasTimeline, mayDecide, answerable]);
 
   // A phone's header keeps back, the Task, its status, More and close; the rest is in More (T-853).
   const phone = useCompactViewport();
-  const showMentions = useCallback(() => {
-    askForMentions(upperRef);
-    setView({ ref: upperRef, view: "links" });
-  }, [upperRef]);
-  const refsMore = useReferencesAction(task?.ref ?? upperRef, phone && task !== undefined, showMentions);
+  const refsMore = useReferencesAction(task?.ref ?? upperRef, phone && task !== undefined);
   const usageMore = useConversationUsageAction(conversationId, phone);
   const more: MenuAction[] = [];
   if (refsMore.action) more.push(refsMore.action);
@@ -172,7 +162,7 @@ export function TaskPane({
             <span className={`${CHIP} min-w-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
               <WhoText text={statusLabel(task)} className="min-w-0 truncate" />
             </span>
-            <ReferencesChip refText={task.ref} compact enabled={!phone} onOpen={showMentions} />
+            <ReferencesChip refText={task.ref} compact enabled={!phone} />
             <ConversationUsageBadge conversationId={phone ? undefined : conversationId} />
           </>
         ) : undefined
@@ -206,6 +196,7 @@ export function TaskPane({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
+      {refsMore.dialog}
       {usageMore.dialog}
       {task !== undefined && !mayDecide && !answerable && titleScrolledOut && (
         <p
@@ -230,13 +221,8 @@ export function TaskPane({
           variant="banner"
         />
       )}
-      <div className="flex shrink-0 border-b border-ink-200 px-4 py-1.5 dark:border-ink-800">
-        <TaskViewSwitch taskRef={upperRef} view={shown} onChange={(next) => setView({ ref: upperRef, view: next })} />
-      </div>
       <TaskSidebarContext value={onOpenTask}>
-        {shown === "links" ? (
-          <LazyTaskLinksSlot center={upperRef} inSidebar />
-        ) : timeline.data !== undefined ? (
+        {timeline.data !== undefined ? (
           <>
             <MessageList
               timeline={timeline.data}

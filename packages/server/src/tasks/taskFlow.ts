@@ -1,40 +1,17 @@
 /**
- * How a Task went (T-250; docs/DESIGN.md §8, item 4): who had its next move, from when to when, read from its
- * workroom's events when asked (`GET /api/tasks/:ref/flow`, the Flow view of a Task's page, `#/t/T-n?v=flow`). The
- * next move is the assignee's while the Task is to do or in progress, and whom it waits for while it waits for an
- * answer or approval. Each node says from which event to which and what each event did; where the Task is now comes
- * from the Task itself. The flow is seen by whoever sees the Task; the message the Task came from is named only to
- * whoever may read it.
+ * What a Task's workroom events say happened to it (T-250), read from the words `updateTask`, `createTask`,
+ * `answerTask` and `decideTask` write in a fixed order (`changes.join("; ")`), and from the `pr_result` metadata of
+ * a pull request the server watches. The Collab page, a day's Tasks and the day's records read events with it. The
+ * Flow view that first drew them went with the Map (T-1210).
  *
- * Nothing is stored for it. Every change to a Task is already an event in its workroom, in words `updateTask`,
- * `createTask`, `answerTask` and `decideTask` write in a fixed order (`changes.join("; ")`); a pull request the
- * server watches is an event with `pr_result` metadata. Only what those writers put there for sure is read: the
- * free text in them (an answer, what is waited for, a result, a title) may hold "; " and words that look like a
- * change, so reading stops where free text starts, and an answer or decision is read from its fixed ending. An
- * event about the Task that cannot be read so is shown as it is, and the time after it is nobody's until a later
- * event says again who has the Task.
+ * Only what those writers put there for sure is read: the free text in them (an answer, what is waited for, a
+ * result, a title) may hold "; " and words that look like a change, so reading stops where free text starts, and an
+ * answer or decision is read from its fixed ending. An event about the Task that cannot be read so is said as it is.
  */
 
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { TASK_STATUSES, type TaskFlowChange, type TaskStatus, type TaskWaitingOn } from "@pier/shared/protocol";
 
-import {
-  TASK_STATUSES,
-  type TaskDecision,
-  type TaskFlowChange,
-  type TaskFlowHolder,
-  type TaskFlowNodeDto,
-  type TaskFlowResponse,
-  type TaskFlowStretchDto,
-  type TaskStatus,
-  type TaskWaitingOn,
-} from "@pier/shared/protocol";
-
-import { messageVisibleTo, targetFor } from "../conversations/access.ts";
-import type { DbPool } from "../db/client.ts";
-import { actors, conversations, messages, taskDecisions } from "../db/schema.ts";
-import { messageRef } from "../refs/refs.ts";
 import { PR_RESULT_KEY, prTransition } from "./prWatch.ts";
-import { getTask } from "./taskView.ts";
 
 /** Free text in a change is cut to this many characters. */
 export const FLOW_TEXT_LIMIT = 200;
@@ -47,15 +24,6 @@ const STATUS = [...SPOKEN_STATUS.keys()].join("|");
 const BACK_IN_PROGRESS = "; waiting → in progress";
 
 const cut = (text: string): string => (text.length <= FLOW_TEXT_LIMIT ? text : `${text.slice(0, FLOW_TEXT_LIMIT - 1)}…`);
-
-/** What the Task is like, as far as the events have said; `undefined` where they have not said for sure. */
-interface FlowState {
-  status: TaskStatus | undefined;
-  assignee: string | null | undefined;
-  waitingOn: TaskWaitingOn | null | undefined;
-  /** A handle; null for nobody named (outside Pier, or an old record's "a person's …"). */
-  waitingFor: string | null | undefined;
-}
 
 /** What an event does to the Task's state, besides what it says. */
 type Effect =
@@ -212,212 +180,4 @@ function readPrResult(mark: unknown): ReadEvent {
   const [repo, number] = pr.split("#");
   const url = repo !== undefined && number !== undefined ? `https://github.com/${repo}/pull/${number}` : "";
   return { about: true, changes: [{ kind: "pr", seen, pr, url }], effects: [] };
-}
-
-function apply(state: FlowState, effect: Effect): void {
-  switch (effect.kind) {
-    case "assignee":
-      state.assignee = effect.to;
-      return;
-    case "status":
-      state.status = effect.to;
-      if (effect.to !== "waiting") {
-        state.waitingOn = null;
-        state.waitingFor = null;
-      }
-      return;
-    case "waits":
-      state.status = "waiting";
-      state.waitingOn = effect.on;
-      state.waitingFor = effect.whom;
-      return;
-    case "merged":
-      return;
-    case "unknown":
-      state.status = undefined;
-      state.assignee = undefined;
-      state.waitingOn = undefined;
-      state.waitingFor = undefined;
-      return;
-  }
-}
-
-/** Who has the next move in this state. */
-export function holderOf(state: FlowState): TaskFlowHolder {
-  switch (state.status) {
-    case undefined:
-      return { kind: "unclear" };
-    case "backlog":
-      return { kind: "backlog" };
-    case "done":
-    case "canceled":
-      return { kind: state.status };
-    case "todo":
-    case "in_progress":
-      if (state.assignee === undefined) return { kind: "unclear" };
-      return state.assignee === null ? { kind: "nobody" } : { kind: "actor", handle: state.assignee };
-    case "waiting":
-      if (state.waitingOn === undefined || state.waitingFor === undefined) return { kind: "unclear" };
-      if (state.waitingOn === "external") return { kind: "outside" };
-      return state.waitingFor === null ? { kind: "person" } : { kind: "actor", handle: state.waitingFor };
-  }
-}
-
-export const sameHolder = (a: TaskFlowHolder, b: TaskFlowHolder): boolean =>
-  a.kind === b.kind && (a.kind !== "actor" || (b.kind === "actor" && a.handle === b.handle));
-
-/** A workroom event as it is read for the flow. */
-export interface FlowEvent {
-  readonly seq: number;
-  readonly at: Date;
-  /** Null when the server said it. */
-  readonly by: string | null;
-  readonly content: string;
-  readonly metadata: Record<string, unknown>;
-}
-
-/** The Task as it is now. */
-export interface FlowTask {
-  readonly status: TaskStatus;
-  readonly assignee: string | null;
-  readonly waitingOn: TaskWaitingOn | null;
-  readonly waitingFor: string | null;
-  readonly waitingSince: Date | null;
-}
-
-/** A decision recorded in `task_decisions`: written in the transaction that wrote its event, so at the same time. */
-export interface FlowDecision {
-  readonly decision: TaskDecision;
-  readonly note: string | null;
-  readonly at: Date;
-}
-
-/** The nodes and stretches of a Task's flow, and who has it now since when. */
-export function flowOf(
-  events: readonly FlowEvent[],
-  decisions: readonly FlowDecision[],
-  task: FlowTask,
-): { nodes: TaskFlowNodeDto[]; stretches: TaskFlowStretchDto[]; current: { holder: TaskFlowHolder; since: Date | null } } {
-  const read = events.map((event) => ({ event, read: readEvent(event.content, event.metadata) })).filter((each) => each.read.about);
-  // A Task starts to do or in the backlog, and its creation does not say which: the first change of status says
-  // what it was before. With none, it has been what it is since.
-  const firstStatus = read.flatMap((each) => each.read.effects).find((effect) => effect.kind === "status" || effect.kind === "unknown");
-  const state: FlowState = {
-    status: firstStatus === undefined ? task.status : firstStatus.kind === "status" ? firstStatus.from : undefined,
-    assignee: undefined,
-    waitingOn: null,
-    waitingFor: null,
-  };
-
-  const nodes: TaskFlowNodeDto[] = [];
-  const stretches: { from_seq: number; from: Date; holder: TaskFlowHolder }[] = [];
-  for (const { event, read: { changes, effects } } of read) {
-    for (const effect of effects) apply(state, effect);
-    const said = changes.map((change) => {
-      if (change.kind !== "decided") return change;
-      const recorded = decisions.find((each) => each.decision === change.decision && each.at.getTime() === event.at.getTime());
-      return recorded?.note == null ? change : { ...change, note: cut(recorded.note) };
-    });
-    if (said.length > 0) nodes.push({ seq: event.seq, at: event.at.toISOString(), by: event.by, changes: said });
-    // Before the event that made the Task, nobody knows who had it: the first stretch starts there.
-    if (stretches.length === 0 && !said.some((change) => change.kind === "created")) continue;
-    const holder = holderOf(state);
-    const last = stretches.at(-1);
-    if (last === undefined || !sameHolder(last.holder, holder)) stretches.push({ from_seq: event.seq, from: event.at, holder });
-  }
-
-  // Where it is now is the Task's own word. Where the events end somewhere else, when it changed is not known.
-  const now = holderOf({ status: task.status, assignee: task.assignee, waitingOn: task.waitingOn, waitingFor: task.waitingFor });
-  const last = stretches.at(-1);
-  let since: Date | null = task.status === "waiting" ? task.waitingSince : null;
-  if (last !== undefined && sameHolder(last.holder, now)) since ??= last.from;
-  else if (last !== undefined) last.holder = { kind: "unclear" };
-
-  return {
-    nodes,
-    stretches: stretches.map((stretch, index) => ({
-      from_seq: stretch.from_seq,
-      from: stretch.from.toISOString(),
-      to: stretches[index + 1]?.from.toISOString() ?? null,
-      holder: stretch.holder,
-    })),
-    current: { holder: now, since },
-  };
-}
-
-/**
- * The events of each workroom, in the order they were written, read in one query. The caller has made sure the reader
- * may read each workroom. What the server said has no `by`.
- */
-export async function workroomEvents(db: DbPool, workroomIds: readonly string[]): Promise<Map<string, FlowEvent[]>> {
-  const out = new Map<string, FlowEvent[]>();
-  if (workroomIds.length === 0) return out;
-  const rows = await db
-    .select({
-      room: messages.conversationId,
-      seq: messages.convSeq,
-      at: messages.createdAt,
-      by: actors.handle,
-      content: messages.content,
-      metadata: messages.metadata,
-    })
-    .from(messages)
-    .innerJoin(actors, eq(actors.id, messages.senderId))
-    .where(and(inArray(messages.conversationId, [...new Set(workroomIds)]), eq(messages.kind, "event")))
-    .orderBy(asc(messages.conversationId), asc(messages.convSeq));
-  for (const { room, ...event } of rows) {
-    const list = out.get(room) ?? [];
-    list.push({ ...event, by: event.metadata["by_server"] === true ? null : event.by });
-    out.set(room, list);
-  }
-  return out;
-}
-
-/** `GET /api/tasks/:ref/flow`: refused as `GET /api/tasks/:ref` is, for a Task the reader does not see. */
-export async function getTaskFlow(db: DbPool, reader: { readonly id: string; readonly handle: string }, reference: string, now = new Date()): Promise<TaskFlowResponse> {
-  const task = await getTask(db, reader.id, reference);
-  const events = (await workroomEvents(db, [task.workroom_conversation_id])).get(task.workroom_conversation_id) ?? [];
-  const decisions = await db
-    .select({ decision: taskDecisions.decision, note: taskDecisions.note, at: taskDecisions.decidedAt })
-    .from(taskDecisions)
-    .where(eq(taskDecisions.taskId, task.id))
-    .orderBy(asc(taskDecisions.decidedAt), asc(taskDecisions.id));
-  const flow = flowOf(
-    events,
-    decisions,
-    {
-      status: task.status,
-      assignee: task.assignee,
-      waitingOn: task.waiting_on,
-      waitingFor: task.waiting_for,
-      waitingSince: task.waiting_since === null ? null : new Date(task.waiting_since),
-    },
-  );
-  return {
-    ref: task.ref,
-    status: task.status,
-    created_at: task.created_at,
-    now: now.toISOString(),
-    origin: await originRef(db, reader, task.origin_message_id),
-    current: {
-      holder: flow.current.holder,
-      since: flow.current.since?.toISOString() ?? null,
-      waiting_on: task.waiting_on,
-      waiting_note: task.waiting_note,
-      needs: task.depends_on.filter((needed) => needed.status !== "done"),
-    },
-    nodes: flow.nodes,
-    stretches: flow.stretches,
-  };
-}
-
-/** How the reader names the message the Task came from: only one they may read (`getTask` already says null otherwise). */
-async function originRef(db: DbPool, reader: { readonly id: string; readonly handle: string }, messageId: string | null): Promise<string | null> {
-  if (messageId === null) return null;
-  const [origin] = await db
-    .select({ seq: messages.convSeq, target: targetFor(reader.id) })
-    .from(messages)
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-    .where(and(eq(messages.id, messageId), messageVisibleTo(reader.id, messages.id)));
-  return origin === undefined ? null : messageRef(origin.target, origin.seq, reader.handle.toLowerCase());
 }

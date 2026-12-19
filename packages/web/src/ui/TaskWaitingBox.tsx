@@ -11,7 +11,6 @@ import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/
 import { DANGER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm } from "./QuestionCardForm.tsx";
-import { openMentionsInLinks } from "./openMentions.ts";
 import { ReferencesChip } from "./References.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
@@ -228,7 +227,7 @@ export function TaskWaitingBox({
           >
             {task.title}
           </h2>
-          {phone && <ReferencesChip refText={task.ref} compact onOpen={() => openMentionsInLinks(task.ref)} />}
+          {phone && <ReferencesChip refText={task.ref} compact />}
         </div>
       )}
       {!controlsOnly && (
@@ -396,7 +395,8 @@ export function TaskWaitingBox({
         board
           ? "text-sm"
           : variant === "dock"
-          ? "max-h-[45%] shrink-0 overflow-y-auto border-t border-signal-200/70 bg-signal-50/60 px-4 py-3 text-sm dark:border-signal-900/60 dark:bg-signal-950/30"
+          ? // Under All context, whose height follows what it holds on a wide screen: a share of the window, not of the view.
+            "max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 overflow-y-auto border-t border-signal-200/70 bg-signal-50/60 px-4 py-3 text-sm dark:border-signal-900/60 dark:bg-signal-950/30"
           : phone
           ? // Open, it takes under half the height, its head stays put and the rest scrolls: the messages keep the other half.
             "flex max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 flex-col border-b border-signal-200/70 bg-signal-50/45 text-sm text-ink-900 dark:border-signal-900/60 dark:bg-signal-950/25 dark:text-ink-100"

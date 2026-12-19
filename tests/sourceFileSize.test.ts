@@ -26,9 +26,6 @@ const MAX_SOURCE_LINES = 800;
  * so they do not grow unchecked. Keep sorted by repository-relative path.
  */
 const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
-  // T-897: a Task made from a Doc (`from_doc`, `appended_to`) is part of the Tasks' wire types.
-  // T-1021: `quiet_since`, so the Board waits for Pier's check-in as the server does.
-  "packages/shared/src/protocol/tasks.ts": 811,
   // T-649: Claude's login gate, and passing account requests and `account_switched` on; the work lives in runtime/runtimeAccounts.ts.
   // T-737: a paused daemon tells the server what it drains for (`runner:drain`).
   // T-753: `runner:ready` names the Runs whose start is still being handled.
@@ -95,12 +92,13 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-410: `saved` among the places a phone's "More" menu holds.
   "packages/web/src/sidebar.ts": 971,
   // T-212: the Doc's "Referenced in" (References.tsx).
-  // T-627: its "Mentioned in N places" opens its Map at that list.
+  // T-627: its "Mentioned in N places" (the Map that list opened in went in T-1210).
   // T-721: the new comment moved to DocCommentComposer.tsx and DocSelectionComments.tsx, so the cap came down.
   // T-897: a New Task from the Doc (DocNewTask.tsx) is wired in with four lines.
   // T-928: the import of the avatar shown with a comment's author.
   // The comment a reader opened from its mark stays marked in the text and the pane (T-1127); the marking itself is in useCommentPassageMarks.ts.
-  "packages/web/src/ui/DocPage.tsx": 1805,
+  // T-1210: the Map went, so the cap came down.
+  "packages/web/src/ui/DocPage.tsx": 1779,
   "packages/web/src/ui/DocPublicPreview.tsx": 850,
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.

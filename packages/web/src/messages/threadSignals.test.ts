@@ -13,7 +13,6 @@ import {
   resolveThreadCounts,
   summarizeChannelHeaderThreadWork,
   replyBarAvatars,
-  summarizeChannelHeaderUnreadThreads,
   threadWorkNotOnAvatars,
 } from "./threadSignals.ts";
 
@@ -302,7 +301,7 @@ describe("activeThreadRunsBySeq & summarizeChannelHeaderThreadWork", () => {
     const single = activeThreadRunsBySeq("#ops", runs);
     expect(summarizeChannelHeaderThreadWork(single)).toEqual({
       href: "#/c/ops%3A12",
-      text: "@bighead in #ops:12",
+      text: "@bighead in #12",
       label: "@bighead is working in #ops:12",
     });
 
@@ -314,7 +313,7 @@ describe("activeThreadRunsBySeq & summarizeChannelHeaderThreadWork", () => {
     expect([...dmBySeq.keys()]).toEqual([18]);
     expect(summarizeChannelHeaderThreadWork(dmBySeq)).toEqual({
       href: "#/dm/pick%3A18",
-      text: "@pick in @pick:18",
+      text: "@pick in #18",
       label: "@pick is working in @pick:18 (Checking token scope)",
     });
   });
@@ -344,71 +343,6 @@ describe("threadWorkNotOnAvatars (T-948)", () => {
     expect(threadWorkNotOnAvatars(working, new Set())).toBe(working);
     expect(threadWorkNotOnAvatars(working, new Set(["v50"]))).toBe(working);
     expect(threadWorkNotOnAvatars(undefined, new Set(["max"]))).toBeUndefined();
-  });
-});
-
-describe("summarizeChannelHeaderUnreadThreads", () => {
-  it("prioritizes @mentioned threads, excludes the currently open thread, and caps unread sums cleanly", () => {
-    const empty = new Map();
-    expect(summarizeChannelHeaderUnreadThreads("#dev", empty)).toBeNull();
-
-    const single = new Map([
-      [42, { unread: 2, unread_capped: false, mentioned: false, topic: "检查 API 向后兼容" }],
-    ]);
-    expect(summarizeChannelHeaderUnreadThreads("#dev", single)).toEqual({
-      threadCount: 1,
-      unreadCount: 2,
-      unreadCapped: false,
-      mentioned: false,
-      nextSeq: 42,
-      href: "#/c/dev%3A42",
-      text: "2 unread",
-      label: "#dev:42 — 检查 API 向后兼容 (2 unread)",
-    });
-    // Suppresses when `#dev:42` is actively open beside the channel.
-    expect(summarizeChannelHeaderUnreadThreads("#dev", single, 42)).toBeNull();
-
-    const multiple = new Map([
-      [120, { unread: 4, unread_capped: false, mentioned: false, topic: "Newer ordinary thread" }],
-      [85, { unread: 98, unread_capped: false, mentioned: true, topic: "Older @mentioned thread" }],
-    ]);
-    expect(summarizeChannelHeaderUnreadThreads("#dev", multiple)).toEqual({
-      threadCount: 2,
-      unreadCount: 99,
-      unreadCapped: true,
-      mentioned: true,
-      nextSeq: 85,
-      href: "#/c/dev%3A85",
-      text: "2 unread threads",
-      label: "2 unread threads in #dev (99+ unread, you are mentioned) — open #dev:85",
-    });
-    // Once `#dev:85` is opened, the pill immediately shifts to the remaining unread thread `#dev:120`.
-    expect(summarizeChannelHeaderUnreadThreads("#dev", multiple, 85)).toEqual({
-      threadCount: 1,
-      unreadCount: 4,
-      unreadCapped: false,
-      mentioned: false,
-      nextSeq: 120,
-      href: "#/c/dev%3A120",
-      text: "4 unread",
-      label: "#dev:120 — Newer ordinary thread (4 unread)",
-    });
-
-    // Supports DM threads (`@pick:18`) with the same unread summary pill.
-    const dmUnread = new Map([
-      [18, { unread: 2, unread_capped: false, mentioned: false, topic: "Token scope follow-up" }],
-    ]);
-    expect(summarizeChannelHeaderUnreadThreads("@pick", dmUnread)).toEqual({
-      threadCount: 1,
-      unreadCount: 2,
-      unreadCapped: false,
-      mentioned: false,
-      nextSeq: 18,
-      href: "#/dm/pick%3A18",
-      text: "2 unread",
-      label: "@pick:18 — Token scope follow-up (2 unread)",
-    });
-    expect(summarizeChannelHeaderUnreadThreads("@pick", dmUnread, 18)).toBeNull();
   });
 });
 

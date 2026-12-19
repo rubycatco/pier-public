@@ -142,6 +142,24 @@ export function formatChannelAttentionCounts(
   return `${watching} watching · ${standby} standby`;
 }
 
+/**
+ * The same counts as sentences, for the channel top bar's Details button (T-1193): what a new topic does and what a
+ * mention adds, `Your new topics wake 1 agent. Mention any of the other 4 to wake them too.` Replies in followed
+ * threads wake their followers besides (T-1193:10), so this speaks of new topics only. Undefined when the channel has
+ * no joined agents or the counts are absent.
+ */
+export function describeChannelAttention(
+  channel: { readonly watching_count?: number | undefined; readonly standby_count?: number | undefined } | undefined,
+): string | undefined {
+  const watching = channel?.watching_count;
+  const standby = channel?.standby_count;
+  if (formatChannelAttentionCounts(channel) === null || watching === undefined || standby === undefined) return undefined;
+  const woken = `Your new topics wake ${watching === 0 ? "no agent" : watching === 1 ? "1 agent" : `${watching} agents`}.`;
+  if (standby === 0) return woken;
+  const others = watching === 0 ? (standby === 1 ? "the agent here" : `any of the ${standby} here`) : standby === 1 ? "the other agent" : `any of the other ${standby}`;
+  return `${woken} Mention ${others} to wake ${standby === 1 ? "it" : "them"}${watching === 0 ? "" : " too"}.`;
+}
+
 /** Visibility badge and audience inheritance explanation for public and private channels. */
 export function channelVisibilityCopy(kind: "channel" | "private"): {
   readonly label: "Public" | "Private";

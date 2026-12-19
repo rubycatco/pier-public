@@ -1,6 +1,6 @@
 ---
 title: A Task's git worktree
-description: Where pier task workspace puts a Task's checkout, which commit it starts from, how a repo label starts the Task's sessions there, and how an open pull request keeps the Task from being done.
+description: Where pier task workspace puts a Task's checkout, which commit it starts from, why the main checkout is read-only and git stash refused, how a repo label starts the Task's sessions there, and how an open pull request keeps the Task from being done.
 ---
 
 # A Task's git worktree
@@ -20,6 +20,14 @@ pier task workspace ~/path/to/repo
 - An existing worktree or branch is reused as it is: if the default branch moved since, rebase.
 - It is a new checkout: only what git tracks. Install dependencies yourself; untracked files such as `.env` are not there.
 - Outside a Task's session it is refused (`WORKSPACE_UNAVAILABLE`); in any other session, change no files in a repository: make a Task for the change.
+
+## The main checkout is read-only
+
+On macOS, in the sandbox Claude Code and Codex start in (`pier manual sessions`), the main checkout of every repository with a Task worktree on this machine cannot be changed: writing, adding or removing its files, and git commands that move its HEAD, index or branch (`checkout`, `switch`, `reset`, `pull`, `commit`), get "Operation not permitted". Reading it and `git fetch` work, and so does everything in a Task's worktree: git keeps worktrees, objects and branches in the main checkout's `.git`, which stays writable.
+
+- `git stash` is refused in every worktree, as all of a repository's worktrees share one stash list: "Cannot save the current status", and your changes stay where they were. Put work aside with a commit on your branch, or `git diff > file`. `git stash pop` on an entry already there puts it in your files, then fails to drop it (exit 1): do not run it again.
+- Give a worktree its own directories for what tools write, such as `node_modules`: one linked to the main checkout's is refused too.
+- A repository is covered from the first session after its first Task worktree here. Not covered: `pier bg` processes, a person's terminal, other runtimes, Linux. It guards against slips: plumbing such as `git update-ref` still gets through, and so does `git reset --soft` where `core.logAllRefUpdates` is off.
 
 ## Starting in the worktree (`repo` label)
 

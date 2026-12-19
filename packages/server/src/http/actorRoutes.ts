@@ -64,6 +64,6 @@ export function serveActors(
     c.json(await getAgentUsage(db, c.var.actor, c.req.param("handle"), { period: c.req.query("period"), group: c.req.query("group") }, now())),
   );
   app.get("/api/usage", async (c) =>
-    c.json(await getWorkspaceUsage(db, c.var.actor, { period: c.req.query("period"), tz: c.req.query("tz"), ending: c.req.query("ending") }, now())),
+    c.json(await getWorkspaceUsage(db, c.var.actor, { period: c.req.query("period"), tz: c.req.query("tz") }, now())),
   );
 }

@@ -18,23 +18,21 @@ import {
   isMentionRequest,
   listsUnreadThreads,
   stepActivityTarget,
-  UNREAD_THREADS_FILTER,
   unreadThreadRows,
   withReadReports,
   type ActivityFilter,
   type ActivityKindFilter,
 } from "../activityFeed.ts";
-import { buildHarbourWatchLog, type HarbourWatchLog } from "../harbourWatch.ts";
+import { buildHarbourWatchLog } from "../harbourWatch.ts";
 import { buildActivityRows, canConfirmNoRequests, countRequests } from "../liveActivity.ts";
 import { withoutReopenedReports } from "../messages/taskReports.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
 import { openFrom } from "../backTo.ts";
-import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick, navigateHash, THREADS_HASH } from "../routes.ts";
+import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
 
 import {
-  Avatar,
   BackLink,
   HEADER,
   Icon,
@@ -54,11 +52,10 @@ import { ActivityLaterRowSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { messageOf, useActivity, useDisplayTimeZone, useDocInbox, useNow, useSession, useThreadInbox } from "./session.ts";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { useReadReports } from "./TaskReports.tsx";
+import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
 
 export interface ActivityProps {
   readonly taskRef?: string | undefined;
-  /** Opened as the sidebar's Threads entry (`#/activity?kind=thread`): the unread threads, newest reply first. */
-  readonly threads?: boolean | undefined;
 }
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
@@ -71,35 +68,11 @@ const KIND_FILTER_OPTIONS: readonly { readonly value: ActivityKindFilter; readon
   { value: "doc", label: "Docs" },
 ];
 
-const MAX_AVATARS = 4;
-
-function WorkingAgents({ log }: { readonly log: HarbourWatchLog }) {
-  const overflow = log.atWorkCount - MAX_AVATARS;
-  return (
-    <ul aria-label="Agents at work" data-harbour-watch-log="banner" className="ml-auto flex shrink-0 items-center gap-1 sm:gap-1.5">
-      {log.critters.filter((agent) => agent.state === "at_work").map((agent) => (
-        <li
-          key={agent.handle}
-          title={agent.label}
-          data-watch-critter={agent.handle}
-          data-watch-state={agent.state}
-          className="relative inline-flex rounded-md ring-1 ring-ink-100 dark:ring-ink-800"
-        >
-          <Avatar handle={agent.handle} agent size="tiny" seed={agent.avatarSeed} />
-          <span aria-hidden className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-working ring-2 ring-white dark:ring-ink-950" />
-          <span className="sr-only">{agent.label}</span>
-        </li>
-      ))}
-      {overflow > 0 && <li className="pl-2 text-xs text-ink-500 tabular-nums">+{overflow}</li>}
-    </ul>
-  );
-}
-
 /**
  * What waits on the reader comes first; below it, what is new, by calendar day. Where each Task stands is the
  * Board's to show (T-547).
  */
-export function Activity({ taskRef, threads = false }: ActivityProps) {
+export function Activity({ taskRef }: ActivityProps) {
   const activity = useActivity();
   const { sources, actors: actorsQuery, runs: runsQuery, open, waiting, inbox, inboxError, wakes } = useLiveWork();
   const checkOlderDocs = activity.hasNextPage && (activity.data?.pages[0]?.docs?.needs_me ?? 0) > 0;
@@ -108,27 +81,15 @@ export function Activity({ taskRef, threads = false }: ActivityProps) {
   const nowMs = useNow(true, 60_000);
   const { show, detail, open: hasRightPane } = usePane();
   const selected = taskRef ?? (detail?.kind === "doc" ? detail.ref : detail?.target);
-  const baseHash =
-    typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : threads ? THREADS_HASH : ACTIVITY_HASH;
+  const baseHash = typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : ACTIVITY_HASH;
 
   const { api, me } = useSession();
   // Coming back from a page a row opened on a phone: the same filter, scroll position and row.
   const [returning] = useState(() => returningActivity(api));
   const pendingReturn = useRef(returning);
-  const [filter, setFilter] = useState<ActivityFilter>(
-    pendingReturn.current?.filter ?? (threads ? UNREAD_THREADS_FILTER : DEFAULT_ACTIVITY_FILTER),
-  );
-  // The sidebar's Threads entry and Activity's own Threads filter name the same view, and the address says which:
-  // following the entry selects the filter, and choosing a filter here puts the address in step (T-655).
-  useEffect(() => {
-    setFilter((current) =>
-      threads ? (current.kind === "thread" ? current : UNREAD_THREADS_FILTER) : current.kind === "thread" ? { ...current, kind: "all" } : current,
-    );
-  }, [threads]);
-  const chooseKind = (kind: ActivityKindFilter) => {
-    setFilter((current) => ({ ...current, kind }));
-    if (baseHash !== INBOX_HASH && (kind === "thread") !== threads) navigateHash(kind === "thread" ? THREADS_HASH : ACTIVITY_HASH, "replace");
-  };
+  const [filter, setFilter] = useState<ActivityFilter>(pendingReturn.current?.filter ?? DEFAULT_ACTIVITY_FILTER);
+  // The sidebar's Threads entry has its own page since T-1213; this filter stays Activity's.
+  const chooseKind = (kind: ActivityKindFilter) => setFilter((current) => ({ ...current, kind }));
   const unreadThreads = listsUnreadThreads(filter);
   const threadInbox = useThreadInbox();
   const listRef = useRef<HTMLDivElement>(null);

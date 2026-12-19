@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { QueuedWakeDto, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
 import { ballOf } from "./ball.ts";
 import { arrangeBoard, cardFor, type TaskCard } from "./board.ts";
-import { boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources } from "./boardDecisions.ts";
+import { boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, sourcesInOrder } from "./boardDecisions.ts";
 import { describeTaskActivity } from "../runs/activity.ts";
 import { boardOverview } from "./boardOverview.ts";
 import { arrangeDesk } from "./desk.ts";
@@ -53,6 +53,29 @@ describe("Board decisions", () => {
       ["Example/repo#42", "open"], ["example/other#3", undefined], ["Example/deploy#2", "merged"],
     ]);
     expect(nestedSources(all, [Array.from({ length: 20 }, (_, i) => `D-${i + 1}`).join(" ")], "T-1", "tao")).toHaveLength(12);
+  });
+
+  it("opens the messages of this Task the request names first, the asker's before a reviewer's answer, and the rest as found", () => {
+    const request = task(1, {
+      waiting_by: "sam",
+      waiting_note: "Merge PR #5? It changes the runner, so D-2 §1 needs your yes. The plan was reviewed (T-1:7), the code is in T-1:8, the fix in T-1:12. See also #dev:40 and T-9.",
+    });
+    const direct = requestSources(request, "tao");
+    expect(direct.map(({ key }) => key)).toEqual(["D-2 §1", "T-1:7", "T-1:8", "T-1:12", "#dev:40", "T-9"]);
+    const all = nestedSources(direct, ["T-1:3 D-8"], "T-1", "tao");
+    const order = (senders: [string, string | null | undefined][], asker: string | null = "sam") =>
+      sourcesInOrder(all, "T-1", asker, new Map(senders)).map(({ key }) => key);
+    const read: [string, string | null | undefined][] = [["T-1:7", "linus"], ["T-1:8", "sam"], ["T-1:12", "Sam"], ["#dev:40", "sam"]];
+    expect(order(read)).toEqual(["T-1:8", "T-1:12", "T-1:7", "D-2 §1", "#dev:40", "T-9", "T-1:3", "D-8"]);
+    // Until a message is read it keeps its place among the asker's; one that cannot be read goes after them.
+    expect(order([["T-1:7", undefined], ["T-1:8", "sam"], ["T-1:12", null]])).toEqual(["T-1:7", "T-1:8", "T-1:12", "D-2 §1", "#dev:40", "T-9", "T-1:3", "D-8"]);
+    expect(order(read, null)).toEqual(["T-1:7", "T-1:8", "T-1:12", "D-2 §1", "#dev:40", "T-9", "T-1:3", "D-8"]);
+    // A request that names none of its Task's messages keeps the order it names things in, also once a cited message
+    // has loaded and names one of them: it joins the end, and the open tab stays (tibo, T-1208:7).
+    const elsewhere = requestSources(task(1, { waiting_note: "Pick a layout: T-16, #dev:593 and T-22 show both." }), "tao");
+    expect(sourcesInOrder(elsewhere, "T-1", "sam", new Map()).map(({ key }) => key)).toEqual(["T-16", "#dev:593", "T-22"]);
+    const loaded = nestedSources(elsewhere, ["The two drafts are in T-1:7."], "T-1", "tao");
+    expect(sourcesInOrder(loaded, "T-1", "sam", new Map([["#dev:593", "sam"]])).map(({ key }) => key)).toEqual(["T-16", "#dev:593", "T-22", "T-1:7"]);
   });
 });
 

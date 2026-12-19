@@ -1,6 +1,6 @@
 /**
  * The cases every reading of whose move a Task is, and Pier's check-in, are tested against (T-1028): for each, what
- * every page says (`ballPlace` through the web's cards, desk, By work, Today and activity rows) and, on its own, what
+ * every page says (`ballPlace` through the web's cards, desk, By work and activity rows) and, on its own, what
  * the server's check-in pass writes at the same moment (tasks/checkIn.realPg.test.ts). For tests only: it is not
  * exported from the protocol's entry.
  *

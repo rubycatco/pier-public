@@ -7,7 +7,7 @@
 
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
-import { parseRef, type LinkPrDto, type MessageDto } from "@pier/shared/protocol";
+import { parseRef, type LinkPrDto, type MessageDto, type TaskStatus } from "@pier/shared/protocol";
 
 import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
 import { extractDocOutline } from "../docs/toc.ts";
@@ -16,10 +16,9 @@ import { REF_PREVIEW_UNAVAILABLE, type PreviewMessage } from "../messages/refPre
 import { hashForDoc, hashForRef, hashForTarget } from "../routeHash.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { sectionText, type CitedItem } from "../tasks/decisionContext.ts";
-import { CHIP, Icon, LINK, TONE } from "./bits.tsx";
-import { HandleAvatar, ToneDot, TONE_OF_STATUS } from "./mapBits.tsx";
+import { Avatar, CHIP, Icon, LINK, TONE } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
-import { useDoc, useSession, useTask } from "./session.ts";
+import { useActors, useDoc, useSession, useTask } from "./session.ts";
 import { Who, WhoText } from "./Who.tsx";
 
 export const MUTED = "text-ink-500 dark:text-ink-400";
@@ -103,6 +102,26 @@ function Clamped({ children }: { readonly children: ReactNode }) {
   );
 }
 
+/** A Task's status as a dot: blue while an agent has it, amber while it waits for a person, green once done. */
+const STATUS_DOT: Record<TaskStatus, string> = {
+  in_progress: "bg-sky-600 dark:bg-sky-400",
+  waiting: "bg-amber-500 dark:bg-amber-400",
+  done: "bg-emerald-600 dark:bg-emerald-400",
+  todo: "bg-ink-300 dark:bg-ink-600",
+  backlog: "bg-ink-300 dark:bg-ink-600",
+  canceled: "bg-ink-300 dark:bg-ink-600",
+};
+
+/** Someone's avatar by handle, round for people and square for agents, as everywhere else. */
+function HandleAvatar({ handle }: { readonly handle: string }) {
+  const actor = useActors().data?.actors.find((each) => each.handle === handle);
+  return (
+    <span title={`@${handle}`} className="inline-flex shrink-0">
+      <Avatar handle={handle} agent={actor?.kind === "agent"} size="icon" seed={actor?.avatar_seed} />
+    </span>
+  );
+}
+
 /** One cited message, whole. `found` is undefined while it loads, null when it cannot be read. */
 export function CitedMessageCard({ item, found, full = false }: { readonly full?: boolean; readonly item: Extract<CitedItem, { kind: "message" }>; readonly found: MessageDto | null | undefined }) {
   const { me } = useSession();
@@ -138,7 +157,7 @@ export function CitedTaskCard({ item }: { readonly item: Extract<CitedItem, { ki
     <div className={CARD} data-cited={item.label}>
       <CardHead label={item.label} href={hashForTarget(task.ref)}>
         <span className="inline-flex items-center gap-1 text-ink-600 dark:text-ink-300">
-          <ToneDot tone={TONE_OF_STATUS[task.status]} />
+          <span aria-hidden="true" className={`inline-block size-2 shrink-0 rounded-full ${STATUS_DOT[task.status]}`} />
           <WhoText text={statusLabel(task)} />
         </span>
         {task.assignee !== null && <Who handle={task.assignee} className={MUTED} />}

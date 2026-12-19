@@ -5,7 +5,7 @@
 
 import { useState } from "react";
 
-import { hashForBoard, hashForDocLinks, switchViewOnClick } from "../routes.ts";
+import { hashForBoard } from "../routes.ts";
 import { decisionsLabel, outcomeLine, outcomeSummary, OUTCOME_ROWS_SHOWN, waitsLabel, type OutcomeRow } from "@pier/shared/protocol";
 import { CHIP, REF, TONE } from "./bits.tsx";
 import { formatFullDateTime } from "../time.ts";
@@ -77,18 +77,9 @@ export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
         <h2 className="text-xs font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300">Progress</h2>
-        <span className="flex gap-3">
-          <PlaceLink href={hashForBoard(undefined, docRef)} className={`text-xs ${MUTED} underline underline-offset-2 hover:text-ink-800 dark:hover:text-ink-100`}>
-            Board
-          </PlaceLink>
-          <a
-            href={hashForDocLinks(docRef)}
-            onClick={switchViewOnClick(hashForDocLinks(docRef))}
-            className={`text-xs ${MUTED} underline underline-offset-2 hover:text-ink-800 dark:hover:text-ink-100`}
-          >
-            Map
-          </a>
-        </span>
+        <PlaceLink href={hashForBoard(undefined, docRef)} className={`text-xs ${MUTED} underline underline-offset-2 hover:text-ink-800 dark:hover:text-ink-100`}>
+          Board
+        </PlaceLink>
       </div>
       <p data-outcome-line className="mt-0.5 text-sm text-ink-800 dark:text-ink-100">
         {outcomeLine(summary)}

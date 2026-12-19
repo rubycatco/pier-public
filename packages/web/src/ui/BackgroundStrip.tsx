@@ -28,7 +28,7 @@ const STANDING: Readonly<Record<BackgroundTone, string>> = {
 
 /**
  * Whether what is in `box` can be read now: the page is in view, no panel lies over it, and it takes up room, which
- * the conversation beneath an open thread on a phone, or behind a Task's Map, does not.
+ * the conversation beneath an open thread on a phone does not.
  */
 function useOnScreen(box: HTMLElement | null): boolean {
   const visible = usePageVisible();

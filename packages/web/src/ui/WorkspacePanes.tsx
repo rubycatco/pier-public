@@ -64,6 +64,13 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     visit(next, inside, review?.startsWith("D-") ? { activityComments: review, fromActivity: base } : undefined);
   }, [base, visit]);
 
+  const step = useCallback((href: string) => {
+    const next = paneHref(base, href);
+    if (!next || next === location.hash) return;
+    const owned = history.state?.pierPane === location.hash;
+    navigateHash(next, "replace", { ...history.state, ...(owned ? { pierPane: next } : {}) });
+  }, [base]);
+
   useLayoutEffect(() => {
     const prev = last.current;
     last.current = route;
@@ -82,8 +89,8 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   }, [route, base, open, close]);
 
   const context = useMemo(() => ({
-    ...route, floating, docked, maximized, setDocked, setMaximized, show, close,
-  }), [route, floating, docked, maximized, show, close]);
+    ...route, floating, docked, maximized, setDocked, setMaximized, show, step, close,
+  }), [route, floating, docked, maximized, show, step, close]);
 
   const pressed = useRef<EventTarget | null>(null);
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -93,7 +100,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     if (link) {
       const href = link.getAttribute("href")!;
       const kind = link.dataset.paneLink;
-      if (kind !== undefined && (kind === "thread" || kind === "today" || wide) && paneHref(base, href)) {
+      if (kind !== undefined && (kind === "thread" || wide) && paneHref(base, href)) {
         event.preventDefault();
         show(href, link);
       }
@@ -112,15 +119,15 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const onToggleMaximize = () => setMaximized((now) => !now);
   const shell = { maximized, onToggleMaximize, onClose: close };
   const source = placeFromHash(base);
-  const supportsPanes = source && ["today", "activity", "board", "conversation", "doc", "manage"].includes(source.kind);
-  const backLabel = source?.kind === "today" ? "Back to Today" : source?.kind === "board" ? "Back to Board"
-    : source?.kind === "activity" ? "Back to Activity" : source?.kind === "conversation" ? `Back to ${source.target}`
+  const supportsPanes = source && ["activity", "board", "conversation", "doc", "manage"].includes(source.kind);
+  const backLabel = source?.kind === "board" ? "Back to Board"
+    : source?.kind === "activity" ? (source.threads ? "Back to Threads" : "Back to Activity") : source?.kind === "conversation" ? `Back to ${source.target}`
     : "Back to Doc";
   const href = detail?.kind === "doc" ? hashForDoc(detail.ref, detail.section, detail.heading) : detail ? withMessage(hashForTarget(detail.target), detail.message) : "";
   const title = detail?.kind === "doc" ? detail.ref : detail?.target ?? "";
   const isThread = detail?.kind === "conversation" && threadOf(detail.target) !== undefined;
   const conversation = detail?.kind === "conversation" && (
-    <Conversation key={detail.target} target={detail.target} taskView={detail.view ?? "conversation"} focusMessage={detail.message} asDetail />
+    <Conversation key={detail.target} target={detail.target} focusMessage={detail.message} asDetail />
   );
 
   const workspace = supportsPanes ? (
@@ -133,7 +140,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
         }}
         onClick={onClick}
       >
-        {source.kind === "today" || source.kind === "conversation" || source.kind === "manage" ? children : (
+        {source.kind === "conversation" || source.kind === "manage" ? children : (
           <div ref={keepScroll} className={`min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>{children}</div>
         )}
         {task && (

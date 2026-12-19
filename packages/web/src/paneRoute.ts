@@ -9,19 +9,7 @@ type Destination = Extract<Place, { kind: "doc" | "conversation" }>;
 
 export type ManagePane = { readonly kind: "computer" | "limits" | "agent"; readonly id: string };
 
-export type TodayPanel = "week" | "usage" | "requests" | "computers" | "done" | "merged" | "moving" | `hour-${number}`;
-
-export const todayPaneHash = (base: string, panel: TodayPanel) => withField(base, "pane", panel);
-
-function todayPanel(value: string | null): TodayPanel | undefined {
-  if (value && /^(?:week|usage|requests|computers|done|merged|moving|hour-(?:[0-9]|1[0-9]|2[0-4]))$/.test(value)) {
-    return value as TodayPanel;
-  }
-  return undefined;
-}
-
 export interface PaneRoute {
-  readonly today?: TodayPanel;
   readonly manage?: ManagePane;
   /** Where closing a directly opened link leads. */
   readonly base: string;
@@ -67,16 +55,11 @@ export function paneRoute(hash: string): PaneRoute {
   const { path, query } = splitHashQuery(hash);
   const params = new URLSearchParams(query);
   const place = placeFromHash(hash);
-  const field = params.get("pane");
-  const today = place?.kind === "today" && todayPanel(field);
-  if (place?.kind === "manage" || (place?.kind === "today" && (today || managePane(field)))) {
-    const manage = managePane(field);
-    return {
-      base: withField(hash, "pane", undefined), open: Boolean(manage || today), ...(today && { today }),
-      detail: undefined, task: undefined, ...(manage && { manage }),
-    };
+  if (place?.kind === "manage") {
+    const manage = managePane(params.get("pane"));
+    return { base: withField(hash, "pane", undefined), open: Boolean(manage), detail: undefined, task: undefined, ...(manage && { manage }) };
   }
-  const supported = place?.kind === "today" || place?.kind === "board" || place?.kind === "activity" || place?.kind === "conversation" ||
+  const supported = place?.kind === "board" || place?.kind === "activity" || place?.kind === "conversation" ||
     place?.kind === "doc";
   const task = supported && "taskRef" in place ? place.taskRef : undefined;
   const native = place?.kind === "conversation" && (place.details || threadOf(place.target) !== undefined);
@@ -84,7 +67,7 @@ export function paneRoute(hash: string): PaneRoute {
   const base = place?.kind === "conversation" && (native || task)
     ? hashForTarget(streamOf(place.target))
     : task ? (place?.kind === "board" ? hashForBoard(undefined, boardScope(place), place.home) : path) : detail ? withField(hash, "pane", undefined) : hash;
-  if (detail?.kind === "conversation" && TASK_REF_PATTERN.test(detail.target) && !detail.message && detail.view === undefined) {
+  if (detail?.kind === "conversation" && TASK_REF_PATTERN.test(detail.target) && !detail.message) {
     return { base, task: detail.target.toUpperCase(), detail: undefined, open: true };
   }
   return { base, task, detail, open: Boolean(native || task || detail) };
@@ -93,21 +76,15 @@ export function paneRoute(hash: string): PaneRoute {
 /** Keep the existing Task and thread links wherever the source page already understands them. */
 export function paneHref(base: string, href: string): string | undefined {
   const source = placeFromHash(base);
-  if (source?.kind === "today" && placeFromHash(href)?.kind === "today") {
-    const { manage, today } = paneRoute(href);
-    if (manage) return managePaneHash(base, manage.kind, manage.id);
-    if (today) return todayPaneHash(base, today);
-    return undefined;
-  }
   if (source?.kind === "manage") {
     const panel = paneRoute(href).manage;
     return panel ? managePaneHash(base, panel.kind, panel.id) : undefined;
   }
   const target = destination(href.startsWith("#/") ? href.slice(1) : null);
-  if (!target || !source || !["today", "board", "activity", "doc", "conversation"].includes(source.kind)) return undefined;
+  if (!target || !source || !["board", "activity", "doc", "conversation"].includes(source.kind)) return undefined;
   if (target.kind === "conversation") {
     const ref = target.target;
-    if (TASK_REF_PATTERN.test(ref) && target.message === undefined && target.view === undefined) {
+    if (TASK_REF_PATTERN.test(ref) && target.message === undefined) {
       if (source.kind === "board") return hashForBoard(ref, boardScope(source), source.home);
       if (source.kind === "activity") return hashForActivity(ref, base);
       if (source.kind === "conversation" && source.target.startsWith("#")) return hashForChannelTask(source.target, ref);

@@ -1,11 +1,9 @@
 /**
- * "All context" for a request (T-691): a near-full-screen view over the page with everything needed to approve,
- * decline or answer it. The request whole; each message, Task, Doc section and pull request it cites, opened
- * (`DecisionContextCards.tsx`); where the Task is now and what it connects to (the Map's parts, T-679); and the same
- * controls as the card, docked at the bottom, so the decision is made without going back.
- *
- * Side by side (T-691, the owner's pick): what is asked and cited on the left, the Task's place on the right; a
- * narrow screen reads them top to bottom.
+ * "All context" for a request (T-691): a view over the page with everything needed to approve, decline or answer
+ * it. The request whole; each message, Task, Doc section and pull request it cites, opened
+ * (`DecisionContextCards.tsx`); and the same controls as the card, docked at the bottom, so the decision is made
+ * without going back. Where the Task is now and what it connects to went with the Map (T-1210); since then the view is
+ * one column, as tall as what it holds on a wide screen and the whole screen on a phone.
  */
 
 import { Dialog } from "@base-ui/react/dialog";
@@ -18,17 +16,14 @@ import { Markdown } from "../messages/Markdown.tsx";
 import { previewedMessage } from "../messages/refPreview.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { citedItems, type CitedItem } from "../tasks/decisionContext.ts";
-import { linkStory } from "../tasks/linkStory.ts";
 import { waitingHeading } from "../tasks/waitingPrompt.ts";
 import { ICON_BUTTON, Icon, OUTLINE_BUTTON } from "./bits.tsx";
 import { CitedMessageCard, CitedOtherCard, messageQuery, MUTED, SECTION_TITLE } from "./DecisionContextCards.tsx";
 import { SURFACE } from "./kit.tsx";
-import { StoryMap, StoryMentions, type Produced } from "./LinkStoryMap.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useSession, useTask } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { useTaskActions } from "./TaskPanel.tsx";
-import { TaskNow } from "./TaskNow.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { WhoText } from "./Who.tsx";
 
@@ -67,21 +62,6 @@ function RequestCard({ task }: { readonly task: TaskDto }) {
   );
 }
 
-/** What the Task links to, as its Map draws it, without the Map's folds. */
-function Connections({ taskRef, task, links }: { readonly taskRef: string; readonly task: TaskDto; readonly links: ReturnType<typeof useLinks> }) {
-  if (links.data === undefined) return <p className={`text-sm ${MUTED}`}>{links.error === null ? "Loading…" : "The links could not be read."}</p>;
-  const story = linkStory(links.data);
-  const middle = story.center;
-  const produced: Produced | undefined =
-    middle?.kind === "task" ? { prs: middle.prs, result: task.result?.summary.split("\n").find((line) => line.trim() !== "") ?? null } : undefined;
-  return (
-    <div data-decision-map={taskRef} className="flex min-w-0 flex-col gap-4">
-      <StoryMap story={story} produced={produced} centerKind="task" />
-      <StoryMentions story={story} centerKind="task" />
-    </div>
-  );
-}
-
 function useLinks(taskRef: string) {
   const { api } = useSession();
   return useQuery({ queryKey: ["links", taskRef], queryFn: () => api.links(taskRef), refetchInterval: 60_000 });
@@ -97,47 +77,36 @@ function knownPrs(links: ReturnType<typeof useLinks>["data"]): ReadonlyMap<strin
   return known;
 }
 
-function SideBySide({
+/** What is asked, then what it cites, top to bottom. */
+function Context({
   task,
   messages,
   reads,
   others,
   prs,
-  links,
 }: {
   readonly task: TaskDto;
   readonly messages: readonly MessageItem[];
   readonly reads: ReadonlyMap<string, MessageDto | null | undefined>;
   readonly others: readonly OtherItem[];
   readonly prs: ReadonlyMap<string, LinkPrDto>;
-  readonly links: ReturnType<typeof useLinks>;
 }) {
   const cited = messages.length + others.length;
   return (
-    <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1fr)_minmax(20rem,28rem)] xl:grid-cols-[minmax(0,1fr)_minmax(24rem,34rem)]">
-      <div className="flex min-w-0 flex-col gap-5">
-        <Section title="The request">
-          <RequestCard task={task} />
+    <div className="flex min-w-0 flex-col gap-5">
+      <Section title="The request">
+        <RequestCard task={task} />
+      </Section>
+      {cited > 0 && (
+        <Section title="What it cites" count={cited}>
+          {messages.map((item) => (
+            <CitedMessageCard key={item.key} item={item} found={reads.get(item.key)} />
+          ))}
+          {others.map((item) => (
+            <CitedOtherCard key={item.key} item={item} prs={prs} />
+          ))}
         </Section>
-        {cited > 0 && (
-          <Section title="What it cites" count={cited}>
-            {messages.map((item) => (
-              <CitedMessageCard key={item.key} item={item} found={reads.get(item.key)} />
-            ))}
-            {others.map((item) => (
-              <CitedOtherCard key={item.key} item={item} prs={prs} />
-            ))}
-          </Section>
-        )}
-      </div>
-      <aside className="flex min-w-0 flex-col gap-5 lg:sticky lg:top-0 lg:self-start">
-        <Section title="Where it is now">
-          <TaskNow taskRef={task.ref} inSidebar />
-        </Section>
-        <Section title="How it connects">
-          <Connections taskRef={task.ref} task={task} links={links} />
-        </Section>
-      </aside>
+      )}
     </div>
   );
 }
@@ -207,11 +176,11 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
     >
       <Dialog.Portal>
         <Dialog.Backdrop className="fixed inset-0 z-50 bg-ink-950/45 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-ink-950/70" />
-        <Dialog.Viewport className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-stretch justify-center sm:p-4 lg:p-6">
+        <Dialog.Viewport className="fixed inset-x-0 top-[var(--app-offset-top,0px)] z-50 flex h-[var(--app-height,100dvh)] items-stretch justify-center sm:items-center sm:p-4 lg:p-6">
           <Dialog.Popup
             aria-modal="true"
             data-decision-context={taskRef}
-            className={`${SURFACE} flex w-full max-w-[100rem] flex-col overflow-hidden max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)]`}
+            className={`${SURFACE} flex w-full max-w-[56rem] flex-col overflow-hidden sm:max-h-full max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)]`}
           >
             <header className="flex shrink-0 items-start gap-3 border-b border-ink-200 px-4 py-3 dark:border-ink-700/80">
               <div className="min-w-0 flex-1">
@@ -229,11 +198,11 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
                 </Dialog.Close>
               </div>
             </header>
-            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-ink-50/60 px-3 py-4 sm:px-5 sm:py-5 dark:bg-ink-950/30">
+            <div data-decision-body className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-ink-50/60 px-3 py-4 sm:px-5 sm:py-5 dark:bg-ink-950/30">
               {task === undefined ? (
                 <p className={`text-sm ${MUTED}`}>Loading…</p>
               ) : (
-                <SideBySide task={task} messages={messages} reads={reads} others={others} prs={prs} links={links} />
+                <Context task={task} messages={messages} reads={reads} others={others} prs={prs} />
               )}
             </div>
             <Dock taskRef={taskRef} />

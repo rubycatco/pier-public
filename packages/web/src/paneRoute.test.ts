@@ -54,15 +54,9 @@ describe("Workspace pane links", () => {
     }
   });
 
-  it("keeps the selected day when switching reports, computers, agents and Tasks", () => {
-    const base = "#/today?day=2026-11-01";
-    const hash = base + "&pane=hour-24";
-    expect(paneHref(base, "#/today?pane=hour-24")).toBe(hash);
-    expect(paneRoute(hash)).toMatchObject({ base, today: "hour-24", open: true });
-    expect(paneRoute(paneHref(base, "#/t/T-1")!)).toMatchObject({ base, task: "T-1" });
-    expect(paneRoute(paneHref(base, managePaneHash(base, "computer", id))!)).toMatchObject({ base, manage: { kind: "computer", id } });
-    expect(paneRoute(managePaneHash(base, "agent", "kai")).manage?.id).toBe("kai");
-    expect(paneRoute(base + "&pane=hour-25").open).toBe(false);
+  it("opens no report panel of the retired Today page (T-1192)", () => {
+    expect(paneRoute("#/today?day=2026-11-01&pane=hour-24").open).toBe(false);
+    expect(paneRoute("#/today?pane=week").open).toBe(false);
     expect(paneRoute("#/board?pane=week").open).toBe(false);
   });
 

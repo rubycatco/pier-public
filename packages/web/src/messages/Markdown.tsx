@@ -24,6 +24,7 @@ import { htmlAsText } from "./htmlAsText.ts";
 import { attachmentFilename, createAttachmentScope, type HastNode } from "./imagePreview.ts";
 import { everyoneMentionTitle, pierRefs, pierRefTag, type EveryoneMention, type MentionedActor } from "./pierRefs.ts";
 import { groupMessageAttachments } from "./messageAttachments.ts";
+import { PaintGroupsContext, paintGroups } from "./paintGroups.ts";
 import { refPreviewTarget } from "./refPreview.ts";
 import { RICH_BLOCK_LABEL, richBlockOf, type RichBlock } from "./richBlock.ts";
 import { highlightTldr } from "./tldrFold.ts";
@@ -613,13 +614,15 @@ export const Markdown = memo(function Markdown({
   }, [breaks, tldr, activeChannels, activeMyHandle, mentionedHandles]);
   const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
   const docPlugin = docReading?.scope.plugin;
+  const grouped = useContext(PaintGroupsContext) && chat;
   const rehypePlugins = useMemo(
     () => [
       htmlAsText, rehypeSanitize, scope.plugin,
       ...(chat && !deferMedia ? [groupMessageAttachments] : []),
       ...(docPlugin === undefined ? [] : [docPlugin]),
+      ...(grouped ? [paintGroups] : []),
     ],
-    [scope, docPlugin, chat, deferMedia],
+    [scope, docPlugin, chat, deferMedia, grouped],
   );
   const blocks = useMemo(() => ({ docText, defer: deferBlocks }), [docText, deferBlocks]);
   const components =

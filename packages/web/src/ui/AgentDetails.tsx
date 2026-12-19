@@ -91,7 +91,7 @@ export function AgentDetails({
         ) : undefined
       }
       backHref={manageHref ?? hashForTarget(`@${handle}`)}
-      backLabel={manageHref?.startsWith("#/today") ? "Back to Today" : manageHref ? "Back to Manage" : `Back to @${handle}`}
+      backLabel={manageHref ? "Back to Manage" : `Back to @${handle}`}
       maximized={maximized}
       maximizeLabel={`Maximize details of @${handle}`}
       restoreLabel={`Restore details width of @${handle}`}

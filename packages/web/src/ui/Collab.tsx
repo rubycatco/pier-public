@@ -16,7 +16,7 @@ import {
 } from "../collab/graph.ts";
 import { ageOf, direction, duration, network, sameEdge, type Network, type Selected } from "../collab/network.ts";
 import { BOARD_HASH, hashForCollab, hashForTarget, navigateHash } from "../routes.ts";
-import { formatSpan } from "../tasks/flow.ts";
+import { formatSpan } from "../tasks/span.ts";
 import { ALERT, Avatar, BackLink, Icon, formatTime, HEADER, LINK, QUIET_BUTTON, PAGE_TITLE } from "./bits.tsx";
 import { CollabItemList } from "./CollabItems.tsx";
 import { CollabMap, RED, TEAL, type Participant } from "./CollabMap.tsx";

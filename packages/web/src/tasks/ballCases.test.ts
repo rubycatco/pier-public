@@ -1,6 +1,6 @@
 /**
  * The cases Pier's check-in is tested against too (shared `ballCases.ts`, T-1028): at the same moment, from the same
- * facts, the card, the desk, By work and Today all say the same whose move it is.
+ * facts, the card, the desk and By work all say the same whose move it is.
  */
 
 import { describe, expect, it } from "vitest";
@@ -13,7 +13,6 @@ import { ballOf } from "./ball.ts";
 import { arrangeBoard } from "./board.ts";
 import { allCards, byWork } from "./byWork.ts";
 import { arrangeDesk } from "./desk.ts";
-import { needsAttention } from "./today.ts";
 
 const TURN_ENDED = Date.parse("2026-12-17T08:00:00.000Z");
 const iso = (ms: number): string => new Date(ms).toISOString();
@@ -99,8 +98,6 @@ describe("every place reads a Task's ball the same way as the cases Pier's check
 
       const [row] = byWork(allCards(columns), { now, zone: "UTC" }).rows;
       expect(row?.ball).toBe(one.ball === "working" ? "running" : one.ball);
-
-      expect(needsAttention(columns, now, "all")?.stuck.map(({ reason }) => reason.kind)).toEqual(one.ball === "nobody" ? ["nobody"] : []);
     });
   }
 });

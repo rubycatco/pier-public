@@ -1,14 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { FLOW_TEXT_LIMIT, flowOf, readEvent, type FlowEvent, type FlowTask } from "./taskFlow.ts";
-
-const at = (minute: number): Date => new Date(Date.UTC(2026, 11, 10, 12, minute));
-let seq = 0;
-const event = (minute: number, by: string | null, content: string, metadata: Record<string, unknown> = {}): FlowEvent => {
-  seq += 1;
-  return { seq, at: at(minute), by, content, metadata };
-};
-const task = (values: Partial<FlowTask>): FlowTask => ({ status: "todo", assignee: null, waitingOn: null, waitingFor: null, waitingSince: null, ...values });
+import { FLOW_TEXT_LIMIT, readEvent } from "./taskFlow.ts";
 
 describe("readEvent", () => {
   it("reads the parts of a change in the order they are written", () => {
@@ -93,63 +85,5 @@ describe("readEvent", () => {
       { kind: "pr", seen: "watching", pr: "o/r#9", url: "https://github.com/o/r/pull/9" },
     ]);
     expect(readEvent("sees o/r#9 merged as abc1234.", { pr_result: { pr: "o/r#9", key: "merged:abc1234" } }).changes[0]).toMatchObject({ seen: "merged" });
-  });
-});
-
-describe("flowOf", () => {
-  it("starts where the Task was made, in the status its first change says it had", () => {
-    const flow = flowOf(
-      [event(0, "pick", "Created this Task: t"), event(1, "pick", "backlog → todo"), event(2, "pick", "gave it to @kim"), event(5, "kim", "todo → in progress")],
-      [],
-      task({ status: "in_progress", assignee: "kim" }),
-    );
-    expect(flow.stretches.map((stretch) => [stretch.holder, stretch.from, stretch.to])).toEqual([
-      [{ kind: "backlog" }, at(0).toISOString(), at(1).toISOString()],
-      [{ kind: "nobody" }, at(1).toISOString(), at(2).toISOString()],
-      // To do and then in progress with the same one: one stretch, its time not set back.
-      [{ kind: "actor", handle: "kim" }, at(2).toISOString(), null],
-    ]);
-    expect(flow.current).toEqual({ holder: { kind: "actor", handle: "kim" }, since: at(2) });
-  });
-
-  it("counts nobody's time after an event it cannot read, until one says again who has the Task", () => {
-    const flow = flowOf(
-      [
-        event(0, "pick", "Created this Task for @kim: t"),
-        event(1, "kim", "todo → in progress; something new"),
-        event(2, "kim", "in progress → waiting; waits for a person's answer from @lu: ok?"),
-      ],
-      [],
-      task({ status: "waiting", assignee: "kim", waitingOn: "answer", waitingFor: "lu", waitingSince: at(2) }),
-    );
-    expect(flow.stretches.map((stretch) => stretch.holder)).toEqual([{ kind: "actor", handle: "kim" }, { kind: "unclear" }, { kind: "actor", handle: "lu" }]);
-    expect(flow.current.since).toEqual(at(2));
-  });
-
-  it("does not say since when, nor who had the last stretch, where the events end elsewhere than the Task is", () => {
-    const flow = flowOf([event(0, "pick", "Created this Task for @kim: t")], [], task({ status: "in_progress", assignee: "max" }));
-    expect(flow.stretches.map((stretch) => stretch.holder)).toEqual([{ kind: "unclear" }]);
-    expect(flow.current).toEqual({ holder: { kind: "actor", handle: "max" }, since: null });
-  });
-
-  it("gives a decision the note recorded with it, and lists only the events about the Task", () => {
-    const flow = flowOf(
-      [
-        event(0, "pick", "Created this Task for @kim: t"),
-        event(1, "kim", "todo → in progress"),
-        event(2, "kim", "will come back here at 12:30 (wake 1): look"),
-        event(3, "kim", "in progress → waiting; waits for a person's approval from @lu: merge?"),
-        event(4, "lu", "approved: merge? (note: after lunch; ok); waiting → in progress"),
-      ],
-      [{ decision: "approved", note: "after lunch; ok", at: at(4) }],
-      task({ status: "in_progress", assignee: "kim" }),
-    );
-    expect(flow.nodes.map((node) => node.seq)).not.toContain(seq - 2);
-    expect(flow.nodes.at(-1)).toMatchObject({ by: "lu", changes: [{ kind: "decided", decision: "approved", note: "after lunch; ok" }, { kind: "status" }] });
-    expect(flow.stretches.map((stretch) => stretch.holder)).toEqual([
-      { kind: "actor", handle: "kim" },
-      { kind: "actor", handle: "lu" },
-      { kind: "actor", handle: "kim" },
-    ]);
   });
 });

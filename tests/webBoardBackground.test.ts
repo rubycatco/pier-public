@@ -4,7 +4,53 @@ import type { BackgroundOrigin, ConversationBackgroundDto, RunsResponse, SendMes
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
+const secondsAgo = (seconds: number) => new Date(Date.now() - seconds * 1_000).toISOString();
+const exited = (code: number, seconds: number) => ({ outcome: "exited" as const, exit_code: code, ended_at: secondsAgo(seconds), signal: null });
+
 describeWeb("Background processes on the Board (T-1069)", () => {
+  it("keeps the summary clear of the all-clear scene and opens its list below both (T-1214)", { timeout: 60_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Preview the page", assignee: workspace.agent.handle });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" });
+    const process = (name: string, end: ConversationBackgroundDto["end"], online = true): ConversationBackgroundDto => ({
+      id: name, name, agent_handle: workspace.agent.handle, runner_name: "harbour", conversation_id: task.workroom_conversation_id,
+      origin: { target: task.ref, home_id: null, tasks: [task] }, online, started_at: secondsAgo(240), end,
+    });
+    // One of each state makes the longest summary.
+    const background = [process("dev", null), process("watch", null, false), process("lint", exited(0, 120)), process("check", exited(1, 60))];
+    // 922px leaves the desk 642px wide beside the sidebar, just above where the summary shares the scene's row.
+    for (const width of [922, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 740 }, serviceWorkers: "block" });
+      try {
+        const page = await context.newPage();
+        await page.route("**/api/runs", (route) => route.fulfill({ json: { runs: [], limits: [], queued: [], background } satisfies RunsResponse }));
+        await signIn(page);
+        await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+        const summary = page.locator("[data-board-background] summary");
+        await expect.poll(() => summary.textContent()).toMatch(/1 failed.*1 running.*1 ended.*1 not heard from/);
+        const requests = page.locator('[data-desk-section="requests"]');
+        const clear = (await requests.locator("[data-all-clear]").boundingBox())!;
+        const scene = (await requests.locator("[data-all-clear] > [aria-hidden=true]").boundingBox())!;
+        const sentence = (await requests.getByText("Nothing waits on you.").boundingBox())!;
+        const closed = (await summary.boundingBox())!;
+        expect(closed.x).toBeGreaterThanOrEqual(scene.x + scene.width);
+        expect(closed.y).toBeGreaterThanOrEqual(sentence.y + sentence.height);
+        // With room, it stays one line on the scene's bottom line.
+        if (width === 1280) expect(closed.y + closed.height).toBeCloseTo(clear.y + clear.height, 0);
+        await summary.click();
+        const list = page.locator("[data-board-background]").getByRole("list");
+        await list.waitFor();
+        const open = (await summary.boundingBox())!;
+        expect(open.x).toBeCloseTo(closed.x, 0);
+        expect(open.y).toBeCloseTo(closed.y, 0);
+        expect((await list.boundingBox())!.y).toBeGreaterThanOrEqual(Math.max(clear.y + clear.height, open.y + open.height));
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   it("links workrooms, threads and channels without changing the ball, requesting logs or adding requests", { timeout: 90_000 }, async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
@@ -78,13 +124,16 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         const requests = page.locator('[data-desk-section="requests"]');
         const heading = requests.getByRole("heading", { name: /Waiting on you/ });
         expect((await heading.boundingBox())!.height).toBeLessThanOrEqual(1);
-        const empty = (await requests.getByText("Nothing needs you now.").boundingBox())!;
+        const empty = (await requests.locator("[data-all-clear]").boundingBox())!;
+        const sentence = (await requests.getByText("Nothing waits on you.").boundingBox())!;
         const toggle = (await summary.boundingBox())!;
         if (mobile) {
           expect(toggle.y).toBeGreaterThanOrEqual(empty.y + empty.height);
         } else {
-          expect(toggle.x).toBeGreaterThan(empty.x + empty.width);
-          expect(toggle.y + toggle.height / 2).toBeCloseTo(empty.y + empty.height / 2, 0);
+          // Beside the all-clear scene, the summary stands on its bottom line, clear of the sentence (T-1214).
+          expect(toggle.x).toBeGreaterThan(sentence.x + sentence.width);
+          expect(toggle.y).toBeGreaterThanOrEqual(sentence.y + sentence.height);
+          expect(toggle.y + toggle.height).toBeCloseTo(empty.y + empty.height, 0);
         }
         expect(await fold.getAttribute("open")).toBeNull();
         await summary.click();

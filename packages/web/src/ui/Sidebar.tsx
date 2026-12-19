@@ -445,7 +445,7 @@ export function Sidebar({
   const openDocRef = place?.kind === "doc" ? place.ref.toUpperCase() : undefined;
   const openPinnedDoc = openDocRef !== undefined && pinnedDocRefSet.has(openDocRef);
   const threadsOpen = place?.kind === "activity" && place.threads === true;
-  const boardOpen = (place?.kind === "board" && channelView === undefined) || place?.kind === "today";
+  const boardOpen = place?.kind === "board" && channelView === undefined;
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
   const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: boardOpen });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });

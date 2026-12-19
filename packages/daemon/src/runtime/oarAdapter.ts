@@ -37,7 +37,7 @@ import {
 import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
 import { inputParts } from "../runs/contextParts.ts";
 import { deniedTools } from "./deniedTools.ts";
-import { isRootEvent, runtimeEvent } from "./oarEvents.ts";
+import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent } from "./oarEvents.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
 import { sandboxedCommand, whyNotSandboxed } from "./signalSandbox.ts";
 import {
@@ -140,7 +140,7 @@ const promptResult = (outcome: ControlOutcome): InputResult =>
 const LANDED = { prompted: "new_turn", steered: "running_turn", queued: "queued" } as const;
 
 const deliverResult = (result: DeliverResult): InputResult =>
-  result.landed === "rejected" ? refused(result.code, result.reason) : { accepted: true, landed: LANDED[result.landed] };
+  result.landed === "rejected" ? refused(result.code, result.reason) : { accepted: true, landed: LANDED[result.landed], ...(isAdapterQueued(result) ? { adapterQueued: true } : {}) };
 
 /** OAR counts cache reads and writes as parts of `input`, and leaves out a count the runtime did not report. */
 export function usageFromTotals(totals: Pick<TokenTotals, "input" | "output" | "cacheRead" | "cacheWrite">): RunUsage {
@@ -443,7 +443,7 @@ async function sandboxed(runtime: Runtime, installation: AvailableInstallation, 
     console.info(`${runtime.id} runs in no sandbox of Pier's: ${why}.`);
     return installation;
   }
-  return { ...installation, command: await sandboxedCommand(options.signalSandbox.directory, runtime.id as RuntimeKind, installation.command) };
+  return { ...installation, command: await sandboxedCommand(options.signalSandbox, runtime.id as RuntimeKind, installation.command) };
 }
 
 /** What a runtime's processes are given: Claude Code is told that Pier runs it. */
@@ -837,6 +837,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
         const mapped = runtimeEvent(event, session.id);
         if (mapped !== undefined) onEvent(mapped);
       });
+      observeCarriedDispatches(session, onEvent);
       const { onLog } = options;
       if (onLog !== undefined) {
         const calls = new Map<string, ToolCall>();
@@ -849,8 +850,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           { coalesceText: true },
         );
       }
-      // A prompt is written down when the runtime records it (`turn_started`); input handed into a running turn,
-      // or queued behind it, has no event of its own.
+      // A prompt is recorded by `turn_started`; input steered into a turn or queued behind it has no event of its own.
       const logSteered = (input: string, result: InputResult): InputResult => {
         if (result.accepted && result.landed !== "new_turn") onLog?.({ at: new Date().toISOString(), kind: "input", text: clip(input), parts: inputParts(input) });
         return result;

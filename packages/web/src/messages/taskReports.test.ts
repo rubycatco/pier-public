@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
 
-import type { InboxEntry, TaskReportDto } from "@pier/shared/protocol";
+import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { describeActivityRow, filterActivityRows, UNREAD_THREADS_FILTER, unreadThreadRows, withReadReports } from "../activityFeed.ts";
 import { withoutReopened } from "./threadPreviews.ts";
-import { keepRead, readThrough, reportSentence, reportsToShow, withoutReopenedReports, type KnownTasks } from "./taskReports.ts";
+import { keepRead, readThrough, reportSentence, reportsToShow, reportStillHolds, withoutReopenedReports, type KnownTasks } from "./taskReports.ts";
 
 const done = (seq: number): TaskReportDto => ({ seq, task_ref: `T-${seq}`, status: "done", text: `Part ${seq} is in.` });
 const waits = (seq: number): TaskReportDto => ({ seq, task_ref: `T-${seq}`, status: "waiting", waiting_on: "approval", text: "May I deploy?" });
@@ -41,6 +41,21 @@ describe("Task reports read where they are seen (T-1051)", () => {
     expect(reportsToShow(second, read)).toEqual([done(2), done(3), done(4), done(5)]);
     expect(reportsToShow(undefined, keepRead(read, second, 5))).toEqual([done(2), done(3), done(4), done(5)]);
     expect(reportsToShow(entryOf(1), read)).toEqual([]);
+  });
+
+  it("tells whether a report kept on screen still holds: an ending while ended, a question while it is still asked", () => {
+    const tasks = new Map<string, Pick<TaskDto, "status" | "waiting_on">>([
+      ["T-4", { status: "done", waiting_on: null }],
+      ["T-5", { status: "waiting", waiting_on: "approval" }],
+    ]);
+    expect(reportStillHolds(done(4), tasks)).toBe(true);
+    expect(reportStillHolds(waits(5), tasks)).toBe(true);
+    // Approved (at work again), or now asking something else: the request is dealt with.
+    expect(reportStillHolds(waits(5), new Map([["T-5", { status: "in_progress", waiting_on: null }]]))).toBe(false);
+    expect(reportStillHolds(waits(5), new Map([["T-5", { status: "waiting", waiting_on: "answer" }]]))).toBe(false);
+    expect(reportStillHolds(done(4), new Map([["T-4", { status: "todo", waiting_on: null }]]))).toBe(false);
+    // One the page knows nothing of stays.
+    expect(reportStillHolds(waits(5), new Map())).toBe(true);
   });
 
   it("drops an ending whose Task is at work again, and only that one", () => {

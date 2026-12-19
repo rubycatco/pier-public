@@ -1,7 +1,7 @@
 /**
  * Tasks: listing and creating them, reading one and its flow, changing, reopening, deciding and answering one, and
- * recording its workspace. The day's routes (taskDayRoutes.ts) are installed here before `GET /api/tasks/:ref`,
- * where they always were.
+ * recording its workspace. The trends route (taskTrendsRoutes.ts) is installed here before `GET /api/tasks/:ref`,
+ * where it always was.
  *
  * These routes come after the `/api/*` sign-in, so each has an actor.
  */
@@ -26,7 +26,6 @@ import { answerTask } from "../tasks/answerTask.ts";
 import { createTask } from "../tasks/createTask.ts";
 import { decideTask } from "../tasks/decideTask.ts";
 import { listTasks } from "../tasks/listTasks.ts";
-import { getTaskFlow } from "../tasks/taskFlow.ts";
 import { checkPrsBeforeDone } from "../tasks/taskPrs.ts";
 import { getTask, withTaskRelease } from "../tasks/taskView.ts";
 import { updateTask } from "../tasks/updateTask.ts";
@@ -35,7 +34,7 @@ import { recordWorkspace } from "../tasks/workspaces.ts";
 import type { AppDependencies } from "./app.ts";
 import type { DocsRoutesOptions } from "./docsRoutes.ts";
 import { jsonBody, parseSeenCursor, valid, type Env } from "./requestHelpers.ts";
-import { serveTaskDay } from "./taskDayRoutes.ts";
+import { serveTaskTrends } from "./taskTrendsRoutes.ts";
 
 export function serveTasks(
   app: Hono<Env>,
@@ -104,13 +103,11 @@ export function serveTasks(
     return c.json(response, 201);
   });
 
-  serveTaskDay(app, { db, now, live: { runActivity, waitingWakes, release } }); // Before `/:ref`, which would take `day`.
+  serveTaskTrends(app, { db, now }); // Before `/:ref`, which would take `day`.
   app.get("/api/tasks/:ref", async (c) => {
     const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, release }) };
     return c.json(response);
   });
-
-  app.get("/api/tasks/:ref/flow", async (c) => c.json(await getTaskFlow(db, c.var.actor, c.req.param("ref"))));
 
   app.patch("/api/tasks/:ref", async (c) => {
     const body = valid(parseWith(updateTaskBodySchema, await jsonBody(c.req)));

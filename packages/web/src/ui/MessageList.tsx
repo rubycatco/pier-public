@@ -41,6 +41,7 @@ import {
 } from "../messages/listEnd.ts";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
+import { PaintGroupsContext } from "../messages/paintGroups.ts";
 import { formatFullDateTime } from "../time.ts";
 import {
   buildReceiptDetails,
@@ -1271,7 +1272,10 @@ export function MessageList({
   const coarsePointer = useCoarsePointer();
   const kind = timeline.conversation?.kind;
   const compact = useCompactViewport();
-  const phoneThread = compact && coarsePointer && kind === "thread";
+  // A touch thread renders its replies in paint groups whichever way the phone is turned, so turning it never
+  // remounts a reply's blocks; only a narrow one asks WebKit for layers (T-1211).
+  const touchThread = coarsePointer && kind === "thread";
+  const phoneThread = compact && touchThread;
   const phoneChannel = compact && (kind === "channel" || kind === "private");
   const [touchActiveSeq, setTouchActiveSeq] = useState<number | undefined>();
   const toggleTouchActiveSeq = useCallback((seq: number): void => {
@@ -1741,6 +1745,7 @@ export function MessageList({
           ) : null}
           <ImageSizesContext value={timeline.image_sizes}>
           <LiveRequestsContext value={liveRequestStates}>
+          <PaintGroupsContext value={touchThread}>
           <ol ref={list} className={fullWidth ? undefined : "mx-auto max-w-5xl"} aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
@@ -1827,6 +1832,7 @@ export function MessageList({
               return out;
             })}
           </ol>
+          </PaintGroupsContext>
           </LiveRequestsContext>
           </ImageSizesContext>
         </div>

@@ -7,10 +7,10 @@
  * `?m=<seq>` on a conversation (`#/t/T-42?m=5`, `#/c/general:12?m=3`) for it with that message brought into view,
  * `#/dm/keel` (or `#/dm/keel?details=1` with `@keel`'s agent details open beside it),
  * `#/t/<conversation id>`, `#/t/T-42` for a Task's standalone
- * conversation (`#/t/T-42?v=flow` for its Flow), `#/board` (or `#/board?task=T-42`) for the board of Tasks
+ * conversation, `#/board` (or `#/board?task=T-42`) for the board of Tasks
  * (`#/board?home=general` for the Tasks whose Home is #general, T-913),
+ * `#/threads` for the threads with unread replies (T-1213; `#/activity?kind=thread` before it),
  * `#/collab` (or `#/collab?period=today`, `?period=30d`) for who reached whom,
- * `#/today` (or `#/today?day=2026-12-11` for an earlier day) for what a day did to the Tasks,
  * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
@@ -36,14 +36,14 @@ import {
 
 import { COLLAB_PERIODS, DEFAULT_COLLAB_PERIOD, type CollabPeriod } from "./collab/graph.ts";
 import { pushTargetFromPath, type PushTarget } from "./pushTarget.ts";
-import { hashForDoc, hashForDocLinks, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
+import { hashForDoc, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
 
-export { hashForDoc, hashForDocLinks, hashForTarget, targetFromHash };
+export { hashForDoc, hashForTarget, targetFromHash };
 
 export const CHANNELS_HASH = "#/";
 export const ACTIVITY_HASH = "#/activity";
-/** Activity showing only the threads with unread replies, newest reply first: the sidebar's Threads entry (T-655). */
-export const THREADS_HASH = "#/activity?kind=thread";
+/** The threads with unread replies, the sidebar's Threads entry (T-655, its own page since T-1213). */
+export const THREADS_HASH = "#/threads";
 export const INBOX_HASH = "#/inbox";
 export const BOARD_HASH = "#/board";
 export const DOCS_HASH = "#/docs";
@@ -51,7 +51,6 @@ export const RUNS_HASH = "#/runs";
 export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
 export const COLLAB_HASH = "#/collab";
-export const TODAY_HASH = "#/today";
 export const SETTINGS_HASH = "#/settings";
 export const MANAGE_HASH = "#/manage";
 const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes", "github"] as const;
@@ -59,6 +58,8 @@ export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
 /** Where the retired Agent review page was (T-499, removed in T-690); old links open Manage at its Agents. */
 const RETIRED_REVIEW_HASH = "#/manage/review";
+/** Where the retired Today page was (T-422, removed in T-1192), `?day=` included; old links open the Board. */
+const RETIRED_TODAY_HASH = "#/today";
 export const MANAGE_USAGE_HASH = "#/manage/usage";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
@@ -172,8 +173,6 @@ export type Place =
   | { readonly kind: "runs" }
   /** Who reached whom over `period` (T-251). */
   | { readonly kind: "collab"; readonly period: CollabPeriod }
-  /** What a day did to the Tasks (T-422): `day` as `YYYY-MM-DD`, absent for today. */
-  | { readonly kind: "today"; readonly day?: string }
   /** Messages and Docs that hold every word of `q` (empty: nothing asked yet), in `sort` order. */
   | { readonly kind: "search"; readonly q: string; readonly sort: SearchSort }
   /** The messages the reader saved, the newest first (T-410). */
@@ -192,8 +191,6 @@ export type Place =
       readonly ref: string;
       readonly section?: string | undefined;
       readonly heading?: string | undefined;
-      /** Its Links rather than its text (`#/d/D-12?v=links`, T-593). */
-      readonly view?: "links";
     }
   /** `message`: the `conv_seq` brought into view (`?m=<seq>`, T-212), in the thread when `target` names one. */
   | {
@@ -202,11 +199,6 @@ export type Place =
       readonly taskRef?: string;
       readonly details?: true;
       readonly message?: number;
-      /**
-       * A Task's page showing its Map (`#/t/T-42?v=links`, T-679) rather than its conversation. The Map took in the
-       * Flow (T-250) and the Links (T-591): `?v=flow` opens it too.
-       */
-      readonly view?: "links";
     };
 
 function taskFromSearch(query: string): string | undefined {
@@ -270,17 +262,11 @@ export function hashForConversation(conversation: Pick<ConversationDto, "kind" |
 
 /** The fragment for the Activity stream, optionally with a Task open in its right sidebar. */
 export function hashForActivity(taskRef?: string, baseHash: string = ACTIVITY_HASH): string {
-  const base = baseHash === INBOX_HASH ? INBOX_HASH : ACTIVITY_HASH;
+  const path = splitHashQuery(baseHash).path;
+  const base = path === INBOX_HASH || path === THREADS_HASH ? path : ACTIVITY_HASH;
   const clean = taskRef?.trim();
   if (clean === undefined || !TASK_REF_PATTERN.test(clean)) return base;
   return `${base}?task=${clean.toUpperCase()}`;
-}
-
-const DAY_KEY = /^\d{4}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12]\d|3[01])$/;
-
-/** `#/today`, or the page for an earlier day (`YYYY-MM-DD`). */
-export function hashForToday(day?: string): string {
-  return day === undefined || !DAY_KEY.test(day) ? TODAY_HASH : `${TODAY_HASH}?day=${day}`;
 }
 
 /** What the Board shows in place of all work: one Doc's work (T-593), or a row per piece of work (D-166 ③). */
@@ -376,9 +362,10 @@ export function placeFromHash(hash: string): Place | undefined {
     return actorId && UUID_PATTERN.test(actorId) && target ? { kind: "push", actorId, target } : { kind: "activity" };
   }
   const { path, query } = splitHashQuery(hash);
-  if (path === ACTIVITY_HASH || path === INBOX_HASH) {
+  if (path === ACTIVITY_HASH || path === INBOX_HASH || path === THREADS_HASH) {
     const taskRef = taskFromSearch(query);
-    const threads = path === ACTIVITY_HASH && new URLSearchParams(query).get("kind") === "thread";
+    // Until T-1213 Threads was Activity's filter at `#/activity?kind=thread`: old links open Threads.
+    const threads = path === THREADS_HASH || (path === ACTIVITY_HASH && new URLSearchParams(query).get("kind") === "thread");
     return { kind: "activity", ...(taskRef === undefined ? {} : { taskRef }), ...(threads ? { threads: true as const } : {}) };
   }
   if (path === BOARD_HASH) {
@@ -405,10 +392,7 @@ export function placeFromHash(hash: string): Place | undefined {
     const period = new URLSearchParams(query).get("period");
     return { kind: "collab", period: COLLAB_PERIODS.find((each) => each === period) ?? DEFAULT_COLLAB_PERIOD };
   }
-  if (path === TODAY_HASH) {
-    const day = new URLSearchParams(query).get("day");
-    return day !== null && DAY_KEY.test(day) ? { kind: "today", day } : { kind: "today" };
-  }
+  if (path === RETIRED_TODAY_HASH) return { kind: "board" };
   if (path === SETTINGS_HASH && query === "") return { kind: "settings" };
   if (path === MANAGE_HASH) {
     const requested = new URLSearchParams(query).get("section");
@@ -424,9 +408,8 @@ export function placeFromHash(hash: string): Place | undefined {
   const doc = /^#\/d\/(D-[1-9]\d{0,14})$/i.exec(path)?.[1];
   if (doc !== undefined) {
     const section = searchParam(query, "section");
-    if (section === undefined) {
-      return new URLSearchParams(query).get("v") === "links" ? { kind: "doc", ref: doc.toUpperCase(), view: "links" } : { kind: "doc", ref: doc.toUpperCase() };
-    }
+    // The retired Map (T-1210) was `?v=links`: an old link opens the text.
+    if (section === undefined) return { kind: "doc", ref: doc.toUpperCase() };
     const heading = searchParam(query, "heading");
     return { kind: "doc", ref: doc.toUpperCase(), section, ...(heading === undefined ? {} : { heading }) };
   }
@@ -440,8 +423,7 @@ export function placeFromHash(hash: string): Place | undefined {
   if (target.startsWith("@") && detailsFromSearch(query)) {
     return { kind: "conversation", target: streamOf(target), details: true };
   }
-  const view = new URLSearchParams(query).get("v");
-  if (TASK_REF_PATTERN.test(target) && (view === "flow" || view === "links")) return { kind: "conversation", target, view: "links" };
+  // The retired Map of a Task (T-1210) was `?v=links` or `?v=flow`: an old link opens the conversation.
   const message = messageFromHash(hash);
   return message === undefined ? { kind: "conversation", target } : { kind: "conversation", target, message };
 }
@@ -449,12 +431,6 @@ export function placeFromHash(hash: string): Place | undefined {
 /** `#/collab`, for a period other than the default. */
 export function hashForCollab(period: CollabPeriod = DEFAULT_COLLAB_PERIOD): string {
   return period === DEFAULT_COLLAB_PERIOD ? COLLAB_HASH : `${COLLAB_HASH}?period=${period}`;
-}
-
-/** A Task's page showing its Map (T-679), or its conversation. */
-export function hashForTaskView(taskRef: string, view: "conversation" | "links"): string {
-  const base = hashForTarget(taskRef.toUpperCase());
-  return view === "conversation" ? base : `${base}?v=${view}`;
 }
 
 /**
@@ -528,18 +504,3 @@ export function navigateHash(hash: string, mode: "push" | "replace" = "push", st
 export function landAt(hash: string, drawn: string): void {
   if (location.hash === drawn) navigateHash(hash, "replace");
 }
-
-/**
- * Another view of the same visit (a Doc's Text and Links, T-593): replaces the entry and keeps its history state,
- * so where the reader came from (`pierBack`) survives.
- */
-export const switchViewInPlace = (hash: string): void => navigateHash(hash, "replace", history.state);
-
-/** A link's click handler that switches to its view in place; modified clicks keep the browser's own behaviour. */
-export const switchViewOnClick =
-  (hash: string) =>
-  (event: ClickModifiers & { preventDefault(): void }): void => {
-    if (!isPlainLeftClick(event)) return;
-    event.preventDefault();
-    switchViewInPlace(hash);
-  };

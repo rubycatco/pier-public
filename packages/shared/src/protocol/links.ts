@@ -26,7 +26,7 @@ export function outcomeTasksQuery(doc: string): URLSearchParams {
 }
 
 import type { ConversationKind } from "./index.ts";
-import type { TaskStatus, TaskWaitingOn } from "./tasks.ts";
+import type { TaskStatus } from "./tasks.ts";
 
 export const LINKS_PATH = "/api/links";
 
@@ -84,49 +84,6 @@ export interface LinkPrDto {
   readonly deployed?: boolean | undefined;
 }
 
-/** At most this many of a Task's asks, and of its reviews, are said: the newest. */
-export const LINKS_COLLAB_LIMIT = 6;
-
-/**
- * Someone the Task waited on, read from its workroom's events as the Task flow reads them. It waits until the next
- * event that changes what the Task waits for: an answer, a decision, or anything else (`moved_on`, as when the Task
- * was put to someone else).
- */
-export interface LinkAskDto {
-  readonly from: string;
-  readonly to: string;
-  readonly waiting_on: TaskWaitingOn;
-  readonly state: "waiting" | "answered" | "approved" | "declined" | "moved_on";
-  /** Who answered, decided or moved it on; null for the server. Absent while it waits. */
-  readonly by?: string | null;
-  /** The event that asked, as `T-12:5`. */
-  readonly at: string;
-}
-
-/** What Pier said of one of Codex's reviews of a pull request: of which pull request, at which commit, how it ended. */
-export interface LinkReviewDto {
-  /** `owner/name#n`. */
-  readonly pr: string;
-  readonly url: string;
-  /** `code` or `security`. */
-  readonly kind: string;
-  /** The pull request's head when it was read, shortened to 7. */
-  readonly head: string;
-  /** As Codex said it, such as `completed`. */
-  readonly status: string;
-}
-
-/**
- * How people and agents worked on a Task, from its workroom's events only: who had it in turn, whom it waited on,
- * and Codex's reviews. Nothing here says who wrote a pull request.
- */
-export interface LinkCollabDto {
-  /** Who had it in turn, from when it was made: null for nobody. Each change of hands adds one. */
-  readonly holders: readonly (string | null)[];
-  readonly asks: readonly LinkAskDto[];
-  readonly reviews: readonly LinkReviewDto[];
-}
-
 interface LinkNodeBase {
   /** Unique in the answer: a Task's or a Doc's reference, or a message's (`#general:12`), or `thread:<target>`. */
   readonly id: string;
@@ -146,8 +103,6 @@ export interface LinkTaskNodeDto extends LinkNodeBase {
   readonly prs: readonly LinkPrDto[];
   /** The newest report of each kind the reader may see. Absent when none was found, which says nothing of where it went. */
   readonly reports: readonly LinkReportDto[];
-  /** Absent for a Task the reader may not see. */
-  readonly collab?: LinkCollabDto;
 }
 
 export interface LinkMessageNodeDto extends LinkNodeBase {

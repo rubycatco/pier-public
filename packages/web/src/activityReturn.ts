@@ -1,6 +1,6 @@
 /**
- * Activity as it stood when a row opened another page on a phone (T-579), so going back shows the same
- * filter, scroll position and row. Like `docs/visits.ts`: only an opaque key goes into the Activity entry's
+ * Activity, or Threads (T-1213), as it stood when a row opened another page on a phone (T-579), so going back shows
+ * the same filter, scroll position and row. Like `docs/visits.ts`: only an opaque key goes into the Activity entry's
  * history state; the visit itself stays in this tab and signed-in session.
  */
 
@@ -9,7 +9,8 @@ import { randomKey } from "./messages/sendAttempt.ts";
 
 export interface ActivityVisit {
   readonly hash: string;
-  readonly filter: ActivityFilter;
+  /** Activity's filter; Threads has none. */
+  readonly filter?: ActivityFilter | undefined;
   /** The row that was opened. */
   readonly target: string;
   /** Where that row stood among the shown rows. */

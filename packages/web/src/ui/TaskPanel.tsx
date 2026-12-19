@@ -31,7 +31,6 @@ import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTT
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, Select } from "./kit.tsx";
-import { openMentionsInLinks } from "./openMentions.ts";
 import { ReferencesChip } from "./References.tsx";
 import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
@@ -411,7 +410,7 @@ export function TaskOverview({
             Board
           </a>
         )}
-        {!inSidebar && <ReferencesChip refText={task.ref} onOpen={() => openMentionsInLinks(task.ref)} />}
+        {!inSidebar && <ReferencesChip refText={task.ref} />}
       </p>
       {askOpen && askRun !== undefined && (
         <div className="mt-2.5">

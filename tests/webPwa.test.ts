@@ -944,8 +944,9 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       expect(compactHeaderMetrics.workLabel).toContain(`@${workspace.agent.handle} is working`);
       expect(compactHeaderMetrics.workLabel).toContain(`@helper-thread is working in #pier-dogfooding:${rootMsg.message.conv_seq}`);
 
-      // Verify unread-thread chip, thread-work indicator, Details, and Back are all clickable at 375px.
+      // Verify the unread threads list, thread-work indicator, Details, and Back are all clickable at 375px.
       await page.locator("[data-header-unread-threads]").click();
+      await page.locator(`[data-unread-thread-row="${rootMsg.message.conv_seq}"]`).click();
       await page.locator(`section[aria-label="Thread under message ${rootMsg.message.conv_seq} of #pier-dogfooding"]`).waitFor();
       await page.getByRole("button", { name: "Close the thread" }).click();
       await page.locator("[data-header-thread-work]").click();

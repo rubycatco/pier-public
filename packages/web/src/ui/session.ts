@@ -286,30 +286,10 @@ export function useTask(ref: string, enabled = true) {
     enabled: enabled && ref !== "",
   });
 }
-/** What a day did to the Tasks (T-422). Under `["tasks", ...]`, so a change to any Task reads it again. */
-export function useTaskDay(span: { readonly since: string; readonly until: string }) {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["tasks", "day", span.since, span.until],
-    queryFn: () => api.taskDay(span),
-  });
-}
-/**
- * The Docs a day changed and the owners' decisions in it (T-558). Under `["tasks", ...]`, so a change to any Task reads
- * it again; today's is read again each minute besides, for Doc changes.
- */
-export function useDayRecords(span: { readonly since: string; readonly until: string }, live: boolean) {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["tasks", "day-records", span.since, span.until],
-    queryFn: () => api.dayRecords(span),
-    refetchInterval: live ? 60_000 : false,
-  });
-}
 /** How the Task went (T-250). Under `["tasks", ...]`, so a change to any Task reads it again. */
 /**
  * Who reached whom since `since` (T-251): read when the page asks, kept as it was until it asks again. `asOf` is
- * when it asked: Today's `since` stays midnight all day, so a refresh is a new `asOf`.
+ * when it asked: today's `since` stays midnight all day, so a refresh is a new `asOf`.
  */
 export function useCollab(since: string, asOf: number) {
   const { api } = useSession();
@@ -330,17 +310,6 @@ export function useCollabItems(span: { readonly since: string; readonly until: s
     queryFn: () => (span === undefined ? Promise.reject(new Error("No line chosen.")) : api.collabItems(span)),
     enabled: span !== undefined,
     staleTime: Infinity,
-  });
-}
-
-export function useTaskFlow(ref: string, enabled = true) {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["tasks", "flow", ref.toUpperCase()],
-    queryFn: () => api.taskFlow(ref),
-    enabled: enabled && ref !== "",
-    // What the server saw of its pull requests changes no Task: look again now and then while it is open.
-    refetchInterval: 60_000,
   });
 }
 

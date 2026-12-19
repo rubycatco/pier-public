@@ -64,7 +64,7 @@ import { Conversation } from "./Conversation.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
 import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.tsx";
 import { KitProvider, reportFailure } from "./kit.tsx";
-import { LazyPlaceView } from "./LazyRoutes.tsx";
+import { LazyPlaceView, LazyThreadsPage } from "./LazyRoutes.tsx";
 import { MobileBottomNav } from "./MobileBottomNav.tsx";
 import { useDeviceNotifications } from "./PushSettings.tsx";
 import { LazySignInNotices } from "./LazyPanels.tsx";
@@ -740,14 +740,13 @@ function Shell({
               {place === undefined ? (
                 <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
               ) : place.kind === "activity" ? (
-                <Activity taskRef={place.taskRef} threads={place.threads === true} />
+                place.threads === true ? <LazyThreadsPage /> : <Activity taskRef={place.taskRef} />
               ) : place.kind === "conversation" ? (
                 <Conversation
                   key={streamOf(place.target)}
                   target={place.target}
                   openDetails={place.details}
                   focusMessage={place.message}
-                  taskView={place.view ?? "conversation"}
                 />
               ) : (
                 <LazyPlaceView place={place} notifications={deviceNotifications} />

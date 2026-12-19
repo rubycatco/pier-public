@@ -6,17 +6,17 @@ import { taskNumberOf } from "@pier/shared/protocol";
 import { actorCalled } from "../agents/firstHandles.ts";
 import { ApiError } from "../api/client.ts";
 import { resolveChannelThreadCopyHref, resolveChannelThreadHref, resolveChannelView } from "../channels/channelAddress.ts";
-import { channelVisibilityCopy, formatChannelAttentionCounts } from "../channels/channelDetails.ts";
+import { channelVisibilityCopy, describeChannelAttention } from "../channels/channelDetails.ts";
 import {
   activeThreadRunsBySeq,
   formatChannelComposerPlaceholder,
   resolveThreadCounts,
   summarizeChannelHeaderThreadWork,
-  summarizeChannelHeaderUnreadThreads,
 } from "../messages/threadSignals.ts";
 import { detailParent, streamAddress } from "../messages/keptChat.ts";
 import { threadInboxBySeq as threadInboxBySeqOf } from "../messages/threadInbox.ts";
 import type { Timeline } from "../messages/timeline.ts";
+import { unreadThreadQueue } from "../messages/unreadThreadQueue.ts";
 import {
   addSent,
   catchUp,
@@ -31,8 +31,6 @@ import {
   hashForChannelDetails,
   hashForDoc,
   hashForTarget,
-  hashForTaskView,
-  isPlainLeftClick,
   navigateHash,
   threadOf,
   threadTarget,
@@ -60,9 +58,10 @@ import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
 import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
+import { UnreadThreadsMenu } from "./UnreadThreads.tsx";
 import { toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
-import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskLinksSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
+import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
 import { type LocateMessageRequest, MessageList, type ThreadControls } from "./MessageList.tsx";
 import { usePane, widePaneLayout } from "./PaneContext.ts";
@@ -70,7 +69,6 @@ import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useLo
 import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
-import { TaskViewSwitch, type TaskView } from "./TaskViewSwitch.tsx";
 import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
 import { Thread } from "./Thread.tsx";
 import { useChannelThreads } from "./useThreadPreviews.ts";
@@ -89,13 +87,10 @@ export function Conversation({
   asDetail = false,
   openDetails = false,
   focusMessage,
-  taskView = "conversation",
 }: {
   readonly target: string;
   readonly asDetail?: boolean;
   readonly openDetails?: boolean | undefined;
-  /** What a Task's page shows under its overview (T-250). */
-  readonly taskView?: TaskView | undefined;
   /** The message to bring into view (`?m=<seq>`): of the thread when `target` names one, else of the conversation. */
   readonly focusMessage?: number | undefined;
 }) {
@@ -109,7 +104,6 @@ export function Conversation({
       openDetails={openDetails}
       focusMessage={openThread === undefined && thread === undefined ? focusMessage : undefined}
       focusReply={openThread === undefined ? undefined : focusMessage}
-      taskView={taskView}
     />
   );
 }
@@ -122,7 +116,6 @@ function Stream({
   openDetails,
   focusMessage,
   focusReply,
-  taskView,
 }: {
   readonly target: string;
   readonly openThread: number | undefined;
@@ -132,7 +125,6 @@ function Stream({
   readonly focusMessage: number | undefined;
   /** A reply in the open thread to bring into view. */
   readonly focusReply: number | undefined;
-  readonly taskView: TaskView;
 }) {
   const { api, me } = useSession();
   const compactViewport = useCompactViewport();
@@ -227,7 +219,7 @@ function Stream({
   const hasRightPane = !asDetail && open && (!openDetails || activeChannelDetails || activeAgentDetails);
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
-  const channelAttention = canOpenChannelDetails ? formatChannelAttentionCounts(channelInfo) : null;
+  const channelAttention = canOpenChannelDetails ? describeChannelAttention(channelInfo) : undefined;
   const channelViews = canOpenChannelDetails && openChannel?.startsWith("#") ? (openChannel as `#${string}`) : undefined;
   const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
@@ -253,16 +245,10 @@ function Stream({
     () => (threadParent !== undefined ? summarizeChannelHeaderThreadWork(threadRunsBySeq) : null),
     [threadParent, threadRunsBySeq],
   );
-  const headerUnreadThreads = useMemo(
-    () =>
-      threadParent !== undefined
-        ? summarizeChannelHeaderUnreadThreads(
-            threadParent,
-            threadInboxBySeq,
-            openThread,
-          )
-        : null,
-    [threadParent, threadInboxBySeq, openThread],
+  // The thread open beside the channel is being read: it is left out, so the count does not flash as it is marked read.
+  const unreadThreads = useMemo(
+    () => unreadThreadQueue(threadInboxEntries, threadParent, openThread),
+    [threadParent, threadInboxEntries, openThread],
   );
   const openThreadCounts = useMemo(() => {
     if ((!isChannel && !isDm) || openThread === undefined) return undefined;
@@ -519,7 +505,6 @@ function Stream({
               </a>
             )}
             <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:shrink sm:gap-3">
-              {isTask && <TaskViewSwitch taskRef={target} view={taskView} onChange={(view) => navigateHash(hashForTaskView(target, view), "push")} />}
               {headerThreadWork !== null && mobileThreadWorkLabel !== undefined && (
                 <a
                   href={headerThreadWork.href}
@@ -567,39 +552,13 @@ function Stream({
                   </span>
                 </p>
               )}
-              {headerUnreadThreads !== null && (
-                <a
-                  href={headerUnreadThreads.href}
-                  data-header-unread-threads={headerUnreadThreads.nextSeq}
-                  aria-label={headerUnreadThreads.label}
-                  title={headerUnreadThreads.label}
-                  onClick={
-                    threadSidebar === undefined
-                      ? undefined
-                      : (event) => {
-                          if (!isPlainLeftClick(event)) return;
-                          event.preventDefault();
-                          threadSidebar.openThread(headerUnreadThreads.nextSeq, event.currentTarget);
-                        }
-                  }
-                  className={`${CHIP} shrink-0 gap-1 font-semibold no-underline transition-colors ${
-                    headerUnreadThreads.mentioned
-                      ? "bg-signal-50/70 text-signal-800 ring-signal-500/20 hover:bg-signal-100 dark:bg-signal-950/50 dark:text-signal-200 dark:ring-signal-400/25 dark:hover:bg-signal-900/60"
-                      : "text-signal-700 ring-transparent hover:bg-signal-50 dark:text-signal-300 dark:hover:bg-signal-950/60"
-                  }`}
-                >
-                  <Icon name="thread" className="size-3.5" />
-                  {headerUnreadThreads.mentioned && <span aria-hidden="true">@</span>}
-                  <span className="tabular-nums max-sm:hidden">{headerUnreadThreads.text}</span>
-                  <span className="tabular-nums sm:hidden">
-                    {headerUnreadThreads.threadCount === 1
-                      ? headerUnreadThreads.text
-                      : `${headerUnreadThreads.threadCount} threads`}
-                  </span>
-                </a>
-              )}
-              {channelAttention !== null && (
-                <span className="shrink-0 text-xs text-ink-500 tabular-nums max-sm:hidden">{channelAttention}</span>
+              {threadParent !== undefined && (
+                <UnreadThreadsMenu
+                  parent={threadParent}
+                  queue={unreadThreads}
+                  working={threadRunsBySeq}
+                  onOpen={(seq, opener) => threadSidebar?.openThread(seq, opener)}
+                />
               )}
               {canOpenChannelDetails && openChannel !== undefined && (
                 <button
@@ -607,6 +566,7 @@ function Stream({
                   className={`${activeChannelDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-[360px]:px-1.5`}
                   aria-pressed={activeChannelDetails}
                   aria-controls={CHANNEL_DETAILS_ID}
+                  title={channelAttention}
                   onClick={(event) => activeChannelDetails ? close() : show(hashForChannelDetails(openChannel), event.currentTarget)}
                 >
                   Details
@@ -647,9 +607,7 @@ function Stream({
           </header>}
           {!asDetail && channelViews !== undefined && <ChannelViewPhoneRow channel={channelViews} current="chat" />}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
-          {isTask && taskView === "links" && <LazyTaskLinksSlot center={target.toUpperCase()} />}
-          {/* Kept while the Map is shown, hidden: back on the conversation, it is where it was. */}
-          <div className={`flex min-h-0 min-w-0 flex-1 flex-col ${isTask && taskView !== "conversation" ? "hidden" : ""}`}>
+          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
             {nobody ? (
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (

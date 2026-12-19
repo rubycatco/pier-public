@@ -52,6 +52,17 @@ export function stillEnded(report: TaskReportDto, tasks: KnownTasks): boolean {
   return report.status === "waiting" || task === undefined || task.status === report.status;
 }
 
+/**
+ * Whether a report still says how its Task stands, for one kept on screen after its thread was read (T-1213:17): an
+ * ending while the Task stays ended (`stillEnded`), a question or a request for approval while the Task still waits
+ * for that. Answered or approved, it asks nothing any more. A Task the page does not know is taken at the report's word.
+ */
+export function reportStillHolds(report: TaskReportDto, tasks: ReadonlyMap<string, Pick<TaskDto, "status" | "waiting_on">>): boolean {
+  if (report.status !== "waiting") return stillEnded(report, tasks);
+  const task = tasks.get(report.task_ref.toUpperCase());
+  return task === undefined || (task.status === "waiting" && (report.waiting_on === undefined || task.waiting_on === report.waiting_on));
+}
+
 /** `one` and `other` as one list by their place in the thread, each report once. */
 export function joinReports(one: readonly TaskReportDto[], other: readonly TaskReportDto[]): readonly TaskReportDto[] {
   const bySeq = new Map([...one, ...other].map((report) => [report.seq, report]));

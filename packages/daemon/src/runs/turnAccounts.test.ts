@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { TurnAccounts } from "./turnAccounts.ts";
+import { placeHandOverStep, TurnAccounts } from "./turnAccounts.ts";
 
 describe("the deliveries a turn's end settles", () => {
   it("are the one that began the turn and those handed into it, once nothing is unsure", () => {
@@ -95,5 +95,154 @@ describe("the deliveries a turn's end settles", () => {
 
     expect(accounts.through).toBe(7);
     expect(accounts.waiting).toBe(true);
+  });
+
+  it("hold `through` before an unsettled smaller number even when a larger one arrived and settled first (D-238 §5.1)", () => {
+    const accounts = new TurnAccounts();
+    accounts.took(1, "one", "new_turn");
+    accounts.began(["one"]);
+    accounts.took(3, "three", "running_turn");
+    accounts.took(2, "two", "queued");
+    accounts.ended(["one", "three"], true);
+    expect(accounts.through).toBe(1);
+
+    accounts.began(["two"]);
+    accounts.ended(undefined, true);
+    expect(accounts.through).toBe(3);
+    expect(accounts.waiting).toBe(false);
+  });
+
+  it("never let a later turn jump past a refused or failed delivery (T-1219)", () => {
+    const refused = new TurnAccounts();
+    refused.took(1, "one", "new_turn");
+    refused.began(["one"]);
+    refused.ended(undefined, true);
+    refused.lost(2);
+    refused.took(3, "three", "new_turn");
+    refused.began(["three"]);
+    refused.ended(undefined, true);
+    expect(refused.through).toBe(1);
+
+    const failedTurn = new TurnAccounts();
+    const given: string[] = [];
+    failedTurn.took(1, "one", "new_turn");
+    failedTurn.began(["one"]);
+    failedTurn.ended(undefined, true);
+    failedTurn.took(2, "two", "queued", { onGiven: () => given.push("two") });
+    failedTurn.began(["two"]);
+    expect(given).toEqual(["two"]);
+    failedTurn.ended(undefined, false);
+    failedTurn.took(3, "three", "new_turn");
+    failedTurn.began(["three"]);
+    failedTurn.ended(undefined, true);
+    expect(failedTurn.through).toBe(1);
+  });
+
+  it("claim queued deliveries one turn at a time unless runtime evidence merges them, and ignore unrelated prompts (T-1219)", () => {
+    const stepByStep = new TurnAccounts();
+    const given: number[] = [];
+    stepByStep.took(1, "one", "new_turn");
+    stepByStep.began(["one"]);
+    stepByStep.took(2, "two", "queued", { onGiven: () => given.push(2) });
+    stepByStep.took(3, "three", "queued", { onGiven: () => given.push(3) });
+    stepByStep.ended(undefined, true);
+    expect(stepByStep.through).toBe(1);
+    expect(given).toEqual([]);
+
+    // An unrelated prompt claims only its own inputId, leaving 2 and 3 waiting in the queue.
+    stepByStep.took(0, "notice", "new_turn");
+    stepByStep.began(["notice"]);
+    stepByStep.ended(undefined, true);
+    expect(stepByStep.through).toBe(1);
+    expect(given).toEqual([]);
+
+    // Without inputIds, the next runtime turn takes only 2; 3 stays `next` (not `unsure`).
+    stepByStep.began();
+    expect(given).toEqual([2]);
+    expect(stepByStep.unsure).toBe(false);
+    stepByStep.ended(undefined, true);
+    expect(stepByStep.through).toBe(2);
+    expect(given).toEqual([2]);
+
+    stepByStep.began();
+    expect(given).toEqual([2, 3]);
+    stepByStep.ended(undefined, false);
+    expect(stepByStep.through).toBe(2);
+
+    // Explicit runtime evidence merges multiple queued entries into one turn.
+    const merged = new TurnAccounts();
+    const mergedGiven: number[] = [];
+    merged.took(1, "one", "new_turn");
+    merged.began(["one"]);
+    merged.took(2, "two", "queued", { adapterQueued: true, onGiven: () => mergedGiven.push(2) });
+    merged.took(3, "three", "queued", { adapterQueued: true, onGiven: () => mergedGiven.push(3) });
+    merged.ended(undefined, true);
+    // Adapter-queued entries wait for their carried dispatch rather than a spontaneous `began()`.
+    merged.began();
+    expect(mergedGiven).toEqual([]);
+    merged.ended(["two", "three"], true);
+    expect(mergedGiven).toEqual([2, 3]);
+    expect(merged.through).toBe(3);
+  });
+
+  it("drop a refused queued input without firing its `onGiven` or letting later turns settle past it (T-1219)", () => {
+    const accounts = new TurnAccounts();
+    const given: number[] = [];
+    accounts.took(1, "one", "new_turn", { onGiven: () => given.push(1) });
+    accounts.began(["one"]);
+    accounts.took(2, "two", "queued", { adapterQueued: true, onGiven: () => given.push(2) });
+    accounts.ended(undefined, true);
+
+    expect(accounts.dropInput("two")).toEqual({ seq: 2, wasTurn: false, anyTurnLeft: false });
+    expect(accounts.dropInput("two")).toBeUndefined();
+    accounts.took(3, "three", "new_turn", { onGiven: () => given.push(3) });
+    accounts.began(["three"]);
+    accounts.ended(undefined, true);
+
+    expect(given).toEqual([1, 3]);
+    expect(accounts.through).toBe(1);
+  });
+
+  it("places an accepted hand-over step before its buffered `dropped` report and keeps deferred steers separate from later queued items (T-1219)", () => {
+    const open = { id: "s1" };
+    const completed = { kind: "completed" as const };
+    const queued = { kind: "took" as const, open, seq: 2, inputId: "two", landed: "queued" as const, adapterQueued: true };
+    const droppedSteps = placeHandOverStep(
+      [
+        { kind: "ended", open, outcome: completed, endedAt: 5 },
+        { kind: "dropped", open, outcome: { kind: "failed", failure: "runtime_refused", reason: "refused" }, endedAt: 10, inputId: "two" },
+      ],
+      { toIdleSession: false, stillRunning: false },
+      queued,
+    );
+    expect(droppedSteps.map((step) => step.kind)).toEqual(["ended", "took", "dropped"]);
+
+    const newTurn = { kind: "took" as const, open, seq: 3, inputId: "three", landed: "new_turn" as const, adapterQueued: false };
+    const exitedAfterTwoEnds = placeHandOverStep(
+      [
+        { kind: "ended", open, outcome: { kind: "failed", failure: "quota", reason: "limit" }, endedAt: 5 },
+        { kind: "ended", open, outcome: completed, endedAt: 8 },
+        { kind: "exited", open },
+      ],
+      { toIdleSession: false, stillRunning: false },
+      newTurn,
+    );
+    expect(exitedAfterTwoEnds.map((step) => step.kind)).toEqual(["ended", "took", "ended", "exited"]);
+
+    // When a deferred steer (`queued: false`) precedes a later `queued: true` entry, a parameterless self-turn runs only the steer.
+    const accounts = new TurnAccounts();
+    const given: number[] = [];
+    accounts.took(1, "one", "new_turn", { onGiven: () => given.push(1) });
+    accounts.began(["one"]);
+    accounts.took(2, "two", "running_turn", { onGiven: () => given.push(2) });
+    accounts.ended(undefined, true);
+    accounts.resolveUnsure("next");
+    accounts.took(3, "three", "queued", { onGiven: () => given.push(3) });
+
+    accounts.began();
+    expect(given).toEqual([1, 2]);
+    accounts.ended(undefined, true);
+    expect(accounts.through).toBe(2);
+    expect(given).toEqual([1, 2]);
   });
 });

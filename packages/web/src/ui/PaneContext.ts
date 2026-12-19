@@ -9,6 +9,11 @@ export interface WorkspacePane extends PaneRoute {
   setDocked: Dispatch<SetStateAction<boolean>>;
   setMaximized: Dispatch<SetStateAction<boolean>>;
   show(href: string, opener?: HTMLElement | null, nested?: boolean): void;
+  /**
+   * Puts another detail in the open one's place, read on to rather than opened from it (T-1193: the next unread
+   * thread). The history entry and where it came from are kept, so one close goes back to where the first was opened.
+   */
+  step(href: string): void;
   close(): void;
 }
 

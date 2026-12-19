@@ -118,9 +118,9 @@ export interface Delivery {
   /** The server's number for a delivery of messages, larger on each later one. A notice has none. */
   readonly deliverySeq?: number;
   /**
-   * Called once a turn has the text: at once when it starts a turn or joins the running one, at the end of the
-   * running turn when the runtime put it in its queue for after that, and when it is handed over at last when it
-   * was held. Never for a delivery that was folded or refused.
+   * Called once a turn has the text: at once when it starts a turn or joins the running one, when the turn that runs
+   * it begins for one put in the runtime's queue, and when a turn takes it after it was held. Never for a delivery
+   * that was folded, refused, or dropped before any turn ran it.
    */
   readonly onGiven?: () => void;
   /** The guide of the channel the delivery's conversation belongs to, as it stands; see `GuideState`. */

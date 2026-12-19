@@ -40,11 +40,6 @@ describeWeb("A Doc's progress (T-593)", () => {
       expect(await first.innerText()).toContain(`approved by ${owner.handle} (7 decisions)`);
       await progress.getByRole("button", { name: "Show all 9" }).click();
       expect(await rows.count()).toBe(9);
-      // The Map is another view of the same visit: it replaces the entry, as the header's Map does.
-      const entries = await page.evaluate("history.length");
-      await progress.getByRole("link", { name: "Map", exact: true }).click();
-      await page.waitForURL(`**/#/d/${doc.ref}?v=links`);
-      expect(await page.evaluate("history.length")).toBe(entries);
     } finally {
       await context.close();
     }

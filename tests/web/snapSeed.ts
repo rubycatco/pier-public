@@ -28,7 +28,7 @@ export interface SnapWorld {
     readonly answeredQuestions: string;
     /**
      * A plan made from a direct message, two Tasks made in its workroom, one that needs one of them first, and a
-     * follow-up whose brief names one: the Links view's chain (T-591).
+     * follow-up whose brief names one (T-591).
      */
     readonly plan: string;
     /** An agent asks another to review a plan and gets a long answer after a note, then the owner approves the merge (T-677). */
@@ -266,7 +266,7 @@ export async function seedSnapWorld(stack: WebStack): Promise<SnapWorld> {
     keel.token,
   );
 
-  // A chain for the Links view (T-591): a plan from a direct message, the work made in its workroom, a follow-up by name.
+  // A chain of Tasks (T-591): a plan from a direct message, the work made in its workroom, a follow-up by name.
   const asked = (await post(`@${keel.handle}`, "How should we build the phone app? Balance the work against how it feels.")).message.conv_seq;
   const fromDm = async (title: string, assignee: string, from: { target: string; seq: number }, body: Record<string, unknown> = {}) =>
     (await api<{ task: { ref: string } }>("POST", "/api/tasks", { title, home: channel, assignee, from_message: from, ...body })).task.ref;

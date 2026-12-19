@@ -12,7 +12,6 @@ const LazyChannelDetailsPane = createLazyComponent(
   async () => (await import("./ChannelDetailsPane.tsx")).ChannelDetailsPane,
 );
 const LazyDecisionContext = createLazyComponent(async () => (await import("./DecisionContext.tsx")).DecisionContext);
-const LazyTaskLinks = createLazyComponent(async () => (await import("./TaskLinks.tsx")).TaskLinks);
 const LazyTaskPane = createLazyComponent(async () => (await import("./TaskPane.tsx")).TaskPane);
 const LazyTaskPanel = createLazyComponent(async () => (await import("./TaskPanel.tsx")).TaskPanel);
 const LazyTaskPhoneStrip = createLazyComponent(async () => (await import("./TaskPhonePanel.tsx")).TaskPhoneStrip);
@@ -49,29 +48,6 @@ export function LazyTaskOverviewSlot({ taskRef }: { readonly taskRef: string }) 
   return (
     <LazySlot resetKey={`task-overview:${taskRef}`} label="task details" loadingLabel="Loading task details…" compact>
       <LazyTaskPhoneOverview taskRef={taskRef} />
-    </LazySlot>
-  );
-}
-
-/**
- * Lazy Map (T-679) of a Task (`?v=links`), a Doc or a thread: `center` is `T-42`, `D-12` or `<conversation id>:<seq>`.
- * A Task's also says where it is now and holds its Flow.
- */
-export function LazyTaskLinksSlot({
-  center,
-  name,
-  inSidebar = false,
-  mentionsOf,
-}: {
-  readonly center: string;
-  readonly name?: string | undefined;
-  readonly inSidebar?: boolean;
-  /** A thread's message (`#general:12`), whose mentions are listed rather than the thread's. */
-  readonly mentionsOf?: string | undefined;
-}) {
-  return (
-    <LazySlot resetKey={`links:${center}`} label="the map">
-      <LazyTaskLinks center={center} name={name} inSidebar={inSidebar} mentionsOf={mentionsOf} />
     </LazySlot>
   );
 }

@@ -27,6 +27,8 @@ import { WaitingRequests } from "./WaitingRequests.tsx";
 const BoardDecisions = createLazyComponent(async () => (await import("./BoardDecisions.tsx")).BoardDecisions);
 
 export interface DeskProps {
+  /** The owner's figures for today, above the overview (`BoardMetrics.tsx`, T-1192). */
+  readonly metrics?: ReactNode;
   readonly overview: readonly OverviewSection[] | undefined;
   readonly decisions: QueueProps;
 
@@ -304,27 +306,26 @@ function Section({ id, title, count, tone, aside, onFold, requestColumns, childr
   );
 }
 
-function EmptyRequests({ phone, overview, note }: {
-  readonly phone: boolean;
+/**
+ * With nothing waiting on the reader, the Pixel Pier cat dozes over its rod (T-1214): a small reward for an empty queue.
+ * The scene is decoration, so a screen reader hears only the sentence. It stands alone in Decisions (`hero`), where the
+ * queue is the whole page, and beside the sentence elsewhere. A note says why the list may not be the whole story.
+ */
+function EmptyRequests({ overview, hero, note }: {
   readonly overview: boolean;
+  readonly hero: boolean;
   readonly note: string | undefined;
 }) {
-  if (!overview && !phone && note === undefined) {
+  if (note === undefined) {
     return (
-      <p className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 text-sm font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-200">
-        <BoardIcon name="closed" className="size-4 shrink-0" />
-        All clear. Nothing waits on you.
-      </p>
+      <div role="status" data-all-clear={hero ? "hero" : "row"} className="board-all-clear">
+        <span aria-hidden="true" className="board-all-clear-art" />
+        <p><strong>All clear.</strong> <span>Nothing waits on you.</span></p>
+      </div>
     );
   }
-  const tone = !overview && note === undefined ? "text-emerald-800 dark:text-emerald-300" : "text-ink-600 dark:text-ink-300";
   const spacing = overview ? "px-0.5 max-sm:py-1 max-sm:text-xs max-sm:leading-4" : "px-1 py-1.5 font-medium";
-  return (
-    <p role="status" className={`flex items-center gap-1.5 text-[13px] ${spacing} ${tone}`}>
-      {note === undefined && <BoardIcon name="closed" className="size-4 max-sm:size-3.5" />}
-      {note ?? "Nothing needs you now."}
-    </p>
-  );
+  return <p role="status" className={`text-[13px] text-ink-600 dark:text-ink-300 ${spacing}`}>{note}</p>;
 }
 
 function Heads() {
@@ -370,7 +371,7 @@ export function BoardDesk(props: DeskProps) {
     />
   );
   const count = waitingOnYou(desk);
-  const empty = <EmptyRequests overview={props.overview !== undefined} phone={props.phone} note={props.requestNote} />;
+  const empty = <EmptyRequests overview={props.overview !== undefined} hero={only === "requests"} note={props.requestNote} />;
 
   const later = only !== "closed" && desk.later.length > 0 && <LaterFold cards={desk.later} now={now} onSelectCard={props.onSelectCard} />;
   const processes = props.background && <BackgroundFold background={props.background} />;
@@ -381,6 +382,7 @@ export function BoardDesk(props: DeskProps) {
       <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
+            {props.metrics}
             <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} empty={empty} />
             {emptyNote && props.overview.every(({ rows, messages }) => !rows.length && !messages.length) && (
               <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote}</p>

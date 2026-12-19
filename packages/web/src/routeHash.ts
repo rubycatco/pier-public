@@ -24,8 +24,6 @@ export function hashForDoc(ref: string, section?: string, heading?: string): str
   return `${base}?${new URLSearchParams({ section: clean, ...(named === undefined || named === "" ? {} : { heading: named }) }).toString()}`;
 }
 
-/** A Doc's Links view (T-593): the Tasks labelled `outcome=<it>` and what leads from them. */
-export const hashForDocLinks = (ref: string): string => `#/d/${ref.toUpperCase()}?v=links`;
 
 /** The fragment for a conversation target such as `#general`, `@keel` or a conversation id. */
 export function hashForTarget(target: string): string {

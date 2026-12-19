@@ -28,6 +28,15 @@
       .board-folds { grid-area: 1 / 1; justify-content: end; }
       summary { margin-left: auto; max-width: calc(100cqw - 16rem); }
     }
+    /* Beside the all-clear scene it stands on the scene's bottom line, and opens below it (T-1214). */
+    [data-desk-section="requests"]:has(> [data-all-clear] + .board-folds) {
+      display: grid;
+      grid-template-rows: auto 1.75rem auto;
+      > [data-all-clear] { grid-area: 1 / 1 / 3; }
+      .board-folds { grid-area: 2 / 1 / 4; justify-content: end; }
+      /* Wrap rather than reach into the 208px scene. */
+      summary { margin-left: auto; max-width: calc(100cqw - 208px - 1rem); }
+    }
   }
 }
 /*
@@ -369,4 +378,31 @@
   .board-decisions .decision-jump { display: inline-flex; gap: .25rem; align-items: center; color: light-dark(var(--color-signal-700), var(--color-signal-300)); }
   .decision-answer .decision-jump { margin-left: auto; font-size: .75rem; }
   .decision-top .decision-info > button { padding-inline: .125rem; }
+}
+
+/* All clear (T-1214): with nothing waiting on the reader, the cat dozes over its rod beside the sentence. */
+.board-all-clear {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  color: light-dark(var(--color-ink-600), var(--color-ink-300));
+  font-size: .875rem;
+  line-height: 1.375;
+  strong { color: light-dark(var(--color-ink-900), var(--color-ink-50)); font-weight: 600; }
+  /* The 104 × 46 scene at whole multiples of its pixels: twice in a row, three times alone in Decisions. */
+  .board-all-clear-art {
+    flex: none;
+    width: 208px;
+    max-width: 100%;
+    aspect-ratio: 104 / 46;
+    background: url("../pixel/fishing.svg") center bottom / contain no-repeat;
+  }
+  &[data-all-clear="hero"] {
+    flex-direction: column;
+    padding-block: 2rem;
+    text-align: center;
+    .board-all-clear-art { width: 312px; }
+    p { display: grid; gap: .25rem; }
+    strong { font-size: 1.125rem; }
+  }
 }
