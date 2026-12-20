@@ -30,6 +30,7 @@ import {
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   UnreadBadge,
+  UrgentLine,
   Working,
 } from "./bits.tsx";
 import { BoardIcon } from "./BoardIcon.tsx";
@@ -187,9 +188,8 @@ export function Card({
   const subject = (
     <>
       {urgent !== null && (
-        <p className="mb-1.5 flex items-start gap-1.5 text-[13px] leading-[18px] font-semibold text-signal-800 dark:text-signal-200">
-          <span className="shrink-0 rounded bg-signal-700 px-1.5 text-[11px] leading-[18px] text-white dark:bg-signal-300 dark:text-ink-950">Urgent</span>
-          <span className="min-w-0 break-words">{urgent}</span>
+        <p className="mb-1.5">
+          <UrgentLine why={urgent} />
         </p>
       )}
       <p

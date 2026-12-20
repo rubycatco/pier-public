@@ -92,8 +92,12 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // 90: 1,395,864 and 375,796 measured. The strip that shows it is lazy, loaded only where something was started.
   // The receipt hint when no agent woke (T-1101) is part of the first message list. Its trace check and the
   // avatars that still show work in progress took the compressed total from 375,854 to 376,339 bytes.
+  // One count of what waits on the owner, approval requests in messages as Activity rows of their own, and each row's
+  // own identity for focus and stepping (T-1186, #619) added about 1,620 and 531 to main's 1,392,809 and 376,061:
+  // 1,394,429 and 376,592 measured. Activity is on the first screen. Its web half (#628) drops the chime's message
+  // peek and comes to 376,036 with it.
   maxInitialJsTotalBytes: 1_396_100,
-  maxInitialJsBrotliBytes: 376_500,
+  maxInitialJsBrotliBytes: 376_800,
   // Only the two Latin weights of DM Mono are precached. Inter loads when the workspace opens.
   expectedPrecachedFontCount: 2,
   maxPrecachedFontBytes: 200_000,
@@ -116,7 +120,6 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/ManageUsage-",
   "/assets/Board-",
   "/assets/Runs-",
-  "/assets/Collab-",
   "/assets/Search-",
   "/assets/AgentDetails-",
   "/assets/ChannelDetailsPane-",
@@ -221,5 +224,14 @@ describe("web bundle size and SW font precache budget", () => {
       if (file.startsWith("session-")) expect(code).not.toContain("./shared-ui-");
     }
     expect(entryImporters, `Chunks importing ${entryBase} break cache isolation`).toEqual([]);
+  });
+
+  it("leaves the UI Kit's samples (packages/web/kit.html, T-1250) to the dev server", async () => {
+    const distDir = inject("webBuild");
+    await expect(access(join(distDir, "kit.html"))).rejects.toThrow();
+    for (const file of await readdir(join(distDir, "assets"))) {
+      if (!/\.(?:js|css|html)$/.test(file)) continue;
+      expect(await readFile(join(distDir, "assets", file), "utf8"), `${file} holds a UI Kit sample`).not.toContain("data-kit-sample");
+    }
   });
 });

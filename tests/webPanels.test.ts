@@ -1,0 +1,535 @@
+import type { Locator, Page } from "playwright";
+import { expect } from "vitest";
+
+import * as schema from "../packages/server/src/db/schema.ts";
+import { insertTask } from "../packages/server/src/db/testing.ts";
+import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
+import { BY_SERVER } from "../packages/server/src/messages/byServer.ts";
+import { PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "../packages/server/src/panels/materials.ts";
+import type {
+  PanelConclusionDto,
+  PanelDto,
+  PanelSubjectDto,
+  ReadMessagesResponse,
+  SendMessageResponse,
+  TaskResponse,
+} from "../packages/shared/src/protocol/index.ts";
+import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
+import type { WebStack } from "./web/stack.ts";
+
+const HEAD = "fedcba9876543210fedcba9876543210fedcba98";
+const BASE = "0123456789abcdef0123456789abcdef01234567";
+// No hyphen or space to break at, as an owner's long repository name may be.
+const LONG_REPO = "example_organization_for_the_documentation_of_everything/an_unusually_long_repository_name_that_a_phone_cannot_fit";
+const LONG_ANALYSIS = [
+  "The migration rewrites **two tables**; a failed run blocks every write.",
+  "",
+  ...Array.from({ length: 50 }, (_, index) => `- Step ${index + 1} of the dry run checks one more table.`),
+].join("\n");
+
+function messagesPath(target: string): string {
+  return `/api/conversations/${encodeURIComponent(target)}/messages`;
+}
+
+async function say(api: WebApi, target: string, content: string): Promise<number> {
+  return (await api<SendMessageResponse>("POST", messagesPath(target), { content })).message.conv_seq;
+}
+
+/** The card the server writes when a panel settles, written straight into `conversationId` as `settlePanel.ts` does. */
+async function settleCard(web: WebStack, conversationId: string, conclusion: PanelConclusionDto): Promise<void> {
+  await web.database.db.transaction((tx) =>
+    appendMessage(tx, {
+      conversationId,
+      senderId: web.workspace.ownerId,
+      kind: "event",
+      content: renderPanelCardMarkdown(conclusion),
+      metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: conclusion },
+      countsUnread: true,
+      breaksFreshness: false,
+    }),
+  );
+}
+
+/** A panel whose models are still at work on the workspace's runner, as `pier discuss` or `pier task review` leaves it. */
+async function runningPanel(
+  web: WebStack,
+  values: { readonly kind: "discuss" | "review"; readonly conversationId: string; readonly taskId?: string; readonly subject: PanelSubjectDto },
+  runtimes: readonly string[],
+): Promise<string[]> {
+  const db = web.database.db;
+  const [panel] = await db
+    .insert(schema.panels)
+    .values({
+      kind: values.kind,
+      conversationId: values.conversationId,
+      taskId: values.taskId ?? null,
+      requestedBy: web.workspace.ownerId,
+      subjectKind: values.subject.kind,
+      subject: values.subject,
+      deadlineAt: new Date(Date.now() + 3_600_000),
+    })
+    .returning({ id: schema.panels.id });
+  const runs = await db
+    .insert(schema.panelRuns)
+    .values(
+      runtimes.map((runtime, ordinal) => ({
+        panelId: panel!.id,
+        runnerId: web.workspace.runnerId,
+        ordinal,
+        runtime,
+        model: runtime === "claude" ? "claude-opus-5-5" : "gpt-5.5-codex",
+        status: "running" as const,
+        activitySummary: ordinal === 0 ? "reading the thread" : null,
+      })),
+    )
+    .returning({ id: schema.panelRuns.id });
+  return runs.map((run) => run.id);
+}
+
+async function openMenu(page: Page, seq: number): Promise<void> {
+  const row = page.locator(`li[data-conv-seq="${seq}"]`).first();
+  await row.hover();
+  await row.getByRole("button", { name: `More actions for message ${seq}` }).click();
+}
+
+async function noSidewaysScroll(page: Page): Promise<void> {
+  expect(await page.evaluate<number>("document.documentElement.scrollWidth - window.innerWidth")).toBeLessThanOrEqual(0);
+}
+
+/** How much wider than its box an element's content is: the page's own width misses a message list's or a popup's. */
+function overflowOf(locator: Locator): Promise<number> {
+  return locator.evaluate((element: { readonly scrollWidth: number; readonly clientWidth: number }) => element.scrollWidth - element.clientWidth);
+}
+
+/** Opens a fold of a card at the end of the list and says how far its button moved: it stays where the reader is. */
+async function foldMoves(page: Page, scope: Locator, show: string, hide: string): Promise<number> {
+  const before = await scope.getByRole("button", { name: show }).boundingBox();
+  await scope.getByRole("button", { name: show }).click();
+  const button = scope.getByRole("button", { name: hide });
+  await button.waitFor();
+  // The list follows its end on the next frames when it is told nothing: wait for them.
+  await page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done, 100))))");
+  const after = await button.boundingBox();
+  return Math.abs(after!.y - before!.y);
+}
+
+/** A Task's page that sees `watched.prs` as the pull requests open in its workroom, as `taskView.ts` reports them. */
+async function watchPrs(page: Page, ref: string, watched: { prs: readonly string[] }): Promise<void> {
+  await page.route(new RegExp(`/api/tasks/${ref}([?#]|$)`), async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as TaskResponse;
+    const watched_prs = watched.prs.map((pr) => ({ pr, last_event_at: new Date().toISOString() }));
+    await route.fulfill({ response, json: { ...body, task: { ...body.task, watched_prs } } });
+  });
+}
+
+describeWeb("Multi-model discussions and Task reviews", () => {
+  it("starts a discussion from a channel message, shows it at work, and draws its card", { timeout: 90_000 }, async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const channel = `#${workspace.channelName}`;
+    const asked = await say(api, channel, "Should the release wait for the migration review, or ship without it?");
+    await say(api, `${channel}:${asked}`, "Please weigh both sides.");
+    const thread = await api<ReadMessagesResponse>("GET", `${messagesPath(`${channel}:${asked}`)}?peek=true`);
+    const [claudeRun] = await runningPanel(
+      web,
+      { kind: "discuss", conversationId: thread.conversation.id, subject: { kind: "message", source_target: `${channel}:${asked}`, source_seq: asked } },
+      ["claude", "codex"],
+    );
+    const plain = await say(api, channel, "Lunch is at noon.");
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+
+      // The discussion shows on the row of the message it is under, before the thread has its card.
+      await page.locator(`li[data-conv-seq="${asked}"] [data-thread-working="${asked}"]`).getByText("Claude, Codex discussing").waitFor();
+
+      // A message being discussed offers no second discussion.
+      await openMenu(page, asked);
+      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
+      expect(await page.getByRole("menuitem", { name: "Discuss with models" }).count()).toBe(0);
+      await page.keyboard.press("Escape");
+
+      // Only a channel's own chat messages offer it; a failure to start says why.
+      await openMenu(page, plain);
+      await page.getByRole("menuitem", { name: "Discuss with models" }).click();
+      const toasts = page.getByRole("region", { name: "Notifications" });
+      await toasts.getByText("Could not start the discussion").waitFor();
+      await toasts.getByText(/No isolated panel runtime is available now/).waitFor();
+
+      const started: unknown[] = [];
+      await page.route("**/api/conversations/*/discuss", async (route) => {
+        started.push(route.request().postDataJSON());
+        const panel: Partial<PanelDto> = {
+          id: "panel-2",
+          kind: "discuss",
+          status: "running",
+          models: [
+            { id: "r1", runtime: "claude", model: null, runner_name: "laptop", status: "running", started_at: new Date().toISOString(), ended_at: null },
+            {
+              id: "r2",
+              runtime: "codex",
+              model: null,
+              runner_name: null,
+              status: "unavailable",
+              reason: "Codex is at its usage limit.",
+              started_at: new Date().toISOString(),
+              ended_at: null,
+            },
+          ],
+        };
+        await route.fulfill({ status: 202, json: { panel } });
+      });
+      await openMenu(page, plain);
+      await page.getByRole("menuitem", { name: "Discuss with models" }).click();
+      await toasts.getByText(`Discussing ${channel}:${plain}`).waitFor();
+      await toasts.getByText("Claude answers alone; its card lands in the thread. Codex is unavailable: Codex is at its usage limit.").waitFor();
+      expect(started).toEqual([{ idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
+      // It opens the message's thread beside the channel.
+      await expect.poll(() => decodeURIComponent(new URL(page.url()).hash), { timeout: 10_000 }).toContain(`:${plain}`);
+
+      // In the discussed thread: who is still at it, until the card lands.
+      await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${asked}`)}`);
+      const strip = page.locator("[data-discussion-strip]");
+      await strip.getByText("Claude and Codex are discussing this message.").waitFor();
+      expect(await strip.locator("[data-discussion-model]").allInnerTexts()).toEqual([
+        expect.stringMatching(/claude-opus-5-5\s*· reading the thread/),
+        expect.stringContaining("gpt-5.5-codex"),
+      ]);
+      // A reply in the thread offers no discussion of its own.
+      const reply = page.locator(`[aria-label="Thread under message ${asked} of ${channel}"] li[data-conv-seq="1"]`);
+      await reply.hover();
+      await reply.getByRole("button", { name: "More actions for message 1" }).click();
+      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
+      expect(await page.getByRole("menuitem", { name: "Discuss with models" }).count()).toBe(0);
+      await page.keyboard.press("Escape");
+
+      await web.database.db.update(schema.panelRuns).set({ status: "completed", endedAt: new Date() });
+      await web.database.db.update(schema.panels).set({ status: "completed", settledAt: new Date() });
+      await settleCard(web, thread.conversation.id, {
+        panel_id: "panel-1",
+        kind: "discuss",
+        trigger: "manual",
+        status: "completed",
+        subject: {
+          kind: "message",
+          source_target: `${channel}:${asked}`,
+          source_seq: asked,
+          unfetched_urls: ["https://example.com/migration-plan"],
+        },
+        summary: "Claude: wait for the review · Codex unavailable (usage limit)",
+        models: [
+          {
+            id: claudeRun!,
+            runtime: "claude",
+            model: "claude-opus-5-5",
+            runner_name: "laptop",
+            status: "completed",
+            position: "Wait for the migration review before the release.",
+            flip_condition: "A dry run of the migration on a copy of production passes.",
+            body: LONG_ANALYSIS,
+            started_at: new Date().toISOString(),
+            ended_at: new Date().toISOString(),
+          },
+          {
+            id: "codex-run",
+            runtime: "codex",
+            model: null,
+            runner_name: null,
+            status: "unavailable",
+            reason: "Codex is at its usage limit until 14:00.",
+            started_at: new Date().toISOString(),
+            ended_at: new Date().toISOString(),
+          },
+        ],
+      });
+      await page.reload();
+      const card = page.locator('[data-panel-card="discuss"]').last();
+      await card.waitFor();
+      expect(await page.locator("[data-discussion-strip]").count()).toBe(0);
+      await card.locator("[data-panel-source]").getByText(`${channel}:${asked}`).waitFor();
+      expect(await card.locator("[data-panel-unfetched]").innerText()).toContain("Not fetched: https://example.com/migration-plan");
+      const claude = card.locator('[data-panel-model="claude"]');
+      expect(await claude.locator('[data-panel-field="position"]').innerText()).toContain("Wait for the migration review before the release.");
+      expect(await claude.locator('[data-panel-field="flip"]').innerText()).toContain("A dry run of the migration");
+      expect(await claude.getByText("two tables").count()).toBe(0);
+      // At the end of the list, 50 lines opening under the button leave it where the reader is.
+      expect(await foldMoves(page, claude, "Show analysis", "Hide analysis")).toBeLessThan(2);
+      await claude.getByText("two tables").waitFor();
+      const codex = card.locator('[data-panel-model="codex"]');
+      expect(await codex.innerText()).toContain("Unavailable");
+      expect(await codex.locator("[data-panel-reason]").innerText()).toBe("Codex is at its usage limit until 14:00.");
+
+      // The card's text stays for copying.
+      const cardRow = page.locator("li[data-panel-row]").last();
+      await cardRow.hover();
+      await cardRow.getByRole("button", { name: /More actions for message/ }).click();
+      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
+      await page.keyboard.press("Escape");
+    } finally {
+      await context.close();
+    }
+
+    const phone = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await phone.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${asked}`)}`);
+      const card = page.locator('[data-panel-card="discuss"]').last();
+      await card.waitFor();
+      const box = await card.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+      await noSidewaysScroll(page);
+      expect(await foldMoves(page, card.locator('[data-panel-model="claude"]'), "Show analysis", "Hide analysis")).toBeLessThan(2);
+    } finally {
+      await phone.close();
+    }
+  });
+
+  it("starts a Task review, says it runs, lists it on Runs, and draws findings first", { timeout: 90_000 }, async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+    const task = await database.db.transaction((tx) =>
+      insertTask(tx, workspace.ownerId, { homeId: workspace.channelId, title: "Keep drafts when the network drops", status: "in_progress", assigneeId: workspace.agentId }),
+    );
+    const ref = `T-${task.number}`;
+    await settleCard(web, task.workroomId, {
+      panel_id: "panel-r1",
+      kind: "review",
+      trigger: "manual",
+      status: "completed",
+      subject: {
+        kind: "code",
+        repo: LONG_REPO,
+        base_ref: "main",
+        base_commit: BASE,
+        head_commit: HEAD,
+        pr_number: 81,
+        diff_truncated: true,
+        tests_executed: false,
+      },
+      verdict: "findings",
+      summary: "1 open finding; 1 resolved since the last review.",
+      models: [
+        {
+          id: "codex-review",
+          runtime: "codex",
+          model: "gpt-5.5-codex",
+          runner_name: "laptop",
+          status: "completed",
+          body: "The retry loop never **gives up** when the server answers 409.",
+          started_at: new Date().toISOString(),
+          ended_at: new Date().toISOString(),
+        },
+      ],
+      open_findings: [
+        { id: "F2", summary: "A draft sent twice after a reconnect is stored twice.", repro: "pnpm vitest run drafts --seed 13326", status: "open", evidence: "Still open: no key on the retry." },
+      ],
+      resolved_findings: [{ id: "F1", summary: "Drafts were lost on reload.", status: "resolved", evidence: "drafts.ts now saves before sending." }],
+      advisory_only: true,
+    });
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`);
+      const card = page.locator('[data-panel-card="review"]');
+      await card.waitFor();
+      expect(await card.locator("[data-panel-verdict]").innerText()).toBe("Findings");
+      expect(await card.locator("[data-panel-limit]").allInnerTexts()).toEqual(["Static diff", "Tests not executed", "Advisory only"]);
+      expect(await card.locator("[data-panel-warning]").innerText()).toContain("Diff truncated");
+      expect(await card.locator("[data-panel-source]").innerText()).toContain(LONG_REPO);
+      expect(await card.locator("[data-panel-source]").innerText()).toContain("0123456..fedcba9");
+      expect(await card.locator('[data-panel-finding="F2"] [data-panel-repro]').innerText()).toBe("pnpm vitest run drafts --seed 13326");
+      expect(await card.locator('[data-panel-finding="F1"]').count()).toBe(0);
+      await card.getByRole("button", { name: "Show what was resolved since the last review (1)" }).click();
+      await card.locator('[data-panel-finding="F1"]').getByText("drafts.ts now saves before sending.").waitFor();
+      await card.getByRole("button", { name: "Show Codex's analysis" }).click();
+      await card.getByText("gives up").waitFor();
+      expect(await card.locator("[data-panel-advisory]").innerText()).toContain("does not replace a named reviewer");
+
+      // The form checks a plan before it asks, and says the server's refusal where it was asked.
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      const form = page.getByRole("dialog", { name: `Review ${ref}` });
+      // With no worktree there is no code to read, so the form starts on a plan.
+      expect(await form.getByRole("radio", { name: /^Its committed code/ }).isDisabled()).toBe(true);
+      expect(await form.getByRole("radio", { name: "A plan" }).isChecked()).toBe(true);
+      await form.getByRole("textbox", { name: "Plan to review" }).fill("the plan above");
+      await form.getByRole("button", { name: "Start review" }).click();
+      await form.getByRole("alert").getByText(`Pier cannot review “the plan above” as a plan`).waitFor();
+      await form.getByRole("textbox", { name: "Plan to review" }).fill("D-999");
+      await form.getByRole("button", { name: "Start review" }).click();
+      await expect.poll(async () => (await form.getByRole("alert").innerText()).includes("the plan above"), { timeout: 10_000 }).toBe(false);
+      expect((await form.getByRole("alert").innerText()).length).toBeGreaterThan(0);
+
+      // `review=pr` is one click away, and stays on the Task.
+      await form.getByRole("checkbox", { name: /Review each new pull request/ }).check();
+      await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.labels.review, { timeout: 10_000 }).toBe("pr");
+      await expect.poll(() => form.getByRole("checkbox", { name: /Review each new pull request/ }).isChecked(), { timeout: 10_000 }).toBe(true);
+      await page.keyboard.press("Escape");
+
+      // With two repositories, a code review names the one picked.
+      await database.db.insert(schema.taskWorkspaces).values(
+        ["/src/app", "/src/site"].map((repoPath) => ({
+          taskId: task.id,
+          runnerId: workspace.runnerId,
+          repoPath,
+          path: `${repoPath}-wt`,
+          branch: `pier/${ref}`,
+          madeBy: workspace.agentId,
+        })),
+      );
+      const requested: unknown[] = [];
+      await page.route("**/api/tasks/*/review", async (route) => {
+        requested.push(route.request().postDataJSON());
+        await route.fulfill({ status: 202, json: { panel: { id: "panel-r2", kind: "review", status: "running", models: [] } } });
+      });
+      await page.reload();
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      expect(await form.getByRole("radio", { name: /^Its committed code/ }).isChecked()).toBe(true);
+      await form.getByLabel("Repository to review").click();
+      await page.getByRole("option", { name: "site" }).click();
+      await form.getByRole("button", { name: "Start review" }).click();
+      await form.waitFor({ state: "hidden" });
+      const key = expect.stringMatching(/^[0-9a-f-]{36}$/);
+      expect(requested).toEqual([{ repo: "/src/site", idempotency_key: key }]);
+
+      // A pull request that opens while the form is open is sent as it shows it: its number and its repository.
+      const watched = { prs: [] as string[] };
+      await watchPrs(page, ref, watched);
+      await page.reload();
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      expect(await form.getByRole("radio", { name: /pull request/i }).count()).toBe(0);
+      watched.prs = ["example/app#81"];
+      await api("PATCH", `/api/tasks/${ref}`, { labels: { area: "web" } });
+      await form.getByRole("radio", { name: /^Pull request #81/ }).check();
+      await form.getByRole("button", { name: "Start review" }).click();
+      await form.waitFor({ state: "hidden" });
+      expect(requested.at(-1)).toEqual({ pr: 81, repo: "/src/app", idempotency_key: key });
+
+      // Two repositories may both have a #81: the one picked is the one sent.
+      watched.prs = ["example/site#81", "example/app#81"];
+      await page.reload();
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      await form.getByRole("radio", { name: "A pull request" }).check();
+      await form.getByLabel("Pull request to review").click();
+      expect(await page.getByRole("option").allInnerTexts()).toEqual(["example/app#81", "example/site#81"]);
+      await page.getByRole("option", { name: "example/site#81" }).click();
+      await form.getByRole("button", { name: "Start review" }).click();
+      await form.waitFor({ state: "hidden" });
+      expect(requested.at(-1)).toEqual({ pr: 81, repo: "/src/site", idempotency_key: key });
+
+      // When the pull request picked closes while another stays open, nothing is picked in its place.
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      await form.getByRole("radio", { name: "A pull request" }).check();
+      await form.getByLabel("Pull request to review").click();
+      await page.getByRole("option", { name: "example/site#81" }).click();
+      expect(await form.getByRole("button", { name: "Start review" }).isDisabled()).toBe(false);
+      watched.prs = ["example/app#81"];
+      await api("PATCH", `/api/tasks/${ref}`, { labels: { area: "ops" } });
+      await expect.poll(() => form.getByRole("button", { name: "Start review" }).isDisabled(), { timeout: 10_000 }).toBe(true);
+      await page.waitForTimeout(300);
+      expect(await form.getByRole("button", { name: "Start review" }).isDisabled()).toBe(true);
+      expect(await form.getByLabel("Pull request to review").innerText()).not.toContain("example/app#81");
+      await form.getByLabel("Pull request to review").click();
+      await page.getByRole("option", { name: "example/app#81" }).click();
+      await form.getByRole("button", { name: "Start review" }).click();
+      await form.waitFor({ state: "hidden" });
+      expect(requested.at(-1)).toEqual({ pr: 81, repo: "/src/app", idempotency_key: key });
+      expect(requested).toHaveLength(4);
+
+      // When the pull request shown goes away, nothing is sent until another is picked; code is not sent instead.
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      await form.getByRole("radio", { name: /^Pull request #81/ }).check();
+      expect(await form.getByRole("button", { name: "Start review" }).isDisabled()).toBe(false);
+      watched.prs = [];
+      await api("PATCH", `/api/tasks/${ref}`, { labels: { area: "docs" } });
+      await form.getByText(`${ref} has no open pull request now.`).waitFor();
+      expect(await form.getByRole("button", { name: "Start review" }).isDisabled()).toBe(true);
+      await page.keyboard.press("Escape");
+      expect(requested).toHaveLength(4);
+
+      // Two owners' repositories of one name: the form guesses neither, and the repository picked is the one sent.
+      await database.db.insert(schema.taskWorkspaces).values({
+        taskId: task.id,
+        runnerId: workspace.runnerId,
+        repoPath: "/src/app-public",
+        path: "/src/app-public-wt",
+        branch: `pier/${ref}`,
+        madeBy: workspace.agentId,
+      });
+      watched.prs = ["alpha/app#81", "beta/app#81"];
+      await page.reload();
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      await form.getByRole("radio", { name: "A pull request" }).check();
+      await form.getByLabel("Pull request to review").click();
+      await page.getByRole("option", { name: "beta/app#81" }).click();
+      expect(await form.getByRole("button", { name: "Start review" }).isDisabled()).toBe(true);
+      await form.getByLabel("Repository to review").click();
+      await page.getByRole("option", { name: "app-public" }).click();
+      await form.getByRole("button", { name: "Start review" }).click();
+      await form.waitFor({ state: "hidden" });
+      expect(requested.at(-1)).toEqual({ pr: 81, repo: "/src/app-public", idempotency_key: key });
+      await page.unroute("**/api/tasks/*/review");
+
+      // While a review runs, the button says so and starts nothing more.
+      const [reviewRun] = await runningPanel(
+        web,
+        {
+          kind: "review",
+          conversationId: task.workroomId,
+          taskId: task.id,
+          subject: { kind: "code", repo: "example/app", base_commit: BASE, head_commit: HEAD, diff_truncated: false, tests_executed: false },
+        },
+        ["codex"],
+      );
+      await page.reload();
+      await page.locator('[data-task-reviewing="codex"]').getByText("Reviewing (Codex)…").waitFor();
+      expect(await page.getByRole("button", { name: "Review", exact: true }).count()).toBe(0);
+
+      // Runs lists the model at work, with its transcript and a way to stop it.
+      await page.goto(`${server.url}/#/runs`);
+      const section = page.getByRole("region", { name: "Discussions and reviews" });
+      const row = section.locator(`li[data-panel-run="${reviewRun}"]`);
+      await row.waitFor();
+      expect(await row.innerText()).toContain("Codex");
+      expect(await row.innerText()).toContain("Review");
+      expect(await row.innerText()).toContain(ref);
+      expect(await page.getByText("No agent is at work.").count()).toBe(0);
+      await row.getByRole("button", { name: "Stop Codex in this review" }).click();
+      // Codex is the review's only model: stopping it ends the review, and the confirmation says so.
+      await row.getByText("This ends the review at once: no other model is at work on it, and its card says Codex was stopped.").waitFor();
+      await row.getByRole("button", { name: "Stop Codex now" }).click();
+      await expect.poll(() => section.count(), { timeout: 20_000 }).toBe(0);
+    } finally {
+      await context.close();
+    }
+
+    // On a phone, long names wrap: neither the card's list nor the Review form is wider than the screen.
+    const phone = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await phone.newPage();
+      await watchPrs(page, ref, { prs: [`${LONG_REPO}#81`, "example/site#81"] });
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`);
+      const card = page.locator('[data-panel-card="review"]').first();
+      await card.waitFor();
+      expect(await overflowOf(page.locator("[data-message-scroller]").filter({ has: card }))).toBeLessThanOrEqual(0);
+      await page.getByRole("button", { name: "Review", exact: true }).click();
+      const form = page.getByRole("dialog", { name: `Review ${ref}` });
+      await form.getByRole("radio", { name: "A pull request" }).check();
+      await form.getByLabel("Pull request to review").waitFor();
+      const box = await form.boundingBox();
+      expect(box!.x).toBeGreaterThanOrEqual(0);
+      expect(box!.x + box!.width).toBeLessThanOrEqual(375);
+      expect(await overflowOf(form)).toBeLessThanOrEqual(0);
+      const picker = await form.getByLabel("Pull request to review").boundingBox();
+      expect(picker!.x + picker!.width).toBeLessThanOrEqual(box!.x + box!.width);
+      await noSidewaysScroll(page);
+    } finally {
+      await phone.close();
+    }
+  });
+});

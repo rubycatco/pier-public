@@ -23,7 +23,10 @@ import { pipeline } from "node:stream/promises";
 
 import {
   ATTACHMENTS_PATH,
+  READ_AT_HEADER,
   RUN_ID_HEADER,
+  SEEN_DOC_STATUS_HEADER,
+  SEEN_DOC_VERSION_HEADER,
   SEEN_MESSAGE_IDS_HEADER,
   SEEN_PARENT_FROM_SEQ_HEADER,
   SEEN_UP_TO_SEQ_HEADER,
@@ -206,6 +209,8 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
 
     const { status, body: text, answer } = await forward(run, request.method ?? "GET", url.pathname + url.search, body, {
       ...(request.headers["content-type"] === undefined ? {} : { "content-type": request.headers["content-type"] }),
+      // Which version of a Doc `pier doc show` showed, as its page says it too (T-1259).
+      ...pick(request.headers, [SEEN_DOC_VERSION_HEADER, SEEN_DOC_STATUS_HEADER]),
       ...(cursor === undefined
         ? {}
         : {
@@ -213,6 +218,8 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
             [SEEN_MESSAGE_IDS_HEADER]: cursor.messageIds.join(","),
           }),
       ...(parentSeenFrom === undefined ? {} : { [SEEN_PARENT_FROM_SEQ_HEADER]: String(parentSeenFrom) }),
+      // Dated by the clock the end of the Run's turn is dated by: the server compares the two.
+      ...(request.method === "GET" && encodedTarget !== undefined ? { [READ_AT_HEADER]: new Date().toISOString() } : {}),
     });
     if (status >= 400) {
       // A refusal the proxy made itself, such as for want of the server, carries no parsed answer.

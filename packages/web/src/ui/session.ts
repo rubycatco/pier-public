@@ -162,6 +162,22 @@ export function useThreadInbox() {
   const { api } = useSession();
   return useQuery({ queryKey: ["inbox", "threads"], queryFn: () => api.inboxThreads() });
 }
+/** How many threads the Threads page's All asks for at a time. */
+const THREAD_HISTORY_PAGE_SIZE = 50;
+/**
+ * Every thread the reader follows, read or not, the latest reply first (`include_read=true&kind=thread`): the Threads
+ * page's All (T-1241). Invalidated together with `["inbox"]`, so a thread read or replied to moves as it does elsewhere.
+ */
+export function useThreadHistory(enabled: boolean) {
+  const { api } = useSession();
+  return useInfiniteQuery({
+    queryKey: ["inbox", "thread-history"],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.activity({ kind: "thread", before: pageParam, limit: THREAD_HISTORY_PAGE_SIZE }),
+    getNextPageParam: (lastPage) => lastPage.next_before ?? undefined,
+    enabled,
+  });
+}
 /** Participated threads, Tasks, and Docs (`include_read=true`), invalidated together with `["inbox"]`. */
 export function useActivity() {
   const { api } = useSession();
@@ -286,33 +302,6 @@ export function useTask(ref: string, enabled = true) {
     enabled: enabled && ref !== "",
   });
 }
-/** How the Task went (T-250). Under `["tasks", ...]`, so a change to any Task reads it again. */
-/**
- * Who reached whom since `since` (T-251): read when the page asks, kept as it was until it asks again. `asOf` is
- * when it asked: today's `since` stays midnight all day, so a refresh is a new `asOf`.
- */
-export function useCollab(since: string, asOf: number) {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["collab", since, asOf],
-    queryFn: () => api.collab(since),
-    staleTime: Infinity,
-    // Keep showing the map read last while the next one comes.
-    placeholderData: (previous) => previous,
-  });
-}
-
-/** The times `from` reached `to`, over the very span the map was read for. */
-export function useCollabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string } | undefined) {
-  const { api } = useSession();
-  return useQuery({
-    queryKey: ["collab", "items", span?.since, span?.until, span?.from, span?.to],
-    queryFn: () => (span === undefined ? Promise.reject(new Error("No line chosen.")) : api.collabItems(span)),
-    enabled: span !== undefined,
-    staleTime: Infinity,
-  });
-}
-
 export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
   const { api } = useSession();
   return useQueries({

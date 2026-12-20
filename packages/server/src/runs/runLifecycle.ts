@@ -8,10 +8,18 @@
 
 import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, or, sql, type AnyColumn } from "drizzle-orm";
 
-import { ACTIVE_RUN_STATUSES, type DeliveredMessages, type ModelUsageDto, type RunStatus, type TokenUsage } from "@pier/shared/protocol";
+import {
+  ACTIVE_RUN_STATUSES,
+  type ChannelGuideSnapshot,
+  type DeliveredMessages,
+  type ModelUsageDto,
+  type RunStatus,
+  type TokenUsage,
+} from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
 import { readStates, runs, runTurnUsage, type PendingDelivery, type SessionStart } from "../db/schema.ts";
+import { markVersionsShown } from "../docs/versionsShown.ts";
 import { markReadThrough, type ReceiptChanges } from "../messages/receipts.ts";
 import { settleGiven } from "../obligations/settle.ts";
 import { countsOfReport, modelTokensOfReport } from "../usage/wire.ts";
@@ -27,21 +35,37 @@ export function addPending(earlier: PendingDelivery | undefined, next: PendingDe
       ? { from: earlier.read.from, to: Math.max(earlier.read.to, next.read.to) }
       : (earlier.read ?? next.read);
   const shown = [...(earlier.shown ?? []), ...(next.shown ?? [])];
+  const announced = [...(earlier.announced ?? []), ...(next.announced ?? [])];
+  const guides = [...(earlier.guides ?? []), ...(next.guides ?? [])];
   return {
     delivered: Math.max(earlier.delivered, next.delivered),
     ...(read === undefined ? {} : { read }),
     ...(shown.length === 0 ? {} : { shown }),
+    ...(announced.length === 0 ? {} : { announced }),
+    ...(guides.length === 0 ? {} : { guides }),
   };
 }
 
 /**
  * What a delivery gives a turn, with the messages it shows in full under its `delivery_seq`. A message left out
- * for its length, or only counted, is not among them: whoever it was meant for has not got it.
+ * for its length, or only counted, is not among them: whoever it was meant for has not got it. With the guide it
+ * came with, up to its version's event (`guideThrough`), or none (null), which the daemon shows a turn too.
  */
-export function pendingOf(delivery: { readonly pending: PendingDelivery; readonly seen: readonly DeliveredMessages[] }): PendingDelivery {
+export function pendingOf(delivery: {
+  readonly pending: PendingDelivery;
+  readonly seen: readonly DeliveredMessages[];
+  readonly guide?: ChannelGuideSnapshot | null;
+  readonly guideThrough?: number | null;
+}): PendingDelivery {
   const at = deliverySeqOf(delivery.pending);
   const shown = delivery.seen.flatMap((place) => place.messages.map((message) => ({ id: message.id, delivery: at })));
-  return shown.length === 0 ? delivery.pending : { ...delivery.pending, shown };
+  const { guide, guideThrough } = delivery;
+  const doc = guide === undefined || guide === null || guideThrough === undefined || guideThrough === null ? null : { id: guide.doc_id, through: guideThrough };
+  return {
+    ...delivery.pending,
+    ...(shown.length === 0 ? {} : { shown }),
+    ...(guide === undefined ? {} : { guides: [{ delivery: at, doc }] }),
+  };
 }
 
 /** The ids of the messages the deliveries showed in full. */
@@ -77,30 +101,74 @@ export function splitPending(
     // A stretch read in full ends where its delivery did, so cutting it at a delivery's number cuts between deliveries.
     const { read } = delivery;
     const shown = (delivery.shown ?? []).filter((message) => message.delivery <= through);
+    const announced = (delivery.announced ?? []).filter((message) => message.delivery <= through);
+    const guides = (delivery.guides ?? []).filter((guide) => guide.delivery <= through);
     given[conversationId] = {
       delivered,
       ...(read === undefined || read.from >= through ? {} : { read: { from: read.from, to: Math.min(read.to, through) } }),
       ...(shown.length === 0 ? {} : { shown }),
+      ...(announced.length === 0 ? {} : { announced }),
+      ...(guides.length === 0 ? {} : { guides }),
     };
   }
   return { given, toCome };
 }
 
 /**
+ * What the Run read counts for the turn that ended well (settle.ts `settleGiven`): only when no later delivery is
+ * `toCome`, which began another turn, as when the report of an earlier turn's end is repeated (T-1136:55); and only
+ * up to when the turn ended, by the daemon's word. What a later turn read, that turn settles.
+ */
+function readInTurn(ending: TurnEnding | undefined): { readonly before: Date | undefined } | undefined {
+  if (ending === undefined) return { before: undefined };
+  if (Object.keys(ending.toCome).length > 0) return undefined;
+  const at = ending.endedAt === undefined ? undefined : new Date(ending.endedAt);
+  return { before: at === undefined || Number.isNaN(at.getTime()) ? undefined : at };
+}
+
+/** How the daemon reported the end of the turn acknowledged: what was sent after what it was given, and when it ended. */
+interface TurnEnding {
+  readonly toCome: PendingDeliveries;
+  readonly endedAt: string | undefined;
+}
+
+/**
+ * The guide a turn was shown with what it was given: the daemon puts the last delivery's above the input, its
+ * unbinding (null) too (guide/sessionGuides.ts), and the session has seen it once the turn has it. Undefined for none.
+ */
+export function guideShown(given: PendingDelivery): { readonly id: string; readonly through: number } | undefined {
+  const last = (given.guides ?? []).reduce<NonNullable<PendingDelivery["guides"]>[number] | undefined>(
+    (latest, guide) => (latest === undefined || guide.delivery >= latest.delivery ? guide : latest),
+    undefined,
+  );
+  return last?.doc ?? undefined;
+}
+
+/**
  * Moves the agent's position in each conversation over what a turn was given.
- * With `markRead`, messages the turn was shown in full also count as read, as
- * long as they continue from the agent's read cursor.
+ * With `markRead`, for a turn that ended well, messages the turn was shown in full also count as read, as
+ * long as they continue from the agent's read cursor, and the guide it was shown counts as seen up to its version.
  */
 export async function acknowledgeDeliveries(
   tx: DbTx,
   agentId: string,
   pending: PendingDeliveries,
-  options: { readonly markRead: boolean; readonly receipts?: ReceiptChanges; readonly runId?: string },
+  options: {
+    readonly markRead: boolean;
+    readonly receipts?: ReceiptChanges;
+    readonly runId?: string;
+    /** As the daemon reported the turn's end; left out, what the Run read all counts for the turn. */
+    readonly ending?: TurnEnding;
+  },
 ): Promise<void> {
-  // What the turn was given it is done with, as the record of who owes a response says too (obligations/settle.ts).
-  await settleGiven(tx, agentId, pending, options.runId);
-  for (const [conversationId, { delivered, read }] of Object.entries(pending)) {
+  // What the turn was given it is done with, as the record of who owes a response says too (obligations/settle.ts):
+  // ended well, what it was shown and what its Run read in it; stopped or given up on, all it was handed.
+  await settleGiven(tx, agentId, pending, options.runId, options.markRead, readInTurn(options.ending));
+  for (const [conversationId, given] of Object.entries(pending)) {
+    const { delivered, read } = given;
     const readStretch = options.markRead ? read : undefined;
+    const guide = options.markRead ? guideShown(given) : undefined;
+    if (guide !== undefined) await markVersionsShown(tx, agentId, guide.id, guide.through);
     const [state] = await tx
       .insert(readStates)
       .values({

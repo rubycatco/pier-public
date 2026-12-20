@@ -1,5 +1,5 @@
 /** Combine the current work with the paginated history without reading any conversation. */
-import type { InboxEntry, InboxResponse, QueuedWakeDto } from "@pier/shared/protocol";
+import type { InboxEntry, InboxRequest, InboxResponse, QueuedWakeDto } from "@pier/shared/protocol";
 
 import {
   activeRunsByConversationId,
@@ -12,11 +12,19 @@ import {
   type ActivityRowView,
 } from "./activityFeed.ts";
 import { describeRequest } from "./activityRequests.ts";
+import { requestHeadline } from "./messages/ownerRequests.ts";
+import { withMessage } from "./routeHash.ts";
+import { hashForTarget } from "./routes.ts";
 import { WAKE_WAIT_LABEL } from "./runs/activity.ts";
+import { formatHourMinute } from "./time.ts";
 import { arrangeBoard, type BoardSources, type TaskCard } from "./tasks/board.ts";
 import { prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
 
-type Work = Omit<BoardSources, "closed" | "me"> & { readonly me: string };
+type Work = Omit<BoardSources, "closed" | "me"> & {
+  readonly me: string;
+  /** Requests in messages that wait for the reader's decision (`InboxResponse.requests`); none on older servers. */
+  readonly requests?: readonly InboxRequest[] | undefined;
+};
 
 interface ActivitySources {
   readonly pages: readonly InboxResponse[];
@@ -119,8 +127,46 @@ export function buildActivityRows({ pages, work, unreadDocs, openTaskRef, select
     const wake = queued.get(id);
     rows.set(id, wake ? { ...row, chips: [...row.chips, queuedChip(wake)] } : row);
   }
+  // A request in a message waits on the reader, read or not, until decided: a row of its own beside whatever else is
+  // new where it was asked, as the badge counts it (T-1186), opening at the request.
+  for (const request of work.requests ?? []) {
+    const row = messageRequestRow(request, zone);
+    rows.set(row.id, row);
+  }
   return [...rows.values()].map((row) =>
     row.needing === undefined ? row : { ...row, needing: { ...row.needing, age: waitAge({ waiting_since: row.needing.at }, now) } });
+}
+
+function messageRequestRow({ message, target, later_until }: InboxRequest, zone: string): ActivityRowView {
+  const direct = !target.startsWith("#");
+  const needing = {
+    sender: `@${message.sender_handle}`, senderHandle: message.sender_handle, text: requestHeadline(message),
+    seq: message.conv_seq, at: message.created_at, direct, approval: true,
+  } as const;
+  const laterTarget = { conversationId: message.conversation_id, seq: message.conv_seq };
+  const row: ActivityRowView = {
+    id: `request:${message.id}`,
+    kind: direct ? "chat" : "thread",
+    group: "requests",
+    target,
+    href: withMessage(hashForTarget(target), message.conv_seq),
+    title: target,
+    fullTitle: target,
+    isPrivate: false,
+    chips: [],
+    needing,
+    preview: `${needing.sender}: ${needing.text}`,
+    previewSender: `${needing.sender}:`,
+    previewBody: needing.text,
+    timestamp: message.created_at,
+    timeLabel: formatHourMinute(message.created_at, zone),
+    laterTarget,
+    waitsOnMe: false,
+    needsMyAction: true,
+    highlighted: true,
+    selected: false,
+  };
+  return later_until === undefined ? row : putOff(row, later_until, laterTarget);
 }
 
 /** How many wait on the reader within the selected type. */
@@ -129,9 +175,11 @@ export function countRequests(rows: readonly ActivityRowView[], kind: ActivityKi
 }
 
 /**
- * The default inbox stops at the 200 newest conversations, plus pinned overflow. In particular, an older
- * channel mention or direct message has no other way into Activity. Never claim a global zero on that evidence.
+ * The default inbox lists the 200 newest conversations, then pinned ones and every other that needs the reader, at most
+ * 100 more (T-1186): an older channel mention or direct message has no other way into Activity. Never claim a global
+ * zero on a list that may have stopped short of one.
  */
 export function canConfirmNoRequests(inbox: InboxResponse): boolean {
-  return inbox.entries.length < 200 && !inbox.board?.needs_me && !inbox.docs?.needs_me;
+  const needing = inbox.entries.filter((entry) => entry.needs_me === true).length;
+  return needing < 100 && !inbox.board?.needs_me && !inbox.docs?.needs_me && (inbox.requests?.length ?? 0) < 100;
 }

@@ -8,6 +8,8 @@ import {
   DOC_REF_PATTERN,
   findSection,
   sectionText,
+  SEEN_DOC_STATUS_HEADER,
+  SEEN_DOC_VERSION_HEADER,
   UUID_PATTERN,
   type ApiErrorResponse,
   type CreateDocBody,
@@ -67,7 +69,7 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
       --everyone                   everyone sees the Doc
                                    (neither: in a Run, whoever sees the conversation its session is in; otherwise everyone)
       --folder <folder>            put it in this folder, such as pier/release (default: none)
-      --file <path>                its first text (default: standard input, or empty)
+      --file <path|->              its first text (default: standard input, or empty)
   list [folder]                  Docs you can see, by folder, newest first in each; archived ones left out
                                    (with a folder: only that folder and the folders under it)
       --home <target>              only those whose Home is this channel or direct conversation
@@ -117,12 +119,15 @@ A folder is only a name to sort Docs by: it decides nothing about who sees them,
 exists without a Doc in it. Folders are kept in lower case, their parts joined by /.
 Talk about a Doc in its conversation: pier read D-12, pier send D-12 "..."`;
 
+type StandardInput = AsyncIterable<Buffer | string> & { readonly isTTY?: boolean };
+
 interface DocContext {
   readonly client: Client;
   readonly env: NodeJS.ProcessEnv;
   readonly show: <T>(response: T, asText: (response: T) => string) => void;
   /** True when the response is printed as JSON: what only the text adds need not be fetched. */
   readonly json?: boolean;
+  readonly stdin?: StandardInput;
 }
 
 const EXIT = { done: 0, failed: 1 } as const;
@@ -135,14 +140,14 @@ const docPath = (reference: string | undefined): string => {
   return `/api/docs/${reference}`;
 };
 
-async function standardInputOrEmpty(): Promise<string> {
-  if (process.stdin.isTTY) return "";
+async function standardInputOrEmpty(stdin: StandardInput = process.stdin): Promise<string> {
+  if (stdin.isTTY) return "";
   const chunks: Buffer[] = [];
-  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  for await (const chunk of stdin) chunks.push(typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk);
   return Buffer.concat(chunks).toString("utf8");
 }
 
-async function create({ client, env, show }: DocContext, args: string[]): Promise<number> {
+async function create({ client, env, show, stdin }: DocContext, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -154,7 +159,7 @@ async function create({ client, env, show }: DocContext, args: string[]): Promis
   if (values.everyone && home !== undefined) throw new UsageError("Use --home or --everyone, not both.");
   const body: CreateDocBody = {
     title,
-    content: values.file === undefined ? await standardInputOrEmpty() : readFileSync(values.file, "utf8"),
+    content: values.file === undefined || values.file === "-" ? await standardInputOrEmpty(stdin) : readFileSync(values.file, "utf8"),
     ...(home === undefined ? {} : { home: conversationTarget(home) }),
     ...(values.everyone ? { home: null } : {}),
     ...(values.folder === undefined ? {} : { folder: values.folder }),
@@ -252,7 +257,11 @@ async function showOne({ client, show, json = false }: DocContext, args: string[
     json || values.section !== undefined ? "" : formatOutcomeProgress(doc.doc.ref, await readOutcomeTasks(client, doc.doc.ref));
   if (!values.outline && values.section === undefined) {
     const [{ comments }, views, outcome] = await Promise.all([
-      client.get<DocCommentsResponse>(`${path}/comments`),
+      // Which version it shows, so the server counts the Doc's versions as seen up to that one and no further.
+      client.get<DocCommentsResponse>(`${path}/comments`, {
+        [SEEN_DOC_VERSION_HEADER]: String(doc.doc.version),
+        [SEEN_DOC_STATUS_HEADER]: doc.doc.status,
+      }),
       readTaskViews(client, doc.content),
       progress(),
     ]);
@@ -349,7 +358,7 @@ async function edit(context: DocContext, args: string[]): Promise<number> {
 
 /** `pier doc edit --file`: the whole Doc, merged with what changed since its base. */
 async function submit(
-  { client, show }: DocContext,
+  { client, show, stdin }: DocContext,
   reference: string | undefined,
   options: {
     readonly file: string;
@@ -365,7 +374,7 @@ async function submit(
   }
   const body: SubmitDocBody = {
     base_version: base,
-    content: options.file === "-" ? await standardInputOrEmpty() : readFileSync(options.file, "utf8"),
+    content: options.file === "-" ? await standardInputOrEmpty(stdin) : readFileSync(options.file, "utf8"),
     ...(options.summary === undefined ? {} : { summary: options.summary }),
     ...(options.keepOthers ? { keep_others: true } : {}),
     ...(options.reopen ? { reopen: true } : {}),
@@ -542,7 +551,7 @@ async function preview({ client, show }: DocContext, args: string[]): Promise<nu
   return EXIT.done;
 }
 
-async function previewDraft({ client, show }: DocContext, args: string[]): Promise<number> {
+async function previewDraft({ client, show, stdin }: DocContext, args: string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -574,7 +583,7 @@ async function previewDraft({ client, show }: DocContext, args: string[]): Promi
     expectedRevision = 0;
   }
   const content =
-    values.file === undefined || values.file === "-" ? await standardInputOrEmpty() : readFileSync(values.file, "utf8");
+    values.file === undefined || values.file === "-" ? await standardInputOrEmpty(stdin) : readFileSync(values.file, "utf8");
   let title = values.title?.trim();
   if (title === undefined || title === "") {
     const current = await client.get<DocContentResponse>(path);

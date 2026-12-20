@@ -13,7 +13,6 @@ import {
 
 import {
   type ActorDto,
-  type DocBlockDto,
   type DocCommentDto,
   type DocConflictDetails,
   type DocContentResponse,
@@ -26,9 +25,7 @@ import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import {
   describeDocCommentsToggle,
   docCommentsPaneStore,
-  docContributors,
   draftsOf,
-  formatDocContributorsLabel,
   formatDocPrintColophon,
   hasPendingDocComments,
   hasUnsavedDocDraft,
@@ -63,14 +60,11 @@ import { Markdown, preloadRichBlocks, type DocReadingOptions } from "../messages
 import { detailHash, paneRoute } from "../paneRoute.ts";
 import { InsidePane, usePaneCovered } from "./PaneContext.ts";
 import { ACTIVITY_HASH, DOCS_HASH, INBOX_HASH, hashForDoc, hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
-import { channelBareName } from "../sidebar.ts";
 import { AttachButton, useAttach } from "./Attachments.tsx";
 import {
   AgentTag,
   ALERT,
-  Avatar,
   BackLink,
-  ChannelIcon,
   CHIP,
   DANGER_BUTTON,
   FIELD,
@@ -87,19 +81,21 @@ import {
   TONE,
   PAGE_NOTICE,
 } from "./bits.tsx";
+import { DocChanges } from "./DocChanges.tsx";
 import { DocCommentChange } from "./DocCommentChange.tsx";
 import { DocCommentComposer } from "./DocCommentComposer.tsx";
 import { DocSelectionComments } from "./DocSelectionComments.tsx";
 import { useDocNewTask } from "./DocNewTask.tsx";
 import { useDocCommentDraft, type DocCommentDraftState } from "./useDocCommentDraft.ts";
-import { DocFolderBreadcrumb, MoveDocDialog } from "./DocFolder.tsx";
+import { MoveDocDialog } from "./DocFolder.tsx";
+import { DocMastheadMeta, type DocMastheadMetaProps } from "./DocMastheadMeta.tsx";
 import { DocPublicPreview } from "./DocPublicPreview.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, type MenuAction } from "./kit.tsx";
 import { OutcomeProgress } from "./OutcomeProgress.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
-import { ReferencedIn, ReferencesChip } from "./References.tsx";
+import { ReferencedIn } from "./References.tsx";
 import { useMentions } from "./Mentions.tsx";
 import {
   messageOf,
@@ -118,8 +114,6 @@ import { Who } from "./Who.tsx";
 const DocEditor = createLazyComponent(async () => (await import("./DocEditor.tsx")).DocEditor);
 // A Doc's Task views and html blocks draw with it, not a moment after.
 preloadRichBlocks();
-
-const STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 
 const DOC_COMMENTS_ID = "doc-comments";
 const NO_COMMENTS: readonly DocCommentDto[] = [];
@@ -159,7 +153,7 @@ export function DocPage({
   /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
   readonly heading?: string | undefined;
 }) {
-  const { api, docDrafts } = useSession();
+  const { api, docDrafts, me } = useSession();
   const { isDocPinned, togglePin, effectiveDocs } = useDocPins();
   const folders = useMemo(() => knownDocFolders(effectiveDocs), [effectiveDocs]);
   const actors = useActors().data?.actors;
@@ -170,6 +164,10 @@ export function DocPage({
   const draftRevision = useSyncExternalStore(docDrafts.subscribe, docDrafts.getRevision);
   const queries = useQueryClient();
   const [editing, setEditing] = useState<ActiveEditingSession | undefined>();
+  /** The earlier version the Changes view compares with; none while the text shows. */
+  const [changesFrom, setChangesFrom] = useState<number>();
+  /** The Doc as of the changes drawn last: what the reader has seen while they show. */
+  const [changesShown, setChangesShown] = useState<DocDto>();
   const [previewOpen, setPreviewOpen] = useState(false);
   const inside = useContext(InsidePane);
   const covered = usePaneCovered();
@@ -232,7 +230,8 @@ export function DocPage({
 
   const doc = useDoc(docRef);
   const readingShownOnScreen = pageVisible && !previewOpen && editing === undefined && doc.data !== undefined;
-  const shownDoc = readingShownOnScreen ? doc.data.doc : undefined;
+  // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
+  const shownDoc = readingShownOnScreen ? (changesFrom === undefined ? doc.data.doc : changesShown) : undefined;
   const commentsShownOnScreen = readingShownOnScreen && commentsVisible;
   const comments = useDocComments(docRef, {
     peek: !commentsShownOnScreen,
@@ -394,7 +393,8 @@ export function DocPage({
     [outline, openAnchoredComments],
   );
 
-  useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, editing === undefined && !previewOpen);
+  const inText = editing === undefined && !previewOpen && changesFrom === undefined;
+  useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
 
   const syncProseSelection = useCallback(() => {
     const prose = proseRef.current;
@@ -402,14 +402,31 @@ export function DocPage({
   }, [readingScope, content]);
 
   useEffect(() => {
-    if (editing !== undefined || previewOpen || !content) {
+    if (!inText || !content) {
       setSelection(undefined);
       return;
     }
     syncProseSelection();
     document.addEventListener("selectionchange", syncProseSelection);
     return () => document.removeEventListener("selectionchange", syncProseSelection);
-  }, [content, editing, previewOpen, syncProseSelection]);
+  }, [content, inText, syncProseSelection]);
+
+  // A jump asked for from the Changes view (a heading, a comment's quote, a change) runs once the text is back.
+  const pendingJumpRef = useRef<(() => void) | undefined>(undefined);
+  useLayoutEffect(() => {
+    const jump = pendingJumpRef.current;
+    pendingJumpRef.current = undefined;
+    if (changesFrom === undefined) jump?.();
+  }, [changesFrom]);
+  const showChanges = useCallback((from: number | undefined) => {
+    setChangesFrom(from);
+    if (from === undefined) setChangesShown(undefined);
+  }, []);
+  const inTextThen = useCallback((jump: () => void) => {
+    if (changesFrom === undefined) return jump();
+    pendingJumpRef.current = jump;
+    showChanges(undefined);
+  }, [changesFrom, showChanges]);
 
   const flashHighlight = useCallback((next: ActiveHighlight) => {
     setHighlight(next);
@@ -471,6 +488,8 @@ export function DocPage({
       appliedRouteSectionRef.current = key;
       return;
     }
+    // A link to a section, followed while Changes show: back to the text first, and this runs again once it is there.
+    if (changesFrom !== undefined) return showChanges(undefined);
     const target = landing === undefined || landing.kind === "lost" ? undefined : landing.heading;
     if (target === undefined) {
       appliedRouteSectionRef.current = key;
@@ -494,7 +513,7 @@ export function DocPage({
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, sectionHeading, landing]);
+  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, sectionHeading, landing, changesFrom, showChanges]);
 
   // Let section links work before comments arrive. A fresh response can open a review after the jump.
   useLayoutEffect(() => {
@@ -683,6 +702,7 @@ export function DocPage({
   const unsavedDraft = hasUnsavedDocDraft(storedDraft, info.version, content) ? storedDraft : undefined;
 
   const enterEditing = (): void => {
+    showChanges(undefined);
     setPreviewOpen(false);
     setTopTocOpen(false);
     if (phone) setCommentsCollapsed(true);
@@ -876,7 +896,7 @@ export function DocPage({
                       if (phone && commentsVisible) setCommentsCollapsed(true);
                       setTopTocOpen((now) => !now);
                     }}
-                    onSelect={(slug) => jumpToHeadingSlug(slug, { updateUrl: true })}
+                    onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
                   />
                 )}
                 <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
@@ -884,7 +904,7 @@ export function DocPage({
                     <DocSideToc
                       toc={outline.toc}
                       activeSlug={activeSlug}
-                      onSelect={(slug) => jumpToHeadingSlug(slug, { updateUrl: true })}
+                      onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
                     />
                   )}
                   <article
@@ -899,6 +919,9 @@ export function DocPage({
                       info={info}
                       blocks={blocks}
                       actorsByHandle={actorsByHandle}
+                      // Earlier versions are for the owner's comparison on the page, as a quoted passage's change is.
+                      view={info.version > 1 && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
+                      onView={(view) => showChanges(view === "changes" ? info.version - 1 : undefined)}
                       showTitle={shouldShowMastheadTitle(content, outline)}
                       unsavedDraft={unsavedDraft}
                       onResumeDraft={enterEditing}
@@ -907,7 +930,16 @@ export function DocPage({
                       }}
                     />
                     {!inside && <OutcomeProgress docRef={info.ref} />}
-                    {content === "" ? (
+                    {changesFrom !== undefined ? (
+                      <DocChanges
+                        current={doc.data}
+                        base={changesFrom}
+                        onBase={showChanges}
+                        outline={outline}
+                        onShown={setChangesShown}
+                        onShowInText={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
+                      />
+                    ) : content === "" ? (
                       <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
                     ) : (
                       <div ref={proseRef} className="doc-prose">
@@ -966,8 +998,8 @@ export function DocPage({
             highlightedCommentNumber={highlight?.commentNumber}
             activeCommentNumber={activeComment}
             landingComment={landingComment}
-            onJumpToQuote={onJumpToQuote}
-            onJumpToSection={(slug) => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true })}
+            onJumpToQuote={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
+            onJumpToSection={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true }))}
           />
         </div>
       )}
@@ -979,23 +1011,18 @@ function DocMasthead({
   info,
   blocks,
   actorsByHandle,
+  view,
+  onView,
   showTitle,
   unsavedDraft,
   onResumeDraft,
   onDiscardDraft,
-}: {
-  readonly info: DocDto;
-  readonly blocks: readonly DocBlockDto[];
-  readonly actorsByHandle: ReadonlyMap<string, ActorDto>;
+}: DocMastheadMetaProps & {
   readonly showTitle: boolean;
   readonly unsavedDraft: DocEditDraft | undefined;
   onResumeDraft(): void;
   onDiscardDraft(): void;
 }) {
-  const contributors = useMemo(() => docContributors(info.created_by, blocks), [blocks, info.created_by]);
-  const contributorsLabel = useMemo(() => formatDocContributorsLabel(contributors), [contributors]);
-  const shownAvatars = contributors.slice(0, 4);
-
   return (
     <div
       data-doc-masthead
@@ -1022,77 +1049,7 @@ function DocMasthead({
         </div>
       )}
 
-      <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
-        <DocFolderBreadcrumb
-          folder={info.folder ?? null}
-          status={info.status === "archived" ? "archived" : undefined}
-          rootLabel="Docs"
-        />
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 max-md:order-last max-md:basis-full md:gap-x-2 md:border-l md:border-ink-200 md:pl-3 dark:md:border-ink-700">
-          <span className={`${CHIP} ${STATUS_TONE[info.status]}`}>{info.status}</span>
-          {info.status === "working" && info.settled_version !== null && (
-            <span className="font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
-              settled v{info.settled_version}
-            </span>
-          )}
-          {info.public_preview_active === true && <span className={`${CHIP} ${TONE.emerald}`}>public</span>}
-          {info.home !== null ? (
-            <a
-              href={hashForTarget(info.home.target)}
-              className="inline-flex max-w-48 min-w-0 items-center gap-0.5 font-medium text-ink-700 transition-colors hover:text-ink-950 dark:text-ink-300 dark:hover:text-white"
-            >
-              <ChannelIcon
-                kind={info.home.kind === "private" ? "private" : "channel"}
-                className="size-3 shrink-0 text-ink-400 dark:text-ink-500"
-              />
-              <span className="truncate">{channelBareName(info.home)}</span>
-              {info.home.archived_at != null && (
-                <span className="shrink-0 font-normal text-ink-400 dark:text-ink-500">(archived)</span>
-              )}
-              {info.home.kind === "private" && <span className="sr-only"> (private channel)</span>}
-            </a>
-          ) : (
-            <span>Everyone</span>
-          )}
-          <span className="inline-flex items-center gap-1.5 font-mono text-[11px] tabular-nums">
-            <span aria-hidden="true" className="font-sans text-ink-300 dark:text-ink-600">
-              ·
-            </span>
-            <span>v{info.version}</span>
-          </span>
-          <span className="inline-flex items-center gap-1.5">
-            <span aria-hidden="true" className="text-ink-300 max-md:hidden dark:text-ink-600">
-              ·
-            </span>
-            <span>Updated {formatTime(info.updated_at)}</span>
-          </span>
-        </div>
-        <div className="ml-auto flex min-w-0 items-center gap-2">
-          {contributors.length > 0 && (
-            <div
-              title={contributorsLabel.title}
-              className="flex min-w-0 items-center gap-2 text-xs text-ink-600 dark:text-ink-300"
-            >
-              <span className="flex shrink-0 items-center gap-0.5 [&>span]:size-5">
-                {shownAvatars.map((handle) => {
-                  const actor = actorsByHandle.get(handle);
-                  return (
-                    <Avatar
-                      key={handle}
-                      handle={handle}
-                      agent={actor?.kind === "agent"}
-                      size="tiny"
-                      seed={actor?.avatar_seed}
-                    />
-                  );
-                })}
-              </span>
-              <span className="min-w-0 max-w-36 truncate max-md:sr-only">{contributorsLabel.text}</span>
-            </div>
-          )}
-          <ReferencesChip refText={info.ref} compact />
-        </div>
-      </div>
+      <DocMastheadMeta info={info} blocks={blocks} actorsByHandle={actorsByHandle} view={view} onView={onView} />
       {showTitle && (
         <p
           data-doc-masthead-title

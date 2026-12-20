@@ -23,8 +23,8 @@ import type {
 
 import {
   hasActivityAttention,
+  hasUnreadThreads,
   sidebarActionIndicator,
-  sidebarActivityIndicator,
   titleAttentionCount,
   type SidebarActionIndicator,
   type SidebarActionOptions,
@@ -208,18 +208,10 @@ function referenceThreadUnread(inbox: InboxResponse): { readonly unread: number;
   };
 }
 
-/** T-112: thread unreads + Tasks waiting on me + Docs waiting on me, hidden at zero, `99+` past 99. */
-function referenceActivity(inbox: InboxResponse): SidebarActionIndicator {
+/** T-1207: a followed thread has unread replies, so a phone opened with no address lands on Threads. */
+function referenceThreadsUnread(inbox: InboxResponse): boolean {
   const threads = referenceThreadUnread(inbox);
-  const parts = [
-    threads,
-    { unread: inbox.board?.needs_me ?? 0, capped: inbox.board?.needs_me_capped ?? false },
-    { unread: inbox.docs?.needs_me ?? 0, capped: inbox.docs?.needs_me_capped ?? false },
-  ];
-  const total = parts.map((part) => part.unread).reduce((left, right) => left + right, 0);
-  const more = parts.some((part) => part.capped) || total > CAP;
-  if (more) return { kind: "count", count: CAP, capped: true };
-  return total === 0 ? NONE : { kind: "count", count: total, capped: false };
+  return threads.unread >= 1 || threads.capped;
 }
 
 /** A `Board` or `Docs` summary with something waiting on the person or something unread. */
@@ -241,15 +233,6 @@ function referenceAttention(inbox: InboxResponse, generation: Generation): boole
 }
 
 /** The page title: unread chat (channels, direct messages, threads) plus items waiting on me, uncapped. */
-function referenceTitle(inbox: InboxResponse): number {
-  let chat = 0;
-  for (const item of inbox.entries) {
-    const kind = item.conversation.kind;
-    if (kind === "channel" || kind === "private" || kind === "dm") chat += item.unread;
-  }
-  return chat + referenceThreadUnread(inbox).unread + (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0);
-}
-
 function threadsWith(unread: number, unread_capped = false): InboxThreadsSummary {
   return { unread, unread_capped, mentioned: false };
 }
@@ -318,7 +301,7 @@ describe("sidebarActionIndicator over every summary and option", () => {
   });
 });
 
-describe("the Activity badge, attention flag and title count over every inbox response", () => {
+describe("unread threads, the attention flag and the title count over every inbox response", () => {
   it("match the reference on all 192,192 reachable responses", () => {
     let checked = 0;
     const differences: string[] = [];
@@ -327,13 +310,13 @@ describe("the Activity badge, attention flag and title count over every inbox re
     };
     for (const { inbox, generation } of everyInbox()) {
       checked += 1;
-      const activity = sidebarActivityIndicator(inbox);
-      const expectedActivity = referenceActivity(inbox);
-      if (JSON.stringify(activity) !== JSON.stringify(expectedActivity)) {
-        note("sidebarActivityIndicator", inbox, activity, expectedActivity);
-      }
+      const threads = hasUnreadThreads(inbox);
+      const expectedThreads = referenceThreadsUnread(inbox);
+      if (threads !== expectedThreads) note("hasUnreadThreads", inbox, threads, expectedThreads);
+      // Nothing in these entries needs the person by itself (`needs_me` unset): the title counts only the summaries (T-1186).
       const title = titleAttentionCount(inbox);
-      if (title !== referenceTitle(inbox)) note("titleAttentionCount", inbox, title, referenceTitle(inbox));
+      const expectedTitle = (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0);
+      if (title !== expectedTitle) note("titleAttentionCount", inbox, title, expectedTitle);
       const attention = hasActivityAttention(inbox);
       const expectedAttention = referenceAttention(inbox, generation);
       if (attention !== expectedAttention) note("hasActivityAttention", inbox, attention, expectedAttention);
@@ -345,7 +328,7 @@ describe("the Activity badge, attention flag and title count over every inbox re
   });
 
   it("show nothing for a missing response", () => {
-    expect(sidebarActivityIndicator(undefined)).toEqual(NONE);
+    expect(hasUnreadThreads(undefined)).toBe(false);
     expect(hasActivityAttention(undefined)).toBe(false);
     expect(titleAttentionCount(undefined)).toBe(0);
   });
@@ -358,7 +341,6 @@ describe("the Activity badge, attention flag and title count over every inbox re
       const docsWaits = (inbox.docs?.needs_me ?? 0) >= 1;
       const threads = referenceThreadUnread(inbox);
       const threadUnread = threads.unread >= 1;
-      const activity = sidebarActivityIndicator(inbox);
       const attention = hasActivityAttention(inbox);
 
       // Each row answers for its own group: `Board` follows `board.needs_me`, `Docs` follows `docs.needs_me`.
@@ -372,36 +354,23 @@ describe("the Activity badge, attention flag and title count over every inbox re
 
       if (boardWaits || docsWaits || threadUnread) {
         waiting += 1;
-        const lit = activity.kind === "count" && activity.count >= 1;
-        if (!lit) missed.push(`Activity badge: ${JSON.stringify(inbox)}`);
-        if (titleAttentionCount(inbox) < 1) missed.push(`title: ${JSON.stringify(inbox)}`);
+        if ((boardWaits || docsWaits) && titleAttentionCount(inbox) < 1) missed.push(`title: ${JSON.stringify(inbox)}`);
         if (!attention) missed.push(`attention: ${JSON.stringify(inbox)}`);
       }
-      // Whenever the `Activity` row shows a number, a phone must land on `Activity` too.
-      if (activity.kind === "count" && !attention) missed.push(`badge without attention: ${JSON.stringify(inbox)}`);
-      // Unread channel and direct messages reach the title even though `Activity` leaves them out.
-      const chatUnread = inbox.entries.some(
-        (item) => item.unread >= 1 && ["channel", "private", "dm"].includes(item.conversation.kind),
-      );
-      if (chatUnread && titleAttentionCount(inbox) < 1) missed.push(`title chat: ${JSON.stringify(inbox)}`);
+      // An unread followed thread brings a phone to Threads (T-1207).
+      if (threadUnread && !hasUnreadThreads(inbox)) missed.push(`Threads: ${JSON.stringify(inbox)}`);
       if (missed.length > 5) break;
     }
     expect(missed).toEqual([]);
     expect(waiting).toBeGreaterThan(100_000);
   });
 
-  it("keep both sides of the 99+ boundary apart", () => {
+  it("count past 99 on either side of the boundary", () => {
     const quiet: InboxGroupSummary = { needs_me: 0, needs_me_capped: false, has_unread: false };
-    expect(sidebarActivityIndicator(buildInbox([], quiet, quiet, threadsWith(CAP)))).toEqual({ kind: "count", count: 99, capped: false });
-    expect(sidebarActivityIndicator(buildInbox([], quiet, quiet, threadsWith(CAP, true)))).toEqual({ kind: "count", count: 99, capped: true });
-    expect(
-      sidebarActivityIndicator(buildInbox([], { ...quiet, needs_me: 1 }, quiet, threadsWith(CAP))),
-    ).toEqual({ kind: "count", count: 99, capped: true });
-    expect(
-      sidebarActivityIndicator(buildInbox([], { ...quiet, needs_me: 49 }, { ...quiet, needs_me: 50 }, threadsWith(0))),
-    ).toEqual({ kind: "count", count: 99, capped: false });
-    // The title has no display cap of its own.
-    expect(titleAttentionCount(buildInbox([], { ...quiet, needs_me: 50 }, { ...quiet, needs_me: 50 }, threadsWith(50)))).toBe(150);
+    expect(hasUnreadThreads(buildInbox([], quiet, quiet, threadsWith(CAP)))).toBe(true);
+    expect(hasUnreadThreads(buildInbox([], quiet, quiet, threadsWith(CAP, true)))).toBe(true);
+    // The title has no display cap of its own, and counts no unread thread (T-1186).
+    expect(titleAttentionCount(buildInbox([], { ...quiet, needs_me: 50 }, { ...quiet, needs_me: 50 }, threadsWith(50)))).toBe(100);
   });
 });
 
@@ -414,14 +383,12 @@ describe("responses from older servers", () => {
           .filter((item) => kinds.includes(item.conversation.kind))
           .map((item) => item.unread)
           .reduce((left, right) => left + right, 0);
-      const threadUnread = unread(["thread"]);
-      const threadCapped = entries.some((item) => item.conversation.kind === "thread" && item.unread_capped);
-      const activity = sidebarActivityIndicator(inbox);
-      if (threadUnread === 0) expect(activity).toEqual(NONE);
-      else if (threadUnread > CAP || threadCapped) expect(activity).toEqual({ kind: "count", count: CAP, capped: true });
-      else expect(activity).toEqual({ kind: "count", count: threadUnread, capped: false });
+      // Nothing there says what waits on the person: an unread thread entry is an unread thread.
+      const threadUnread = unread(["thread"]) >= 1 || entries.some((item) => item.conversation.kind === "thread" && item.unread_capped);
+      expect(hasUnreadThreads(inbox)).toBe(threadUnread);
       expect(hasActivityAttention(inbox)).toBe(unread(["thread", "task", "doc"]) >= 1);
-      expect(titleAttentionCount(inbox)).toBe(unread(["channel", "private", "dm", "thread"]));
+      // Unread messages alone are not what waits on the person (T-1186).
+      expect(titleAttentionCount(inbox)).toBe(0);
     }
   });
 
@@ -435,7 +402,7 @@ describe("responses from older servers", () => {
       const steps: InboxResponse[] = [middle];
       if (threads !== undefined) steps.push(buildInbox(entries, board, docs, threads));
       for (const newer of steps) {
-        expect(sidebarActivityIndicator(newer), label).toEqual(sidebarActivityIndicator(oldest));
+        expect(hasUnreadThreads(newer), label).toBe(hasUnreadThreads(oldest));
         expect(titleAttentionCount(newer), label).toBe(titleAttentionCount(oldest));
         expect(hasActivityAttention(newer), label).toBe(hasActivityAttention(oldest));
         compared += 1;
@@ -449,25 +416,25 @@ describe("responses from older servers", () => {
     const quiet: InboxGroupSummary = { needs_me: 0, needs_me_capped: false, has_unread: false };
     const unreadThread = [entry("thread", "#general:4", 1)];
     const middle = buildInbox(unreadThread, quiet, quiet, undefined);
-    expect(sidebarActivityIndicator(middle)).toEqual({ kind: "count", count: 1, capped: false });
+    expect(hasUnreadThreads(middle)).toBe(true);
     expect(hasActivityAttention(middle)).toBe(true);
     // A `threads` summary that says zero wins over the page's entries.
+    expect(hasUnreadThreads(buildInbox(unreadThread, quiet, quiet, threadsWith(0)))).toBe(false);
     expect(hasActivityAttention(buildInbox(unreadThread, quiet, quiet, threadsWith(0)))).toBe(false);
   });
 });
 
 describe("counts no server sends: the capped flag below 99", () => {
-  it("still light the Activity badge and the attention flag", () => {
+  it("still light the attention flag, and unread threads", () => {
     const quiet: InboxGroupSummary = { needs_me: 0, needs_me_capped: false, has_unread: false };
     for (const odd of groupSummaries(UNREACHABLE_COUNTS)) {
       for (const inbox of [buildInbox([], odd, quiet, undefined), buildInbox([], quiet, odd, undefined)]) {
-        expect(sidebarActivityIndicator(inbox)).toEqual({ kind: "count", count: CAP, capped: true });
         expect(hasActivityAttention(inbox)).toBe(true);
       }
     }
     for (const odd of threadSummaries(UNREACHABLE_COUNTS)) {
       const inbox = buildInbox([], quiet, quiet, odd);
-      expect(sidebarActivityIndicator(inbox)).toEqual({ kind: "count", count: CAP, capped: true });
+      expect(hasUnreadThreads(inbox)).toBe(true);
       expect(hasActivityAttention(inbox)).toBe(true);
     }
   });

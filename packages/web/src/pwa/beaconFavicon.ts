@@ -1,8 +1,6 @@
 /** The tab shows quiet, working or attention in increasing order of priority. */
 
-import type { InboxResponse, RunDto, TaskDto } from "@pier/shared/protocol";
-
-import { isDmThreadConversation } from "../routes.ts";
+import { inboxAttention, type InboxResponse, type RunDto, type TaskDto } from "@pier/shared/protocol";
 
 export const STATIC_FAVICON_HREF = "/favicon.svg";
 
@@ -17,7 +15,7 @@ export type BeaconFaviconState = "quiet" | "working" | "attention";
 export interface BeaconFaviconInput {
   readonly inbox: InboxResponse | undefined;
   readonly runs: readonly Pick<RunDto, "status">[] | undefined;
-  readonly waitingOnMeTasks?: readonly Pick<TaskDto, "status" | "waiting_on">[] | undefined;
+  readonly waitingOnMeTasks?: readonly Pick<TaskDto, "status" | "waiting_on" | "waiting_later_until">[] | undefined;
 }
 
 const TILE_FILL = "#482138";
@@ -28,27 +26,19 @@ export const BEACON_FAVICON_COLORS: Readonly<Record<BeaconFaviconState, string>>
   attention: "#ff7781",
 };
 
-function hasWaitingOnMeTask(tasks: BeaconFaviconInput["waitingOnMeTasks"]): boolean {
-  if (tasks === undefined) return false;
-  return tasks.some((task) => task.status === "waiting" && (task.waiting_on === "answer" || task.waiting_on === "approval"));
-}
-
-function hasAttentionInInbox(inbox: InboxResponse | undefined): boolean {
-  if (inbox === undefined) return false;
-  if ((inbox.board?.needs_me ?? 0) > 0 || inbox.board?.needs_me_capped === true) return true;
-  if (inbox.threads?.mentioned === true) return true;
-  return inbox.entries.some(
-    (entry) =>
-      (entry.unread > 0 || entry.unread_capped) &&
-      (entry.mentioned || entry.conversation.kind === "dm" || isDmThreadConversation(entry.conversation)),
-  );
+/** Something waits on the reader, as the title counts it (T-1186); the Tasks waiting on them until the inbox loads. */
+function needsAttention({ inbox, waitingOnMeTasks }: BeaconFaviconInput): boolean {
+  if (inbox !== undefined) {
+    const { count, capped } = inboxAttention(inbox);
+    return count > 0 || capped;
+  }
+  return waitingOnMeTasks?.some((task) =>
+    task.status === "waiting" && (task.waiting_on === "answer" || task.waiting_on === "approval") && task.waiting_later_until == null) === true;
 }
 
 /** Resolves the harbour beacon state with `attention` > `working` > `quiet` priority. */
 export function deriveBeaconFaviconState(input: BeaconFaviconInput): BeaconFaviconState {
-  if (hasAttentionInInbox(input.inbox) || hasWaitingOnMeTask(input.waitingOnMeTasks)) {
-    return "attention";
-  }
+  if (needsAttention(input)) return "attention";
   if (input.runs?.some((run) => run.status !== "idle") === true) {
     return "working";
   }

@@ -18,6 +18,13 @@ const inList = (ids: readonly string[]): SQL => sql.join(ids.map((id) => sql`${i
 
 /** Records whom the just-stored message calls on. Call it in the transaction that stored it. */
 export async function recordObligations(tx: DbTx, message: Message): Promise<void> {
+  const rows = await owedRowsFor(tx, message);
+  if (rows.length === 0) return;
+  await tx.insert(obligations).values(rows).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
+}
+
+/** The rows for whom the message calls on, and why (`owedBy`), as things stand now. */
+export async function owedRowsFor(tx: DbTx, message: Message): Promise<(typeof obligations.$inferInsert)[]> {
   const [found] = await tx
     .select({
       kind: conversations.kind,
@@ -31,7 +38,7 @@ export async function recordObligations(tx: DbTx, message: Message): Promise<voi
     .leftJoin(tasks, eq(tasks.workroomConversationId, conversations.id))
     .leftJoin(actors, eq(actors.id, message.senderId))
     .where(eq(conversations.id, message.conversationId));
-  if (found === undefined) return;
+  if (found === undefined) return [];
   const place: CallingPlace = {
     kind: found.kind,
     task:
@@ -57,22 +64,16 @@ export async function recordObligations(tx: DbTx, message: Message): Promise<voi
     place,
     candidates,
   );
-  if (owed.length === 0) return;
-  await tx
-    .insert(obligations)
-    .values(
-      owed.map((each) => ({
-        debtorId: each.debtorId,
-        conversationId: message.conversationId,
-        taskId: each.taskId,
-        causeId: message.id,
-        causeSeq: message.convSeq,
-        kind: each.kind,
-        reason: each.reason,
-        depth: message.wakeDepth,
-      })),
-    )
-    .onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
+  return owed.map((each) => ({
+    debtorId: each.debtorId,
+    conversationId: message.conversationId,
+    taskId: each.taskId,
+    causeId: message.id,
+    causeSeq: message.convSeq,
+    kind: each.kind,
+    reason: each.reason,
+    depth: message.wakeDepth,
+  }));
 }
 
 /**
@@ -108,7 +109,7 @@ async function candidatesFor(tx: DbTx, message: Message, kind: string, named: re
     .select({
       id: actors.id,
       kind: actors.kind,
-      reachable: sql<boolean>`(${actors.archivedAt} IS NULL AND ${visibleTo(actors.id)})`,
+      reachable: sql<boolean>`${visibleTo(actors.id)}`,
       member: sql<boolean>`EXISTS (SELECT 1 FROM ${conversationMembers} AS "own_membership"
         WHERE "own_membership"."conversation_id" = ${conversations.id} AND "own_membership"."actor_id" = ${actors.id})`,
       following: sql<boolean>`coalesce(${readStates.following}, false)`,

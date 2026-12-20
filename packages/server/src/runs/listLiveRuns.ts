@@ -7,6 +7,7 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
+import { listLivePanelRuns } from "../panels/panelView.ts";
 import { listLimits } from "./credentialLimits.ts";
 import { isLive } from "./liveRun.ts";
 import type { RunActivityReader } from "./runActivity.ts";
@@ -67,11 +68,14 @@ export async function listLiveRuns(
     .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), localRunners === undefined ? undefined : inArray(runs.runnerId, localRunners)))
     .orderBy(asc(runs.startedAt));
 
-  const limits = await listLimits(db, now, localRunners === undefined ? {} : { runnerIds: localRunners });
-  const queued = await listQueued(db, actor, options.waitingWakes?.list() ?? [], {
-    atWork: rows.filter((row) => isRunAtWork(row.status)),
-    ...(localRunners === undefined ? {} : { runnerIds: localRunners }),
-  });
+  const [limits, queued, panels] = await Promise.all([
+    listLimits(db, now, localRunners === undefined ? {} : { runnerIds: localRunners }),
+    listQueued(db, actor, options.waitingWakes?.list() ?? [], {
+      atWork: rows.filter((row) => isRunAtWork(row.status)),
+      ...(localRunners === undefined ? {} : { runnerIds: localRunners }),
+    }),
+    listLivePanelRuns(db, actor.id, localRunners),
+  ]);
 
   return {
     runs: rows.flatMap((row) => {
@@ -107,6 +111,7 @@ export async function listLiveRuns(
     }),
     limits,
     queued,
+    ...(panels.length === 0 ? {} : { panels }),
   };
 }
 

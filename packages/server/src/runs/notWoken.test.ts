@@ -4,7 +4,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { RUN_ID_HEADER, type RunDeliverFrame, type RunStartFrame, type ServerFrame, type TaskResponse } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { readStates, runs, wakeTraces } from "../db/schema.ts";
+import { messages, runs, wakeTraces } from "../db/schema.ts";
 import {
   createActor,
   createPgliteDatabase,
@@ -19,6 +19,7 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { DEFAULT_WAKE_LIMITS } from "../wakes/wakes.ts";
 import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
+import { acknowledgeDeliveries } from "./runLifecycle.ts";
 
 let database: Database;
 let workspace: Workspace;
@@ -288,12 +289,14 @@ describe("what happens to a Task, which goes further than chat", () => {
     const task = (await api.createTask(workspace.owner, { title: "Ship it", assignee: workspace.agent.handle })).body.task;
     const asker = await runOfDepth(14, { taskId: task.id, conversationId: task.workroom_conversation_id });
     expect((await api.updateTask(asker, task.ref, { status: "in_progress" })).status).toBe(200);
-    // The Task's session has read its workroom so far: only what comes later could wake it.
-    const readTo = (await messagesOf(database.db, task.workroom_conversation_id)).length;
-    await database.db
-      .insert(readStates)
-      .values({ actorId: workspace.agentId, targetKind: "conv", targetId: task.workroom_conversation_id, lastReadSeq: readTo })
-      .onConflictDoUpdate({ target: [readStates.actorId, readStates.targetKind, readStates.targetId], set: { lastReadSeq: readTo } });
+    // A turn of the Task's session was shown its workroom so far and ended well: only what comes later could wake it.
+    const shown = (await database.db.select({ id: messages.id }).from(messages).where(eq(messages.conversationId, task.workroom_conversation_id))).map(
+      ({ id }) => ({ id, delivery: 0 }),
+    );
+    const readTo = shown.length;
+    await database.db.transaction((tx) =>
+      acknowledgeDeliveries(tx, workspace.agentId, { [task.workroom_conversation_id]: { delivered: readTo, shown } }, { markRead: true }),
+    );
 
     const asked = await api.updateTask(asker, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: other.handle, waiting_note: "Agreed?" });
     expect(asked.status, JSON.stringify(asked.body)).toBe(200);

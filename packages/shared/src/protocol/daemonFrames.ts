@@ -17,6 +17,14 @@ import type {
   BackgroundStopFrame,
 } from "./background.ts";
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
+import type {
+  PanelAnswerFrame,
+  PanelEventFrame,
+  PanelStartFrame,
+  PanelStopFrame,
+  TaskReviewMaterialFrame,
+  TaskReviewMaterialRequestFrame,
+} from "./panels.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
@@ -155,6 +163,8 @@ export interface RunnerPauseDto {
 export interface RunnerWelcomeFrame {
   readonly type: "runner:welcome";
   readonly live_run_ids: readonly string[];
+  /** Panel model runs the server still considers active on this machine; any other active one must be stopped. */
+  readonly live_panel_run_ids?: readonly string[] | undefined;
   /**
    * Set while the runner is paused. Like `runner:paused`, it comes after everything sent before it, so
    * from here on the daemon is given no new work. Absent from a server older than pauses.
@@ -379,6 +389,9 @@ export type ServerFrame =
   | RunMcpRequestFrame
   | TaskPrsRequestFrame
   | TaskPrWatchRequestFrame
+  | TaskReviewMaterialRequestFrame
+  | PanelStartFrame
+  | PanelStopFrame
   | RuntimeUsageRequestFrame
   | RuntimeLimitResetFrame
   | RuntimeAccountRequestFrame
@@ -405,6 +418,8 @@ export interface RunnerReadyFrame {
   readonly runner_version: string;
   /** Every Run the daemon is running. A Run the server thinks is live here and that is not listed is lost. */
   readonly active_run_ids: readonly string[];
+  /** Every isolated panel model run the daemon is running (`PANEL_RUN_FEATURE`). */
+  readonly active_panel_run_ids?: readonly string[] | undefined;
   /**
    * For each of those Runs, the `delivery_seq` of the last inline delivery that reached the daemon; 0 when none
    * did. A later one the server sent was lost with a connection and will never arrive. A daemon that leaves
@@ -585,6 +600,8 @@ export interface PrStatusDto {
   readonly state: "open" | "merged" | "closed";
   /** The commit its head is at, in full. */
   readonly head: string;
+  /** The target branch name the pull request merges into (`main`, `release/1.0`), when reported. */
+  readonly base_ref?: string | undefined;
   /** For a merged one, the commit GitHub made or used for the merge, in full. */
   readonly merge_commit?: string | undefined;
   /**
@@ -711,6 +728,10 @@ export type RuntimeCatalogDto =
       readonly models: readonly RuntimeModelDto[];
       /** It can answer a side question from a copy of a Run's conversation (`run:side_question`). */
       readonly side_question?: boolean | undefined;
+      /** Verified zero-tool, zero-host-MCP, ephemeral isolated execution is available for `panel:start`. */
+      readonly isolated_panel?: boolean | undefined;
+      /** Why `isolated_panel` is not enabled on this machine when `status === "ok"`. */
+      readonly isolated_panel_reason?: string | undefined;
     }
   | { readonly status: "unavailable"; readonly reason: string };
 
@@ -794,6 +815,9 @@ export type DaemonFrame =
   | WorkspaceSettledFrame
   | TaskPrsFrame
   | TaskPrWatchFrame
+  | TaskReviewMaterialFrame
+  | PanelEventFrame
+  | PanelAnswerFrame
   | BackgroundSnapshotFrame
   | BackgroundOutputFrame
   | PingFrame

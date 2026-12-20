@@ -1,6 +1,8 @@
 import { and, eq } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { inboxAttentionCount } from "@pier/shared/protocol";
+
 import type { Database } from "../db/client.ts";
 import { conversationMembers, conversations, docs, readStates } from "../db/schema.ts";
 import {
@@ -486,9 +488,36 @@ describe("personal channel pins (read_states.pinned_at)", () => {
     });
   });
 
+  it("lists what needs the reader past the 200-entry inbox cap, so the count of what waits on them misses none (T-1186)", async () => {
+    const reader = await database.db.transaction(async (tx) => {
+      const made = await createActor(tx, "human");
+      await tx.insert(conversationMembers).values({ conversationId: workspace.channelId, actorId: made.id });
+      return made;
+    });
+    await api.send(workspace.agent, `@${reader.handle}`, "Ping from before the 200-item burst");
+    await api.send(workspace.agent, `#${workspace.channelName}`, `@${reader.handle} and a mention, also older`);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await seedUnreadTasks(database.db, reader.id, workspace.agentId, 202);
+
+    const inbox = (await api.inbox(reader)).body;
+    expect(inbox.entries.filter((e) => e.needs_me === true).map((e) => e.conversation.target).toSorted()).toEqual(
+      [`#${workspace.channelName}`, `@${workspace.agent.handle}`].toSorted(),
+    );
+    // 202 Tasks with unread chat need nobody: the count is the direct message and the mention.
+    expect(inboxAttentionCount(inbox)).toBe(2);
+  });
+
   it("includes unread pinned DMs past the 200-entry inbox cap and emits inbox:updated on pin and unpin", async () => {
     const reader = await database.db.transaction((tx) => createActor(tx, "human"));
-    await api.send(workspace.agent, `@${reader.handle}`, "Ping from before the 200-item burst");
+    const ping = (await api.send(workspace.agent, `@${reader.handle}`, "Ping from before the 200-item burst")).body.message!;
+    // Put off, it is only unread: a DM that needs the reader is listed past the cap anyway (T-1186).
+    await database.db.insert(readStates).values({
+      actorId: reader.id, targetKind: "conv", targetId: ping.conversation_id, following: true,
+      laterUntil: new Date(Date.now() + 3_600_000), laterSeq: ping.conv_seq,
+    }).onConflictDoUpdate({
+      target: [readStates.actorId, readStates.targetKind, readStates.targetId],
+      set: { laterUntil: new Date(Date.now() + 3_600_000), laterSeq: ping.conv_seq },
+    });
     await new Promise((resolve) => setTimeout(resolve, 2));
     await seedUnreadTasks(database.db, reader.id, workspace.agentId, 202);
 

@@ -1,7 +1,7 @@
 /**
- * HTML blocks in a Doc (T-692): a fenced block marked `html`, in the body of a
- * Doc read in the app, is shown as the page it describes instead of as code
- * (which blocks: `richBlock.ts`).
+ * HTML blocks (T-692): a fenced block marked `html`, in the body of a Doc read
+ * in the app or in a question's detail on its card (T-1268), is shown as the
+ * page it describes instead of as code (which blocks: `richBlock.ts`).
  * Anyone may have written it, so it is shown in a frame that is none of this
  * page and can do nothing but be looked at (docs/DESIGN.md §6):
  *
@@ -22,18 +22,14 @@
  *
  * The writer's HTML is taken apart in the document of an inert `<template>`'s
  * contents, which loads nothing, and the result is written into the frame's
- * document as text, after the app's own head.
+ * document as text, after the app's own head, which gives it the page's look
+ * (`htmlBlockTheme.ts`).
  */
+
+import { frameStyle, type FrameTheme } from "./htmlBlockTheme.ts";
 
 /** What the frame may load: nothing by address, styles written in it, and pictures written into it as `data:`. */
 export const HTML_FRAME_POLICY = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'";
-
-/**
- * How the frame looks before the writer's styles: as plain prose in the
- * reader's light or dark, in the reader's own fonts (a frame loads none).
- */
-const FRAME_STYLE = `:root { color-scheme: light dark; }
-body { margin: 12px; font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; overflow-wrap: anywhere; }`;
 
 /** The writer's page, made inert (`inertHtml`): its `<html>` start tag, what is in its head, and its `<body>` element. */
 export interface InertPage {
@@ -42,9 +38,9 @@ export interface InertPage {
   readonly body: string;
 }
 
-/** The frame's document: the app's own head first, then the writer's page, already made inert. */
-export function htmlFrameDocument({ start, head, body }: InertPage): string {
-  return `<!doctype html>${start}<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_FRAME_POLICY}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><style>${FRAME_STYLE}</style>${head}</head>${body}</html>`;
+/** The frame's document: the app's own head first, in the page's look (`theme`), then the writer's page, already made inert. */
+export function htmlFrameDocument({ start, head, body }: InertPage, theme: FrameTheme): string {
+  return `<!doctype html>${start}<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${HTML_FRAME_POLICY}"><meta http-equiv="x-dns-prefetch-control" content="off"><meta name="referrer" content="no-referrer"><style>${frameStyle(theme)}</style>${head}</head>${body}</html>`;
 }
 
 /** Elements that only load or lead elsewhere, or speak for the document: none of them can do anything in the frame. */

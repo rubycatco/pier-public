@@ -215,6 +215,136 @@
   }
 }
 
+/*
+ * The overview as the owner chose it in T-1272 ("progress first", T-1336). Where the desk is wide, what waits on the reader
+ * and the work under way on the left, today's figures and Upcoming on the right; narrower, one column in that order.
+ * A line puts its title first, with who, status and age below it; in Upcoming, a card that leads with when it comes back.
+ */
+[data-board-overview] {
+  row-gap: .875rem;
+  align-items: start;
+  /* Each column lays out its lines and background processes by its own width, as the desk does by its own (T-1049). */
+  > div { min-width: 0; container: desk / inline-size; }
+  @container desk (width >= 56rem) {
+    &:has(> .board-overview-side) { grid-template-columns: minmax(0,1fr) clamp(19rem, 32%, 26.5rem); column-gap: 1.25rem; }
+  }
+  .overview-ref, .overview-who, .overview-status, .overview-since { line-height: 1.25rem; }
+  .overview-who, .overview-status, .overview-since { font-size: .8125rem; }
+  .overview-subject { font-size: .9375rem; line-height: 1.25rem; }
+  .overview-subject a {
+    display: -webkit-box;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+  }
+  .overview-secondary a { -webkit-line-clamp: 1; }
+  .overview-home { font-size: .8125rem; }
+  /* Beside a title, a long Home gives way before the title does; the unread count never does. */
+  .overview-subject .overview-home { flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .overview-badge { flex-shrink: 0; white-space: nowrap; }
+  .overview-since-label { color: light-dark(var(--color-ink-500), var(--color-ink-400)); }
+}
+/* On the left, the title on its own line beside the Task's number, the owner, status and age on the next. */
+@container desk (width >= 30rem) {
+  .board-overview-main .overview-line {
+    grid-template-columns: 3.25rem var(--board-who) minmax(0,1fr) auto;
+    grid-template-areas: "id subject subject subject" ". who status since";
+    row-gap: .125rem;
+    padding: .5rem .75rem;
+    &[data-noted] { grid-template-areas: "id subject subject subject" ". note note note" ". who status since"; }
+    /* The number stays beside the first line of a title that wraps, or of a request. */
+    .overview-ref { align-self: start; }
+    .overview-since { color: light-dark(var(--color-ink-600), var(--color-ink-300)); }
+  }
+  /* What is asked comes first, in up to two lines; under it the Task it is asked in, then who asks, what to do and since when. */
+  .board-overview-main [data-desk-section="requests"] .overview-line {
+    grid-template-areas: "id note note note" ". subject subject subject" ". who status since";
+    .overview-primary {
+      display: -webkit-box;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      -webkit-line-clamp: 2;
+      -webkit-box-orient: vertical;
+      font-size: .9375rem;
+      line-height: 1.25rem;
+    }
+    .overview-secondary { font-size: .8125rem; }
+  }
+}
+/*
+ * Where the column has room, the Task shares the line under the question with who asks, what to do and since when, so
+ * seven requests fit a laptop's first screen (T-1096).
+ */
+@container desk (width >= 46rem) {
+  .board-overview-main [data-desk-section="requests"] .overview-line {
+    grid-template-columns: 3.25rem var(--board-who) 8.5rem minmax(0,1fr) auto;
+    grid-template-areas: "id note note note note" ". who status subject since";
+  }
+}
+@container desk (width < 30rem) {
+  [data-board-overview] .overview-since-label { display: none; }
+}
+/* In Upcoming, when it comes back on top, then the title, what comes next, and the Task, owner and Home. */
+.board-overview-side .overview-line {
+  grid-template-columns: auto auto minmax(0,1fr) auto;
+  grid-template-areas: "status status status since" "subject subject subject subject" "id who home badge";
+  gap: .125rem .5rem;
+  padding: .625rem .75rem;
+  &[data-noted] { grid-template-areas: "status status status since" "subject subject subject subject" "note note note note" "id who home badge"; }
+  .overview-status {
+    font-weight: var(--font-weight-semibold);
+    color: light-dark(var(--color-signal-700), var(--color-signal-300));
+  }
+  /* One line of what comes next: the title above may take two. */
+  .overview-note { display: block; white-space: nowrap; line-height: 1.25rem; }
+  .overview-home { grid-area: home; }
+  .overview-badge { grid-area: badge; justify-self: end; }
+}
+
+/* Review (T-1236): the overview's lines with what can be done about each at their end; GTD's steps above their lists. */
+[data-board-review] {
+  .review-step {
+    margin-top: 1.5rem;
+    margin-bottom: .5rem;
+    padding-inline: .125rem;
+    font-size: .6875rem;
+    font-weight: var(--font-weight-semibold);
+    letter-spacing: .04em;
+    text-transform: uppercase;
+    color: light-dark(var(--color-ink-500), var(--color-ink-300));
+  }
+  > section:first-child .review-step { margin-top: 0; }
+  .review-step + section { margin-top: 0; }
+  .overview-line {
+    grid-template-columns: 3.25rem minmax(0,1fr) var(--board-who) var(--board-status) var(--board-since) 10.5rem;
+    grid-template-areas: "id subject who status since act";
+  }
+  .review-actions {
+    grid-area: act;
+    position: relative;
+    z-index: 1;
+    display: flex;
+    justify-content: flex-end;
+    gap: .25rem;
+  }
+  /* Confirming a cancel takes a line of its own under the title, above the title's stretched link. */
+  .review-confirm {
+    grid-column: subject-start / -1;
+    position: relative;
+    z-index: 1;
+    padding-block: .25rem .375rem;
+  }
+  .review-confirm-buttons { display: flex; gap: .375rem; margin-top: .375rem; }
+}
+@container desk (width < 48rem) {
+  [data-board-review] .overview-line {
+    grid-template-columns: auto minmax(0,1fr) auto auto;
+    grid-template-areas: "subject subject subject subject" "who status id since" "act act act act";
+    .review-actions { justify-content: flex-start; padding-top: .25rem; }
+  }
+}
+
 .decision-jump { display: none; }
 .board-decisions { color: light-dark(var(--color-ink-900), var(--color-ink-50)); min-width: 0; }
 .decision-top {

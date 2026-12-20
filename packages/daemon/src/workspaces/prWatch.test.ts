@@ -236,11 +236,12 @@ describe("how a Task's pull requests stand", () => {
             url: "https://github.com/rubycatco/pier/pull/210",
             state: "open",
             head: HEAD,
+            base_ref: "main",
             checks: { signature: "pass", total: 1, failed: [] },
             reviews: [{ kind: "code", status: "completed", findings: false }],
           },
           // Closed without being merged: found by its trailer all the same.
-          { repo: "rubycatco/pier", number: 211, url: "https://github.com/rubycatco/pier/pull/211", state: "closed", head: HEAD },
+          { repo: "rubycatco/pier", number: 211, url: "https://github.com/rubycatco/pier/pull/211", state: "closed", head: HEAD, base_ref: "main" },
           // Its head is the commit the Task's branch is at.
           {
             repo: "rubycatco/pier",
@@ -248,6 +249,7 @@ describe("how a Task's pull requests stand", () => {
             url: "https://github.com/rubycatco/pier/pull/212",
             state: "merged",
             head: OLD,
+            base_ref: "main",
             merge_commit: "86f61be02baaed08f7f6e321a4c2fcee5e31df98",
           },
         ],
@@ -282,7 +284,7 @@ describe("how a Task's pull requests stand", () => {
       },
     });
     expect((await watchPullRequests({ tasks: [task("T-209")] }, exec))[0]?.prs).toEqual([
-      { repo: "rubycatco/pier", number: 210, url: "https://github.com/rubycatco/pier/pull/210", state: "open", head: OLD },
+      { repo: "rubycatco/pier", number: 210, url: "https://github.com/rubycatco/pier/pull/210", state: "open", head: OLD, base_ref: "main" },
     ]);
   });
 

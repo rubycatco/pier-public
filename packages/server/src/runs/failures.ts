@@ -10,7 +10,8 @@
  * the failures in a row are the Runs there with one that nothing has settled: what the turn was given reaches past
  * what the agent counts as given (`read_states.last_delivered_seq`), and the turn began no earlier than that. A turn
  * that ends well moves that position, as does giving up; a Task that changes hands, or that starts or stops being
- * worked on, clears `retry_through` (`dropRetriesOfTask`). Each of them starts the count over.
+ * worked on, clears `retry_through` (`dropRetriesOfTask`), as does a question settled that alone the turn was asked
+ * again (`dropSpentRetries`). Each of them starts the count over.
  *
  * Only a failure of the turn's own counts. A limit of the account's, a Run its daemon lost and one stopped for an
  * upgrade leave `retry_at` empty: they are done again as soon as a Run may start, and never given up on.
@@ -26,6 +27,7 @@ import { appendMessage } from "../messages/appendMessage.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { handleOf, ownerWhoSees } from "../tasks/taskActors.ts";
 import { acknowledgeDeliveries, shortReason, type EndedRun } from "./runLifecycle.ts";
+import { onlyRecallsSettled } from "./wake.ts";
 
 export interface FailurePolicy {
   /** Wait after the first failure; doubled for each one after it. */
@@ -33,6 +35,8 @@ export interface FailurePolicy {
   readonly backoffMaxMs: number;
   /** After this many failures in a row in one conversation, what keeps failing there is given up on. */
   readonly giveUpAfterFailures: number;
+  /** How many hops from a person's message still call on an agent (owedBy.ts `withinHops`). */
+  readonly wakeDepthLimit: number;
 }
 
 const given = sql`coalesce(${readStates.lastDeliveredSeq}, 0)`;
@@ -46,6 +50,31 @@ const readStateOfRun = and(
 const isUnsettledFailure = and(isNotNull(runs.retryAt), gt(runs.retryThrough, given), sql`coalesce(${runs.turnFrom}, 0) >= ${given}`);
 
 const placeOf = (agentId: string, conversationId: string): string => `${agentId} ${conversationId}`;
+
+/**
+ * The failed turns there (`place`), or anywhere, that would be done again only for what asked again a question since
+ * settled, or told of it (wake.ts `onlyRecallsSettled`): from now on neither done again nor counted, also once the rows
+ * that tell so are forgotten (T-1136:71). Returns the Runs.
+ */
+export async function dropSpentRetries(
+  executor: DbPool | DbTx,
+  wakeDepthLimit: number,
+  place?: { readonly agentId: string; readonly conversationId: string },
+): Promise<string[]> {
+  const dropped = await executor
+    .update(runs)
+    .set({ retryThrough: null })
+    .where(
+      and(
+        isNotNull(runs.retryThrough),
+        place === undefined ? undefined : and(eq(runs.agentId, place.agentId), eq(runs.targetConversationId, place.conversationId)),
+        sql`${runs.retryThrough} > coalesce((SELECT ${readStates.lastDeliveredSeq} FROM ${readStates} WHERE ${readStateOfRun}), 0)`,
+        onlyRecallsSettled(wakeDepthLimit),
+      ),
+    )
+    .returning({ id: runs.id });
+  return dropped.map(({ id }) => id);
+}
 
 /** Where an agent waits after a failure, and until when: the latest wait of those there, since the last failure's is the longest. */
 export async function waitsAfterFailures(
@@ -73,6 +102,9 @@ export async function waitsAfterFailures(
 export async function recordFailure(tx: DbTx, run: EndedRun, reason: string, policy: FailurePolicy, now: Date): Promise<boolean> {
   const here = run.pending[run.targetConversationId];
   if (here === undefined) return false;
+  // Asked again, by this turn or one before it, only what is settled since, it is done with: also when settled first.
+  const spent = await dropSpentRetries(tx, policy.wakeDepthLimit, { agentId: run.agentId, conversationId: run.targetConversationId });
+  if (spent.includes(run.id)) return false;
   const [earlier] = await tx
     .select({ failures: count() })
     .from(runs)

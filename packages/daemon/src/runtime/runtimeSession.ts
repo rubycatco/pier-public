@@ -215,6 +215,43 @@ export type SideAnswer =
   | { readonly ok: true; readonly answer: string; readonly usage: RunUsage | null }
   | { readonly ok: false; readonly failure: "unsupported" | "timed_out" | "failed"; readonly reason: string; readonly usage: RunUsage | null };
 
+/** One isolated zero-tool, zero-host-MCP, ephemeral panel execution (`panel:start`, T-1229). */
+export interface IsolatedPanelOptions {
+  /** Fresh empty scratch directory created for this one invocation (`<pierHome>/panels/<panelRunId>`). */
+  readonly directory: string;
+  readonly env: Readonly<Record<string, string | null>>;
+  readonly systemPrompt: string;
+  readonly prompt: string;
+  readonly outputSchema: Readonly<Record<string, unknown>>;
+  readonly model?: string;
+  readonly timeoutMs: number;
+  readonly signal?: AbortSignal;
+  readonly onLog?: (entry: RunLogEntry) => void;
+  readonly onActivity?: (summary: string | null, lastEventAt: number) => void;
+  /** Runs credential staging and session opening inside the runtime's login gate (`loginGate.ts`). */
+  readonly openInLogin?: <T>(open: () => Promise<T>) => Promise<T>;
+}
+
+export type IsolatedPanelAnswer =
+  | {
+      readonly ok: true;
+      readonly output: string;
+      readonly model?: string;
+      readonly usage: RunUsage | null;
+      readonly usageByModel: readonly ModelUsage[];
+    }
+  | {
+      readonly ok: false;
+      readonly outcome: "failed" | "timed_out" | "aborted" | "unsupported";
+      readonly failure?: string;
+      readonly reason: string;
+      readonly resetsAt?: string;
+      readonly limitType?: string;
+      readonly model?: string;
+      readonly usage: RunUsage | null;
+      readonly usageByModel: readonly ModelUsage[];
+    };
+
 /** Spend one of the account's limit resets. */
 export interface LimitResetOptions {
   /** Names the attempt: the same key again spends nothing more. */
@@ -250,6 +287,11 @@ export interface RuntimeDriver {
    * conversation itself as it was. Never throws. Absent: the runtime cannot.
    */
   sideQuestion?(options: SideQuestionOptions): Promise<SideAnswer>;
+  /**
+   * Runs one isolated, zero-tool, zero-host-MCP, ephemeral turn against static material with `outputSchema`
+   * (`panel:start`, T-1229). Never throws. Absent or `unsupported` when the runtime cannot guarantee isolation.
+   */
+  runIsolatedPanel?(options: IsolatedPanelOptions): Promise<IsolatedPanelAnswer>;
   /**
    * How much of its account's limits the runtime has used, as it reports it now, trimmed to fit
    * `RUNTIME_USAGE_LIMITS`. Starts a short-lived process of the runtime's. Never throws. Absent: it cannot say.

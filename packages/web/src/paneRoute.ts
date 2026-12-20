@@ -66,11 +66,26 @@ export function paneRoute(hash: string): PaneRoute {
   const detail = supported && !task && !native ? destination(params.get("pane")) : undefined;
   const base = place?.kind === "conversation" && (native || task)
     ? hashForTarget(streamOf(place.target))
-    : task ? (place?.kind === "board" ? hashForBoard(undefined, boardScope(place), place.home) : path) : detail ? withField(hash, "pane", undefined) : hash;
+    : task
+      ? place?.kind === "board"
+        ? hashForBoard(undefined, boardScope(place), place.home)
+        // The Threads page's All stays All under a Task (T-1241).
+        : place?.kind === "activity" ? hashForActivity(undefined, hash) : path
+      : detail ? withField(hash, "pane", undefined) : hash;
   if (detail?.kind === "conversation" && TASK_REF_PATTERN.test(detail.target) && !detail.message) {
     return { base, task: detail.target.toUpperCase(), detail: undefined, open: true };
   }
   return { base, task, detail, open: Boolean(native || task || detail) };
+}
+
+/**
+ * Whether going from the page at `before` to the one at `after` stays on the same page, so the pane beside it keeps
+ * how it was shown (side by side, floating or maximized): the same base, or the Threads page's Unread and All (T-1241).
+ */
+export function samePaneSource(before: string, after: string): boolean {
+  if (before === after) return true;
+  const [from, to] = [placeFromHash(before), placeFromHash(after)];
+  return from?.kind === "activity" && to?.kind === "activity" && from.threads === true && to.threads === true;
 }
 
 /** Keep the existing Task and thread links wherever the source page already understands them. */

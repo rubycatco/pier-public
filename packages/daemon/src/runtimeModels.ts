@@ -159,5 +159,9 @@ export function fitted(catalog: RuntimeCatalogDto): RuntimeCatalogDto {
         };
       }),
     ...(catalog.side_question === true ? { side_question: true } : {}),
+    ...(catalog.isolated_panel === undefined ? {} : { isolated_panel: catalog.isolated_panel }),
+    ...(catalog.isolated_panel_reason === undefined
+      ? {}
+      : { isolated_panel_reason: catalog.isolated_panel_reason.slice(0, limits.reason) }),
   };
 }

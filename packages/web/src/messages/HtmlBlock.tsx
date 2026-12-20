@@ -1,21 +1,28 @@
 import { useMemo, useState, type ReactNode } from "react";
 
 import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
+import { useMediaQuery } from "../ui/useMediaQuery.ts";
 import { htmlFrameDocument, inertHtml } from "./htmlBlock.ts";
+import { frameTheme } from "./htmlBlockTheme.ts";
 
 /**
- * An `html` block in a Doc, shown as the page it describes in a frame that runs
- * nothing and loads nothing (see `htmlBlock.ts`), with its source a click away.
- * Nothing in the frame can say how tall it is, so the frame has a height of its
- * own that scrolls, and on a desk the reader can drag it taller. HTML that does
- * not settle when made inert is shown as the code it is. `code` is the block as
- * code, for Source.
+ * An `html` block in a Doc or a question's detail, shown as the page it
+ * describes in a frame that runs nothing and loads nothing (see `htmlBlock.ts`),
+ * in the page's look in the reader's light or dark (`htmlBlockTheme.ts`), with
+ * its source a click away. Nothing in the frame can say how tall it is, so the
+ * frame has a height of its own that scrolls, and on a desk the reader can drag
+ * it taller. HTML that does not settle when made inert is shown as the code it
+ * is. `code` is the block as code, for Source.
  */
 export function HtmlBlock({ source, code }: { readonly source: string; readonly code: ReactNode }) {
+  // The page's tokens are read again when the reader's scheme changes: the frame is written anew in it.
+  const dark = useMediaQuery("(prefers-color-scheme: dark)");
   const page = useMemo(() => {
     const inert = inertHtml(source, document);
-    return inert === undefined ? undefined : htmlFrameDocument(inert);
-  }, [source]);
+    if (inert === undefined) return undefined;
+    const root = getComputedStyle(document.documentElement);
+    return htmlFrameDocument(inert, frameTheme((name) => root.getPropertyValue(name), dark));
+  }, [source, dark]);
   const [showSource, setShowSource] = useState(false);
   if (page === undefined) return code;
   return (

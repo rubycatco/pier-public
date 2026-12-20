@@ -3,12 +3,14 @@
  * each row says about it at a glance (where it is, whether it mentions the reader, who is at work in it). The threads
  * come from the thread inbox (`threadInbox.ts`), as the sidebar's mark and a channel's unread threads do, so all three
  * agree on what is unread; a thread opened from the page offers the next one in the same order (`unreadThreadQueue.ts`).
+ * Its All (T-1241) lists every thread the reader follows, read ones too, the latest first (`allThreadsPage`).
  */
 
 import {
   isRunAtWork,
   MAX_ORIGIN_MESSAGES_QUERIED,
   type InboxEntry,
+  type InboxResponse,
   type RunDto,
   type TaskDto,
   type TaskReportDto,
@@ -80,36 +82,57 @@ function workingByConversation(runs: readonly RunDto[] | undefined): ReadonlyMap
   return result;
 }
 
+/** A thread as the thread inbox or the list of every thread followed gives it; undefined when it is not a thread's. */
+function itemOf(entry: InboxEntry): ThreadsPageItem | undefined {
+  const where = threadOf(entry.conversation.target);
+  if (entry.conversation.kind !== "thread" || where === undefined) return undefined;
+  const latest = entry.last_message;
+  // A Task's report is said by its row's report line, or by nothing once it no longer holds (`liveThreadsPage`).
+  const latestText = latest?.kind === "projection" ? undefined : oneLine(latest?.text);
+  return {
+    id: entry.conversation.id,
+    entry,
+    target: entry.conversation.target,
+    parent: where.channel,
+    seq: where.seq,
+    topic: oneLineTopic(entry.topic),
+    latest: latest === undefined || latestText === undefined ? undefined : { sender: latest.sender_handle, text: latestText },
+    unread: entry.unread,
+    capped: entry.unread_capped,
+    mentioned: entry.mentioned,
+    needsMeSeq: needsMeSeqOf(entry),
+    lastChatAt: entry.last_chat_at,
+    reports: entry.task_reports,
+  };
+}
+
 /**
  * Every thread with unread replies, in the order to read them, as a channel's unread threads are ordered (T-1193):
  * those that mention the reader first, then the one with the latest reply.
  */
 export function threadsPageQueue(entries: readonly InboxEntry[] | undefined): readonly ThreadsPageItem[] {
-  const items: ThreadsPageItem[] = [];
-  for (const entry of unreadThreadEntries(entries)) {
-    const where = threadOf(entry.conversation.target);
-    if (where === undefined) continue;
-    const latest = entry.last_message;
-    // A Task's report is said by its row's report line, or by nothing once it no longer holds (`liveThreadsPage`).
-    const latestText = latest?.kind === "projection" ? undefined : oneLine(latest?.text);
-    items.push({
-      id: entry.conversation.id,
-      entry,
-      target: entry.conversation.target,
-      parent: where.channel,
-      seq: where.seq,
-      topic: oneLineTopic(entry.topic),
-      latest: latest === undefined || latestText === undefined ? undefined : { sender: latest.sender_handle, text: latestText },
-      unread: entry.unread,
-      capped: entry.unread_capped,
-      mentioned: entry.mentioned,
-      needsMeSeq: needsMeSeqOf(entry),
-      lastChatAt: entry.last_chat_at,
-      reports: entry.task_reports,
-    });
-  }
+  const items = unreadThreadEntries(entries).flatMap((entry) => itemOf(entry) ?? []);
   // Latest reply first already; a stable sort keeps that order among the mentioned and among the rest.
   return items.toSorted((a, b) => Number(b.mentioned) - Number(a.mentioned));
+}
+
+/**
+ * The page's All (T-1241): every thread the reader follows, read or not, from the pages loaded so far
+ * (`GET /api/inbox?include_read=true&kind=thread`), the latest activity first as the server orders them, and no thread
+ * put ahead for mentioning the reader. A thread that moved to an earlier page while later ones loaded is listed once,
+ * where it is now (the earliest page).
+ */
+export function allThreadsPage(pages: readonly InboxResponse[] | undefined): readonly ThreadsPageItem[] {
+  const seen = new Set<string>();
+  const items: ThreadsPageItem[] = [];
+  for (const entry of (pages ?? []).flatMap((page) => page.entries)) {
+    if (seen.has(entry.conversation.id)) continue;
+    const item = itemOf(entry);
+    if (item === undefined) continue;
+    seen.add(item.id);
+    items.push(item);
+  }
+  return items;
 }
 
 /**

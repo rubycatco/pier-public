@@ -66,6 +66,8 @@ export interface ActivityNeeding {
   readonly at: string;
   /** In a direct conversation or a thread under one: a message to the reader rather than a mention. */
   readonly direct: boolean;
+  /** A request in a message, which waits for the reader's decision however read (`InboxResponse.requests`, T-1186). */
+  readonly approval?: true | undefined;
   /** How long it has waited, such as `37m` (`buildActivityRows`). */
   readonly age?: string | undefined;
 }

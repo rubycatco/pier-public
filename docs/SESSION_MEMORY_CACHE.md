@@ -29,6 +29,7 @@ Pier already moves heavy work into **disposable per-Task Runs**, which removes m
 ### Constraint 1 | The system prompt must be truly byte-for-byte stable
 - **Rule**: the daemon version, current time, host name, working directory, dynamic feature flags, and live unread counts **never go into the system prompt**.
 - **Where dynamic information goes**: all context that changes with runtime state is passed in appended user turns. This is the precondition for a new session to hit a prefix cache shared across sessions.
+- **Two fixed variants, one shared prefix** (T-1184): a Run for one of the agent's own Tasks (`RunStartFrame.task_ref`) also gets how to work on a Task (claim, worktree, pull request, block, done), after what every session gets and before the handle line. That part names no Task (`T-42` stands for any), so every session shares the first part and every Task session the first two. A session goes on only in Runs for the same Task, or for none (`lastSessionOf`), so no session gets both variants.
 - **Pass the current system prompt on resume too**: OAR's README states that Claude prompt changes and Codex additional instructions take effect after native compaction, and asks for the current prompt on every resume. So resume cannot be assumed to ignore it.
 - **No incremental updates**: Pier sends no incremental system prompt updates on resume. Sessions are short enough that a configuration change takes effect in the next new session. Incremental updates can be added if long-lived sessions turn out to matter in practice.
 

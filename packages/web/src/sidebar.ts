@@ -12,8 +12,8 @@
  *    server and never require disabling focused buttons.
  * 4. Collapsed section attention summaries (`UnreadBadge` + `Working`) that follow
  *    row-level unread and `@mention` rules without double-counting any conversation.
- * 5. Low-frequency workspace destinations (`Runs`, `Manage`) folded into the
- *    bottom account menu.
+ * 5. Workspace destinations (`Runs`, `Manage`, `Settings`): a row above the account on a
+ *    wide window, the `More` menu on a phone.
  */
 
 import {
@@ -25,9 +25,8 @@ import {
   type RunDto,
 } from "@pier/shared/protocol";
 
-import { hasActivityAttention } from "./messages/inboxSummary.ts";
+import { hasUnreadThreads } from "./messages/inboxSummary.ts";
 import {
-  ACTIVITY_HASH,
   CHANNELS_HASH,
   dmParentOfThread,
   hashForTarget,
@@ -35,6 +34,7 @@ import {
   MANAGE_HASH,
   SETTINGS_HASH,
   RUNS_HASH,
+  THREADS_HASH,
   type Place,
 } from "./routes.ts";
 
@@ -554,7 +554,7 @@ export function channelBareName(
   return channel.target.startsWith("#") ? channel.target.slice(1) : channel.target;
 }
 
-// --- Bottom account menu workspace destinations ---
+// --- Workspace destinations: the desktop row above the account and the phone's More menu ---
 
 export type SidebarFooterPlaceKind = "saved" | "runs" | "manage" | "settings";
 
@@ -568,7 +568,7 @@ export interface SidebarFooterPlaceItem {
   readonly workingCount?: number | undefined;
 }
 
-/** Both the desktop account menu and mobile More menu use these destinations. */
+/** The desktop sidebar's row above the account and the phone's More menu list these destinations. */
 export function sidebarFooterPlaces(options: {
   readonly place: Place | undefined;
   readonly atWorkCount: number;
@@ -596,7 +596,7 @@ export function sidebarFooterPlaces(options: {
   ];
 }
 
-/** Returns the open bottom-menu destination, if `place` currently points to one. */
+/** Returns the open workspace destination, if `place` currently points to one. */
 export function activeSidebarFooterPlace(
   items: readonly SidebarFooterPlaceItem[],
 ): SidebarFooterPlaceItem | undefined {
@@ -644,16 +644,16 @@ export interface MobileDefaultLandingInput {
 }
 
 /**
- * Resolves where a narrow screen (`< 768px`) lands when opened at `/` without a destination hash:
- * - `#/activity` as soon as `inbox` reports any waiting or unread Activity item,
- * - `undefined` while waiting on `inbox` (or on `channels` once `Activity` is known to be clear),
- * - `#/c/<primary>` once `Activity` is clear and a visible channel exists,
+ * Resolves where a narrow screen (`< 768px`) lands when opened at `/` without a destination hash or a decision waiting:
+ * - `#/threads` as soon as `inbox` reports a followed thread with unread replies (T-1207; Tasks and Docs pull nowhere),
+ * - `undefined` while waiting on `inbox` (or on `channels` once no thread is known to be unread),
+ * - `#/c/<primary>` once no thread is unread and a visible channel exists,
  * - `#/` (the explicit conversation list) when settled with no visible channels.
  */
 export function resolveMobileDefaultLanding(input: MobileDefaultLandingInput): string | undefined {
   const { inbox, inboxSettled, channels, channelsSettled } = input;
-  if (inbox !== undefined && hasActivityAttention(inbox)) {
-    return ACTIVITY_HASH;
+  if (hasUnreadThreads(inbox)) {
+    return THREADS_HASH;
   }
   if (!inboxSettled) return undefined;
   if (channels !== undefined) {
@@ -664,19 +664,18 @@ export function resolveMobileDefaultLanding(input: MobileDefaultLandingInput): s
   return CHANNELS_HASH;
 }
 
-export type MobileNavTabId = "activity" | "channels" | "board" | "docs" | "more";
+export type MobileNavTabId = "threads" | "channels" | "board" | "docs" | "more";
 
-/** Maps the open `Place` (or `undefined` on `#/`) to its highlighted mobile bottom navigation tab. */
-export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId {
+/** Maps the open `Place` (or `undefined` on `#/`) to its mobile bottom tab; Activity has none since T-1207. */
+export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId | undefined {
   if (place === undefined) return "channels";
   // A channel's Board or Docs (T-913) is one of the channel's views.
   if ((place.kind === "board" || place.kind === "docs") && place.home !== undefined) return "channels";
   switch (place.kind) {
     case "activity":
     case "push":
-      return "activity";
+      return place.kind === "activity" && place.threads === true ? "threads" : undefined;
     case "board":
-    case "collab": // Reached from the Board's header.
       return "board";
     case "docs":
     case "doc":

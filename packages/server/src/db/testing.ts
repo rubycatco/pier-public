@@ -35,8 +35,12 @@ export async function createPgliteDatabase(): Promise<Database> {
   const client = new PGlite();
   const db = drizzle({ client, schema });
   await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER });
+  for (const statement of NO_SWITCH_TO_MAKE) await db.execute(sql.raw(statement));
   return { db, close: () => client.close() };
 }
+
+/** A database made for a test has no switch to make (obligations/switch.ts) unless the test marks it so. */
+const NO_SWITCH_TO_MAKE = [`COMMENT ON TABLE "obligations" IS NULL`, `COMMENT ON COLUMN "obligations"."given_run_id" IS NULL`];
 
 /**
  * Empties every table. For a test file whose tests each need a world of their
@@ -125,6 +129,13 @@ export async function createRealPgDatabase(): Promise<RealPgDatabase> {
   const databaseUrl = new URL(serverUrl);
   databaseUrl.pathname = `/${name}`;
   await migrateDatabase(databaseUrl.href);
+  const migrated = new pg.Client({ connectionString: databaseUrl.href });
+  await migrated.connect();
+  try {
+    for (const statement of NO_SWITCH_TO_MAKE) await migrated.query(statement);
+  } finally {
+    await migrated.end();
+  }
 
   const opened: Database[] = [];
   return {

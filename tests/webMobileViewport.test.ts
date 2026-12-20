@@ -425,18 +425,20 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
       await page.fill("input#token", workspace.owner.token);
       await page.getByRole("button", { name: /^Sign in$/i }).click();
-      // 2. Smart mobile default landing (`/` -> `#/activity` when Activity has waiting/unread items) + 40px single-handed bottom bar
-      await page.waitForURL("**/#/activity");
-      await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
+      // 2. Smart mobile default landing (`/` -> the Board's For me when a decision waits, T-1186) + 40px single-handed bottom bar
+      await page.waitForURL("**/#/board");
+      await expect.poll(() => page.getByRole("group", { name: "Board view" }).getByRole("button", { name: /^For me/ }).getAttribute("aria-pressed")).toBe("true");
       const mobileNav = page.locator('nav[aria-label="Workspace"]');
       await mobileNav.waitFor();
       expect((await mobileNav.locator("> div").boundingBox())?.height).toBe(40);
-      expect(await mobileNav.locator('a[data-mobile-nav="activity"]').getAttribute("aria-current")).toBe("page");
-      expect(await mobileNav.locator('a[data-mobile-nav="activity"]').getAttribute("aria-label")).toContain("attention");
+      expect(await mobileNav.locator('a[data-mobile-nav="board"]').getAttribute("aria-current")).toBe("page");
+      // Threads took Activity's place in the bar (T-1207).
+      expect(await mobileNav.locator('a[data-mobile-nav="threads"]').getAttribute("href")).toBe("#/threads");
+      expect(await mobileNav.locator('a[href="#/activity"]').count()).toBe(0);
       expect(await mobileNav.locator('a[data-mobile-nav="board"]').getAttribute("aria-label")).toContain("attention");
       expect(await mobileNav.locator('a[data-mobile-nav="docs"]').getAttribute("aria-label")).toBe("Docs");
       expect(await mobileNav.getByRole("button", { name: /^More\b/ }).getAttribute("aria-label")).toContain("at work");
-      await assertNoHorizontalOverflowAndValidInputs("Smart landing on Activity + bottom bar");
+      await assertNoHorizontalOverflowAndValidInputs("Smart landing on For me + bottom bar");
 
       // Explicitly opening the mobile conversation list (`#/`) via bottom-bar Channels stays on the list and drops redundant top/bottom entries.
       await mobileNav.locator('a[data-mobile-nav="channels"]').click();
@@ -581,12 +583,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.locator('input[aria-label="Title of the new Task"]').count()).toBe(0);
       const boardHeaderBox = await page.locator("main header").first().boundingBox();
       const firstBoardColumnBox = await page.locator('section[aria-labelledby^="board-column-"]').first().boundingBox();
-      // The owner's figures for today (T-1192) come right under the header, and the work right under them.
+      // The work comes right under the header, and the owner's figures for today (T-1192) after it (T-1336).
       const metricsBox = await page.locator("[data-board-metrics]").boundingBox();
       expect(boardHeaderBox).not.toBeNull();
       expect(firstBoardColumnBox).not.toBeNull();
-      expect((metricsBox?.y ?? 999) - ((boardHeaderBox?.y ?? 0) + (boardHeaderBox?.height ?? 0))).toBeLessThanOrEqual(20);
-      expect((firstBoardColumnBox?.y ?? 999) - ((metricsBox?.y ?? 0) + (metricsBox?.height ?? 0))).toBeLessThanOrEqual(20);
+      expect((firstBoardColumnBox?.y ?? 999) - ((boardHeaderBox?.y ?? 0) + (boardHeaderBox?.height ?? 0))).toBeLessThanOrEqual(20);
+      expect(metricsBox?.y ?? 0).toBeGreaterThan((firstBoardColumnBox?.y ?? 999) + (firstBoardColumnBox?.height ?? 0));
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       const boardAssigneeFilter = page.locator('[aria-label="Filter Tasks by assignee"]');
       const boardAssigneeBox = await boardAssigneeFilter.boundingBox();
@@ -601,7 +603,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(boardNewTaskBox?.height).toBeLessThanOrEqual(30);
       expect(Math.abs((boardAssigneeBox?.height ?? 0) - (boardWaitingBox?.height ?? 99))).toBeLessThanOrEqual(1);
       expect(Math.abs((boardNewTaskBox?.height ?? 0) - (boardWaitingBox?.height ?? 99))).toBeLessThanOrEqual(1);
-      await page.getByRole("button", { name: "More Board actions" }).focus(); // The filter row follows the last toolbar action.
+      // The filter row follows the last toolbar action: More when it has something to hold (T-1274), else New Task.
+      await page.locator("main header").getByRole("button", { name: /^(New Task|More Board actions)$/ }).last().focus();
       await page.keyboard.press("Tab");
       const boardAssigneeFocusOutline = (await page.evaluate(`(() => {
         const el = document.querySelector('[aria-label="Filter Tasks by assignee"]');
@@ -754,22 +757,23 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.waitForSelector("textarea");
       expect(await fontSizeOf("textarea")).toBe("14px");
 
-      // Desktop sidebar keeps only Board and Docs in the top list and opens Manage from the bottom menu (T-111).
+      // Desktop sidebar opens Runs, Manage and Settings from their own row above the account menu (T-111, T-1325).
       const desktopSidebar = page.locator('nav[aria-label="Conversations"]');
-      expect(await desktopSidebar.getByRole("link", { name: /^Runs/ }).count()).toBe(0);
+      const desktopPlaces = desktopSidebar.getByRole("navigation", { name: "Runs, Manage and Settings" });
       expect(await desktopSidebar.getByRole("link", { name: "Debug", exact: true }).count()).toBe(0);
-      expect(await desktopSidebar.getByRole("link", { name: "Manage", exact: true }).count()).toBe(0);
+      expect(await desktopPlaces.getByRole("link").count()).toBe(3);
       const desktopAccountButton = desktopSidebar.getByRole("button", { name: `@${workspace.owner.handle}` });
       await desktopAccountButton.click();
       expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
       await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).waitFor();
 
       // Manage → Computers adjusts task_slots live and reflects per-runtime occupancy in Agent details (T-76).
-      await page.getByRole("menuitem", { name: "Manage", exact: true }).click();
+      await page.keyboard.press("Escape");
+      await desktopPlaces.getByRole("link", { name: "Manage", exact: true }).click();
       await page.locator('section#manage-computers button[aria-label^="Details of "]').first().click();
       const slotsInput = page.locator('input[aria-label^="Task slots per runtime on "]').first();
       await slotsInput.waitFor();
-      expect((await desktopAccountButton.textContent()) ?? "").toContain("Manage");
+      expect(await desktopPlaces.getByRole("link", { name: "Manage", exact: true }).getAttribute("aria-current")).toBe("page");
       expect(await fontSizeOf('input[aria-label^="Task slots per runtime on "]')).toBe("14px");
       expect(await slotsInput.inputValue()).toBe("4");
       await slotsInput.fill("2");
@@ -797,7 +801,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await page.keyboard.press("ArrowRight");
       expect(await desktopDetailsPane.getByRole("tab", { name: "Runs" }).getAttribute("aria-selected")).toBe("true");
       await page.keyboard.press("End");
-      expect(await desktopDetailsPane.getByRole("tab", { name: "Collab" }).getAttribute("aria-selected")).toBe("true");
+      expect(await desktopDetailsPane.getByRole("tab", { name: "Memory" }).getAttribute("aria-selected")).toBe("true");
     } finally {
       await context.close();
     }
@@ -904,9 +908,13 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
 
     try {
       await signIn(page);
+      // With a decision waiting, the page may have landed on `#/board` (T-1186): going to the very same address reloads
+      // it, and WebKit rejects the Board's fetches cut off by that. Start from Activity, and show the whole Board.
+      await page.goto(`${server.url}/#/activity`);
 
       // 1. Board card: shows where `@busyAgent` is busy, clicks link A -> thread A, and supports Tab/Enter on card B vs link A.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      await page.getByRole("group", { name: "Board view" }).getByRole("button", { name: "Overview", exact: true }).click();
       const cardLink = page.locator(`a[data-task-card="${busyTaskRef}"]`);
       await cardLink.waitFor();
       const cardItem = page.locator("li", { has: cardLink });
@@ -1077,10 +1085,14 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await paneBanner.getByRole("button", { name: "Answer", exact: true }).click();
       await expect.poll(async () => await paneBanner.count()).toBe(0);
 
-      // Re-open the thread: the answered projection no longer invites an answer; a new waiting note defers inline image attachments on Board and thread projections.
+      // Re-open the thread: the answered projection no longer invites an answer. The Board's list fetches no picture of a new
+      // waiting note; its request and the thread's card show it (T-1242).
       await page.goto(`${server.url}/${hashForTarget(originThread)}`, { waitUntil: "networkidle" });
       await expect.poll(async () => await page.locator(`li[data-projection-waiting="${t48Ref}"]`).count()).toBe(0);
 
+      // The Board as its list shows it, not on the decisions it opened on after signing in or selecting one (T-1186).
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "All", exact: true }).click();
       await api(
         "PATCH",
         `/api/tasks/${t48Ref}`,
@@ -1100,19 +1112,18 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       });
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
       await page.getByRole("button", { name: "All", exact: true }).click();
-      await page.locator(`[data-task-card="${t48Ref}"]`).click();
-      const boardDeferredCard = page.locator(`[data-decision="${t48Ref}"] .decision-note`);
-      await boardDeferredCard.waitFor();
-      expect(await boardDeferredCard.locator("img").count()).toBe(0);
-      expect(await boardDeferredCard.locator('a[href*="/api/attachments/"]').textContent()).toBe("shot");
       expect(attachmentFetches).toBe(0);
+      await page.locator(`[data-task-card="${t48Ref}"]`).click();
+      const boardRequest = page.locator(`[data-decision="${t48Ref}"] .decision-note`);
+      await boardRequest.getByRole("button", { name: "shot" }).waitFor();
+      expect(await boardRequest.locator('a[href*="/api/attachments/"]').count()).toBe(0);
+      await expect.poll(() => attachmentFetches).toBeGreaterThan(0);
 
       await page.goto(`${server.url}/${hashForTarget(originThread)}`, { waitUntil: "networkidle" });
-      const deferredProjection = page.locator(`li[data-projection-waiting="${t48Ref}"]`);
-      await deferredProjection.waitFor();
-      expect(await deferredProjection.textContent()).toContain(`@${workspace.agent.handle} asks you`);
-      expect(await deferredProjection.locator("img").count()).toBe(0);
-      expect(attachmentFetches).toBe(0);
+      const shownProjection = page.locator(`li[data-projection-waiting="${t48Ref}"]`);
+      await shownProjection.getByRole("button", { name: "shot" }).waitFor();
+      expect(await shownProjection.textContent()).toContain(`@${workspace.agent.handle} asks you`);
+      expect(await shownProjection.locator('a[href*="/api/attachments/"]').count()).toBe(0);
     } finally {
       await context.close();
     }
@@ -1559,13 +1570,15 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     const mPage = await mobileContext.newPage();
     try {
       await signIn(mPage);
-      await mPage.waitForURL("**/#/activity");
+      // With a decision waiting the phone opens For me (T-1186); this checks Activity.
+      await mPage.goto(`${server.url}/#/activity`);
 
-      const mobileActivityNav = mPage.locator('nav[aria-label="Workspace"] a[href="#/activity"]');
-      await mobileActivityNav.waitFor();
-      const navBox = await mobileActivityNav.boundingBox();
+      // Activity has no tab since T-1207: Threads, in its place, counts the unread thread.
+      const mobileThreadsNav = mPage.locator('nav[aria-label="Workspace"] a[href="#/threads"]');
+      await mobileThreadsNav.waitFor();
+      const navBox = await mobileThreadsNav.boundingBox();
       expect(navBox?.height).toBe(40);
-      expect(await mobileActivityNav.getAttribute("aria-label")).toContain("your attention");
+      await expect.poll(() => mobileThreadsNav.getAttribute("aria-label")).toMatch(/^Threads, \d+ threads? ha(s|ve) new replies/);
       const mobileThreadItem = mPage.locator(`a[data-activity-target="${unreadThread}"]`);
       await mobileThreadItem.waitFor();
       const rowBox = await mobileThreadItem.boundingBox();
@@ -3305,7 +3318,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await desktopContext.close();
     }
 
-    // Mobile 375x812: 3 taps from drawer `#/` -> `Activity` -> `Unread & waiting` off -> yesterday's already-read discussion, zero horizontal overflow.
+    // Mobile 375x812: Activity (by address since its tab became Threads, T-1207) -> `Unread & waiting` off -> yesterday's already-read discussion, zero horizontal overflow.
     const mobileContext = await browser.newContext({
       serviceWorkers: "block",
       viewport: { width: 375, height: 812 },
@@ -3317,7 +3330,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
     try {
       await signIn(mPage);
 
-      await mPage.locator('nav[aria-label="Workspace"] a[href="#/activity"]').click();
+      await mPage.evaluate('location.hash = "#/activity"');
       await mPage.getByRole("heading", { name: "Activity", exact: true }).waitFor();
       const mFilterGroup = mPage.getByRole("group", { name: "Filter activity by type" });
       const mFilterAll = mFilterGroup.getByRole("button", { name: "All", exact: true });

@@ -107,19 +107,21 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       const line = page.locator(`[data-task-card="${other.ref}"]`);
       await card.waitFor();
       await line.waitFor();
-      // The columns of a request and a work line, the left edge and width of each, and whether the desk scrolls sideways.
+      // How a request and an Upcoming line are laid out (the first cell of each, T-1336: a request leads with its Task's
+      // number where there is room, with what is asked on a phone; an Upcoming card always with when it comes back), the
+      // left edge and width of each line, and whether the desk scrolls sideways.
       // A string: the repository's TypeScript has no DOM types outside packages/web.
       const layout = () =>
-        page.evaluate<{ request: number; line: number; sideways: boolean; items: number[][] }>(`(() => {
+        page.evaluate<{ request: string; line: string; sideways: boolean; items: number[][] }>(`(() => {
           const desk = document.querySelector("[data-board-desk]");
-          const columns = (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+          const columns = (grid) => getComputedStyle(grid).gridTemplateAreas.replace(/"/g, "").split(" ")[0];
           const card = desk.querySelector('[data-desk-section="requests"] [data-task-card="${asking.ref}"]');
           const line = desk.querySelector('[data-task-card="${other.ref}"]');
           const items = [...desk.querySelectorAll("li")].map((item) => [item.getBoundingClientRect().left, item.getBoundingClientRect().width]);
           return { request: columns(card.closest(".overview-line")), line: columns(line.closest(".overview-line")), sideways: desk.scrollWidth > desk.clientWidth, items };
         })()`);
       const alone = await layout();
-      expect(alone).toMatchObject({ request: 5, line: 5, sideways: false });
+      expect(alone).toMatchObject({ request: "id", line: "status", sideways: false });
 
       // In Upcoming the explanation uses the full line below the title.
       const title = (await line.boundingBox())!;
@@ -132,9 +134,12 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       const pane = page.locator("[data-side-pane]");
       const paneWidth = async () => Math.round((await pane.boundingBox())!.width);
       const handle = page.getByRole("separator", { name: "Resize side panel" });
-      /** Drags the handle to `x` in a few strides, pressed level with the line, whose link runs under a floating pane. */
+      /**
+       * Drags the handle to `x` in a few strides, pressed level with the request, whose line's link runs under a floating
+       * pane. It stays in sight side by side, where Upcoming goes below Today (T-1336).
+       */
       const dragTo = async (x: number) => {
-        const [box, level] = [(await handle.boundingBox())!, (await line.boundingBox())!];
+        const [box, level] = [(await handle.boundingBox())!, (await card.boundingBox())!];
         const y = level.y + level.height / 2;
         await page.mouse.move(box.x + box.width / 2, y);
         await page.mouse.down();
@@ -159,10 +164,10 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
 
       // Side by side, the desk keeps 320px, about a phone's width, and reads like one; with room it has its columns.
       await pane.getByRole("button", { name: "Show side by side" }).click();
-      await expect.poll(layout).toMatchObject({ request: 4, line: 4, sideways: false });
+      await expect.poll(layout).toMatchObject({ request: "note", line: "status", sideways: false });
       expect((await line.boundingBox())!.width).toBeGreaterThan(120);
       await dragTo(1400);
-      await expect.poll(layout).toMatchObject({ request: 5, line: 5, sideways: false });
+      await expect.poll(layout).toMatchObject({ request: "id", line: "status", sideways: false });
       await pane.getByRole("button", { name: "Float over page" }).click();
       await expect.poll(layout).toEqual(alone);
 

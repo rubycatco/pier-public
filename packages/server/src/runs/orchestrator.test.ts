@@ -1,8 +1,9 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
   FRESH_SESSION_FEATURE,
+  READ_AT_HEADER,
   RUN_ID_HEADER,
   SEEN_MESSAGE_IDS_HEADER,
   SEEN_UP_TO_SEQ_HEADER,
@@ -21,7 +22,20 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { actors, conversationMembers, conversations, credentialLimits, messages, pushDeliveries, readStates, runners, runs, tasks as taskRows, wakes } from "../db/schema.ts";
+import {
+  actors,
+  conversationMembers,
+  conversations,
+  credentialLimits,
+  messages,
+  obligations,
+  pushDeliveries,
+  readStates,
+  runners,
+  runs,
+  tasks as taskRows,
+  wakes,
+} from "../db/schema.ts";
 import {
   createActor,
   createConversation,
@@ -208,6 +222,26 @@ async function threadTheAgentCanNoLongerSee(): Promise<string> {
   return thread.id;
 }
 
+/** Stored before the server looks, as when the agent reads its direct conversation during a turn. */
+const storedQuietly = (text: string) =>
+  database.db.transaction((tx) =>
+    sendMessage(tx, { id: workspace.ownerId, kind: "human", handle: workspace.owner.handle, role: "owner" }, mention, { content: text }, undefined),
+  );
+/** The agent's rows, by message number, with how each was settled. */
+const rows = async () =>
+  (await database.db
+    .select({ seq: obligations.causeSeq, how: obligations.settledHow })
+    .from(obligations)
+    .where(eq(obligations.debtorId, workspace.agentId))
+    .orderBy(obligations.causeSeq)).map((row) => [Number(row.seq), row.how]);
+/** The Run reads the conversation through its daemon, whose clock reads `at`. */
+const readByDaemonAt = (runId: string, target: string, at: Date) =>
+  api.call(workspace.runnerToken, "GET", `/api/conversations/${encodeURIComponent(target)}/messages`, {
+    headers: { [RUN_ID_HEADER]: runId, [READ_AT_HEADER]: at.toISOString() },
+  });
+/** A turn of the Run's begun by a notice, say: nothing is delivered for it. */
+const anotherTurnBegins = (runId: string) => orchestrator.handleFrame(workspace.runnerId, { type: "run:turn_start", run_id: runId, turn_seq: 2 });
+
 describe("what wakes an agent", () => {
   beforeEach(() => ready());
 
@@ -259,6 +293,26 @@ describe("what wakes an agent", () => {
         guide: null,
       },
     ]);
+  });
+
+  it("nothing while the switch its release makes is not made, and what is owed once it is (T-1136:46, 6)", async () => {
+    // A mark the switch cannot make sense of fails it, as any error would (obligations/switch.ts).
+    await database.db.execute(sql.raw(`COMMENT ON TABLE "obligations" IS 'T-1136 switch never'`));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await orchestrator.stop();
+      build();
+      await ready();
+      await say(channel, `${mention} what is the plan?`);
+      expect(await allRuns()).toEqual([]);
+      expect(logged).toHaveBeenCalledWith(expect.stringContaining("nobody is handed anything until it is made"), expect.anything());
+    } finally {
+      await database.db.execute(sql.raw(`COMMENT ON TABLE "obligations" IS NULL`));
+      logged.mockRestore();
+    }
+
+    await orchestrator.reconcile();
+    expect(await allRuns()).toMatchObject([{ agentId: workspace.agentId, pendingDeliveries: { [workspace.channelId]: { delivered: 1 } } }]);
   });
 
   it("not what is merely said in a channel it belongs to", async () => {
@@ -374,11 +428,118 @@ describe("what wakes an agent", () => {
     expect(deliveries()).toHaveLength(1);
   });
 
-  it("nothing it has already read for itself", async () => {
+  it("nothing it has already read for itself in the Run serving it, once that turn ended well", async () => {
+    await say(channel, `${mention} go`);
+    const [run] = await allRuns();
+    // Stored and read before the server looks, as when the agent reads its channel during a turn.
+    await database.db.transaction((tx) =>
+      sendMessage(
+        tx,
+        { id: workspace.ownerId, kind: "human", handle: workspace.owner.handle, role: "owner" },
+        channel,
+        { content: `${mention} for your information` },
+        undefined,
+      ),
+    );
+    expect((await api.read(asRunOf(run?.id ?? ""), channel)).status).toBe(200);
+    await turnEnds(run?.id ?? "");
+    sent = [];
+
+    await orchestrator.reconcile();
+
+    // Its Run waits where it was, and is given nothing again.
+    expect(sent).toEqual([]);
+    expect((await allRuns()).map((each) => each.status)).toEqual(["idle"]);
+  });
+
+  describe("what a turn read, settled only by that turn ending well (T-1136:55, 2b)", () => {
+    it("not by a repeated report of the turn before, once a later delivery began another, which then fails", async () => {
+      await say(mention, "one");
+      const runId = (await allRuns())[0]?.id ?? "";
+      await turnEnds(runId, "ok", { deliveredThrough: 1 });
+      await say(mention, "two");
+      const [run] = await allRuns();
+      expect(run?.pendingDeliveries).toMatchObject({ [run?.targetConversationId ?? ""]: { delivered: 2 } });
+      await storedQuietly("three");
+      await storedQuietly("four, which matters");
+      expect((await api.read(asRunOf(runId), `@${workspace.owner.handle}`)).status).toBe(200);
+
+      // The daemon reports the end of the first turn again, as after a reconnect.
+      await turnEnds(runId, "ok", { deliveredThrough: 1 });
+      expect(await rows()).toEqual([[1, "given"], [2, null], [3, null], [4, null]]);
+
+      await turnEnds(runId, "error", { deliveredThrough: 2, errorClass: "crashed" });
+      expect(await rows()).toEqual([[1, "given"], [2, null], [3, null], [4, null]]);
+    });
+
+    it("by a turn that was given nothing new, as it ended", async () => {
+      await say(mention, "one");
+      const runId = (await allRuns())[0]?.id ?? "";
+      await turnEnds(runId, "ok", { deliveredThrough: 1 });
+      await anotherTurnBegins(runId);
+      await storedQuietly("two");
+      expect((await api.read(asRunOf(runId), `@${workspace.owner.handle}`)).status).toBe(200);
+
+      await turnEnds(runId, "ok", { deliveredThrough: 1, context: { tokens: null, endedAt: new Date(Date.now() + 1_000) } });
+      expect(await rows()).toEqual([[1, "given"], [2, "read"]]);
+    });
+
+    it("not by a repeated report of a turn that ended before it read", async () => {
+      await say(mention, "one");
+      const runId = (await allRuns())[0]?.id ?? "";
+      const firstEnded = new Date(Date.now() - 1_000);
+      await turnEnds(runId, "ok", { deliveredThrough: 1, context: { tokens: null, endedAt: firstEnded } });
+      await anotherTurnBegins(runId);
+      await storedQuietly("two");
+      expect((await api.read(asRunOf(runId), `@${workspace.owner.handle}`)).status).toBe(200);
+
+      await turnEnds(runId, "ok", { deliveredThrough: 1, context: { tokens: null, endedAt: firstEnded } });
+      expect(await rows()).toEqual([[1, "given"], [2, null]]);
+    });
+
+    // The daemon dates the read and the turn's end by its own clock, however far it is from the database's (Codex on PR #600).
+    it("by the turn that read it, by a daemon whose clock is behind the database's", async () => {
+      await say(mention, "one");
+      const runId = (await allRuns())[0]?.id ?? "";
+      await turnEnds(runId, "ok", { deliveredThrough: 1 });
+      await anotherTurnBegins(runId);
+      await storedQuietly("two");
+      const daemonNow = new Date(Date.now() - 10 * 60_000);
+      expect((await readByDaemonAt(runId, `@${workspace.owner.handle}`, daemonNow)).status).toBe(200);
+
+      await turnEnds(runId, "ok", { deliveredThrough: 1, context: { tokens: null, endedAt: new Date(daemonNow.getTime() + 1_000) } });
+      expect(await rows()).toEqual([[1, "given"], [2, "read"]]);
+    });
+
+    it("not by a repeated report of the turn before, from a daemon whose clock is ahead of the database's", async () => {
+      await say(mention, "one");
+      const runId = (await allRuns())[0]?.id ?? "";
+      const daemonNow = new Date(Date.now() + 10 * 60_000);
+      const firstEnded = new Date(daemonNow.getTime() - 1_000);
+      await turnEnds(runId, "ok", { deliveredThrough: 1, context: { tokens: null, endedAt: firstEnded } });
+      await anotherTurnBegins(runId);
+      await storedQuietly("two");
+      expect((await readByDaemonAt(runId, `@${workspace.owner.handle}`, daemonNow)).status).toBe(200);
+
+      await turnEnds(runId, "ok", { deliveredThrough: 1, context: { tokens: null, endedAt: firstEnded } });
+      expect(await rows()).toEqual([[1, "given"], [2, null]]);
+    });
+
+    it("refuses a read dated other than as an instant in UTC", async () => {
+      await say(mention, "one");
+      const runId = (await allRuns())[0]?.id ?? "";
+      const read = await api.call(workspace.runnerToken, "GET", `/api/conversations/${encodeURIComponent(`@${workspace.owner.handle}`)}/messages`, {
+        headers: { [RUN_ID_HEADER]: runId, [READ_AT_HEADER]: "yesterday" },
+      });
+      expect(read.status).toBe(400);
+      expect(read.error?.message).toBe(`${READ_AT_HEADER} must be an ISO instant in UTC.`);
+    });
+  });
+
+  it("what it read for itself from its own token, outside any Run: reading settles nothing (T-1136)", async () => {
     await say(mention, "go");
     await turnEnds((await allRuns())[0]?.id ?? "");
     await orchestrator.reconcile();
-    // Stored and read before the server looks, as when the agent reads its channel during a turn.
     await database.db.transaction((tx) =>
       sendMessage(
         tx,
@@ -393,9 +554,8 @@ describe("what wakes an agent", () => {
 
     await orchestrator.reconcile();
 
-    // Its Run waits where it was, and is not ended to make room for one in the channel.
-    expect(sent).toEqual([]);
-    expect((await allRuns()).map((run) => run.status)).toEqual(["idle"]);
+    // The mention is still owed: the agent is woken in the channel for it.
+    expect(deliveries()).toEqual([expect.objectContaining({ text: expect.stringContaining(`${mention} for your information`) })]);
   });
 
   it("what a person said where it looked while busy elsewhere, once that turn ended, and only once (T-1075)", async () => {

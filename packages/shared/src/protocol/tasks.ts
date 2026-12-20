@@ -5,6 +5,7 @@
 
 import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
 import type { McpConnectionName } from "./mcp.ts";
+import type { TaskActivePanelDto } from "./panels.ts";
 import type { NotWoken } from "./wakes.ts";
 
 /**
@@ -353,6 +354,8 @@ export interface TaskDto {
   readonly watched_prs?: readonly { readonly pr: string; readonly last_event_at: string }[] | undefined;
   /** A Run at work in the Task's workroom right now, when there is one; absent from older servers. */
   readonly active_run?: TaskActiveRunDto | null | undefined;
+  /** An isolated headless review running on the Task right now, when there is one; absent from older servers. */
+  readonly active_panel?: TaskActivePanelDto | null | undefined;
   /** Its workroom needs an agent that has no Run there yet, and why; absent from older servers. */
   readonly queued_wake?: TaskQueuedWakeDto | null | undefined;
   /**

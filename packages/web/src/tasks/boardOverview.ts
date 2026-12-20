@@ -75,6 +75,22 @@ export interface OverviewSection {
   readonly title: string;
   readonly rows: OverviewRow[];
   readonly messages: readonly OverviewMessage[];
+  /** The Home every line of the section shares, said once beside its title instead of on each line (T-1336). */
+  readonly home?: string | undefined;
+}
+
+/**
+ * Where the lines come from more than one Home, a section whose lines all share one says it once, beside its title,
+ * and its lines leave it out. A section with a request or reminder in a message keeps each line's own: the message's
+ * place is not a Home.
+ */
+export function shareHomes(sections: readonly OverviewSection[]): OverviewSection[] {
+  return sections.map((section) => {
+    const [first] = section.rows;
+    const home = first?.home;
+    if (home === undefined || section.messages.length > 0 || section.rows.some((row) => row.home !== home)) return section;
+    return { ...section, home, rows: section.rows.map((row) => ({ ...row, home: undefined })) };
+  });
 }
 
 const time = (row: OverviewRow) => row.due ? Date.parse(row.due) : 0;
@@ -216,5 +232,5 @@ export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: Inbo
     }
   }
   later.sort((a, b) => time(a) - time(b));
-  return groups.filter(({ id, rows, messages }) => id === "requests" || rows.length || messages.length);
+  return shareHomes(groups.filter(({ id, rows, messages }) => id === "requests" || rows.length || messages.length));
 }

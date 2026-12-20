@@ -145,6 +145,35 @@ describe("two requests at the same moment", () => {
     }
   });
 
+  it("one approval tapped on two devices at once is decided once, and a card from before a handover decides nothing (T-1186)", async () => {
+    const heir = await database.db.transaction((tx) => createActor(tx, "agent"));
+    const asking = async (title: string) => {
+      const task = (await api.createTask(workspace.owner, { title, assignee: workspace.agent.handle })).body.task;
+      await api.updateTask(workspace.agent, task.ref, { status: "in_progress" });
+      const waits = { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #12?" };
+      const asked = (await api.updateTask(workspace.agent, task.ref, waits)).body.task;
+      return { task, eventId: asked.waiting_event_id };
+    };
+    for (let round = 0; round < ROUNDS; round += 1) {
+      const { task, eventId } = await asking("tapped twice");
+
+      const answers = await Promise.all(
+        ["Merge now", "Merge now"].map((note) => api.decideTask(workspace.owner, task.ref, "approve", { note, waiting_event_id: eventId })),
+      );
+
+      expect(answers.map((answer) => answer.error?.code ?? "ok").toSorted()).toEqual(["TASK_CONFLICT", "ok"]);
+      expect((await api.task(workspace.owner, task.ref)).body.task.decisions).toHaveLength(1);
+    }
+
+    const { task, eventId } = await asking("handed over");
+    const handed = (await api.updateTask(workspace.owner, task.ref, { assignee: heir.handle })).body.task;
+    expect([handed.status, handed.waiting_on]).toEqual(["waiting", "approval"]);
+    expect(handed.waiting_event_id).not.toBe(eventId);
+    const stale = await api.decideTask(workspace.owner, task.ref, "approve", { waiting_event_id: eventId });
+    expect([stale.status, stale.error?.code]).toEqual([409, "TASK_CONFLICT"]);
+    expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", decisions: [] });
+  });
+
   it("an agent moved while the server starts a Run for it: the Run starts on the new runner, or the move is refused", async () => {
     const [laptop] = await database.db.select({ name: runners.name }).from(runners).where(eq(runners.id, workspace.runnerId));
     const [desk] = await database.db

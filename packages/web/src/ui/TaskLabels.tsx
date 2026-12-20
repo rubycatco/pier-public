@@ -11,7 +11,7 @@ import { OUTCOME_LABEL, type TaskDto, type UpdateTaskBody } from "@pier/shared/p
 
 import { hashForDoc } from "../routes.ts";
 import { docSuggestion, labelFromInput, outcomeFromInput, shownLabels } from "../tasks/labels.ts";
-import { FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, LINK, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { FIELD, FIELD_HELP, GROUP_LABEL, Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { POP, SuggestInput, SURFACE } from "./kit.tsx";
 import { useDocs } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -60,7 +60,7 @@ export function TaskLabels({
         </span>
       ))}
       <Popover.Root open={open} onOpenChange={setOpen}>
-        <Popover.Trigger type="button" disabled={busy} className={`${QUIET_BUTTON} -my-1 px-1.5 py-0.5`}>
+        <Popover.Trigger type="button" disabled={busy} className={`${INLINE_QUIET_BUTTON} -my-1`}>
           {outcome === undefined ? "Add to a Doc" : "Labels"}
         </Popover.Trigger>
         <Popover.Portal>

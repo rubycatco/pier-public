@@ -66,6 +66,23 @@ async function insertOldActor(tx: DbTx, kind: "human" | "agent", role: "owner" |
   return { id };
 }
 
+/**
+ * Stores a chat message using only columns that existed before `MIGRATION`: `appendMessage` also records who owes a
+ * response to it (T-1136), in a table these migrations do not have yet.
+ */
+async function oldMessage(tx: DbTx, conversationId: string, senderId: string, content: string): Promise<{ readonly id: string }> {
+  const result = (await tx.execute(sql`WITH "next" AS (
+      UPDATE "conversations" SET "last_seq" = "last_seq" + 1 WHERE "id" = ${conversationId} RETURNING "last_seq"
+    )
+    INSERT INTO "messages" ("conversation_id", "conv_seq", "sender_id", "kind", "content")
+    SELECT ${conversationId}, "last_seq", ${senderId}, 'chat', ${content} FROM "next" RETURNING "id"`)) as {
+    readonly rows: readonly { readonly id: string }[];
+  };
+  const id = result.rows[0]?.id;
+  if (id === undefined) throw new Error("Inserting a message in migration test returned no id");
+  return { id };
+}
+
 /** Inserts a conversation using only columns that existed before `MIGRATION`. */
 async function insertOldConversation(tx: DbTx, columnsAndValues: SQL): Promise<string> {
   const result = (await tx.execute(sql`INSERT INTO "conversations" ${columnsAndValues} RETURNING "id"`)) as {
@@ -89,10 +106,10 @@ async function seedTheOldModel(tx: DbTx) {
   for (const member of [owner, stoodBy, plain]) {
     await tx.execute(sql`INSERT INTO "conversation_members" ("conversation_id", "actor_id") VALUES (${channelId}, ${member.id})`);
   }
-  const root = await appendMessage(tx, chat(channelId, owner.id, "a topic"));
-  await appendMessage(tx, chat(channelId, owner.id, "said before the host was named"));
+  const root = await oldMessage(tx, channelId, owner.id, "a topic");
+  await oldMessage(tx, channelId, owner.id, "said before the host was named");
   await tx.execute(sql`UPDATE "conversations" SET "host_id" = ${host.id}, "host_from_seq" = 2 WHERE "id" = ${channelId}`);
-  await appendMessage(tx, chat(channelId, owner.id, "a topic the host was woken for"));
+  await oldMessage(tx, channelId, owner.id, "a topic the host was woken for");
 
   const threadId = await insertOldConversation(
     tx,
@@ -105,7 +122,7 @@ async function seedTheOldModel(tx: DbTx) {
       (${stoodBy.id}, 'conv', ${channelId}, true)`,
   );
   await tx.execute(sql`UPDATE "read_states" SET "mute_from_seq" = 1 WHERE "actor_id" = ${stoodBy.id} AND "target_id" = ${channelId}`);
-  await appendMessage(tx, chat(threadId, owner.id, "a reply while it stood by"));
+  await oldMessage(tx, threadId, owner.id, "a reply while it stood by");
   return { owner, host, stoodBy, plain, channelId, threadId };
 }
 
@@ -134,11 +151,12 @@ describe("migration 0025, channel watching", () => {
       .where(and(eq(schema.readStates.actorId, stoodBy.id), eq(schema.readStates.targetId, threadId)));
     expect(spared?.after).toBe(1);
 
-    // What wakes whom now: the host for the topic after it was named, the agent that never stood by for the reply;
-    // the one that stood by only for what is said from now on.
+    // What wakes whom from now on: the host for a new topic, both agents that follow the thread for a reply there.
+    // What was said before is owed by nobody: who owes a response is recorded from migration 0056 on (T-1136).
     const needs = async () =>
       (await findNeeds(db, 4)).map((need) => `${need.agentId === host.id ? "host" : need.agentId === stoodBy.id ? "stoodBy" : "plain"} ${need.conversationId === channelId ? "channel" : "thread"}`).toSorted();
-    expect(await needs()).toEqual(["host channel", "plain thread"]);
+    expect(await needs()).toEqual([]);
+    await db.transaction((tx) => appendMessage(tx, chat(channelId, owner.id, "a topic after the migration")));
     await db.transaction((tx) => appendMessage(tx, chat(threadId, owner.id, "a reply after the migration")));
     expect(await needs()).toEqual(["host channel", "plain thread", "stoodBy thread"]);
   });

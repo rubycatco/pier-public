@@ -65,4 +65,76 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       await context.close();
     }
   });
+
+  it("keeps each request's title, Home, unread count and age apart at every width (T-1336)", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { agent, channelName, owner } },
+  }) => {
+    // Two Homes, so each line names its own, and a reply on each, so each has an unread count.
+    await api("POST", "/api/channels", { name: "harbour-release-planning", private: false, members: [agent.handle] });
+    const refs: string[] = [];
+    for (const home of ["#harbour-release-planning", `#${channelName}`]) {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Group the board by assignee or by status by default?", assignee: agent.handle, home });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, {
+        status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Answer 3 questions about the default grouping.",
+        waiting_options: [{ text: "Assignee" }, { text: "Status" }],
+      }, agent.token);
+      await api("POST", `/api/conversations/${task.ref}/messages`, { content: "The questions are in the brief." }, agent.token);
+      refs.push(task.ref);
+    }
+    // The overview 896px wide (two columns, the left one 572px), 848px (one column), and 480px; a laptop's, where the
+    // left column is 760px; and a phone's.
+    const sizes = [
+      { width: 1224, height: 800, tiers: 3 }, { width: 1176, height: 800, tiers: 2 }, { width: 504, height: 800, tiers: 3 },
+      { width: 1475, height: 803, tiers: 2 }, { width: 390, height: 844, tiers: 3, isMobile: true, hasTouch: true },
+    ];
+    for (const { tiers, ...size } of sizes) {
+      const { width, height, ...touch } = size;
+      const context = await browser.newContext({ serviceWorkers: "block", viewport: { width, height }, ...touch });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+        const requests = page.locator('[data-desk-section="requests"]');
+        for (const ref of refs) {
+          const row = requests.getByRole("listitem").filter({ has: page.locator(`[data-task-card="${ref}"]`) });
+          await row.waitFor();
+          const box = async (selector: string) => {
+            const found = await row.locator(selector).first().boundingBox();
+            if (found === null) throw new Error(`${selector} should show at ${width}px`);
+            return found;
+          };
+          const line = await box(".overview-line");
+          const cells = {
+            title: await box("[data-task-card]"), home: await box(".overview-home"), badge: await box(".overview-badge"),
+            who: await box(".overview-who"), status: await box(".overview-status"), since: await box(".overview-since"),
+          };
+          const { title, who } = cells;
+          const label = `${width}px: ${JSON.stringify(cells)}`;
+          // A readable title, and nothing drawn over anything else or out of the line.
+          expect(title.width, label).toBeGreaterThanOrEqual(Math.min(160, line.width / 3));
+          const entries = Object.entries(cells);
+          for (const [i, [a, first]] of entries.entries()) {
+            expect(first.x + first.width, `${a} at ${label}`).toBeLessThanOrEqual(line.x + line.width + 0.5);
+            for (const [b, second] of entries.slice(i + 1)) {
+              const apart = first.x + first.width <= second.x + 0.5 || second.x + second.width <= first.x + 0.5
+                || first.y + first.height <= second.y + 0.5 || second.y + second.height <= first.y + 0.5;
+              expect(apart, `${a} and ${b} at ${label}`).toBe(true);
+            }
+          }
+          // Where the column is narrow, the Task has a line of its own between the question and who asks.
+          expect(title.y + title.height <= who.y + 0.5, label).toBe(tiers === 3);
+        }
+        // The one that has waited longest, wherever it is in the list, opens from the title of what waits (T-1192).
+        const listed = await requests.locator("[data-task-card]").evaluateAll((links) => links.map((link) => link.getAttribute("data-task-card") ?? ""));
+        const waits = await Promise.all(listed.map(async (ref) => ({ ref, at: Date.parse((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.waiting_since ?? "") })));
+        const longest = waits.reduce((a, b) => (b.at < a.at ? b : a));
+        const oldest = page.locator("[data-board-oldest]");
+        expect(await oldest.innerText()).toMatch(new RegExp(`^Oldest .+ · ${longest.ref}$`));
+        expect(await oldest.getAttribute("href")).toBe(`#/t/${longest.ref}`);
+      } finally {
+        await context.close();
+      }
+    }
+  });
 });

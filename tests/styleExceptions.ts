@@ -179,10 +179,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
     "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + py-0.5",
   ],
   "ui/ChannelViewHeading.tsx": ["QUIET_BUTTON + gap-1", "QUIET_BUTTON + px-1.5"],
-  "ui/Collab.tsx": ["QUIET_BUTTON + max-[360px]:px-1"],
-  "ui/CollabMap.tsx": [
-    "Select + border-ink-200", "Select + dark:border-ink-700", "Select + font-medium", "Select + px-2", "Select + py-1", "Select + text-xs",
-  ],
   "ui/Composer.tsx": [
     "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + py-0.5",
     "OUTLINE_BUTTON + py-0.5", "OUTLINE_BUTTON + py-0.5", "OUTLINE_BUTTON + py-0.5", "PRIMARY_BUTTON + dark:disabled:bg-ink-800",
@@ -245,7 +241,7 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/SidePane.tsx": ["ICON_BUTTON + aria-pressed:bg-ink-100", "ICON_BUTTON + dark:aria-pressed:bg-ink-700"],
   "ui/SideQuestion.tsx": ["QUIET_BUTTON + dark:text-ink-500", "QUIET_BUTTON + text-ink-400"],
   "ui/SignInNotices.tsx": ["FIELD + py-0.5", "FIELD + py-0.5"],
-  "ui/TaskLabels.tsx": ["FIELD + font-mono", "QUIET_BUTTON + px-1.5", "QUIET_BUTTON + py-0.5"],
+  "ui/TaskLabels.tsx": ["FIELD + font-mono"],
   "ui/TaskPanel.tsx": [
     "Select + border-transparent", "Select + dark:hover:border-ink-700", "Select + dark:text-ink-200", "Select + font-medium",
     "Select + hover:border-ink-200", "Select + px-1.5", "Select + py-0.5", "Select + text-ink-700", "Select + text-xs",
@@ -253,9 +249,4 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/TaskWaitingBox.tsx": ["QUIET_BUTTON + px-2.5", "QUIET_BUTTON + px-2.5"],
   "ui/TimeZoneSettings.tsx": ["FIELD + pl-8", "FIELD + pr-8", "MENU_ITEM + bg-ink-100", "MENU_ITEM + dark:bg-ink-700"],
   "ui/TwoFactorSettings.tsx": ["FIELD + font-mono", "FIELD + py-1.5", "FIELD + tracking-wider"],
-  "ui/WaitingOptions.tsx": [
-    "PRIMARY_BUTTON/OUTLINE_BUTTON + border-ink-300", "PRIMARY_BUTTON/OUTLINE_BUTTON + dark:bg-ink-950/60",
-    "PRIMARY_BUTTON/OUTLINE_BUTTON + dark:border-ink-500/70", "PRIMARY_BUTTON/OUTLINE_BUTTON + dark:text-ink-50",
-    "PRIMARY_BUTTON/OUTLINE_BUTTON + font-semibold",
-  ],
 };

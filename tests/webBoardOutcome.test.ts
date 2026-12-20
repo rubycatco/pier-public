@@ -119,4 +119,72 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
       await context.close();
     }
   });
+
+  it("switches one Doc from the list to its dependencies, keeps the pane and turns the diagram on a phone", { timeout: 60_000 }, async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Shipping", content: "# Shipping\n" });
+    const make = async (title: string, depends_on: string[] = [], outcome = doc.ref, home?: string) =>
+      (await api<TaskResponse>("POST", "/api/tasks", { title, depends_on, labels: { outcome }, home, assignee: workspace.agent.handle })).task;
+    const other = (await api<DocResponse>("POST", "/api/docs", { title: "Design", content: "# Design\n" })).doc;
+    const outside = await make("Artwork from Design", [], other.ref);
+    await api("PATCH", `/api/tasks/${outside.ref}`, { status: "backlog" });
+    const first = await make("Ask for approval");
+    await api("PATCH", `/api/tasks/${first.ref}`, { status: "in_progress" }, workspace.agent.token);
+    await api("PATCH", `/api/tasks/${first.ref}`, { status: "waiting", waiting_on: "approval", waiting_note: "Ship it?" }, workspace.agent.token);
+    const middle = await make("Print", [first.ref]);
+    const last = await make("Deliver", [first.ref, middle.ref, outside.ref], doc.ref, `#${workspace.channelName}`);
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board?outcome=${doc.ref}`);
+      const list = page.getByRole("button", { name: "List", exact: true });
+      const graph = page.getByRole("button", { name: "Dependencies", exact: true });
+      const node = (ref: string) => page.locator(`[data-dependency="${ref}"]`);
+      expect(await list.getAttribute("aria-pressed")).toBe("true");
+      await graph.click();
+      expect(await node(first.ref).innerText()).toContain("Needs approval");
+      expect(await page.locator(`[data-task-card="${first.ref}"]`).count()).toBe(1);
+      expect(await node(last.ref).innerText()).toContain("Needs 3");
+      expect(await node(last.ref).locator("[data-from]").evaluateAll((edges) => edges.map((edge) => edge.getAttribute("data-from")))).toEqual([first.ref, middle.ref]);
+      const table = page.getByRole("region", { name: "Direct prerequisites outside the diagram" });
+      expect(await table.innerText()).toContain("Backlog");
+      expect(await table.innerText()).toContain(other.ref);
+      expect(await node(last.ref).boundingBox()).toMatchObject({ y: (await node(first.ref).boundingBox())!.y });
+      await node(middle.ref).locator("a").focus();
+      await page.keyboard.press("ArrowDown");
+      await expect.poll(() => table.locator("[data-highlight]").count()).toBe(1);
+      await page.keyboard.press("Enter");
+      await page.getByRole("link", { name: `Open ${last.ref} as a full page` }).waitFor();
+      await page.keyboard.press("Escape");
+      await page.waitForURL(`**/#/board?outcome=${doc.ref}`);
+      expect(await graph.getAttribute("aria-pressed")).toBe("true");
+
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect.poll(async () => (await node(last.ref).boundingBox())!.y > (await node(first.ref).boundingBox())!.y).toBe(true);
+      expect(await page.locator("[data-board-desk]").evaluate((desk) => desk.scrollWidth <= desk.clientWidth)).toBe(true);
+      await table.getByText(outside.title).click();
+      await page.waitForURL(`**/#/board?outcome=${doc.ref}&task=${outside.ref}`);
+      await page.goBack();
+      await list.click();
+      expect(await node(last.ref).count()).toBe(0);
+      await graph.click();
+      await page.getByRole("combobox", { name: "Show one Doc's work" }).click();
+      await page.getByRole("option", { name: `${other.ref} Design · 1 open` }).click();
+      await page.waitForURL(`**/#/board?outcome=${other.ref}`);
+      await expect.poll(() => list.getAttribute("aria-pressed")).toBe("true");
+
+      // A direct prerequisite in another Home can belong to the same Doc. It stays out of the channel's chain.
+      await page.goto(`${server.url}/#/board?home=${workspace.channelName}&outcome=${doc.ref}`);
+      await graph.click();
+      expect(await page.locator("[data-board-outcome]").innerText()).toContain("1 Task: 1 todo");
+      expect(await page.locator("[data-dependency]").count()).toBe(1);
+      expect(await table.innerText()).toContain("Other prerequisites");
+      expect(await table.innerText()).toContain(first.title);
+    } finally {
+      await context.close();
+    }
+  });
 });

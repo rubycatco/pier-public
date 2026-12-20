@@ -2,7 +2,8 @@ import { setTimeout as sleep } from "node:timers/promises";
 
 import { describe, expect, it, vi } from "vitest";
 
-import type { RunnerModelsFrame, RuntimeCatalogDto } from "@pier/shared/protocol";
+import { daemonFrameSchema } from "@pier/shared/core";
+import { RUNTIME_CATALOG_LIMITS, type RunnerModelsFrame, type RuntimeCatalogDto } from "@pier/shared/protocol";
 
 import type { RuntimeDriver, RuntimeKind } from "./runtime/runtimeSession.ts";
 import { reportRuntimeModels, runtimeModelsLister } from "./runtimeModels.ts";
@@ -86,5 +87,49 @@ describe("listing the runtimes' models again", () => {
     expect(error).toHaveBeenCalled();
     expect(sent.map((frame) => frame.runtimes.claude)).toEqual([GOOD]);
     error.mockRestore();
+  });
+
+  it("preserves isolated_panel and clips isolated_panel_reason through runtimeModelsLister normalization", async () => {
+    const longReason = `Codex isolated panels require 0.119.0 or later (${"x".repeat(RUNTIME_CATALOG_LIMITS.reason + 100)})`;
+    const list = runtimeModelsLister(
+      async (kind) => ({
+        open: async () => {
+          throw new Error("not used");
+        },
+        listModels: async () => {
+          if (kind === "claude") {
+            return {
+              status: "ok",
+              models: [{ id: "claude-opus-5-5", default: true }],
+              side_question: true,
+              isolated_panel: true,
+            };
+          }
+          if (kind === "codex") {
+            return {
+              status: "ok",
+              models: [{ id: "gpt-6.2-astra", default: true }],
+              isolated_panel: false,
+              isolated_panel_reason: longReason,
+            };
+          }
+          return MISSING;
+        },
+      }),
+      "/tmp",
+    );
+
+    const frame = await list();
+    expect(daemonFrameSchema.safeParse(frame).success).toBe(true);
+    expect(frame.runtimes.claude).toMatchObject({
+      status: "ok",
+      side_question: true,
+      isolated_panel: true,
+    });
+    expect(frame.runtimes.codex).toMatchObject({
+      status: "ok",
+      isolated_panel: false,
+      isolated_panel_reason: longReason.slice(0, RUNTIME_CATALOG_LIMITS.reason),
+    });
   });
 });

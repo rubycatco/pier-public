@@ -10,14 +10,15 @@
  * Reopening (`pier task reopen`, `reopening`) moves a closed Task back to `todo` and writes what is asked now in its
  * workroom in the same transaction, waking the assignee unless the request comes from its own Run.
  *
- * Becoming `done` needs the Task's pull requests merged when it has worktrees (taskPrs.ts); every way of making a
- * Task done comes through here.
+ * Becoming `done` needs the Task's pull requests merged when it has worktrees (taskPrs.ts), and, for an agent, what a
+ * person chose on a question card taken up (answerTakenUp.ts); every way of making a Task done comes through here.
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
   HELD_TASK_STATUSES,
+  TASK_REVIEW_LABEL,
   TASK_TRANSITIONS,
   taskRef,
   waitingQuestionLines,
@@ -41,6 +42,7 @@ import { appendMessage } from "../messages/appendMessage.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { listedAnswers, listedAnswersRefusal } from "./listedAnswers.ts";
+import { refuseUntakenAnswer } from "./answerTakenUp.ts";
 import { dropRetriesOfTask, endRun, type EndedRun } from "../runs/runLifecycle.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { addDependencies, dependencyIdsOf, removeDependencies, tasksNoLongerHeldUp } from "./dependencies.ts";
@@ -68,6 +70,8 @@ import { heldActionOfEvent, isAdminAction, prepareAction, sameHeldAction, WAITIN
 import { reopenWorkspaces } from "./workspaces.ts";
 import { callOffWakesOfClosedTask } from "../wakes/wakes.ts";
 import { refuseArchivedAgents } from "../actors/agentArchive.ts";
+import { checkReviewLabelPermission } from "../panels/panelView.ts";
+import { cancelRunningPanelsOfClosedTask, type StoppedPanelRun } from "../panels/settlePanel.ts";
 
 const isHeld = (status: TaskStatus): boolean => (HELD_TASK_STATUSES as readonly TaskStatus[]).includes(status);
 const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
@@ -91,6 +95,8 @@ export interface TaskChange {
   readonly wakingEventIds?: readonly string[] | undefined;
   /** The version of the Doc a new Task's number was appended to (tasks/fromDoc.ts), told as a Doc edit is. */
   readonly docChange?: (DocChange & { readonly event: MessageDto }) | undefined;
+  /** In-flight review `panel_runs` aborted because the Task was closed; their daemons are told after commit. */
+  readonly stoppedPanelRuns?: readonly StoppedPanelRun[] | undefined;
 }
 
 /**
@@ -243,6 +249,7 @@ export async function updateTask(
 
   // --- Its pull requests: a Task is done once its work is merged (T-39), and keeps those that were (T-108) ---
   let mergedPrs = task.mergedPrs;
+  let mergedNow = false;
   if (status === "done" && task.status !== "done") {
     const held = await tx
       .select({ runnerId: taskWorkspaces.runnerId, repoPath: taskWorkspaces.repoPath })
@@ -275,8 +282,13 @@ export async function updateTask(
       const known = new Set(mergedPrs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`));
       const newlyMerged = found.filter((pr) => !known.has(`${pr.repo.toLowerCase()}#${pr.number}`));
       mergedPrs = withMerged(mergedPrs, found);
+      mergedNow = newlyMerged.length > 0;
       if (newlyMerged.length > 0) changes.push(`merged: ${withMerged([], newlyMerged).map(describeMerged).join(", ")}`);
       if ((check.unread ?? []).length > 0) changes.push(`its merged pull requests were not all recorded: ${(check.unread ?? []).join("; ")}`);
+    }
+    // --- And what a person chose on a question card is taken up, when an agent closes it (T-1341, a trial) ---
+    if (actor.kind === "agent" && !mergedNow) {
+      await refuseUntakenAnswer(tx, actor, { id: task.id, number: task.taskNumber, workroomId: task.workroomConversationId }, body.result ?? task.result?.summary ?? null);
     }
   }
 
@@ -436,6 +448,13 @@ export async function updateTask(
     if (value === null) delete labels[name];
     else labels[name] = value;
   }
+  checkReviewLabelPermission({
+    actor,
+    nextReviewLabel: labels[TASK_REVIEW_LABEL],
+    previousReviewLabel: task.labels[TASK_REVIEW_LABEL],
+    allowedForAgent: callersRun !== undefined && callersRun.taskId === task.id && assigneeId === actor.id,
+    taskDisplay: ref,
+  });
   if (JSON.stringify(labels) !== JSON.stringify(task.labels)) changes.push(LABELS_CHANGED);
 
   if (changes.length === 0) return { task: await getTask(tx, actor.id, task.id), unblockedWorkroomIds: [] };
@@ -491,9 +510,11 @@ export async function updateTask(
   }
 
   // What was set to come back to the Task ends with it, and reopening brings none back (wakes/wakes.ts).
+  let stoppedPanelRuns: readonly StoppedPanelRun[] | undefined;
   if (!isClosed(task.status) && isClosed(status)) {
     const calledOff = await callOffWakesOfClosedTask(tx, task.workroomConversationId, actor.id, new Date());
     if (calledOff !== undefined) changes.push(calledOff);
+    stoppedPanelRuns = await cancelRunningPanelsOfClosedTask(tx, task.id, new Date());
   }
 
   const wakeDepth = wakeDepthOf(actor, callersRun);
@@ -601,6 +622,7 @@ export async function updateTask(
     said,
     unblockedWorkroomIds: unblocked.map((other) => other.workroomConversationId),
     wakingEventIds,
+    ...(stoppedPanelRuns === undefined || stoppedPanelRuns.length === 0 ? {} : { stoppedPanelRuns }),
   };
 }
 

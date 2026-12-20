@@ -83,18 +83,22 @@ describeWeb("Board bookmarks in WebKit (T-420)", () => {
         await card(page, later.ref).waitFor();
         expect(await card(page, oldest.ref).count()).toBe(0);
 
+        // By the keyboard: Mark all read is all More holds, so More goes with it and the focus moves on to New Task (T-1274).
         const more = page.locator("main header").getByRole("button", { name: "More Board actions" });
-        await more.click();
+        await more.focus();
+        await page.keyboard.press("Enter");
         const markRead = page.getByRole("menuitem", { name: "Mark all read" });
+        await markRead.waitFor();
+        await expect.poll(() => activeAttribute(page, "role")).toBe("menuitem");
+        expect(await page.getByRole("menuitem").allTextContents()).toEqual(["Mark all read"]);
         const response = page.waitForResponse("**/api/inbox/read");
-        await markRead.click();
+        await page.keyboard.press("Enter");
         expect((await response).request().postDataJSON()).toEqual({ kind: "task" });
         await closedTab.waitFor({ state: "detached" });
-        await more.click();
-        await page.getByRole("menuitem", { name: "Collab" }).waitFor();
-        expect(await markRead.count()).toBe(0);
-        await page.getByRole("menuitem", { name: "Collab" }).click();
-        await expect.poll(() => page.evaluate("location.hash")).toBe("#/collab");
+        await more.waitFor({ state: "detached" });
+        await expect.poll(() => activeAttribute(page, "title")).toBe("New Task");
+        await page.keyboard.press("Tab");
+        expect(await activeAttribute(page, "aria-label")).toBe("Filter Tasks by assignee");
       } finally {
         await context.close();
       }

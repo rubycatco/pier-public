@@ -1,4 +1,6 @@
 @import "tailwindcss";
+/* The UI Kit's samples (kit.html, T-1250) take only classes the app already has: nothing of theirs reaches this stylesheet. */
+@source not "./kit";
 @import "./ui/channelPhone.css";
 
 @theme static {
@@ -479,6 +481,10 @@
   min-height: 6rem;
   max-height: 90vh;
   resize: vertical;
+}
+/* A question's mockups sit above the options that answer it: a shorter frame keeps them in sight (T-1268). */
+[data-question-card] .html-block-frame {
+  height: min(18rem, 50vh);
 }
 /* The Preview/Source labels are drawn, not written: quoting a passage of the source counts the block's text from its start. */
 .html-block-mode::before {

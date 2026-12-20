@@ -1,9 +1,11 @@
 /**
  * WebKit coverage of the Threads page (T-1213) beyond reading a thread there (`webThreadReplyBar`): where each row says
  * the thread is, how much it asks of the server for a long list, and the "Next unread" foot of a thread opened from it,
- * which opens the next thread where that thread's row would and fits a phone whatever the channel is called.
+ * which opens the next thread where that thread's row would and fits a phone whatever the channel is called. Its All
+ * (T-1241): the threads the reader follows, read ones too, a view of its own that keeps the thread open beside it.
  */
 
+import type { Page } from "playwright";
 import { expect } from "vitest";
 
 import type { MessageDto } from "../packages/shared/src/protocol/index.ts";
@@ -22,6 +24,10 @@ const originLookup = (url: string): boolean => url.includes("/api/tasks?") && ur
 const filler = (n: number) => Array.from({ length: n }, (_, index) => `Step ${index + 1} of the check is done.`);
 const rowFor = (target: string) => `a[data-thread-row="${target}"]`;
 const seqOf = (target: string) => Number(target.slice(target.lastIndexOf(":") + 1));
+/** Unread or All (T-1241). */
+const views = (page: Page) => page.locator('nav[aria-label="Which threads to list"]');
+/** The threads the page lists, in order. */
+const listed = (page: Page) => page.locator("a[data-thread-row]").evaluateAll((links) => links.map((link) => link.getAttribute("data-thread-row")));
 
 describeWeb("The Threads page (T-1213)", () => {
   it("says where each thread is, asks only for what is in view, and opens the next thread where its row would", async ({
@@ -165,4 +171,100 @@ describeWeb("The Threads page (T-1213)", () => {
       await broken.close();
     }
   }, 180_000);
+
+  it("lists the threads followed under All, read ones too, as a view of its own that keeps the open thread (T-1241)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const channel = "#history";
+    await api("POST", "/api/channels", { name: "history", private: false, members: [`@${agent.handle}`] });
+    const post = async (target: string, content: string, token?: string) =>
+      (await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content, force: true }, token)).message;
+    const thread = async (topic: string, reply: string, token?: string) => {
+      const root = await post(channel, topic, token);
+      return { target: `${channel}:${root.conv_seq}`, reply: await post(`${channel}:${root.conv_seq}`, reply, agent.token) };
+    };
+    // The owner started it and has read the answer.
+    const read = await thread("Did the nightly backup finish?", "Yes, at 04:10, in six minutes.");
+    await api("POST", `/api/conversations/${encodeURIComponent(read.target)}/read`, { up_to_seq: read.reply.conv_seq });
+    // The owner started it; the answer is unread, and newer.
+    const unread = (await thread("Which runner is slow today?", "The mini, at load 30.")).target;
+    // Only the agent is in it: the owner follows it neither way.
+    const others = (await thread("The CI cache key changed.", "First builds will be slow.", agent.token)).target;
+
+    const desktop = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await desktop.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${THREADS_HASH}`, { waitUntil: "networkidle" });
+      await expect.poll(() => listed(page)).toContain(unread);
+      expect(await listed(page)).not.toContain(read.target);
+      // Wide, a thread opened beside the list; switching views keeps it there, as it was shown, both ways.
+      const paneParam = () => page.evaluate("new URLSearchParams(location.hash.split('?')[1] ?? '').get('pane')");
+      const shown = () => page.locator("[data-side-pane]").getAttribute("data-side-pane");
+      await expect.poll(paneParam).not.toBeNull();
+      await expect.poll(shown).toBe("docked");
+      const open = await paneParam();
+      expect(await views(page).locator('a[aria-current="page"]').textContent()).toBe("Unread");
+      await views(page).getByRole("link", { name: "All" }).click();
+      await page.waitForURL(/#\/threads\?view=all/);
+      expect(await paneParam()).toBe(open);
+      await page.waitForTimeout(300);
+      expect(await shown()).toBe("docked");
+      await views(page).getByRole("link", { name: "Unread" }).click();
+      await expect.poll(() => page.evaluate("location.hash.includes('view=all')")).toBe(false);
+      await page.waitForTimeout(300);
+      expect([await paneParam(), await shown()]).toEqual([open, "docked"]);
+      // Floated by hand, it stays floating.
+      await page.getByRole("button", { name: "Float over page" }).click();
+      await expect.poll(shown).toBe("floating");
+      await views(page).getByRole("link", { name: "All" }).click();
+      await page.waitForURL(/#\/threads\?view=all/);
+      await page.waitForTimeout(300);
+      expect([await paneParam(), await shown()]).toEqual([open, "floating"]);
+      await page.getByRole("button", { name: "Show side by side" }).click();
+      await expect.poll(shown).toBe("docked");
+      await expect.poll(() => listed(page)).toContain(read.target);
+
+      // A Task opened beside All, from a link: closing it leaves All as it was.
+      const { task } = await api<{ task: { ref: string } }>("POST", "/api/tasks", { title: "Check the backup timings", assignee: agent.handle });
+      await page.goto(`${server.url}/${THREADS_HASH}?view=all&task=${task.ref}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: `Close ${task.ref}` }).click();
+      await page.waitForURL(/#\/threads\?view=all$/);
+      expect(await views(page).locator('a[aria-current="page"]').textContent()).toBe("All");
+      const all = await listed(page);
+      expect(all).not.toContain(others);
+      // The latest reply first, whether read or not; a read one says so only by how it looks.
+      expect(all.indexOf(unread)).toBeLessThan(all.indexOf(read.target));
+      const readRow = page.locator(rowFor(read.target));
+      expect(await readRow.getAttribute("data-read")).toBe("true");
+      expect(await readRow.textContent()).not.toContain("Read");
+      expect(await readRow.textContent()).toContain("Yes, at 04:10");
+
+      // A place of its own: a reload stays on All, and Unread goes back.
+      await page.reload({ waitUntil: "networkidle" });
+      await expect.poll(() => listed(page)).toContain(read.target);
+      expect(await views(page).locator('a[aria-current="page"]').textContent()).toBe("All");
+      await views(page).getByRole("link", { name: "Unread" }).click();
+      await expect.poll(() => page.evaluate("location.hash.includes('view=all')")).toBe(false);
+      await expect.poll(() => listed(page)).not.toContain(read.target);
+    } finally {
+      await desktop.close();
+    }
+
+    // On a phone, a thread opened from All goes back to All.
+    const phone = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await phone.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/${THREADS_HASH}?view=all`, { waitUntil: "networkidle" });
+      await page.locator(rowFor(read.target)).click();
+      await page.waitForURL(`**/${hashForTarget(read.target)}`);
+      await page.locator('[aria-label="Back to Threads"]').locator("visible=true").first().click();
+      await page.waitForURL(/#\/threads\?view=all$/);
+      await expect.poll(() => listed(page)).toContain(read.target);
+    } finally {
+      await phone.close();
+    }
+  }, 120_000);
 });

@@ -95,8 +95,7 @@ describeWeb("Owner settings", () => {
       page.on("console", (message) => {
         if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
       });
-      await page.locator('nav[aria-label="Conversations"]').getByRole("button", { name: `@${workspace.owner.handle}` }).click();
-      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).click();
       await page.getByRole("heading", { name: "Settings" }).waitFor();
       expect(page.url()).toBe(`${server.url}/#/settings`);
       expect(await page.title()).toContain("Pier");

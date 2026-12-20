@@ -46,6 +46,7 @@ import {
   taskRef,
   FRESH_SESSION_FEATURE,
   MCP_ENTRY_FEATURE,
+  PANEL_RUN_FEATURE,
   TASK_REPO_LABEL,
   type RunDeliverFrame,
 } from "@pier/shared/protocol";
@@ -56,7 +57,7 @@ import { isFollowedByChoice } from "../conversations/readState.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockChannelArchiveShared } from "../db/locks.ts";
 import { runnerKeyOf } from "../actors/handles.ts";
-import { actors, conversations, messages, readStates, runners, runs, tasks, type SessionStart } from "../db/schema.ts";
+import { actors, conversations, messages, panelRuns, readStates, runners, runs, tasks, type SessionStart } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
 import { composeDelivery, type Delivery } from "./composeDelivery.ts";
@@ -65,7 +66,9 @@ import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivi
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
 import { announceInterrupt, interruptForUpgrade, runnerNameOf, type Announced, type InterruptRefusal, type Interrupted, type PausedRunner } from "./upgradeInterrupt.ts";
 import { createWaitingWakesRegistry, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
-import { createObligationShadow } from "../obligations/shadow.ts";
+import { forgetSettled } from "../obligations/owed.ts";
+import { recallUnanswered } from "../obligations/recall.ts";
+import { switchFinisher } from "../obligations/switch.ts";
 import { createTraceRecorder, forgetOldTraces, sourcesHandedTo, type TraceEntry, type Wait } from "./wakeTraces.ts";
 import {
   clearLimit,
@@ -132,8 +135,6 @@ export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
   readonly defaultTaskSlots: number;
   /** When a session left cold with a large context is not resumed, and a new one starts instead. */
   readonly freshSession: FreshSessionPolicy;
-  /** Compare the record of who owes a response with these wake rules each pass, in log lines only (obligations/shadow.ts). */
-  readonly compareObligations: boolean;
   readonly now: () => Date;
 }
 
@@ -148,7 +149,6 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
   giveUpAfterFailures: 5,
   limitBackoffBaseMs: 60_000,
   limitBackoffMaxMs: 60 * 60_000,
-  compareObligations: false,
   now: () => new Date(),
 };
 
@@ -442,7 +442,8 @@ export function createOrchestrator({
    */
   const recentlyEnded = new Set<string>();
   const checkInOnQuietTasks = quietTaskCheck(db, config.wakeDepthLimit);
-  const shadow = config.compareObligations ? createObligationShadow({ db, wakeDepthLimit: config.wakeDepthLimit, now: config.now }) : undefined;
+  // Nobody is handed anything until the switch this server's release makes is made (obligations/switch.ts).
+  const switchMade = switchFinisher(db, config.now());
 
   async function pass(): Promise<void> {
     await endExpiredRuns();
@@ -451,13 +452,12 @@ export function createOrchestrator({
     await settleWorkspacesOfClosedTasks();
     await fireWakesThatAreDue();
     await forgetTracesOnceAnHour();
-    shadow?.compareInBackground();
 
+    if (!(await switchMade())) return;
+    // A question left unanswered is asked again as it falls due, before what is owed is looked at (obligations/recall.ts).
+    for (const workroomId of await recallUnanswered(db, config.now(), config.wakeDepthLimit)) onConversationUpdated?.(workroomId);
     const needs = await findNeeds(db, config.wakeDepthLimit);
-    if (needs.length === 0) {
-      showWaiting([]);
-      return;
-    }
+    if (needs.length === 0) return showWaiting([]);
     const agentIds = [...new Set(needs.map((need) => need.agentId))];
     handed = await handedToFailedRuns(needs);
 
@@ -548,8 +548,9 @@ export function createOrchestrator({
     tracesForgottenAt = now;
     try {
       await forgetOldTraces(db, config.now());
+      await forgetSettled(db, config.now(), config.wakeDepthLimit);
     } catch (error) {
-      console.error("Forgetting old records of what messages led to failed:", error);
+      console.error("Forgetting old records of what messages led to, or of who owed a response, failed:", error);
     }
   }
 
@@ -1094,9 +1095,21 @@ export function createOrchestrator({
     }
 
     const live = await selectLiveRuns(eq(runs.runnerId, runnerId));
+    const supportsPanels = features?.includes(PANEL_RUN_FEATURE) === true;
+    const livePanels = supportsPanels
+      ? await db
+          .select({ id: panelRuns.id })
+          .from(panelRuns)
+          .where(and(eq(panelRuns.runnerId, runnerId), eq(panelRuns.status, "running")))
+      : [];
     const liveAtWork = new Set(live.filter((run) => isRunAtWork(run.status)).map((run) => run.id));
     if (runActivity.reconcileRunner(runnerId, liveAtWork, runActivities)) onRunsChanged?.();
-    send(runnerId, { type: "runner:welcome", live_run_ids: live.map((run) => run.id), ...(pause === undefined ? {} : { pause }) });
+    send(runnerId, {
+      type: "runner:welcome",
+      live_run_ids: live.map((run) => run.id),
+      ...(supportsPanels ? { live_panel_run_ids: livePanels.map((r) => r.id) } : {}),
+      ...(pause === undefined ? {} : { pause }),
+    });
   }
 
   /** The Run is alive: its lease is renewed, and one starting is at work. A Run that has ended is told so. */
@@ -1196,7 +1209,7 @@ export function createOrchestrator({
         // Asked before they count as given: a report of the turn's end that the daemon repeats moves nothing.
         const advances = await advancesDeliveries(tx, run.agentId, given);
         facts.advances = advances;
-        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts, runId: frame.run_id });
+        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts, runId: frame.run_id, ending: { toCome, endedAt: frame.ended_at } });
         // What this turn was shown in full it has read, wherever the read cursor stands. Not what an earlier turn
         // that failed was shown: that turn's record went with its Run.
         await markReadMessages(tx, run.agentId, shownIn(given), receipts);

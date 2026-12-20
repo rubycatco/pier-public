@@ -14,8 +14,9 @@ import { messages } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { publishBlocksFor } from "../docs/publishBlocks.ts";
 import { refsWithRead } from "../refs/withRead.ts";
-import { settleRead } from "../obligations/settle.ts";
+import { markRead } from "../obligations/settle.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT } from "../runs/wake.ts";
 import { selectMessages, toMessageDto, type MessageRow } from "./queries.ts";
 import { firstToWake, isServedBy } from "./readElsewhere.ts";
 import { markReadMessages, withReceipts, type ReceiptChanges } from "./receipts.ts";
@@ -42,6 +43,9 @@ export async function readMessages(
   targetText: string,
   query: ReadMessagesQuery,
   changes: ReceiptChanges = new Set(),
+  wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT,
+  /** When the Run's daemon passed the read on, by its clock (`READ_AT_HEADER`). */
+  readAt?: Date,
 ): Promise<ReadMessagesResponse> {
   const target = parseTarget(targetText);
   const conversation = await findConversation(tx, reader.id, target, { observe: isOwnerWebSession(reader) });
@@ -79,12 +83,13 @@ export async function readMessages(
   const last = page.at(-1);
   const continuesFromCursor = first !== undefined && last !== undefined && first.convSeq <= cursor + 1;
   // Asked for after the page, so that a Task given to the agent on it is one this sees as the agent's.
-  const session = query.peek === "true" || looksOn ? { upTo: 0, own: false } : await sessionReadsUpTo(tx, reader, conversation.id, page);
+  const session = query.peek === "true" || looksOn ? { upTo: 0, own: false } : await sessionReadsUpTo(tx, reader, conversation.id, page, wakeDepthLimit);
   const upTo = session.upTo;
   const through = Math.min(last?.convSeq ?? 0, upTo);
-  // Read by the Run serving it there, what is on the page is done with; read anywhere else, it is still owed (obligations/settle.ts).
+  // Read by the Run serving it there, what is on the page is done with once that turn ends well; read anywhere else,
+  // or by a turn that fails, it is still owed (obligations/settle.ts).
   if (session.own && reader.run !== undefined && first !== undefined) {
-    await settleRead(tx, reader.id, reader.run.id, conversation.id, { from: first.convSeq, through });
+    await markRead(tx, reader.id, reader.run.id, conversation.id, { from: first.convSeq, through }, readAt);
   }
 
   const readThrough =
@@ -145,6 +150,7 @@ async function sessionReadsUpTo(
   reader: Actor,
   conversationId: string,
   page: readonly MessageRow[],
+  wakeDepthLimit: number,
 ): Promise<{ readonly upTo: number; readonly own: boolean }> {
   if (reader.run === undefined) return { upTo: Number.POSITIVE_INFINITY, own: false };
   // Moving the cursor, marking receipts and keeping where references were shown are writes for the Run: only while it lives.
@@ -154,7 +160,7 @@ async function sessionReadsUpTo(
   // The conversation the Run is for: its Task's workroom, or where it was started.
   const own = run.taskId !== null || run.targetConversationId === conversationId;
   if (own || first === undefined || last === undefined) return { upTo: Number.POSITIVE_INFINITY, own };
-  const toWake = await firstToWake(tx, reader.id, conversationId, { after: first.convSeq - 1, before: last.convSeq + 1 });
+  const toWake = await firstToWake(tx, reader.id, conversationId, { after: first.convSeq - 1, before: last.convSeq + 1 }, wakeDepthLimit);
   return { upTo: toWake === undefined ? Number.POSITIVE_INFINITY : toWake - 1, own: false };
 }
 

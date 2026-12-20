@@ -196,23 +196,32 @@ it("pushes a reply to a person's comment at that comment, a Discussion mention a
   });
 });
 
-it("keeps a Task's question apart from a mention in its workroom, and pushes a brief that names the person", async () => {
+it("rings once for a Task that waits on the person: its question, not a mention of them in its workroom, whichever came first (T-1186)", async () => {
   const { ws, api, deliver, agentSays, needsMe, queued } = await fixture();
   const task = (await api.createTask(ws.owner, { title: "Ship", assignee: ws.agent.handle, home: `#${ws.channelName}` })).body.task;
   expect((await api.updateTask(ws.agent, task.ref, { status: "in_progress" })).status).toBe(200);
-  expect((await api.updateTask(ws.agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: ws.owner.handle, waiting_note: "Merge?" })).status).toBe(200);
+  const asks = async (ref: string) =>
+    expect((await api.updateTask(ws.agent, ref, { status: "waiting", waiting_on: "approval", waiting_for: ws.owner.handle, waiting_note: "Merge?" })).status).toBe(200);
+
+  // Asked first: the mention after it queues nothing, though it needs the person as the inbox says.
+  await asks(task.ref);
   await agentSays(task.ref, `@${ws.owner.handle} the checks passed`);
   expect(await needsMe(task.ref)).toBe(true);
-  const rows = await queued();
-  expect(rows).toHaveLength(4);
+  expect(await queued()).toHaveLength(2);
   const pushes = await deliver();
-  expect(pushes).toHaveLength(4);
-  expect(pushes.filter((p) => p.ref === task.ref).map((p) => p.title)).toEqual([
-    `@${ws.agent.handle} requests approval · ${task.ref}`, `@${ws.agent.handle} requests approval · ${task.ref}`,
-  ]);
-  expect(pushes.filter((p) => p.open?.kind === "message").map((p) => p.title)).toEqual([
-    `@${ws.agent.handle} mentioned you · ${task.ref}`, `@${ws.agent.handle} mentioned you · ${task.ref}`,
-  ]);
+  expect(pushes.map((p) => p.title)).toEqual([`@${ws.agent.handle} requests approval · ${task.ref}`, `@${ws.agent.handle} requests approval · ${task.ref}`]);
+
+  // Mentioned first, asked within the minute the mention waits: only the question rings.
+  const second = (await api.createTask(ws.owner, { title: "Tag", assignee: ws.agent.handle, home: `#${ws.channelName}` })).body.task;
+  expect((await api.updateTask(ws.agent, second.ref, { status: "in_progress" })).status).toBe(200);
+  await agentSays(second.ref, `@${ws.owner.handle} about to ask you`);
+  await asks(second.ref);
+  expect((await deliver()).map((p) => p.title)).toEqual([`@${ws.agent.handle} requests approval · ${second.ref}`, `@${ws.agent.handle} requests approval · ${second.ref}`]);
+
+  // Once answered, a mention there rings again.
+  expect((await api.decideTask(ws.owner, second.ref, "approve", { waiting_event_id: (await api.task(ws.owner, second.ref)).body.task.waiting_event_id })).status).toBe(200);
+  await agentSays(second.ref, `@${ws.owner.handle} merged, thanks`);
+  expect(one(await deliver())).toMatchObject({ title: `@${ws.agent.handle} mentioned you · ${second.ref}` });
 
   const briefed = (await api.createTask(ws.agent, { title: "Look", home: `#${ws.channelName}`, brief: `@${ws.owner.handle} please look at this.` })).body.task;
   expect(await needsMe(briefed.ref)).toBe(true);

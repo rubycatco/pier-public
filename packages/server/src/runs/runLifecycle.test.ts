@@ -4,7 +4,7 @@ import type { Database } from "../db/client.ts";
 import { readStates } from "../db/schema.ts";
 import { createPgliteDatabase, readStatesOf, seedWorkspace, type Workspace } from "../db/testing.ts";
 import { recordFailure } from "./failures.ts";
-import { acknowledgeDeliveries, addPending, type PendingDeliveries } from "./runLifecycle.ts";
+import { acknowledgeDeliveries, addPending, guideShown, splitPending, type PendingDeliveries } from "./runLifecycle.ts";
 
 describe("what a turn has been given of a conversation, over several deliveries", () => {
   it("is the first delivery when there was none before", () => {
@@ -37,6 +37,24 @@ describe("what a turn has been given of a conversation, over several deliveries"
       delivered: 5,
       read: { from: 0, to: 5 },
     });
+  });
+});
+
+const guide = (delivery: number, through: number | null) => ({ delivery, doc: through === null ? null : { id: "d", through } });
+
+describe("the guide a turn was shown, over several deliveries (T-1259)", () => {
+  it("is the last delivery's, as the daemon shows it, its unbinding too", () => {
+    expect(guideShown(addPending({ delivered: 3, guides: [guide(3, 10)] }, { delivered: 5, guides: [guide(5, 12)] }))).toEqual({ id: "d", through: 12 });
+    expect(guideShown(addPending({ delivered: 3, guides: [guide(3, 10)] }, { delivered: 5, guides: [guide(5, null)] }))).toBeUndefined();
+    expect(guideShown({ delivered: 5 })).toBeUndefined();
+  });
+
+  it("is of the deliveries the turn was given, when a later one began a turn of its own", () => {
+    const both = addPending({ delivered: 3, guides: [guide(3, 10)] }, { delivered: 5, guides: [guide(5, 12)] });
+    const { given, toCome } = splitPending({ c: both }, 3);
+
+    expect(given.c?.guides).toEqual([guide(3, 10)]);
+    expect(toCome.c?.guides).toEqual([guide(3, 10), guide(5, 12)]);
   });
 });
 
@@ -111,7 +129,7 @@ describe("an agent's position after a turn", () => {
           pending: { [workspace.channelId]: { delivered: 3, read: { from: 0, to: 3 } } },
         },
         "it broke",
-        { backoffBaseMs: 1_000, backoffMaxMs: 1_000, giveUpAfterFailures: 1 },
+        { backoffBaseMs: 1_000, backoffMaxMs: 1_000, giveUpAfterFailures: 1, wakeDepthLimit: 4 },
         new Date(),
       ),
     );

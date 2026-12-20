@@ -5,7 +5,6 @@ import { z } from "zod";
 import {
   MAX_RECEIPTS_SPAN,
   SIDE_QUESTION_MAX_WAIT_SECONDS,
-  HANDLE_PATTERN,
   RUNTIME_USAGE_LIMITS,
   type LimitResetBody,
   type LoginBody,
@@ -32,7 +31,7 @@ export const messageKindSchema = z.enum(MESSAGE_KINDS);
 export const taskWaitingOnSchema = z.enum(TASK_WAITING_ON);
 export const docStatusSchema = z.enum(DOC_STATUSES);
 
-/** `GET /api/inbox`: optional `kind` filters unread entries by conversation kind; `include_read=true` lists participated threads, Tasks, and Docs with keyset pagination. */
+/** `GET /api/inbox`: optional `kind` filters entries by conversation kind; `include_read=true` lists participated threads, Tasks, and Docs (only threads with `kind=thread`) with keyset pagination. */
 export const inboxQuerySchema = z.strictObject({
   kind: conversationKindSchema.optional(),
   include_read: z.enum(["true", "false"]).optional(),
@@ -104,22 +103,6 @@ export const searchQuerySchema = z.strictObject({
   sort: z.enum(["relevance", "newest"]).default("relevance"),
 });
 export type SearchQuery = z.infer<typeof searchQuerySchema>;
-
-/** `GET /api/collab` (T-251): from `since` up to `until`, now when it is not given. */
-export const collabQuerySchema = z.strictObject({
-  since: z.iso.datetime({ offset: true }),
-  until: z.iso.datetime({ offset: true }).optional(),
-});
-export type CollabQuery = z.infer<typeof collabQuerySchema>;
-
-/** `GET /api/collab/items`: the times `from` reached `to`, over the span `GET /api/collab` answered for. */
-export const collabItemsQuerySchema = z.strictObject({
-  since: z.iso.datetime({ offset: true }),
-  until: z.iso.datetime({ offset: true }),
-  from: z.string().trim().regex(HANDLE_PATTERN, "Name whom it is from with ?from=<handle>."),
-  to: z.string().trim().regex(HANDLE_PATTERN, "Name whom it reached with ?to=<handle>."),
-});
-export type CollabItemsQuery = z.infer<typeof collabItemsQuerySchema>;
 
 /** `GET /api/actors`: with `target`, only those whom a mention there reaches. */
 export const actorsQuerySchema = z.strictObject({

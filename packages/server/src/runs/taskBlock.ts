@@ -64,6 +64,13 @@ function lastDecisionLines(decision: TaskDecisionDto): string[] {
   ];
 }
 
+/**
+ * How an agent a Task asks answers it. Only its turns in the Task's workroom are told, never its system prompt
+ * (T-1184): in the Task's block on a Run's first delivery there, and with a later delivery that brings the question.
+ */
+export const askedLine = (ref: string): string =>
+  `You are asked. Answer with: pier task answer ${ref} "..." — what you say here otherwise is a question back and leaves the Task waiting.`;
+
 export interface TaskBlock {
   readonly text: string;
   /** The message the Task came from, when the block shows it: one message seen in its conversation. */
@@ -102,7 +109,7 @@ export async function composeTaskBlock(
     // The agent asked is here to answer, not to take the Task over.
     if (task.waiting_on === "answer" && task.waiting_for_kind === "agent" && task.waiting_for !== null && task.assignee !== task.waiting_for) {
       if ((await handleOfAgent(db, agent.id)) === task.waiting_for) {
-        lines.push(`You are asked. Answer with: pier task answer ${task.ref} "..." — what you say here otherwise is a question back and leaves the Task waiting.`);
+        lines.push(askedLine(task.ref));
       }
     }
   }

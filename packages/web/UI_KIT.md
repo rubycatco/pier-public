@@ -1,0 +1,88 @@
+# Pier UI Kit
+
+Use the kit for every screen. The page owns the data, actions and layout. The kit owns the appearance and shared interactions. When a control is missing, extend the kit and use the extension in the same PR.
+
+Import directly from [bits.tsx](src/ui/bits.tsx) for presets, icons and badges, [kit.tsx](src/ui/kit.tsx) for interactive controls, and [Segmented.tsx](src/ui/Segmented.tsx) for local choices. Keep native semantics. A class preset goes on the element that already has the right browser behavior.
+
+**Try a control locally.** In a checkout with `packages/web/kit.html`, run `pnpm --filter @pier/web dev` from the repository root. Open `/kit.html` on the local Vite URL. To compare both themes at phone width, open `/kit.html?scheme=both&width=390#PRIMARY_BUTTON`. The examples in `packages/web/src/kit/` use the real components and need no Pier server.
+
+## Choose by job
+
+| I need to… | Use | See it in context |
+| --- | --- | --- |
+| Title a page and go back | `HEADER`, `PAGE_TITLE`, `BackLink`. Use `ReturningBackLink` to return to the list that opened the page on a phone. | [Runs](src/ui/Runs.tsx), [Conversation](src/ui/Conversation.tsx) |
+| Submit, cancel or offer equal choices | `PRIMARY_BUTTON` for the main action, `QUIET_BUTTON` for a secondary action, `OUTLINE_BUTTON` for peers. Pair `PRESSED_BUTTON` with the active state. Use `DANGER_BUTTON` to confirm an irreversible action. | [Manage computers](src/ui/ManageComputers.tsx), [Board review](src/ui/BoardReview.tsx) |
+| Act inside a line of text or with just an icon | `INLINE_QUIET_BUTTON` for text. Use `Icon` inside `ICON_BUTTON` or the tighter `ICON_BUTTON_SM`. Give the button an `aria-label`. `Tip` repeats it on hover and focus. | [Task labels](src/ui/TaskLabels.tsx), [Attachments](src/ui/Attachments.tsx) |
+| Enter text or pick one value | `FIELD_LABEL`, `FIELD`, `FIELD_HELP` for inputs and text areas. Give `Select` a `label`, `value`, `options` and `onChange`. Use `FIELD` in forms and `FILTER_SELECT` for compact filters. For free text with suggestions use `SuggestInput`. | [New Task](src/ui/NewTaskDialog.tsx), [Docs](src/ui/Docs.tsx), [Folder](src/ui/DocFolder.tsx) |
+| Switch views or follow a link | `Segmented` for a local value. For bookmarkable views use `SEGMENT_GROUP` and `segmentClass(active)` on links. Use `LINK` in prose. | [Agent memory](src/ui/AgentMemory.tsx), [Threads](src/ui/Threads.tsx) |
+| Link to a few places side by side | `PlaceLinks` with a `label` and `links`, each with `href`, `label`, `current` and an optional `count` (left out at zero). Every name shows, each link takes an equal share of the 36px row, the current one is underlined. A theme may decorate it through a class the page passes. | [Sidebar workspace row](src/ui/SidebarWharf.tsx) |
+| Offer ready answers to a question | `OPTION_BUTTON` with `OptionLabel` inside, which takes the option's words and an optional `detail`. In a card of questions give the buttons `role="radio"` or `"checkbox"` with `aria-checked` and put `CHOSEN_OPTION_BUTTON` on the chosen ones. An answer that approves or declines keeps `PRIMARY_BUTTON` or `OUTLINE_BUTTON` with `OptionLabel` inside. | [Question card](src/ui/QuestionCardForm.tsx), [Ready answers](src/ui/WaitingOptions.tsx) |
+| Show what is known about one thing | `Facts` with a `Fact` for each name and value. The names line up with no width given. Give `Facts` only its margin. | [Run details](src/ui/ConversationRunPanel.tsx), [Usage details](src/ui/ConversationUsageDetails.tsx) |
+| Show a list, an empty page or an error | `LIST_PANEL` around rows, `EMPTY_LIST` for a successful empty result, `PAGE_NOTICE` for a page message, `ALERT` with `role="alert"` for a failure. Keep the recovery action reachable. | [Threads](src/ui/Threads.tsx), [Conversation](src/ui/Conversation.tsx) |
+| Show counts, activity or state | `UnreadBadge` takes `unread` with `count`, `capped` and `mentioned`. `ActionBadge` takes an `indicator` for pending actions or an activity dot. Use `Working` with a `label` for work in progress, `CHIP` with a `TONE` for state, `REF` for an identifier. | [Sidebar item](src/ui/SidebarNavItem.tsx), [Activity request](src/ui/ActivityRequestRow.tsx), [Activity row](src/ui/ActivityRow.tsx) |
+| Offer more actions, open a dialog or report a failure | `MoreMenu` takes a `label` and `actions`. Give `ModalDialog` a `title`, `open` and `onClose`. Use `reportFailure(what, why)` for a toast. The app provides `KitProvider` once. | [Board actions](src/ui/BoardHeaderActions.tsx), [Usage](src/ui/ConversationUsage.tsx), [Channel roster](src/ui/ChannelRoster.tsx) |
+
+### A field and actions
+
+In a form with an existing submit handler, give the field its width and put the spacing **between** actions on their parent. The presets supply padding, type, colors and states.
+
+```tsx
+import { FIELD, FIELD_LABEL, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+
+function TitleFields({ busy, cancel }: { busy: boolean; cancel(): void }) {
+  return (
+    <>
+      <label className={FIELD_LABEL} htmlFor="title">Title</label>
+      <input id="title" name="title" className={`${FIELD} mt-1 w-full`} required />
+      <div className="mt-3 flex justify-end gap-2">
+        <button type="button" className={QUIET_BUTTON} disabled={busy} onClick={cancel}>Cancel</button>
+        <button type="submit" className={PRIMARY_BUTTON} disabled={busy}>Save</button>
+      </div>
+    </>
+  );
+}
+```
+
+### The same appearance with two behaviors
+
+`Segmented` renders buttons with `aria-pressed` for a value that changes in place. Threads gives each view its own URL. A reader can open one in a new tab, bookmark it or go back. Both use the same segment styles.
+
+```tsx
+<Segmented label="View" options={views} labels={labels} value={view} onChange={setView} />;
+
+<nav aria-label="Which threads to list" className={SEGMENT_GROUP}>
+  {views.map((item) => (
+    <a key={item} href={urls[item]} aria-current={item === view ? "page" : undefined} className={segmentClass(item === view)}>
+      {labels[item]}
+    </a>
+  ))}
+</nav>
+```
+
+## Extend the kit
+
+1. Check a similar screen and say what the nearest control lacks. Try the existing size and state variants first. Keep page names and business data out of the shared API.
+2. For a shared look, export a preset in `src/ui/bits.tsx`. Name it `…_BUTTON`, `…_BUTTON_SM`, `…_FIELD` or `…_SELECT`, or use a state helper ending in `Class`. The checker discovers these names in the two shared modules. For repeated markup, extract a component. For a shared interaction, extend `src/ui/kit.tsx` and preserve keyboard and focus handling. Add coverage for a new way to pass styles to a control.
+3. Use [the base theme](src/index.css), [Pixel Pier](src/pixel/theme.css) and [the type and spacing scales](../../tests/styleScale.ts). Keep text inputs at least 16px on phones. Give the page only width, margins and placement. Move a change to a control's padding, shape, typography or colors into the kit.
+4. Use the extension on a real page, add an interactive example under its export name in `src/kit/` and update this guide in the same PR. Check the other callers before requesting review.
+
+The gallery has three examples from `bits.tsx` that illustrate when to choose a preset or a component.
+
+- [References](src/ui/References.tsx) and [Usage](src/ui/ConversationUsage.tsx) both show an icon and a short count or amount that opens details. Put `COUNT_BUTTON` on the button. Each page keeps its own data, visibility, accessible name and dialog.
+- [Question card](src/ui/QuestionCardForm.tsx) and [Ready answers](src/ui/WaitingOptions.tsx) both offer options with an optional line on what each means. Put `OPTION_BUTTON` on the button and `<OptionLabel text={…} detail={…} />` inside it. Each page keeps its own role, `aria-checked`, icon and what a tap does.
+- [Activity](src/ui/ActivityRequestRow.tsx) and [Board](src/ui/BoardCard.tsx) share the label and reason for an urgent request. Use `<UrgentLine why={reason} lines={2} />` to clamp the reason to two lines, `lines={1}` for one, or omit `lines` to let it wrap.
+
+## Checks and review
+
+Run these checks from the repository root. They also run in the required `check` job through `pnpm test`.
+
+```sh
+pnpm exec vitest run tests/styleBoundaries.test.ts tests/themeBoundaries.test.ts
+```
+
+- [Theme boundaries](../../tests/themeBoundaries.test.ts) check literal colors and theme selectors. [Style boundaries](../../tests/styleBoundaries.test.ts) check type, spacing and overrides of presets and components such as `Select` and `MoreMenu`. Keep the [existing exceptions](../../tests/styleExceptions.ts) shrinking.
+- When working on the gallery, also run `pnpm exec vitest run tests/uiKitSamples.test.ts` to check that each control has a sample and the app never imports the gallery.
+- A `kit` failure gives a file under `packages/web/src`, line and appearance. For example, `<button className="rounded-md bg-white px-2 text-xs">` and `<input className="border px-2 text-base" />` both fail even though their values are on scale. Choose a preset from the table or extend the kit. Plain elements, native checkbox and radio behavior, and layout alone are fine.
+- The check looks for appearance classes, inline styles and stylesheet rules on `button`, `input`, `textarea`, `select` and explicit button, textbox and combobox roles. It follows simple local constants, templates and choices. New, changed or repeated appearances fail by comparison with the target branch, per file. There is no `kit` exception list. Locally this comparison needs the merge base with `origin/main`. CI requires the target history.
+- **Reviewers** check the choice of control, other elements such as links and badges, styles passed through props, helper functions or imports, and differences that depend on runtime state. Static checks cannot establish that two controls serve the same purpose. Request changes for a duplicate or a page override even if CI passed.
+- **Authors** name each reused or extended control, link the example and share [full-page comparisons](AGENTS.md#look) before and after on desktop and phone in light and dark modes. Check long labels, hover, focus, selected and disabled states. Open and dismiss menus and dialogs with the keyboard and check where focus returns.

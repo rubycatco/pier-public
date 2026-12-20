@@ -31,6 +31,8 @@ import { messageOf, useActors, useActorsIn, useChannels, useCoarsePointer, useKe
 
 export interface ComposerProps {
   readonly fullWidth?: boolean;
+  /** Inside a card that gives the margins (the Board's Decisions view): no padding of its own. */
+  readonly inCard?: boolean;
   readonly placeholder: string;
   readonly action?: "Reply" | "Comment";
   readonly hint?: string;
@@ -96,6 +98,7 @@ function copyDraftText(text: string): void {
 
 export function Composer({
   fullWidth = false,
+  inCard = false,
   placeholder,
   action: sendLabel,
   hint,
@@ -242,7 +245,7 @@ export function Composer({
   };
 
   return (
-    <div className={`@container/composer group w-full px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2 ${fullWidth ? "" : "mx-auto max-w-5xl"}`}>
+    <div className={`@container/composer group w-full ${inCard ? "" : "px-2.5 pt-0 pb-1.5 sm:px-4 sm:pt-1 sm:pb-2"} ${fullWidth || inCard ? "" : "mx-auto max-w-5xl"}`}>
       {problem !== undefined && (
         <p role="alert" className={`${ALERT} mb-2`}>
           {problem}

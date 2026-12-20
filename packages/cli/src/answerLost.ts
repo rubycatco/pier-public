@@ -23,7 +23,8 @@ export function whereToLook(command: string, args: readonly string[]): string | 
   const [verb, ...rest] = args;
   const lists = verb === undefined || verb.startsWith("-");
   switch (command) {
-    case "send": {
+    case "send":
+    case "discuss": {
       const target = args.find((argument) => !argument.startsWith("-"));
       return target === undefined ? null : `pier read '${conversationTarget(target)}'`;
     }

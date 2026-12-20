@@ -149,6 +149,11 @@ it("validates real message pages, inbox entries, read cursors, sends, replays an
   await call("getInbox", 400, { ...reader, query: "?before=invalid" });
   await call("getInbox", 400, { ...reader, query: "?include_read=true&before=invalid" });
   await call("getInbox", 400, { ...reader, query: "?include_read=true&kind=doc" });
+  // The Threads page's All (T-1241): threads only, read ones too.
+  expect(await call("getInbox", 200, { ...reader, query: "?include_read=true&kind=thread" })).toMatchObject({
+    entries: [{ conversation: { kind: "thread", target: channel + ":1" } }],
+    next_before: null,
+  });
   expect(await call("listMessages", 200, { token: owner.token, target: channel, query: "?after=0&peek=true&limit=1" })).toMatchObject({
     messages: [{ conv_seq: 1, thread_replies: 1, thread_chat_replies: 1 }],
   });

@@ -172,11 +172,13 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
     try {
       await signIn(mPage);
       await mPage.goto(`${server.url}/#/`, { waitUntil: "networkidle" });
-      const threadsRow = mPage.locator("a[data-mobile-threads]");
-      await expect.poll(async () => (await threadsRow.textContent())?.replace(/\s+/g, "")).toBe("Threads1");
+      // Threads is a tab of the bottom bar (T-1207), counted as the desktop sidebar counts it.
+      const threadsTab = mPage.locator('[data-mobile-bottom-nav] a[data-mobile-nav="threads"]');
+      await expect.poll(() => threadsTab.getAttribute("aria-label")).toBe("Threads, 1 thread has new replies");
+      expect(await threadsTab.innerText()).toContain("1");
 
       // Threads, then the thread, then its back control: the same history entry, and the read thread gone from it.
-      await threadsRow.click();
+      await threadsTab.click();
       const historyLength = Number(await mPage.evaluate("history.length"));
       const row = mPage.locator(`a[data-thread-row="${channelThread}"]`);
       await row.click();

@@ -37,6 +37,7 @@ import { holdCaller, managedVisibility, recordChannelChange } from "./conversati
 import { claimChannelName, lockChannelNames } from "./conversations/channelNames.ts";
 import { actors, conversationMembers, conversations, runners, runs, sideQuestions, tasks, type RunnerMachineReading } from "./db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./errors.ts";
+import { withdrawAttention } from "./obligations/settle.ts";
 import type { RuntimeUsage } from "./runs/runtimeUsage.ts";
 import { listLimits } from "./runs/credentialLimits.ts";
 import { idleStopOfConfig, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
@@ -561,11 +562,10 @@ export async function removeFromChannel(
     .where(eq(conversations.id, channel.id))
     .for("no key update");
   if (locked === undefined || locked.name === null || locked.archivedAt !== null) throw noChannelNamed([bare(options.channel)]);
-  const removed = await tx
-    .delete(conversationMembers)
-    .where(and(eq(conversationMembers.conversationId, channel.id), eq(conversationMembers.actorId, actor.id)))
-    .returning({ actorId: conversationMembers.actorId });
+  const leaves = and(eq(conversationMembers.conversationId, channel.id), eq(conversationMembers.actorId, actor.id));
+  const removed = await tx.delete(conversationMembers).where(leaves).returning({ actorId: conversationMembers.actorId });
   if (removed.length === 0) throw new InvalidRequestError(`@${actor.handle} is not in #${locked.name}.`);
+  await withdrawAttention(tx, actor.id, channel.id, "watched"); // Out of it, it watches it no more: as on standby.
   options.onRemovedId?.(actor.id);
   const self = actor.id === caller.id;
   const event = await recordChannelChange(tx, caller, channel.id, self ? `left #${locked.name}` : `removed @${actor.handle} from #${locked.name}`, wakeDepth);

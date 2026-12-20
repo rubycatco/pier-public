@@ -7,6 +7,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages } from "../db/schema.ts";
 import { isByServer } from "./byServer.ts";
 import { mentionAllOf } from "./mentionAll.ts";
+import { panelConclusionOf } from "../panels/materials.ts";
 import { requestDecisionOf, requestDtoOf, requestStandingSql, type RequestStanding } from "./requestStanding.ts";
 
 /** A message as the API returns it, before its field names are put on the wire. */
@@ -68,6 +69,7 @@ export function toMessageDto(row: MessageRow): MessageDto {
   const wakeReturn = wakeReturnOf(row);
   const request = requestDtoOf(row);
   const requestDecision = requestDecisionOf(row);
+  const panel = row.kind === "event" ? panelConclusionOf(row.metadata) : undefined;
   return {
     id: row.id,
     conversation_id: row.conversationId,
@@ -87,6 +89,7 @@ export function toMessageDto(row: MessageRow): MessageDto {
     ...(wakeReturn === undefined ? {} : { wake_return: wakeReturn }),
     ...(request === undefined ? {} : { request }),
     ...(requestDecision === undefined ? {} : { request_decision: requestDecision }),
+    ...(panel === undefined ? {} : { panel }),
     created_at: row.createdAt.toISOString(),
     ...(!hasThread
       ? {}

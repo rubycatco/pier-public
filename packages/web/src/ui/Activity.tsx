@@ -29,6 +29,7 @@ import { withoutReopenedReports } from "../messages/taskReports.ts";
 import { useLiveWork } from "./useLiveWork.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
+import { selectActivityRow, stepOpensRow } from "../activitySelection.ts";
 import { openFrom } from "../backTo.ts";
 import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
 
@@ -81,6 +82,10 @@ export function Activity({ taskRef }: ActivityProps) {
   const nowMs = useNow(true, 60_000);
   const { show, detail, open: hasRightPane } = usePane();
   const selected = taskRef ?? (detail?.kind === "doc" ? detail.ref : detail?.target);
+  // The message the side pane brings into view, so the row whose link opens it there is the one marked (T-1186).
+  const shownMessage = taskRef === undefined && detail?.kind === "conversation" ? detail.message : undefined;
+  // The row last opened, for when two rows open the same place: a request in a message and its thread (T-1186).
+  const [openedRow, setOpenedRow] = useState<string>();
   const baseHash = typeof location !== "undefined" && location.hash.startsWith(INBOX_HASH) ? INBOX_HASH : ACTIVITY_HASH;
 
   const { api, me } = useSession();
@@ -97,20 +102,27 @@ export function Activity({ taskRef }: ActivityProps) {
     listRef.current?.scrollTo(0, 0);
   }, [filter]);
   const primaryPaneRef = useRef<HTMLDivElement>(null);
+  // By each row's own id: a request in a message has a row of its own beside its thread's, both for one target (T-1186).
   const rowElementsRef = useRef(new Map<string, HTMLAnchorElement>());
-  const registerRow = useCallback((target: string, element: HTMLAnchorElement | null) => {
+  const registerRow = useCallback((id: string, element: HTMLAnchorElement | null) => {
     if (element === null) {
-      rowElementsRef.current.delete(target);
+      rowElementsRef.current.delete(id);
     } else {
-      rowElementsRef.current.set(target, element);
+      rowElementsRef.current.set(id, element);
     }
   }, []);
+  /** The id of the row an element belongs to: its link, or the request card around it. */
+  const rowIdOf = useCallback((element: Element | null | undefined) => {
+    if (element == null) return undefined;
+    for (const [id, link] of rowElementsRef.current) if (link === element || element.contains(link)) return id;
+    return undefined;
+  }, []);
 
-  const focusRow = useCallback((target: string | undefined) => {
-    if (target === undefined) return;
+  const focusRow = useCallback((id: string | undefined) => {
+    if (id === undefined) return;
     const primaryPane = primaryPaneRef.current;
     if (primaryPane === null || primaryPane.clientHeight === 0) return;
-    const rowEl = rowElementsRef.current.get(target);
+    const rowEl = rowElementsRef.current.get(id);
     if (rowEl === undefined) return;
     rowEl.focus({ preventScroll: true });
     rowEl.scrollIntoView({ block: "nearest" });
@@ -122,12 +134,6 @@ export function Activity({ taskRef }: ActivityProps) {
     [show],
   );
 
-  const previous = useRef(selected);
-  useLayoutEffect(() => {
-    if (!hasRightPane) focusRow(previous.current);
-    previous.current = selected;
-  }, [selected, hasRightPane, focusRow]);
-
   const { effective: displayTimeZone } = useDisplayTimeZone();
   const runsNow = sources.runs;
   const timelineRows = useMemo(
@@ -135,7 +141,7 @@ export function Activity({ taskRef }: ActivityProps) {
       pages: activity.data?.pages ?? [], work: sources,
       unreadDocs: checkOlderDocs ? unreadDocs?.entries : undefined,
       openTaskRef: taskRef, selected, now: nowMs, zone: displayTimeZone,
-    }).map((row) => row.target === selected ? { ...row, selected: true } : row),
+    }),
     [activity.data, sources, checkOlderDocs, unreadDocs, taskRef, selected, nowMs, displayTimeZone],
   );
   const threadRows = useMemo(
@@ -145,11 +151,11 @@ export function Activity({ taskRef }: ActivityProps) {
   const { read: readReports, onSeen: onReportSeen } = useReadReports();
   const rows = useMemo(
     () => withReadReports(
-      threadRows?.map((row) => row.target === selected ? { ...row, selected: true } : row) ?? timelineRows,
+      selectActivityRow(threadRows ?? timelineRows, { target: selected, message: shownMessage }, openedRow),
       withoutReopenedReports(readReports, new Map(open.data?.tasks.map((task) => [task.ref.toUpperCase(), task]))),
       { myHandle: me.handle, workingByConversationId: new Map(), timeZone: displayTimeZone },
     ),
-    [threadRows, timelineRows, selected, readReports, open.data, me.handle, displayTimeZone],
+    [threadRows, timelineRows, selected, shownMessage, openedRow, readReports, open.data, me.handle, displayTimeZone],
   );
   const requestCount = countRequests(rows, filter.kind);
   // Mentions and direct messages arrive through the unread inbox, independently of the history and Tasks.
@@ -185,11 +191,18 @@ export function Activity({ taskRef }: ActivityProps) {
     () => groupActivityRows(filteredRows, new Date(nowMs), displayTimeZone),
     [filteredRows, nowMs, displayTimeZone],
   );
-  const visibleTargets = useMemo(
+  const visibleRows = useMemo(
     // What is put off is folded away, out of stepping (T-687).
-    () => dayGroups.flatMap((group) => group.key === "later" ? [] : group.rows.map((row) => row.target)),
+    () => dayGroups.flatMap((group) => group.key === "later" ? [] : group.rows),
     [dayGroups],
   );
+  const visibleIds = useMemo(() => visibleRows.map((row) => row.id), [visibleRows]);
+  const selectedId = visibleRows.find((row) => row.selected === true)?.id;
+  const previous = useRef(selectedId);
+  useLayoutEffect(() => {
+    if (!hasRightPane) focusRow(previous.current);
+    previous.current = selectedId;
+  }, [selectedId, hasRightPane, focusRow]);
 
   useLayoutEffect(() => {
     const visit = pendingReturn.current;
@@ -198,44 +211,47 @@ export function Activity({ taskRef }: ActivityProps) {
     if (visit === undefined || list === null || !(requestsReady || requestError) || !(ready || incomplete)) return;
     pendingReturn.current = undefined;
     list.scrollTop = visit.scrollTop;
-    const row = rowElementsRef.current.get(returnTarget(visit, visibleTargets) ?? "");
+    const row = rowElementsRef.current.get(returnTarget(visit, visibleIds) ?? "");
     if (row !== undefined && document.activeElement === document.body) {
       row.focus({ preventScroll: true });
       row.scrollIntoView({ block: "nearest" });
     }
-  }, [requestsReady, requestError, ready, incomplete, visibleTargets]);
+  }, [requestsReady, requestError, ready, incomplete, visibleIds]);
 
   // On a phone a row other than a Task's opens a whole page: note where Activity stood, and let that page's
   // back control return here (`backTo.ts`). Task rows open beside the list and need neither.
   const openOutside = (event: MouseEvent<HTMLDivElement>) => {
-    if (!isPlainLeftClick(event) || widePaneLayout() || listRef.current === null) return;
+    if (!isPlainLeftClick(event)) return;
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[data-activity-target]") : null;
+    const opened = rowIdOf(link);
+    if (opened !== undefined) setOpenedRow(opened);
+    if (widePaneLayout() || listRef.current === null) return;
     const target = link?.dataset.activityTarget;
     const href = link?.getAttribute("href");
     if (link == null || target === undefined || link.dataset.activityKind === "task" || !href?.startsWith("#/")) return;
+    const id = opened ?? target;
     rememberActivityVisit(api, {
-      hash: location.hash, filter, target, index: visibleTargets.indexOf(target), scrollTop: listRef.current.scrollTop,
+      hash: location.hash, filter, target: id, index: visibleIds.indexOf(id), scrollTop: listRef.current.scrollTop,
     });
-    // A request row opens its Doc itself, with the comments shown and its own way back.
-    if (link.closest("[data-request-target]") !== null) return;
+    // A Doc's request row opens its Doc itself, with the comments shown and its own way back; a mention row does not.
+    if (link.dataset.activityKind === "doc" && link.dataset.mentionRow === undefined && link.closest("[data-request-target]") !== null) return;
     event.preventDefault();
     openFrom(href, baseHash);
   };
 
-  const openRowVisible = selected !== undefined && visibleTargets.includes(selected);
   useEffect(() => {
-    if (!openRowVisible || selected === undefined) return;
+    if (selectedId === undefined) return;
     const primaryPane = primaryPaneRef.current;
     if (primaryPane === null || primaryPane.clientHeight === 0) return;
-    rowElementsRef.current.get(selected)?.scrollIntoView({ block: "nearest" });
-  }, [selected, openRowVisible]);
+    rowElementsRef.current.get(selectedId)?.scrollIntoView({ block: "nearest" });
+  }, [selectedId]);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent): void => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
       if (isImeComposing(event)) return;
       const delta = activityStepForKey(event.key);
-      if (delta === undefined || visibleTargets.length === 0) return;
+      if (delta === undefined || visibleIds.length === 0) return;
 
       const primaryPane = primaryPaneRef.current;
       if (primaryPane === null || primaryPane.clientHeight === 0) return;
@@ -265,21 +281,20 @@ export function Activity({ taskRef }: ActivityProps) {
 
       const activeRow =
         document.activeElement instanceof Element ? document.activeElement.closest("[data-activity-target], [data-request-target]") : null;
-      const focusedTarget = activeRow?.getAttribute("data-activity-target") ?? activeRow?.getAttribute("data-request-target") ?? undefined;
-      const currentTarget =
-        focusedTarget ??
-        (selected !== undefined && visibleTargets.includes(selected) ? selected : undefined);
-      const nextTarget = stepActivityTarget(visibleTargets, currentTarget, delta);
-      if (nextTarget === undefined) return;
+      const nextId = stepActivityTarget(visibleIds, rowIdOf(activeRow) ?? selectedId, delta);
+      if (nextId === undefined) return;
       event.preventDefault();
-      focusRow(nextTarget);
-      const row = rowElementsRef.current.get(nextTarget);
-      if (hasRightPane && row && nextTarget !== selected) show(row.getAttribute("href")!, row);
+      focusRow(nextId);
+      setOpenedRow(nextId);
+      const row = rowElementsRef.current.get(nextId);
+      const next = visibleRows.find((each) => each.id === nextId);
+      const current = visibleRows.find((each) => each.selected === true);
+      if (hasRightPane && row && next && stepOpensRow(next, current, selected)) show(row.getAttribute("href")!, row);
     };
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [focusRow, selected, visibleTargets, show, hasRightPane]);
+  }, [focusRow, rowIdOf, selected, selectedId, visibleIds, visibleRows, show, hasRightPane]);
 
   const onlyRequests = filter.onlyRequests === true;
   const toggleRequests = () => setFilter((current) => ({ ...current, onlyRequests: !current.onlyRequests }));
@@ -404,14 +419,14 @@ export function Activity({ taskRef }: ActivityProps) {
               {questions.length > 0 && (
                 <ul className={LIST_PANEL}>
                   {questions.map((row) => (
-                    <ActivityRequestRow key={row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
+                    <ActivityRequestRow key={row.id} row={row} compact={compact} backHref={baseHash} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} />
                   ))}
                 </ul>
               )}
               {mentions.length > 0 && (
                 <ul aria-label="Mentions and messages" data-activity-mentions className={`${questions.length > 0 ? "mt-3" : ""} ${LIST_PANEL}`}>
                   {mentions.map((row) => (
-                    <ActivityMentionRow key={row.id} row={row} senderOf={senderOf} onRegisterRow={registerRow} onOpenTask={openTaskFromList} />
+                    <ActivityMentionRow key={row.id} row={row} senderOf={senderOf} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} />
                   ))}
                 </ul>
               )}
@@ -446,7 +461,7 @@ export function Activity({ taskRef }: ActivityProps) {
                   <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">{group.label}</h2>
                   <ul className={`mt-2 ${LIST_PANEL}`}>
                     {group.rows.map((row) => (
-                      <ActivityRow key={row.id} row={row} onRegisterRow={registerRow} onOpenTask={openTaskFromList} onReportSeen={onReportSeen} />
+                      <ActivityRow key={row.id} row={row} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} onReportSeen={onReportSeen} />
                     ))}
                   </ul>
                 </section>

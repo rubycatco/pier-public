@@ -13,8 +13,9 @@ import type {
   RunDto,
 } from "@pier/shared/protocol";
 
+import type { ThreadUnreadMark } from "./messages/threadInbox.ts";
 import { dmParentOfThread, isDmThreadConversation } from "./routes.ts";
-import { channelBareName, type PinnedSidebarEntry, type SidebarCollapsedState } from "./sidebar.ts";
+import { channelBareName, COLLAPSED_UNREAD_CAP, type PinnedSidebarEntry, type SidebarCollapsedState } from "./sidebar.ts";
 import { compareSidebarPlaces } from "./sidebarOrder.ts";
 import { formatCompactSidebarTime } from "./time.ts";
 
@@ -28,6 +29,18 @@ export interface MobileUnread {
 
 export function describeMobileUnread(unread: MobileUnread): string {
   return `${unread.count}${unread.capped ? " or more" : ""} unread${unread.mentioned ? ", you are mentioned" : ""}`;
+}
+
+/**
+ * The bottom bar's Threads badge (T-1207): how many threads have unread replies, `99+` past 99 as the Channels tab shows
+ * its count, so a wide number never covers the icon; red when one mentions the reader. The tab's name keeps the exact number.
+ */
+export function mobileThreadsUnread(mark: ThreadUnreadMark): MobileUnread {
+  return {
+    count: Math.min(COLLAPSED_UNREAD_CAP, mark.threads),
+    capped: mark.threads > COLLAPSED_UNREAD_CAP,
+    mentioned: mark.mentioned,
+  };
 }
 
 export interface MobilePreview {

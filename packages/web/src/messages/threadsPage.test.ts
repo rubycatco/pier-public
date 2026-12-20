@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import { MAX_ORIGIN_MESSAGES_QUERIED, type InboxEntry, type RunDto, type TaskDto } from "@pier/shared/protocol";
+import { MAX_ORIGIN_MESSAGES_QUERIED, type InboxEntry, type InboxResponse, type RunDto, type TaskDto } from "@pier/shared/protocol";
 
 import {
+  allThreadsPage,
   describeThreadsPage,
   liveThreadsPage,
   originRequests,
@@ -63,6 +64,8 @@ const entries: InboxEntry[] = [
 ];
 
 const targets = (items: readonly { target: string }[]) => items.map((item) => item.target);
+/** A page of `GET /api/inbox?include_read=true&kind=thread`. */
+const page = (list: InboxEntry[], next: string | null = null) => ({ entries: list, next_before: next }) as InboxResponse;
 
 /** `#ops` is private; the thread inbox does not say so, the channel list does. */
 const now = (extra: Partial<ThreadsPageNow> = {}): ThreadsPageNow => ({ runs: [], privateChannels: new Set(["#ops"]), tasks: new Map(), ...extra });
@@ -228,6 +231,19 @@ describe("the Threads page's list (T-1213)", () => {
     const again = threadsForVisit(grown, threadsPageQueue([...later, entries[1]!]));
     expect(again[1]).toMatchObject({ target: "#general:3", unread: 2, mentioned: true });
     expect(again[1]?.readHere).toBeUndefined();
+  });
+
+  it("lists every thread followed in All, read ones too, the latest first, once each, without putting mentions ahead (T-1241)", () => {
+    const [research, mention, backup, ops, read, channel, workroom] = entries as [InboxEntry, InboxEntry, InboxEntry, InboxEntry, InboxEntry, InboxEntry, InboxEntry];
+    const older = thread("#design:4", 0, "2026-12-17T10:00:00.000Z", { topic: "Which avatar set do we ship?" });
+    // The second page was asked for after #research:2 got a new reply: it is on the first page now, and stays there.
+    const all = allThreadsPage([page([read, research, mention, channel, workroom], "cursor"), page([backup, ops, research, older])]);
+    expect(targets(all)).toEqual(["#general:6", "#research:2", "#general:3", "#general:2", "#ops:2", "#design:4"]);
+    expect(all.map((item) => [item.unread, item.mentioned])).toEqual([[0, false], [2, false], [2, true], [1, false], [1, false], [0, false]]);
+    expect(all.find((item) => item.target === "#general:3")?.needsMeSeq).toBe(5);
+    expect(all.at(-1)).toMatchObject({ parent: "#design", seq: 4, topic: "Which avatar set do we ship?" });
+    expect(all.some((item) => item.readHere)).toBe(false);
+    expect(allThreadsPage(undefined)).toEqual([]);
   });
 
   it("says in the header how many are unread and how many mention the reader", () => {

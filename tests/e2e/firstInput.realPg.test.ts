@@ -22,19 +22,20 @@ import { recordPrResults } from "../../packages/server/src/tasks/prWatch.ts";
 import { cliEntry, eventually, runCommand, startStack, type Stack } from "./stack.ts";
 
 /**
- * The system prompt and the first input of each, in bytes, as measured after T-1184's first step cut the system prompt
- * from 8,100 to 7,301 bytes here (before it: 8,763, 8,946, 9,337 and 8,433). Lower a number when it shrinks; raise one
- * only with a reason in the pull request.
+ * The system prompt and the first input of each, in bytes, as measured after T-1184's second step told only a Task's
+ * session how to work on a Task: the system prompt is 5,072 bytes here, and 7,140 in a Task's session. Before the first
+ * step, 8,763, 8,946, 9,337 and 8,433; after it, 7,964, 8,147, 8,538 and 7,634. Lower a number when it shrinks; raise
+ * one only with a reason in the pull request.
  */
 const CAPS = {
   /** The owner names the agent in a channel. */
-  mention: 7_964,
+  mention: 5_735,
   /** The owner gives the agent a new Task. */
-  newTask: 8_147,
+  newTask: 7_986,
   /** Another agent's Task asks it, with `--for`. */
-  asked: 8_538,
+  asked: 6_309,
   /** The checks on its Task's pull request pass. */
-  prResult: 7_634,
+  prResult: 7_473,
 } as const;
 type Situation = keyof typeof CAPS;
 
@@ -139,6 +140,12 @@ describe("what a Run is given first", () => {
     expect(askedFirst.input).toContain(`You are asked. Answer with: pier task answer ${plan} "..."`);
     expect(prResult.input).toMatch(new RegExp(`^<pier-task ref="${ref}" status="in_progress"`));
     expect(prResult.input).toContain("example/app#48: checks pass at bbbbbbb (3/3).");
+    // Only the Runs for the agent's own Task are told how to work on one: a Run asked by another's Task is not.
+    const taskPart = "This session works on one Task of yours";
+    expect(newTask.system).toContain(taskPart);
+    expect(prResult.system).toContain(taskPart);
+    expect(mention.system).not.toContain(taskPart);
+    expect(askedFirst.system).not.toContain(taskPart);
 
     const fixed = (text: string, cwd: string): string =>
       text

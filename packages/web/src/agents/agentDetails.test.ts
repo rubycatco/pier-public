@@ -92,11 +92,11 @@ describe("an account waiting for a limit", () => {
 describe("Agent Details section tabs and roving keyboard navigation", () => {
   it("wraps around on ArrowRight and ArrowLeft and jumps on Home and End", () => {
     expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "ArrowRight")).toBe("runs");
-    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "memory", "ArrowRight")).toBe("collab");
-    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "collab", "ArrowRight")).toBe("overview");
-    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "ArrowLeft")).toBe("collab");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "usage", "ArrowRight")).toBe("memory");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "memory", "ArrowRight")).toBe("overview");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "ArrowLeft")).toBe("memory");
     expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "usage", "Home")).toBe("overview");
-    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "End")).toBe("collab");
+    expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "End")).toBe("memory");
     expect(stepAgentDetailTab(AGENT_DETAIL_TABS, "overview", "Enter")).toBeUndefined();
   });
 });

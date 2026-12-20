@@ -43,6 +43,7 @@ import {
   LIST_PANEL,
 } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
+import { PanelRunsSection } from "./PanelRuns.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import {
@@ -268,6 +269,8 @@ export function Runs() {
                   </ul>
                 </section>
               )}
+
+              <PanelRunsSection runs={runs.data.panels ?? []} />
 
               {model.slotWakes.length > 0 && (
                 <section aria-label="Waiting for a Run">

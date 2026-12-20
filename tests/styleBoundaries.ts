@@ -8,10 +8,10 @@ import { metric, outsideScale, paints, utility } from "./styleScale.ts";
 
 /**
  * Finds what packages/web/AGENTS.md (Look) rules out (T-1149): a font size, line height or spacing off the scales in
- * styleScale.ts, and a page or component giving a shared control of ui/bits.tsx or ui/kit.tsx a look of its own.
+ * styleScale.ts, overriding a shared control, or styling a native control outside the kit.
  */
 export interface Finding {
-  readonly rule: "scale" | "control";
+  readonly rule: "scale" | "control" | "kit";
   readonly line: number;
   readonly key: string;
 }
@@ -21,7 +21,7 @@ export interface Finding {
  * `MENU_ITEM`, or a function `…Class`. A preset added under such a name is checked at once, and the target branch without it
  * still scans. A call site may add width and placement to a preset, not look.
  */
-const PRESET_NAME = /^(?:[A-Z]+_)*(?:BUTTON(?:_[A-Z]+)?|FIELD|SELECT|MENU_ITEM)$|^[a-z]\w*Class$/;
+const PRESET_NAME = /^(?:[A-Z][A-Z\d]*_)*(?:BUTTON(?:_SM)?|FIELD|SELECT|MENU_ITEM)$|^[a-z]\w*Class$/;
 /** Kit components whose control takes its whole look from the page's classes. Those that add them to a preset are found. */
 const BARE_CONTROLS: Readonly<Record<string, string>> = { Select: "className", SuggestInput: "className" };
 const SHARED_FILES = new Set(["ui/bits.tsx", "ui/kit.tsx"]);
@@ -40,6 +40,14 @@ export interface Context {
   readonly components: ReadonlyMap<string, Control & { readonly attribute: string }>;
   /** Class names of a page's own put on shared controls. A stylesheet must not give them a look either. */
   readonly hooks: Set<string>;
+  /** Keep the classes of each native control together so a button's `selected` doesn't make `.row.selected` a button. */
+  readonly nativeHooks: {
+    readonly path: string;
+    readonly line: number;
+    readonly control: string;
+    readonly classes: ReadonlySet<string>;
+    readonly styled: Set<string>;
+  }[];
 }
 
 type Node = { readonly type: string; readonly start: number; readonly end: number } & Record<string, unknown>;
@@ -92,9 +100,10 @@ function combines(parent: Node, child: Node): boolean {
     case "BinaryExpression":
       return parent.operator === "+";
     case "MemberExpression":
-      return child === parent.object && (parent.property as Node).name === "join";
+      return child === parent.object && /^(?:join|filter)$/.test((parent.property as Node).name as string);
     case "CallExpression":
-      return parent.callee === child && child.type === "MemberExpression" && (child.property as Node).name === "join";
+      if (parent.callee === child) return child.type === "MemberExpression" && /^(?:join|filter)$/.test((child.property as Node).name as string);
+      return /^(?:clsx|cn|classNames)$/.test((parent.callee as Node).name as string);
     default:
       return false;
   }
@@ -138,17 +147,29 @@ function analyze(path: string, source: string, presets: ReadonlyMap<string, Cont
   const read = (node: Node) => source.slice(node.start, node.end);
 
   const parents = new Map<Node, Node>();
-  const declarations = new Map<string, Node>();
+  const declarations = new Map<Node, Map<string, Node>>();
   const references: Node[] = [];
   const nodes: Node[] = [];
   walk(root, (node, parent) => {
     nodes.push(node);
     if (parent) parents.set(node, parent);
     if (node.type === "VariableDeclarator" && (node.id as Node).type === "Identifier" && node.init) {
-      declarations.set((node.id as Node).name as string, node.init as Node);
+      let scope = parent!;
+      while (scope.type !== "BlockStatement" && scope !== root) scope = parents.get(scope)!;
+      const locals = declarations.get(scope) ?? new Map<string, Node>();
+      locals.set((node.id as Node).name as string, node.init as Node);
+      declarations.set(scope, locals);
     }
     if (node.type === "Identifier" && parent && isReference(node, parent)) references.push(node);
   });
+  // Pages often give unrelated class lists the same local name in different components.
+  const initializer = (id: Node) => {
+    for (let scope = parents.get(id); scope; scope = parents.get(scope)) {
+      const init = declarations.get(scope)?.get(id.name as string);
+      if (init) return init;
+    }
+    return undefined;
+  };
   const rootOf = (node: Node) => {
     let top = node;
     for (let parent = parents.get(top); parent && combines(parent, top); parent = parents.get(top)) top = parent;
@@ -170,41 +191,46 @@ function analyze(path: string, source: string, presets: ReadonlyMap<string, Cont
   }
   // A local constant built on presets, such as `const INPUT = `${FIELD} w-full`` or `const base = small ? ICON_BUTTON_SM : ICON_BUTTON`,
   // stands for them. Only the classes they share are certain to be on it.
-  const aliases = new Map<string, Control>();
+  const aliases = new Map<Node, Control>();
   for (const use of uses) {
     const top = rootOf(use.node);
     const declarator = parents.get(top);
     if (declarator?.type !== "VariableDeclarator" || declarator.init !== top) continue;
-    const name = (declarator.id as Node).name as string;
-    if (aliases.has(name)) continue;
+    if (aliases.has(top)) continue;
     const inside = uses.filter((u) => contains(top, u.node));
     const certain = inside.length === 1 && !chosenWithin(inside[0]!.node, top);
     const sets = inside.map((u) => u.control.own);
     const own = new Set(certain ? sets[0] : [...sets[0]!].filter((word) => sets.every((set) => set.has(word))));
     for (const word of fixedWords(top)) own.add(word);
-    aliases.set(name, { owner: [...new Set(inside.map((u) => u.control.owner))].join("/"), own });
+    aliases.set(top, { owner: [...new Set(inside.map((u) => u.control.owner))].join("/"), own });
   }
   for (const node of references) {
-    const control = aliases.get(node.name as string);
+    const init = initializer(node);
+    const control = init && aliases.get(init);
     if (control) useAt(node, control);
   }
 
-  /** Strings put together with `use`, leaving out the other branch of a choice it is in. */
-  function gather(node: Node, use: Node | undefined, out: Node[], seen: ReadonlySet<string> = new Set()) {
-    if (isString(node)) out.push(node);
-    else if (node.type === "Identifier") {
-      const name = node.name as string;
-      const init = /^[A-Z][A-Z\d_]*$/.test(name) ? declarations.get(name) : undefined;
-      if (init && !presets.has(name) && !aliases.has(name) && !seen.has(name)) gather(init, use, out, new Set([...seen, name]));
-    } else if (node.type === "ConditionalExpression") {
-      const branch = [node.consequent as Node, node.alternate as Node].find((b) => use && contains(b, use));
-      for (const b of branch ? [branch] : [node.consequent as Node, node.alternate as Node]) gather(b, use, out, seen);
-    } else {
-      for (const child of children(node)) if (combines(node, child)) gather(child, use, out, seen);
+  /** Follow local class lists and style objects, leaving out the other branch of a choice that contains `use`. */
+  function gather(node: Node, use: Node | undefined, take: (value: Node) => boolean, seen: ReadonlySet<Node> = new Set()): Node[] {
+    if (take(node)) return [node];
+    if (node.type === "Identifier") {
+      const init = initializer(node);
+      // Overrides on an alias are counted at its definition. For a native control also check its other branches.
+      if (!init || (use && aliases.has(init)) || seen.has(init)) return [];
+      return gather(init, use, take, new Set([...seen, init]));
     }
+    if (node.type === "ConditionalExpression") {
+      const branch = [node.consequent as Node, node.alternate as Node].find((b) => use && contains(b, use));
+      if (branch) return gather(branch, use, take, seen);
+    }
+    return children(node)
+      .filter((child) => node.type === "ObjectExpression" || node.type === "SpreadElement" || combines(node, child))
+      .flatMap((child) => gather(child, use, take, seen));
   }
 
-  return { root, nodes, references, uses, line, read, rootOf, gather };
+  const classes = (node: Node, use?: Node) => gather(node, use, isString);
+  const properties = (node: Node) => gather(node, undefined, (value) => value.type === "Property");
+  return { root, nodes, references, uses, line, read, rootOf, classes, properties };
 }
 
 /** Read the presets, and the components that put a page's classes on one, from the shared controls. */
@@ -234,7 +260,7 @@ export function controlContext(read: (path: string) => string): Context {
       }
     }
   }
-  return { presets, components, hooks: new Set() };
+  return { presets, components, hooks: new Set(), nativeHooks: [] };
 }
 
 const controlTag = /(?:^|[(,\s])(?:button|input|textarea|select|option)(?![\w-])/i;
@@ -253,11 +279,15 @@ function subject(selector: string) {
   return selector.slice(start);
 }
 
+// A parent selected by :has(button) does not itself style the button.
+function controlTarget(selector: string) {
+  return subject(selector.trim()).replace(/:(?:has|not)\((?:[^()]|\([^()]*\))*\)/g, "");
+}
+
 /** The selectors in a list that style a control itself, by its tag, role or state, or by a class put on a shared one. */
 function controlSelectors(candidates: readonly string[], hooks: ReadonlySet<string>) {
   return candidates.filter((selector) => {
-    // A parent selected by :has(button) does not itself style the button.
-    const target = subject(selector.trim()).replace(/:(?:has|not)\((?:[^()]|\([^()]*\))*\)/g, "");
+    const target = controlTarget(selector);
     return controlTag.test(target) || controlAttribute.test(target) || [...target.matchAll(/\.([\w-]+)/g)].some((m) => hooks.has(m[1]!));
   });
 }
@@ -283,10 +313,13 @@ export function component(path: string, source: string, context: Context): Findi
   const { line, read } = file;
   for (const node of file.nodes) if (isString(node)) scaleAndVariants(textOf(node), line(node.start), findings);
 
+  // A choice can apply a preset in just one branch. Remember the literals the override check actually covered.
+  const covered = new Set<Node>();
   /** The classes in `from`, put together with `use`, that change the look of `control`; other class names become hooks. */
   const overrides = (use: Node | undefined, from: Node, control: Control, changed: Set<string>) => {
-    const strings: Node[] = [];
-    file.gather(from, use, strings);
+    const strings = file.classes(from, use);
+    // An independent constant can also be used on a bare button elsewhere.
+    for (const s of strings) if (contains(from, s)) covered.add(s);
     for (const word of strings.flatMap((s) => words(textOf(s)))) {
       if (control.own.has(word)) continue;
       const result = utility(word);
@@ -302,6 +335,32 @@ export function component(path: string, source: string, context: Context): Findi
   const elements = file.nodes.filter((node) => node.type === "JSXOpeningElement");
   const attributeOf = (element: Node, name: string) =>
     (element.attributes as Node[]).find((a) => a.type === "JSXAttribute" && read(a.name as Node) === name);
+
+  function nativeControl(element: Node) {
+    const tag = read(element.name as Node);
+    if (/^(?:button|input|textarea|select)$/.test(tag)) return `<${tag}>`;
+    const value = attributeOf(element, "role")?.value as Node | undefined;
+    const role = value?.type === "JSXExpressionContainer" ? value.expression as Node : value;
+    if (role && isString(role) && /^(?:button|textbox|combobox)$/.test(textOf(role))) return `[role=${textOf(role)}]`;
+    return undefined;
+  }
+
+  // Keep a control's appearance together so that a file can't pool the classes of two old controls into a new one.
+  function nativeClasses(control: string, attribute: Node) {
+    const appearance = new Set<string>();
+    const classes = new Set<string>();
+    for (const str of file.classes(attribute.value as Node)) {
+      if (covered.has(str)) continue;
+      for (const word of words(textOf(str))) {
+        const result = utility(word);
+        if (result.paints) appearance.add(word);
+        if (/^[a-z][\w-]*$/.test(word)) classes.add(word);
+      }
+    }
+    const at = line(attribute.start);
+    if (classes.size) context.nativeHooks.push({ path, line: at, control, classes, styled: new Set() });
+    if (appearance.size) findings.push({ rule: "kit", line: at, key: `${control} ${[...appearance].toSorted().join(" ")}` });
+  }
 
   if (!SHARED_FILES.has(path)) {
     // One finding for each class list, even when it picks one of two presets.
@@ -319,19 +378,21 @@ export function component(path: string, source: string, context: Context): Findi
       const kit = context.components.get(read(element.name as Node));
       const classes = attributeOf(element, kit?.attribute ?? "className");
       const preset = classes && file.uses.find((use) => contains(classes, use.node));
+      const native = nativeControl(element);
+      if (native && classes?.value) nativeClasses(native, classes);
       if (kit && classes?.value && !preset) {
         const changed = new Set<string>();
         overrides(undefined, classes.value as Node, kit, changed);
         report(element, [kit.owner], changed);
       }
       const style = attributeOf(element, "style");
-      const object = (style?.value as Node | null | undefined)?.expression as Node | undefined;
-      if (!preset || object?.type !== "ObjectExpression") continue;
-      for (const property of object.properties as Node[]) {
-        if (property.type !== "Property") continue;
+      if (!style?.value || !(native || preset)) continue;
+      for (const property of file.properties(style.value as Node)) {
         const prop = kebabCase(read(property.key as Node).replace(/^["']|["']$/g, ""));
         if (paints(prop)) {
-          findings.push({ rule: "control", line: line(property.start), key: `${preset.control.owner} + style ${prop}: ${read(property.value as Node)}` });
+          const pair = `style ${prop}: ${read(property.value as Node)}`;
+          if (preset) findings.push({ rule: "control", line: line(property.start), key: `${preset.control.owner} + ${pair}` });
+          else findings.push({ rule: "kit", line: line(style.start), key: `${native} ${pair}` });
         }
       }
     }
@@ -376,23 +437,35 @@ export function stylesheet(path: string, source: string, context: Context): Find
   const findings: Finding[] = [];
   const css = parse(source, { from: path });
   const checkControls = !THEME_FILES.has(path);
+  function report(node: Declaration | AtRule, written: string) {
+    const rules = selectors(node);
+    const line = node.source!.start!.line;
+    const targets = controlSelectors(rules, context.hooks);
+    if (targets.length) findings.push({ rule: "control", line, key: `${targets.join(", ")} { ${written} }` });
+    for (const selector of rules) {
+      const target = controlTarget(selector);
+      const names = [...target.matchAll(/\.([\w-]+)/g)].map((m) => m[1]!);
+      // A common utility such as .truncate in an unrelated selector is not a page's control class.
+      if (!names.some((name) => !utility(name).css)) continue;
+      const tag = /^[a-z][\w-]*/i.exec(target)?.[0];
+      const uses = context.nativeHooks.filter((use) => (!tag || use.control === `<${tag}>`) && names.every((name) => use.classes.has(name)));
+      if (!uses.length) continue;
+      for (const use of uses) use.styled.add(names.join("."));
+      if (!targets.includes(selector)) findings.push({ rule: "kit", line, key: `${selector} { ${written} }` });
+    }
+  }
   css.walkDecls((decl) => {
     const prop = decl.prop.toLowerCase();
     const line = decl.source!.start!.line;
     const value = decl.value.replace(/\s+/g, " ");
     const written = `${prop}: ${value}${decl.important ? " !important" : ""}`;
-    const rules = selectors(decl);
-    if (outsideScale(prop, value)) findings.push({ rule: "scale", line, key: `${rules.join(", ") || atRule(decl)} { ${written} }` });
-    if (!checkControls || !paints(prop)) return;
-    const targets = controlSelectors(rules, context.hooks);
-    if (targets.length) findings.push({ rule: "control", line, key: `${targets.join(", ")} { ${written} }` });
+    if (outsideScale(prop, value)) findings.push({ rule: "scale", line, key: `${selectors(decl).join(", ") || atRule(decl)} { ${written} }` });
+    if (checkControls && paints(prop)) report(decl, written);
   });
   css.walkAtRules("apply", (rule) => {
     const line = rule.source!.start!.line;
     scaleAndVariants(rule.params, line, findings);
-    const targets = checkControls ? controlSelectors(selectors(rule), context.hooks) : [];
-    const painted = words(rule.params).filter((word) => utility(word).paints);
-    for (const word of targets.length ? painted : []) findings.push({ rule: "control", line, key: `${targets.join(", ")} { @apply ${word} }` });
+    if (checkControls) for (const word of words(rule.params)) if (utility(word).paints) report(rule, `@apply ${word}`);
   });
   return findings;
 }
@@ -405,5 +478,9 @@ export function scan(root: string): Map<string, Finding[]> {
   const files = (pattern: string) => globSync(pattern, { cwd: root, exclude: ["**/*.test.*"] }).map((f) => f.split(sep).join("/")).toSorted();
   for (const path of files("**/*.{ts,tsx,js,jsx}")) result.set(path, component(path, read(path), shared));
   for (const path of files("**/*.css")) result.set(path, stylesheet(path, read(path), shared));
+  // Also count the JSX uses. A second button taking its look from an existing CSS rule changes no stylesheet.
+  for (const { path, line, control, styled } of shared.nativeHooks) {
+    for (const name of styled) result.get(path)!.push({ rule: "kit", line, key: `${control} .${name}` });
+  }
   return result;
 }

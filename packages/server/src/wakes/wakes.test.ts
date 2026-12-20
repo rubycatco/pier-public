@@ -503,6 +503,8 @@ describe("a wake whose time has come", () => {
   it("is dropped without a word when its conversation was archived, or the agent can no longer see it", async () => {
     const run = await runAtRest();
     const archived = await setWake(run.id, 60);
+    // The pass the wake's line asked for is over: no pass ends the Run for its archived conversation before it moves.
+    await orchestrator.reconcile();
     await database.db.update(conversations).set({ archivedAt: now }).where(eq(conversations.id, run.conversationId));
 
     const room = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [workspace.ownerId, workspace.agentId]));

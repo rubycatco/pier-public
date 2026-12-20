@@ -28,8 +28,7 @@ const existing: Record<string, string[]> = {
   "ui/KeptChatWindow.tsx": ["rgb(50_28_48/0.16)", "rgb(44_26_42/0.09)"],
   "ui/KeyboardShortcuts.tsx": ["oklch(21.6%_0.017_255/0.12)", "rgb(0_0_0/0.45)"],
   "ui/kit.tsx": ["oklch(21.6%_0.017_255/0.16)", "oklch(21.6%_0.017_255/0.04)", "rgb(0_0_0/0.5)"],
-  // The map fades peripheral edges. The authenticator QR code stays black on white in both modes.
-  "ui/CollabMap.tsx": ["#cebbdc"],
+  // The authenticator QR code stays black on white in both modes.
   "ui/TwoFactorSettings.tsx": ["#000"],
 };
 

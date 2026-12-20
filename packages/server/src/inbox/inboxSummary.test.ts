@@ -388,6 +388,12 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
       last_message: { sender_handle: colleague.handle, kind: "chat", text: "Looks clean to me." },
     });
 
+    // `kind=thread` keeps only the threads, read ones included (the Threads page's All, T-1241); no other kind.
+    const threadsOnly = (await api.inbox(owner, "?include_read=true&kind=thread")).body;
+    expect(threadsOnly.entries.map((entry) => entry.conversation.target)).toEqual([threadTarget]);
+    expect((await api.inbox(owner, "?include_read=true&kind=task")).status).toBe(400);
+    expect((await api.inbox(owner, "?include_read=true&kind=channel")).status).toBe(400);
+
     // `stranger` cannot see the private channel's waiting Task.
     const strangerActivity = (await api.inbox(stranger, "?include_read=true")).body;
     expect(strangerActivity.entries.some((entry) => entry.conversation.target === secretTask.ref)).toBe(false);
@@ -439,9 +445,11 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
     });
 
     // Even on unadorned `GET /api/inbox` (where 200 Task workrooms fill `entries`), `threads` summary counts the 205th item's 3 unreads.
+    // The thread mentions the owner, so it is listed past the 200 as well (T-1186).
     const defaultInbox = (await api.inbox(owner)).body;
-    expect(defaultInbox.entries).toHaveLength(200);
-    expect(defaultInbox.entries.some((entry) => entry.conversation.kind === "thread")).toBe(false);
+    expect(defaultInbox.entries).toHaveLength(201);
+    expect(defaultInbox.entries.filter((entry) => entry.conversation.kind === "thread").map((entry) => [entry.conversation.target, entry.needs_me]))
+      .toEqual([[threadTarget, true]]);
     expect(defaultInbox.threads).toEqual({ unread: 3, unread_capped: false, mentioned: true });
 
     // Page 1 of `?include_read=true`: 200 items + cursor + uncapped `threads` summary.
@@ -459,6 +467,11 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
 
     const seenIds = new Set([...page1.entries, ...page2.entries].map((entry) => entry.conversation.id));
     expect(seenIds.size).toBe(205);
+
+    // Asked for threads only (T-1241), the thread is on the first page rather than behind 204 Tasks.
+    const threadsOnly = (await api.inbox(owner, "?include_read=true&kind=thread&limit=50")).body;
+    expect(threadsOnly.entries.map((entry) => entry.conversation.target)).toEqual([threadTarget]);
+    expect(threadsOnly.next_before).toBeNull();
   });
 
   it("attributes server-authored events (by_server: true) to the server in last_message and counts them as unread for the stored owner", async () => {

@@ -127,6 +127,23 @@ export function ActionBadge({
   );
 }
 
+/**
+ * What an agent asked as urgent (T-699): the `Urgent` label and why, as it put it. Only spans, so it fits inside a link.
+ * `lines` keeps why to one line or two; without it why wraps in full. Give it only its margin.
+ */
+export function UrgentLine({ why, lines, className = "" }: {
+  readonly why: string;
+  readonly lines?: 1 | 2 | undefined;
+  readonly className?: string;
+}) {
+  return (
+    <span className={`flex items-start gap-1.5 text-[13px] leading-[18px] font-semibold text-signal-800 dark:text-signal-200 ${className}`}>
+      <span className="shrink-0 rounded bg-signal-700 px-1.5 text-[11px] leading-[18px] text-white dark:bg-signal-300 dark:text-ink-950">Urgent</span>
+      <span className={lines === 1 ? "truncate" : lines === 2 ? "line-clamp-2 break-words" : "min-w-0 break-words"}>{why}</span>
+    </span>
+  );
+}
+
 /** Three dots that pulse, like a beacon: an agent is working. */
 export function Working({ label }: { readonly label: string }) {
   return (
@@ -151,9 +168,63 @@ export const PRESSED_BUTTON =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-ink-300 bg-ink-100 px-2.5 py-1 text-xs font-medium text-ink-900 shadow-[inset_0_1px_2px_0_oklch(21.6%_0.017_255/0.08)] transition-colors hover:bg-ink-200 dark:border-ink-600 dark:bg-ink-800 dark:text-white dark:hover:bg-ink-700";
 export const QUIET_BUTTON =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent px-2 py-1 text-xs font-medium text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+/** A quiet button inside a line of small text, such as a Task's labels and review in its header: no taller than the text. */
+export const INLINE_QUIET_BUTTON =
+  "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent px-1.5 py-0.5 text-xs font-medium text-ink-600 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";
 /** What cannot be taken back, once confirmed. */
 export const DANGER_BUTTON =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-red-600 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-55";
+/**
+ * An icon and a short figure, such as a count or an amount, that opens its details: "Mentioned in" and an agent's
+ * usage in a pane's header. Put `<Icon className="size-3.5" />` first. Give it an aria-label and a `Tip` when it shows
+ * only the figure.
+ */
+export const COUNT_BUTTON =
+  "inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500";
+/**
+ * A ready answer to a question: one tap answers or chooses it. Put `OptionLabel` inside, after an icon if any, which
+ * stays on the first line. A chosen option of a `radio` or `checkbox` takes `CHOSEN_OPTION_BUTTON` instead.
+ */
+export const OPTION_BUTTON =
+  "inline-flex max-w-full items-start gap-1.5 rounded-lg border border-ink-300 bg-white px-2.5 py-1 text-xs font-semibold text-ink-700 shadow-xs transition-colors hover:bg-ink-50 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:border-ink-500/70 dark:bg-ink-950/60 dark:text-ink-50 dark:hover:bg-ink-800 dark:hover:text-white";
+/** The option chosen while the answer is not sent yet: an accent ring. */
+export const CHOSEN_OPTION_BUTTON =
+  "inline-flex max-w-full items-start gap-1.5 rounded-lg border border-signal-600 bg-white px-2.5 py-1 text-xs font-semibold text-ink-950 shadow-xs ring-1 ring-signal-600 ring-inset transition-colors disabled:cursor-not-allowed disabled:opacity-55 dark:border-signal-400 dark:bg-ink-900 dark:text-white dark:ring-signal-400";
+
+/**
+ * An option's words and, below them in smaller type, what choosing it means: the inside of an `OPTION_BUTTON`, or of
+ * a `PRIMARY_BUTTON` or `OUTLINE_BUTTON` that answers. Both lines start at the left and wrap within the button, a path
+ * or other long word too. The detail is the button's own color, lighter, so it reads on any of them: 5:1 for ink-700
+ * on white.
+ */
+export function OptionLabel({ text, detail }: { readonly text: string; readonly detail?: string | undefined }) {
+  return (
+    <span className="flex min-w-0 flex-col items-start text-left">
+      <span className="max-w-full wrap-anywhere">{text}</span>
+      {detail !== undefined && <span className="max-w-full text-[11px] font-normal wrap-anywhere opacity-80">{detail}</span>}
+    </span>
+  );
+}
+
+/**
+ * What is known about one thing, as names and values in two columns: the names line up, as wide as the longest up to
+ * two fifths of the width, beyond which a name wraps, even within a word; each value wraps beside its name. Put
+ * `Fact`s in it and give it only its margin.
+ */
+export function Facts({ children, className = "" }: { readonly children: ReactNode; readonly className?: string }) {
+  return <dl className={`grid grid-cols-[fit-content(40%)_minmax(0,1fr)] gap-x-3 gap-y-1 text-xs tabular-nums ${className}`}>{children}</dl>;
+}
+
+/** One name and its value in `Facts`. The value may hold links, references and chips. */
+export function Fact({ name, children }: { readonly name: ReactNode; readonly children: ReactNode }) {
+  return (
+    <>
+      <dt className="min-w-0 break-words text-ink-500 dark:text-ink-400">{name}</dt>
+      <dd className="min-w-0 break-words">{children}</dd>
+    </>
+  );
+}
+
 /** A square button with only an icon; give it an aria-label. */
 export const ICON_BUTTON =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
@@ -254,6 +325,48 @@ export function segmentClass(active: boolean) {
       ? "bg-white text-ink-950 shadow-xs ring-1 ring-ink-300/60 dark:bg-ink-700 dark:text-white dark:ring-ink-600"
       : "text-ink-600 hover:bg-white/60 hover:text-ink-950 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white"
   }`;
+}
+
+/** One of `PlaceLinks`. Leave `count` out at zero; its `label` says what it counts to a screen reader. */
+export interface PlaceLink {
+  readonly href: string;
+  readonly label: string;
+  readonly current: boolean;
+  readonly count?: { readonly value: number; readonly label: string } | undefined;
+}
+
+/**
+ * A few places side by side in one 36px row, each link an equal share of it with its name always shown. The current
+ * place is marked `aria-current="page"` and underlined. Give it only placement. A theme may draw over a link through
+ * `[data-place-name]`, the name and its underline (`::after`). The row is 36 CSS pixels whatever the root font size,
+ * so a theme can draw it taller in pixels without changing its place in the layout.
+ */
+export function PlaceLinks({ label, links, className = "" }: {
+  readonly label: string;
+  readonly links: readonly PlaceLink[];
+  readonly className?: string;
+}) {
+  return (
+    <nav aria-label={label} className={`@container grid h-[36px] shrink-0 auto-cols-fr grid-flow-col px-1.5 ${className}`}>
+      {links.map((link) => (
+        <a
+          key={link.href}
+          href={link.href}
+          aria-current={link.current ? "page" : undefined}
+          aria-label={link.count === undefined ? undefined : `${link.label}, ${link.count.label}`}
+          className="group/place relative flex min-w-0 items-center justify-center text-[13px] font-medium text-ink-700 outline-none hover:text-signal-700 focus-visible:text-signal-700 aria-[current=page]:text-signal-700 @max-[14rem]:text-xs dark:text-ink-200 dark:hover:text-signal-300 dark:focus-visible:text-signal-300 dark:aria-[current=page]:text-signal-300"
+        >
+          <span
+            data-place-name=""
+            className="relative flex items-baseline gap-1 rounded-xs px-0.5 pt-px pb-0.5 leading-5 whitespace-nowrap outline-signal-500 group-focus-visible/place:outline-2 group-focus-visible/place:outline-offset-2 group-focus-visible/place:outline-solid group-aria-[current=page]/place:font-semibold group-aria-[current=page]/place:after:absolute group-aria-[current=page]/place:after:inset-x-0.5 group-aria-[current=page]/place:after:-bottom-px group-aria-[current=page]/place:after:h-0.5 group-aria-[current=page]/place:after:bg-current"
+          >
+            {link.label}
+            {link.count !== undefined && <span className="text-[11px] leading-4 tabular-nums">{link.count.value}</span>}
+          </span>
+        </a>
+      ))}
+    </nav>
+  );
 }
 
 /** Back to the list a screen came from; on a wide window the sidebar is that list, unless `always`. */

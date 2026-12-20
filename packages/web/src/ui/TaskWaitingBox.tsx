@@ -13,6 +13,7 @@ import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
+import { useDiscussElsewhere } from "./DiscussRequest.tsx";
 import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { PublishDocsReview } from "./PublishDocsReview.tsx";
@@ -193,6 +194,15 @@ export function TaskWaitingBox({
   const board = variant === "board";
   const controlsOnly = board || variant === "dock";
   const isBanner = variant === "banner" || phone;
+  // On the Task's page the message box below already asks a follow-up; taking the request to its Home is one tap here.
+  const elsewhere = useDiscussElsewhere(task);
+  const discussHere = (variant === "card" || isBanner) && hasDecisionControls && elsewhere !== undefined;
+  const discussButton = discussHere && (
+    <button type="button" className={`${QUIET_BUTTON} ml-auto`} disabled={busy} onClick={elsewhere.open}>
+      <Icon name={elsewhere.icon} className="size-3.5" />
+      {elsewhere.label}
+    </button>
+  );
   const decisionButtonRefs = useRef<Partial<Record<TaskReplyChoice, HTMLButtonElement | null>>>({});
   const pendingFocusChoiceRef = useRef<TaskReplyChoice | undefined>(undefined);
   const cancelDecision = useCallback(() => {
@@ -271,13 +281,14 @@ export function TaskWaitingBox({
         <button type="button" className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`} disabled={busy} onClick={openFolded}>
           {asksQuestions ? answerButtonLabel(questions.length) : mayDecide ? "Decide…" : "Answer…"}
         </button>
+        {discussButton}
       </div>
     </>
   ) : (
     <>
       {shownText !== null && !controlsOnly && (
         <div className="request-prose mt-1.5">
-          <Markdown text={shownText} tldr />
+          <Markdown chat text={shownText} tldr />
         </div>
       )}
       {board && deciding === undefined && (options.length > 0 || answersOnTap(questions)) && (
@@ -303,7 +314,7 @@ export function TaskWaitingBox({
           />
         </div>
       ) : (
-        (mayDecide || (prompt.hasMore && !hasDecisionControls) || (answerable && !asksQuestions)) && (
+        (mayDecide || (prompt.hasMore && !hasDecisionControls) || (answerable && !asksQuestions) || discussHere) && (
           <div className={board && options.length > 0 ? "grid grid-cols-1 gap-1" : "mt-2.5 flex flex-wrap items-center gap-2"}>
             {options.length > 0 && (
               <>
@@ -371,6 +382,7 @@ export function TaskWaitingBox({
                 </button>
               </>
             )}
+            {discussButton}
             {prompt.hasMore && !hasDecisionControls && (
               <button
                 type="button"

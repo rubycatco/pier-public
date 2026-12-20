@@ -1,8 +1,8 @@
 /**
  * What a Task's workroom events say happened to it (T-250), read from the words `updateTask`, `createTask`,
  * `answerTask` and `decideTask` write in a fixed order (`changes.join("; ")`), and from the `pr_result` metadata of
- * a pull request the server watches. The Collab page, a day's Tasks and the day's records read events with it. The
- * Flow view that first drew them went with the Map (T-1210).
+ * a pull request the server watches. The Board's trends read a day's Tasks and asks with it (`taskDay.ts`). The Flow
+ * view that first drew them went with the Map (T-1210), and the collaboration map with T-1274.
  *
  * Only what those writers put there for sure is read: the free text in them (an answer, what is waited for, a
  * result, a title) may hold "; " and words that look like a change, so reading stops where free text starts, and an

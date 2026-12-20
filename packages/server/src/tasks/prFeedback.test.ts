@@ -9,6 +9,7 @@ import { actors, messages } from "../db/schema.ts";
 import { createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
+import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { feedbackResults } from "./prFeedback.ts";
 import { recordPrResults, watchOnce } from "./prWatch.ts";
@@ -110,6 +111,14 @@ beforeEach(async () => {
   workspace = await inTx(seedWorkspace);
 });
 
+/** A turn of the Task's session was shown its workroom so far and ended well: reading alone settles nothing (T-1136). */
+async function turnGiven(task: TaskDto): Promise<void> {
+  const shown = (await database.db.select({ id: messages.id }).from(messages).where(eq(messages.conversationId, task.workroom_conversation_id))).map(
+    ({ id }) => ({ id, delivery: 0 }),
+  );
+  await inTx((tx) => acknowledgeDeliveries(tx, workspace.agentId, { [task.workroom_conversation_id]: { delivered: shown.length, shown } }, { markRead: true }));
+}
+
 async function waitingTask(depth = 0) {
   const task = (await api.createTask(workspace.owner, { title: "Watch the pull request", assignee: workspace.agent.handle })).body.task;
   const run = await inTx((tx) => startRun(tx, workspace, { taskId: task.id, targetConversationId: task.workroom_conversation_id, wakeDepth: depth }));
@@ -117,7 +126,7 @@ async function waitingTask(depth = 0) {
   expect((await api.recordWorkspace(run.asRun, task.ref, worktree)).status).toBe(200);
   expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
   expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #7?" })).status).toBe(200);
-  await api.read(workspace.agent, task.ref);
+  await turnGiven(task);
   return task;
 }
 
@@ -153,8 +162,8 @@ describe("what the owner writes on a Task's pull request", () => {
     expect(first.at(-1)?.content).toBe(`ada/keel#7: ada commented on GitHub (${URL}#issuecomment-11):\n> Please rename X to Y.\n(Agents write with this GitHub account too, and one that left out its handle in backticks reads as the owner. This approves nothing: what needs the owner's yes still needs it in Pier.)`);
     expect(await needsIn(task)).toHaveLength(1);
 
-    // Read again, and edited since: nothing more.
-    await api.read(workspace.agent, task.ref);
+    // Given to a turn, and edited since: nothing more.
+    await turnGiven(task);
     expect(await record(task, [pr([comment(11, "Please rename X to Z.")])])).toBeUndefined();
     expect(await needsIn(task)).toEqual([]);
     expect((await api.task(workspace.owner, task.ref)).body.task).toMatchObject({ status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #7?" });

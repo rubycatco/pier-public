@@ -425,6 +425,8 @@ export async function watchOnce(options: {
   readonly wakeDepthLimit: number;
   readonly now: () => Date;
   readonly onWritten: (workroomId: string, wakes: boolean) => void;
+  /** Optional hook called once per watched Task with the latest non-late open PR readings of the round (T-1229). */
+  readonly onOpenPrs?: ((taskId: string, prs: readonly PrStatusDto[]) => Promise<void>) | undefined;
   /** Resolves when the server stops: answers still awaited are given up, and nothing more is written. */
   readonly halted?: Promise<void>;
 }): Promise<void> {
@@ -476,6 +478,7 @@ export async function watchOnce(options: {
   // Two daemons that hold the same Task answer in any order; a reading asked for before another that saw a newer
   // head is late. Rounds follow one another, and an answer after its time is dropped, so one round is enough.
   const seen = new Map<string, { readonly at: number; readonly head: string }>();
+  const latestByTask = new Map<string, Map<string, { readonly order: number; readonly pr: PrStatusDto }>>();
   let asked = 0;
   await Promise.all(
     asking.map(async ({ runnerId, some }) => {
@@ -508,6 +511,12 @@ export async function watchOnce(options: {
             const other = seen.get(key);
             if (other !== undefined && other.at > askedAt.getTime() && other.head !== pr.head) late.add(prId(pr));
             if (other === undefined || other.at < askedAt.getTime()) seen.set(key, { at: askedAt.getTime(), head: pr.head });
+            if (!late.has(prId(pr))) {
+              const byPr = latestByTask.get(taskId) ?? new Map<string, { readonly order: number; readonly pr: PrStatusDto }>();
+              const prev = byPr.get(prId(pr));
+              if (prev === undefined || prev.order < order) byPr.set(prId(pr), { order, pr });
+              latestByTask.set(taskId, byPr);
+            }
           }
           const share = shared.get(taskId);
           share?.readings.push({ order, askedAt, prs: task.prs });
@@ -523,6 +532,21 @@ export async function watchOnce(options: {
       }
     }),
   );
+
+  if (!stopped && options.onOpenPrs !== undefined) {
+    for (const [taskId, byPr] of latestByTask) {
+      if (stopped) break;
+      const open = [...byPr.values()].map((entry) => entry.pr).filter((pr) => pr.state === "open");
+      if (open.length > 0) {
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- Runs sequentially per watched Task after PR events are recorded.
+          await options.onOpenPrs(taskId, open);
+        } catch (error) {
+          console.error(`Triggering automatic PR review for Task ${taskId} failed:`, error);
+        }
+      }
+    }
+  }
 }
 
 /**

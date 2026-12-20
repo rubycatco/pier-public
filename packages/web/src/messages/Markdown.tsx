@@ -79,13 +79,13 @@ export interface DocReadingOptions {
 const DocReadingContext = createContext<DocReadingOptions | undefined>(undefined);
 
 interface RichBlocksOptions {
-  /** The text is a Doc's, whose `html` blocks are pages (`richBlockOf`). */
-  readonly docText: boolean;
+  /** The text's `html` blocks are pages (`richBlockOf`). */
+  readonly htmlBlocks: boolean;
   /** Its blocks show as buttons that draw them (`deferBlocks`). */
   readonly defer: boolean;
 }
 
-const RichBlocksContext = createContext<RichBlocksOptions>({ docText: false, defer: false });
+const RichBlocksContext = createContext<RichBlocksOptions>({ htmlBlocks: false, defer: false });
 
 /** What draws a Task view or an html block: loaded with the first one shown. */
 const LazyRichBlockView = createLazyComponent(async () => (await import("./richBlocks.tsx")).RichBlockView);
@@ -525,7 +525,7 @@ function createComponents(deferMedia: boolean, enableDocReading: boolean): Compo
         </a>
       );
     },
-    // A diagram, a Task view or a Doc's html block is drawn (`richBlockOf`); other code is coloured when its language is known.
+    // A diagram, a Task view or an html block where it is a page is drawn (`richBlockOf`); other code is coloured when its language is known.
     pre: ({ node, children }) => <DocPreBlock node={node} deferMedia={deferMedia}>{children}</DocPreBlock>,
   };
 
@@ -564,15 +564,19 @@ export const Markdown = memo(function Markdown({
   myHandle,
   mentions,
   docReading,
-  docText = docReading !== undefined,
+  htmlBlocks = docReading !== undefined,
   codeFold,
 }: {
   readonly text: string;
   readonly breaks?: boolean;
   /** Highlight the summary of a message that starts with a TL;DR line. */
   readonly tldr?: boolean;
+  /** Message-like text (a message, a request): whole lines of attached pictures show as a row of thumbnails. */
   readonly chat?: boolean;
-  /** Renders attachment images as click-to-preview links so dense card lists do not fan out media fetches. */
+  /**
+   * Attachment images as click-to-preview links, so a list of many requests does not fetch every picture at once.
+   * Wherever a reader decides on a request they show; `tests/markdownRichBlocks.test.ts` names the lists that pass this.
+   */
   readonly deferMedia?: boolean;
   /**
    * For lists of many texts in little room (Board cards, Activity rows): diagrams and Task views show as buttons that
@@ -587,8 +591,11 @@ export const Markdown = memo(function Markdown({
   readonly mentions?: MarkdownMentionOptions | undefined;
   /** Optional Doc reading enhancements: heading anchors, section copy buttons, block targeting, and inline comment badges. */
   readonly docReading?: DocReadingOptions | undefined;
-  /** The text is a Doc's, wherever it is shown, so its `html` blocks are pages (only a Doc's are; DESIGN.md §4.3). Implied by `docReading`. */
-  readonly docText?: boolean;
+  /**
+   * Its `html` blocks are pages: a Doc's text wherever it is shown (implied by `docReading`), and a question's detail on
+   * its card. No message's are (DESIGN.md §4.3): `tests/markdownRichBlocks.test.ts` names the places that pass this.
+   */
+  readonly htmlBlocks?: boolean;
   /** Given for a message's body: its long blocks of code fold until opened (T-321). Elsewhere they show whole. */
   readonly codeFold?: CodeFold | undefined;
 }) {
@@ -624,7 +631,7 @@ export const Markdown = memo(function Markdown({
     ],
     [scope, docPlugin, chat, deferMedia, grouped],
   );
-  const blocks = useMemo(() => ({ docText, defer: deferBlocks }), [docText, deferBlocks]);
+  const blocks = useMemo(() => ({ htmlBlocks, defer: deferBlocks }), [htmlBlocks, deferBlocks]);
   const components =
     docReading === undefined
       ? deferMedia

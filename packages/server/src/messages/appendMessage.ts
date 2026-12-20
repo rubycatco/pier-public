@@ -15,7 +15,6 @@ import { lockConversationsInOrder } from "../db/locks.ts";
 import { conversations, messages } from "../db/schema.ts";
 import { ConversationNotFoundError } from "../errors.ts";
 import { recordObligations } from "../obligations/record.ts";
-import { quietly } from "../obligations/settle.ts";
 
 export type Message = typeof messages.$inferSelect;
 
@@ -58,6 +57,7 @@ export async function appendMessage(tx: DbTx, message: NewMessage): Promise<Mess
   if (stored === undefined) {
     throw new Error("INSERT ... RETURNING produced no row");
   }
-  await quietly(tx, "message", (savepoint) => recordObligations(savepoint, stored));
+  // Who owes a response to it is stored with it, or neither is (T-1136).
+  await recordObligations(tx, stored);
   return stored;
 }

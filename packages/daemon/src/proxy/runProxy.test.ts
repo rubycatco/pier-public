@@ -3,7 +3,15 @@ import { connect, type AddressInfo } from "node:net";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { RUN_ID_HEADER, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER } from "@pier/shared/protocol";
+import {
+  READ_AT_HEADER,
+  RUN_ID_HEADER,
+  SEEN_DOC_STATUS_HEADER,
+  SEEN_DOC_VERSION_HEADER,
+  SEEN_MESSAGE_IDS_HEADER,
+  SEEN_PARENT_FROM_SEQ_HEADER,
+  SEEN_UP_TO_SEQ_HEADER,
+} from "@pier/shared/protocol";
 
 import { startRunProxy, type RunProxy } from "./runProxy.ts";
 
@@ -179,6 +187,34 @@ describe("the Run proxy", () => {
       [SEEN_UP_TO_SEQ_HEADER]: "3",
       [SEEN_MESSAGE_IDS_HEADER]: `${messageDto(8).id},${messageDto(9).id}`,
     });
+  });
+
+  it("passes on which version of a Doc the Run was shown, and no other header of the Run's (T-1259)", async () => {
+    const server = await fakeServer({ status: 200, body: { comments: [], unseen_comments: 0, comment_seq: 0 } });
+    const { proxy } = await proxyTo(server.url);
+    const runToken = proxy.registerRun(RUN_ID);
+
+    await fetch(`${proxy.url}/api/docs/D-3/comments`, {
+      headers: { authorization: `Bearer ${runToken}`, [SEEN_DOC_VERSION_HEADER]: "4", [SEEN_DOC_STATUS_HEADER]: "settled", "x-other": "kept back" },
+    });
+
+    expect(server.received[0]?.headers).toMatchObject({ [SEEN_DOC_VERSION_HEADER]: "4", [SEEN_DOC_STATUS_HEADER]: "settled" });
+    expect(server.received[0]?.headers).not.toHaveProperty("x-other");
+  });
+
+  it("dates a read by its own clock, which dates the end of the Run's turns, and not a write (T-1136)", async () => {
+    const server = await fakeServer(pageOf([1, 2, 3], 3), sent);
+    const { proxy } = await proxyTo(server.url);
+    const runToken = proxy.registerRun(RUN_ID);
+
+    const before = Date.now();
+    await call(proxy, runToken, "GET", `${MESSAGES}?unread=true`);
+    await call(proxy, runToken, "POST", MESSAGES, { content: "replying" });
+
+    const readAt = server.received[0]?.headers[READ_AT_HEADER];
+    expect(typeof readAt === "string" ? Date.parse(readAt) : Number.NaN).toBeGreaterThanOrEqual(before);
+    expect(readAt).toMatch(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/);
+    expect(server.received[1]?.headers).not.toHaveProperty(READ_AT_HEADER);
   });
 
   it("states from where on the Run has seen the channel when it writes in a thread under it, and only then (T-1075)", async () => {

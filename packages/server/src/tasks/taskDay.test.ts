@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { readDay, type DayEvent } from "./taskDay.ts";
+import { asksOf, readDay, type AskEvent, type DayEvent } from "./taskDay.ts";
 
 /** How one Task's day counts (T-422), as the seven days of trends read it. */
 
@@ -78,5 +78,45 @@ describe("readDay", () => {
       UNTIL,
     );
     expect(day.kind).toBe("moving");
+  });
+});
+
+const minute = (n: number): Date => new Date(Date.UTC(2026, 11, 11, 12, n));
+const said = (n: number, by: string | null, content: string): AskEvent => ({
+  by, at: minute(n), content, metadata: by === null ? { by_server: true } : {},
+});
+const brief = (ask: { to: string; waitedMs: number }): string => `${ask.to} ${ask.waitedMs / 60_000}m`;
+
+describe("asksOf", () => {
+  it("reads an ask until what the Task waits for changes, up to the end while it still waits", () => {
+    const asks = asksOf(
+      [
+        said(0, "ada", "Created this Task for @bob: plan it"),
+        said(1, "bob", "todo → in progress"),
+        // Quoted words in what is asked are not read as a change.
+        said(2, "bob", "in progress → waiting; waits for an answer from @cyd: plan v1; gave it to @alice"),
+        said(3, null, "sees the checks on example/repo#1 pass at abc (3 checks)."),
+        said(4, "bob", "gave it to @ada"),
+        said(7, "cyd", "answered: agree; waiting → in progress"),
+        said(9, "bob", "gave it to @eve"),
+        said(10, "eve", "in progress → waiting; waits for a person's approval from @alice: merge it?"),
+      ],
+      minute(30),
+    );
+    expect(asks.map(brief)).toEqual(["cyd 5m", "alice 20m"]);
+  });
+
+  it("ends an ask at a new one, and counts nothing the server said or one asked oneself", () => {
+    expect(asksOf([
+      said(0, "eve", "gave it to @alice; in progress → waiting; waits for a person's approval from @alice: merge?"),
+      said(3, "alice", "approved: merge?; waiting → in progress"),
+    ], minute(30)).map(brief)).toEqual(["alice 3m"]);
+    expect(asksOf([
+      said(0, "bob", "in progress → waiting; waits for an answer from @bob"),
+      said(1, "bob", "waits for an answer from @cyd"),
+      said(4, "bob", "waits for an answer from @eve"),
+      said(5, null, "in progress → waiting; waits for an answer from @ada"),
+      said(6, "eve", "answered: yes; waiting → in progress"),
+    ], minute(30)).map(brief)).toEqual(["cyd 3m", "eve 1m"]);
   });
 });

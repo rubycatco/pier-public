@@ -1,13 +1,10 @@
 import { Menu } from "@base-ui/react/menu";
 import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 
-import {
-  sidebarActionIndicator,
-  sidebarActivityIndicator,
-  type SidebarActionIndicator,
-} from "../messages/inboxSummary.ts";
-import { describeMobileUnread } from "../mobileSidebar.ts";
-import { ACTIVITY_HASH, BOARD_HASH, CHANNELS_HASH, DOCS_HASH, type Place } from "../routes.ts";
+import { sidebarActionIndicator, type SidebarActionIndicator } from "../messages/inboxSummary.ts";
+import { describeThreadUnreadMark, threadsEntryMark } from "../messages/threadInbox.ts";
+import { describeMobileUnread, mobileThreadsUnread } from "../mobileSidebar.ts";
+import { BOARD_HASH, CHANNELS_HASH, DOCS_HASH, THREADS_HASH, type Place } from "../routes.ts";
 import {
   activeSidebarFooterPlace,
   buildChannelWorkingLabels,
@@ -31,6 +28,7 @@ import {
   useInbox,
   useRuns,
   useSession,
+  useThreadInbox,
 } from "./session.ts";
 import { AccountMenuItems, LIVENESS } from "./Sidebar.tsx";
 
@@ -64,7 +62,7 @@ function MobileTabContents({
   children,
 }: {
   readonly open: boolean;
-  readonly sigil: "activity" | "hash" | "board" | "docs" | "more";
+  readonly sigil: "thread" | "hash" | "board" | "docs" | "more";
   readonly label: string;
   readonly children?: ReactNode;
 }) {
@@ -95,7 +93,7 @@ function MobileNavLink({
   current,
   badge,
 }: {
-  readonly navId: "activity" | "channels" | "board" | "docs";
+  readonly navId: "threads" | "channels" | "board" | "docs";
   readonly href: string;
   readonly label: string;
   readonly ariaLabel?: string;
@@ -113,7 +111,7 @@ function MobileNavLink({
       aria-current={current ? "page" : undefined}
       className={`${TAB} ${tabTone(open)}`}
     >
-      <MobileTabContents open={open} sigil={navId === "channels" ? "hash" : navId} label={label}>
+      <MobileTabContents open={open} sigil={navId === "channels" ? "hash" : navId === "threads" ? "thread" : navId} label={label}>
         {action === undefined ? badge : <CompactActionPill indicator={action} />}
       </MobileTabContents>
     </a>
@@ -171,7 +169,8 @@ export function MobileBottomNav({
   );
 
   const activeTab = mobileNavActiveTab(place);
-  const activityAction = sidebarActivityIndicator(inboxResponse);
+  // The same count as the desktop sidebar's Threads entry: threads with unread replies, the one open now left out.
+  const threadsMark = threadsEntryMark(useThreadInbox().data?.entries, openTarget);
   const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: place?.kind === "board" });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, {
     open: place?.kind === "docs" || place?.kind === "doc",
@@ -221,12 +220,13 @@ export function MobileBottomNav({
     >
       <div className="flex h-10 items-stretch">
         <MobileNavLink
-          navId="activity"
-          href={ACTIVITY_HASH}
-          label="Activity"
-          open={activeTab === "activity"}
-          current={place?.kind === "activity"}
-          action={activityAction}
+          navId="threads"
+          href={THREADS_HASH}
+          label="Threads"
+          ariaLabel={threadsMark === undefined ? "Threads" : `Threads, ${describeThreadUnreadMark(threadsMark)}`}
+          open={activeTab === "threads"}
+          current={activeTab === "threads"}
+          badge={threadsMark !== undefined && <MobileUnreadBadge unread={mobileThreadsUnread(threadsMark)} compact />}
         />
         <MobileNavLink
           navId="channels"

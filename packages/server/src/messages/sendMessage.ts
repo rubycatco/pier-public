@@ -49,10 +49,10 @@ import { channelJoinedByMention, joinMentioned, recordJoin } from "./mentionJoin
 import { mentionedHandles } from "./mentions.ts";
 import { passToTask, reportAbove } from "./passToTask.ts";
 import { selectMessages, toMessageDto } from "./queries.ts";
-import { settleAnswered } from "./readElsewhere.ts";
+import { isServedBy, settleAnswered } from "./readElsewhere.ts";
 import { recordRecipients, withReceipts, type ReceiptChanges } from "./receipts.ts";
 import { actorsNamed } from "../actors/handles.ts";
-import { PASSED_TO_TASK_KEY } from "../runs/wake.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, PASSED_TO_TASK_KEY } from "../runs/wake.ts";
 
 /**
  * What a sender has seen of a conversation (docs/DESIGN.md §4.1): everything up
@@ -114,7 +114,11 @@ export async function sendMessage(
   targetText: string,
   body: SendMessageBody,
   seen: SeenCursor | undefined,
-  { parentSeenFrom, changes = new Set() }: { readonly parentSeenFrom?: number | undefined; readonly changes?: ReceiptChanges } = {},
+  {
+    parentSeenFrom,
+    changes = new Set(),
+    wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT,
+  }: { readonly parentSeenFrom?: number | undefined; readonly changes?: ReceiptChanges; readonly wakeDepthLimit?: number } = {},
 ): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto; readonly passedEvent?: MessageDto }> {
   // A Run that is ended while this transaction is open waits for it; one that has
   // already ended writes nothing.
@@ -206,12 +210,14 @@ export async function sendMessage(
     if (everyone !== undefined) await notFollowing(tx, everyone, conversation.id);
   }
   if (sender.kind === "agent" && run !== undefined) {
-    await settleAnswered(tx, sender.id, run, conversation, stored.convSeq, { seen, parentSeenFrom }, changes);
+    await settleAnswered(tx, sender.id, run, conversation, stored.convSeq, { seen, parentSeenFrom }, changes, wakeDepthLimit);
   }
-  // What the agent saw there it has answered, as the record of who owes a response says (obligations/settle.ts).
-  if (sender.kind === "agent") {
+  // What the agent saw there it has answered, as the record of who owes a response says (obligations/settle.ts), when it
+  // answers from the session Pier wakes there. From any other, that session is still to be given it (T-572).
+  if (sender.kind === "agent" && (run === undefined || (await isServedBy(tx, sender.id, run, conversation.id)))) {
     const saw = seen ?? { upToSeq: await lastReadSeq(tx, sender.id, conversation.id), messageIds: [] };
-    await settleByReply(tx, sender.id, sender.run?.id, conversation, stored.convSeq, saw);
+    // The topic a thread hangs from, as the daemon shows the Run saw it; an agent's own token outside a Run, as it says.
+    await settleByReply(tx, sender.id, sender.run?.id, conversation, stored.convSeq, saw, run === undefined || parentSeenFrom !== undefined);
   }
   // After the follows above, which decide whether anyone else hears it.
   const passed = sender.kind === "human" ? await passToTask(tx, sender, conversation, stored, reportBefore) : undefined;

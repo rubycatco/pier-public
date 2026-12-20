@@ -19,8 +19,9 @@ export function serveInbox(app: Hono<Env>, { db }: { readonly db: DbPool }): voi
   app.on(...apiV1.getInbox.route, async (c) => {
     const query = valid(parseWith(apiV1.getInbox.query, c.req.query()));
     const includeRead = query.include_read === "true";
-    if (includeRead && query.kind !== undefined) {
-      throw new InvalidRequestError("Use `kind` without `include_read=true`.");
+    // Only the Threads page's All asks for one kind of what was read (T-1241).
+    if (includeRead && query.kind !== undefined && query.kind !== "thread") {
+      throw new InvalidRequestError("With `include_read=true`, `kind` can only be `thread`.");
     }
     if (!includeRead && (query.before !== undefined || query.limit !== undefined)) {
       throw new InvalidRequestError("Use `before` and `limit` with `include_read=true`.");

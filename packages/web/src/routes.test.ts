@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   ACTIVITY_HASH,
+  ALL_THREADS_HASH,
   BOARD_HASH,
   CHANNELS_HASH,
   dmParentOfThread,
@@ -18,7 +19,6 @@ import {
   hashForManageSection,
   hashForSearch,
   hashForTarget,
-  hashForCollab,
   INBOX_HASH,
   hashForDocs,
   internalHashFromHref,
@@ -37,6 +37,7 @@ import {
   threadOf,
   threadTarget,
   THREADS_HASH,
+  threadsViewHash,
 } from "./routes.ts";
 
 describe("the place in the URL", () => {
@@ -88,11 +89,25 @@ describe("the place in the URL", () => {
     // A Task opened beside Threads keeps Threads behind it.
     expect(hashForActivity("t-3", THREADS_HASH)).toBe("#/threads?task=T-3");
     expect(hashForActivity("t-3", `${THREADS_HASH}?pane=/c/general:3`)).toBe("#/threads?task=T-3");
+    // The Threads page's All (T-1241): its own place, kept with a Task open beside it.
+    expect(ALL_THREADS_HASH).toBe("#/threads?view=all");
+    expect(placeFromHash(ALL_THREADS_HASH)).toEqual({ kind: "activity", threads: true, allThreads: true });
+    expect(placeFromHash("#/threads?view=all&pane=/c/general:3")).toEqual({ kind: "activity", threads: true, allThreads: true });
+    expect(placeFromHash("#/activity?view=all")).toEqual({ kind: "activity" });
+    expect(hashForActivity("t-3", `${ALL_THREADS_HASH}&pane=/c/general:3`)).toBe("#/threads?view=all&task=T-3");
+    expect(hashForActivity(undefined, ALL_THREADS_HASH)).toBe(ALL_THREADS_HASH);
+    expect(hashForActivity(undefined, "#/activity?view=all")).toBe("#/activity");
+    expect(threadsViewHash(THREADS_HASH, true)).toBe(ALL_THREADS_HASH);
+    expect(threadsViewHash(ALL_THREADS_HASH, false)).toBe(THREADS_HASH);
+    expect(threadsViewHash(ALL_THREADS_HASH, true)).toBe(ALL_THREADS_HASH);
+    const open = "#/threads?pane=%2Fc%2Fgeneral%3A3";
+    expect(threadsViewHash(open, true)).toBe(`${ALL_THREADS_HASH}&pane=%2Fc%2Fgeneral%3A3`);
+    expect(placeFromHash(threadsViewHash(open, true))).toEqual({ kind: "activity", threads: true, allThreads: true });
+    expect(threadsViewHash(threadsViewHash(open, true), false)).toBe(open);
+    expect(threadsViewHash("#/board?task=T-3", true)).toBe(ALL_THREADS_HASH);
     expect(placeFromHash("#/activity?kind=task")).toEqual({ kind: "activity" });
     expect(placeFromHash(BOARD_HASH)).toEqual({ kind: "board" });
     expect(placeFromHash(RUNS_HASH)).toEqual({ kind: "runs" });
-    // A link to the retired Agent DMs page opens the collaboration map.
-    expect(placeFromHash("#/agent-dms")).toEqual({ kind: "collab", period: "7d" });
     expect(placeFromHash("#/c/runs")).toEqual({ kind: "conversation", target: "#runs" });
     expect(targetFromHash(BOARD_HASH)).toBeUndefined();
     expect(placeFromHash(hashForTarget("T-42"))).toEqual({ kind: "conversation", target: "T-42" });
@@ -410,21 +425,14 @@ describe("a Task's retired Map (?v=links, T-679, retired in T-1210)", () => {
   });
 });
 
-describe("the retired Today page (T-422, removed in T-1192)", () => {
-  it("opens the Board from an old link, whatever day or panel it named", () => {
-    for (const hash of ["#/today", "#/today?day=2026-12-11", "#/today?day=2026-12-11&pane=hour-3", "#/today?pane=week"]) {
+describe("retired pages: Today (T-1192), the collaboration map (T-1274) and Agent DMs (T-471)", () => {
+  it("open the Board from an old link, whatever day, period or panel it named", () => {
+    for (const hash of [
+      "#/today", "#/today?day=2026-12-11", "#/today?day=2026-12-11&pane=hour-3", "#/today?pane=week",
+      "#/collab", "#/collab?period=today", "#/collab?period=30d", "#/agent-dms",
+    ]) {
       expect(placeFromHash(hash)).toEqual({ kind: "board" });
     }
-  });
-});
-
-describe("the collaboration map (#/collab, T-251)", () => {
-  it("names its period unless it is the default 7 days", () => {
-    expect(hashForCollab()).toBe("#/collab");
-    expect(hashForCollab("today")).toBe("#/collab?period=today");
-    expect(placeFromHash("#/collab")).toEqual({ kind: "collab", period: "7d" });
-    expect(placeFromHash("#/collab?period=30d")).toEqual({ kind: "collab", period: "30d" });
-    expect(placeFromHash("#/collab?period=year")).toEqual({ kind: "collab", period: "7d" });
   });
 });
 

@@ -15,17 +15,10 @@ import {
   type QuestionDraft,
 } from "../tasks/questionCard.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { CHOSEN_OPTION_BUTTON, FIELD, Icon, OPTION_BUTTON, OptionLabel, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { messageOf, useSession } from "./session.ts";
-
-const OPTION =
-  "inline-flex max-w-full items-start gap-1.5 rounded-md border px-2.5 py-1 text-left text-xs font-medium shadow-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50";
-const OPTION_OFF =
-  "border-ink-200 bg-white text-ink-700 hover:bg-ink-50 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-800/60 dark:text-ink-200 dark:hover:bg-ink-800 dark:hover:text-white";
-const OPTION_ON =
-  "border-signal-600 bg-white text-ink-950 ring-1 ring-inset ring-signal-600 dark:border-signal-400 dark:bg-ink-900 dark:text-white dark:ring-signal-400";
 
 /**
  * A card of several questions asked at once (T-473): an option tapped for each, or their own words after "Other…",
@@ -130,7 +123,7 @@ export function QuestionCardForm({
                     aria-checked={on}
                     data-question-option={option.text}
                     disabled={locked}
-                    className={`${OPTION} ${on ? OPTION_ON : OPTION_OFF}`}
+                    className={on ? CHOSEN_OPTION_BUTTON : OPTION_BUTTON}
                     onClick={() => {
                       const next = tapOption(question, draft, option.text);
                       if (onTap) {
@@ -145,12 +138,7 @@ export function QuestionCardForm({
                     ) : (
                       on && <Icon name="check" className="mt-px size-3.5 text-signal-700 dark:text-signal-300" />
                     )}
-                    <span className="min-w-0">
-                      <span className="block break-words">{option.text}</span>
-                      {option.detail !== undefined && (
-                        <span className="block text-[11px] font-normal break-words text-ink-500 dark:text-ink-400">{option.detail}</span>
-                      )}
-                    </span>
+                    <OptionLabel text={option.text} detail={option.detail} />
                   </button>
                 );
               })}
@@ -160,7 +148,7 @@ export function QuestionCardForm({
                 aria-checked={draft.writing}
                 data-question-other=""
                 disabled={locked}
-                className={`${OPTION} ${draft.writing ? OPTION_ON : OPTION_OFF}`}
+                className={draft.writing ? CHOSEN_OPTION_BUTTON : OPTION_BUTTON}
                 onClick={() => change(index, tapOther(question, draft))}
               >
                 Other…
@@ -249,7 +237,8 @@ function QuestionHeading({ question, index, missing }: {
       </legend>
       {question.detail && expanded && (
         <div className="request-prose mt-1.5 mb-2.5 ml-4">
-          <Markdown text={question.detail} />
+          {/* A mockup or two to choose between shows as the page it is (T-1268); the asking event in the Task's messages shows it as code. */}
+          <Markdown text={question.detail} htmlBlocks />
         </div>
       )}
     </>

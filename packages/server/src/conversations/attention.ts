@@ -36,6 +36,7 @@ import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, I
 import { assertNotArchived, ensureThread, findConversation, parseTarget, refuseDirectThread } from "./access.ts";
 import { holdCaller, recordChannelChange } from "./channelAdmin.ts";
 import { follow, unfollow } from "./readState.ts";
+import { withdrawAttention } from "../obligations/settle.ts";
 import { actorNamed } from "../actors/handles.ts";
 
 /** The handles of the agents in the channel that are on standby there, by handle. */
@@ -136,6 +137,7 @@ export async function setWatching(
     }
     const nowWatching = changed[0]?.watchFromSeq !== null;
     const wasWatching = before !== undefined && before.watchFromSeq !== null;
+    if (!nowWatching) await withdrawAttention(tx, subject.id, conversation.id, "watched");
     const name = conversation.target;
     const event =
       forAnother && nowWatching !== wasWatching
@@ -153,7 +155,12 @@ export async function setWatching(
   await lockConversationsInOrder(tx, [conversation.id, conversation.rootId]);
   await assertNotArchived(tx, conversation, conversation.target);
   if (options.on) await follow(tx, [subject.id], conversation.id);
-  else await unfollow(tx, subject.id, conversation.id);
+  else {
+    // Owed rows before the read state, the order a turn's acknowledgement takes them in (runs/runLifecycle.ts), so the
+    // two never wait on each other (Codex on PR #600).
+    await withdrawAttention(tx, subject.id, conversation.id, "follower");
+    await unfollow(tx, subject.id, conversation.id);
+  }
   const [state] = await tx
     .select({ following: readStates.following })
     .from(readStates)

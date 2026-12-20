@@ -428,7 +428,7 @@ describe("pier, used by an agent inside a Run", () => {
     ];
 
     expect([none.code, unknown.code, unnamed.code, help.code]).toEqual([2, 2, 2, 0]);
-    expect(none.stderr).toContain("create, list, show, claim, workspace, block, answer, approve, decline, done, reopen or update");
+    expect(none.stderr).toContain("create, list, show, claim, workspace, review, block, answer, approve, decline, done, reopen or update");
     expect(unnamed.stderr).toContain("T-<number>");
     expect(help.stdout).toContain("pier task <command>");
     expect((await asOwner(["task", "show", "T-999999"])).stderr).toContain("Task T-999999 was not found");
@@ -741,7 +741,7 @@ describe("pier, used by an agent inside a Run", () => {
   });
 
   it("comments on a Doc, holds back an agent's change until it has seen them, and shows the threads", async () => {
-    const created = await asAgent(["doc", "create", "Rollout"], "# Rollout\n\nAll at once.\n\nWatch the graphs.\n");
+    const created = await asAgent(["doc", "create", "Rollout", "--file", "-"], "# Rollout\n\nAll at once.\n\nWatch the graphs.\n");
     const ref = /Created (D-\d+)/.exec(created.stdout)?.[1] ?? "";
     expect((await asOwner(["doc", "comment", ref, "--quote", "All at once", "--draft", "Too risky."])).stdout).toContain("as a draft");
     expect((await asOwner(["doc", "review", ref])).stdout.trim()).toBe("Published 1 comment.");

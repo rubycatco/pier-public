@@ -36,6 +36,7 @@ import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./se
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { TaskLabels } from "./TaskLabels.tsx";
+import { TaskReview } from "./TaskReview.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { TaskStageLine, useTaskStage } from "./TaskStage.tsx";
 import { isArchived } from "../agents/archived.ts";
@@ -405,6 +406,7 @@ export function TaskOverview({
           </span>
         )}
         <TaskLabels task={task} busy={busy} change={change} />
+        <TaskReview task={task} busy={busy} change={change} />
         {!inSidebar && (
           <a href={BOARD_HASH} className={LINK}>
             Board

@@ -35,6 +35,10 @@ export const HELP = `Usage: pier <command> [options]
       --force                      send even though there are messages you have not seen
       --send-draft                 send the message that was held back earlier
       --discard-draft              drop that message instead
+  discuss <channel:seq>          Run a blind parallel multi-model discussion on an existing channel message (such as
+                                 '#general:12'), using the channel's guide and zero bot chat memberships. Posts one
+                                 synthesized card in the thread without waking channel watchers or subscribing bots
+      --wait                       wait for all invited models to settle and print the conclusion
   search <words...>              Docs and messages you can see that contain every word (any case), the best match first
       --in <target>                only in this conversation, and the Docs kept there
       --folder <folder>            only the Docs in this folder or under it, and their conversations

@@ -11,7 +11,7 @@ import {
 import { currentPushedFrom } from "../backTo.ts";
 import { unreadThreadHref } from "../messages/threadInbox.ts";
 import { oneLineTopic } from "../messages/threadTopic.ts";
-import { hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, THREADS_HASH } from "../routes.ts";
+import { ALL_THREADS_HASH, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, THREADS_HASH } from "../routes.ts";
 import { Icon, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { PaneContext } from "./PaneContext.ts";
@@ -99,7 +99,9 @@ export function UnreadThreadsMenu({
 export function useOpenedFromThreads(): boolean {
   const pane = useContext(PaneContext);
   const base = pane === null ? undefined : placeFromHash(pane.base);
-  return (base?.kind === "activity" && base.threads === true) || currentPushedFrom() === THREADS_HASH;
+  const from = currentPushedFrom();
+  // Either of its views (T-1241).
+  return (base?.kind === "activity" && base.threads === true) || from === THREADS_HASH || from === ALL_THREADS_HASH;
 }
 
 /**

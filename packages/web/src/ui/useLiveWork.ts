@@ -19,6 +19,8 @@ export function useLiveWork() {
   const sources = useMemo(() => ({
     open: mergeTasksById(open.data?.tasks ?? [], waiting.data?.tasks ?? []),
     inbox: inbox?.entries ?? [],
+    // Read or not, a request in a message waits until decided: Activity lists it as the Board's Decisions do (T-1186).
+    requests: inbox?.requests,
     runs: runs.isError ? undefined : runs.data?.runs,
     queued: runs.isError ? undefined : runs.data?.queued,
     wakes: wakes.isError ? undefined : wakes.data?.wakes,

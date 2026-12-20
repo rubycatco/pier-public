@@ -12,6 +12,7 @@ import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
+import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { deliverNextPush } from "../push/delivery.ts";
 import { openRecord, signedInDevices } from "../push/testing.ts";
@@ -62,14 +63,11 @@ async function taskInProgress(depends_on?: readonly string[]): Promise<Started> 
   return { task, runId: run.id, asRun: run.asRun };
 }
 
-/** The agent was given everything in the workroom so far. */
+/** A turn of the agent's that ended well was shown everything in the workroom so far. */
 async function givenAll(task: TaskDto, agentId = workspace.agentId): Promise<void> {
-  const [workroom] = await database.db.select({ lastSeq: conversations.lastSeq }).from(conversations).where(eq(conversations.id, task.workroom_conversation_id));
-  const seq = workroom!.lastSeq;
-  await database.db
-    .insert(readStates)
-    .values({ actorId: agentId, targetKind: "conv", targetId: task.workroom_conversation_id, lastDeliveredSeq: seq })
-    .onConflictDoUpdate({ target: [readStates.actorId, readStates.targetKind, readStates.targetId], set: { lastDeliveredSeq: seq } });
+  const shown = await database.db.select({ id: messages.id, delivery: messages.convSeq }).from(messages).where(eq(messages.conversationId, task.workroom_conversation_id));
+  const seq = Math.max(0, ...shown.map((message) => message.delivery));
+  await database.db.transaction((tx) => acknowledgeDeliveries(tx, agentId, { [task.workroom_conversation_id]: { delivered: seq, shown } }, { markRead: true }));
 }
 
 /** The Run's turn ended at `when`, having been given everything there; the Run waits between turns. */

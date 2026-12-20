@@ -32,6 +32,7 @@ import { isUuid } from "../ids.ts";
 import { annotateMergedPrs, mergedPrsOf, type RuntimeRelease } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
+import { activePanelsOfTasks } from "../panels/panelView.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
 import { quietSinceOf } from "./quietSince.ts";
 import { waitingActionDto } from "./waitingAction.ts";
@@ -132,6 +133,7 @@ export async function findTasks(
   ));
   const decisions = await decisionsOf(db, ids);
   const activeRuns = await activeRunsOf(db, rows, live.runActivity);
+  const activePanels = await activePanelsOfTasks(db, ids);
   const queuedWakes = await queuedWakesOf(db, rows, live.waitingWakes);
   const quiet = await quietSinceByTask(db, rows.flatMap((row) => (row.status !== "done" && row.status !== "canceled" ? [row.id] : [])));
 
@@ -168,6 +170,7 @@ export async function findTasks(
       merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.release),
       watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
+      active_panel: activePanels.get(row.id) ?? null,
       queued_wake: activeRuns.has(row.id) ? null : (queuedWakes.get(row.id) ?? null),
       quiet_since: quiet.get(row.id)?.toISOString() ?? null,
       created_at: row.createdAt.toISOString(),

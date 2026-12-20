@@ -13,7 +13,7 @@ import type { MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
 import type { QueryPhase } from "./db/queryPhase.ts";
 
-type Tick = "reconcile" | "push_delivery" | "side_question_sweep" | "pr_watch" | "web_heartbeat" | "daemon_heartbeat";
+type Tick = "reconcile" | "push_delivery" | "side_question_sweep" | "panel_sweep" | "pr_watch" | "web_heartbeat" | "daemon_heartbeat";
 
 /** Who made a request: an authenticated actor's kind, a runner's daemon, a token the server did not accept, or nobody. */
 export type Caller = "agent" | "person" | "runner" | "token" | "none";
@@ -64,8 +64,6 @@ let deployedCommit: string | null = null;
 export function setDeployedCommit(commit: string | undefined): void {
   deployedCommit = commit === undefined ? null : commit.slice(0, 12);
 }
-/** The deployed commit as log lines name it, for lines written elsewhere. */
-export const deployedCommitShort = (): string | null => deployedCommit;
 
 const current = (): Operation | undefined => {
   const op = operations.getStore();

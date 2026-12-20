@@ -23,6 +23,7 @@ import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import type { RunLogs } from "../runs/runLogs.ts";
 import type { TaskPrs } from "../tasks/taskPrs.ts";
 import type { SideQuestions } from "../runs/sideQuestions.ts";
+import type { Panels } from "../panels/service.ts";
 import type { RuntimeAccounts } from "../runs/runtimeAccounts.ts";
 import type { RuntimeUsage } from "../runs/runtimeUsage.ts";
 import { claimPairing, PAIRING_MINUTES, startPairing } from "../auth/runnerPairing.ts";
@@ -54,7 +55,6 @@ import { serveActors } from "./actorRoutes.ts";
 import { serveAgents } from "./agentRoutes.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveChannels } from "./channelRoutes.ts";
-import { serveCollab } from "./collabRoutes.ts";
 import { serveRuntimeAccounts } from "./runtimeAccountRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
@@ -72,6 +72,7 @@ import { serveRefs } from "./refsRoutes.ts";
 import { serveRequests } from "./requestRoutes.ts";
 import { serveRunners } from "./runnerRoutes.ts";
 import { serveRuns } from "./runRoutes.ts";
+import { servePanels } from "./panelRoutes.ts";
 import { serveTasks } from "./taskRoutes.ts";
 import { serveWakes } from "./wakeRoutes.ts";
 import { serveInstallScript } from "../install/installScript.ts";
@@ -120,6 +121,7 @@ export interface AppDependencies {
   /** Reads a Task's open pull requests from its daemons before it is done. Without it they are not checked. */
   readonly taskPrs?: TaskPrs;
   readonly sideQuestions?: SideQuestions;
+  readonly panels?: Panels;
   /** The runtimes' account usage, asked of the computers' daemons. Without it there is none to read. */
   readonly runtimeUsage?: RuntimeUsage;
   readonly runtimeAccounts?: RuntimeAccounts;
@@ -137,6 +139,8 @@ export interface AppDependencies {
   readonly onRunnerChanged?: (() => void) | undefined;
   /** Called after a person stopped a Run: its daemon is to clean up its processes. */
   readonly onRunEnded?: (run: EndedRun) => void;
+  /** Called after live Runs or live headless panel runs changed. */
+  readonly onRunsChanged?: (() => void) | undefined;
   /** Called after a Task has been created or changed, with what followed from it. */
   readonly onTaskChanged?: (change: TaskChange) => void;
   /** How often agents may wake agents and themselves, and how far ahead and how many wakes an agent may set. */
@@ -181,10 +185,12 @@ export function createApp({
   onChannelRenamed,
   onReceiptsChanged,
   onRunEnded,
+  onRunsChanged,
   background,
   runLogs,
   taskPrs,
   sideQuestions,
+  panels,
   runtimeUsage,
   runtimeAccounts,
   runActivity,
@@ -306,16 +312,16 @@ export function createApp({
   serveInbox(app, { db });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
-  serveChannels(app, { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
-  serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, onRunEnded });
+  serveChannels(app, { db, now, panels, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
+  serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged });
+  servePanels(app, { db, panels });
   serveWakes(app, { db, wakeLimits, now, onMessageSent });
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
   serveRefs(app, { db, release });
 
-  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy });
+  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
   serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded });
-  serveCollab(app, { db, now });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
   serveLater(app, { db, onLaterChanged });

@@ -59,7 +59,7 @@ Writing the whole Doc with `--file <path> --base <version>` is for your own Docs
 
 ## HTML blocks
 
-In the app, a fenced `html` block in a Doc's text shows as a page in a fixed-height frame, under `Preview` and `Source`, for mockups and styled panels. `<style>`, inline styles, `<details>`, inline SVG and `data:` pictures work; scripts, anything loaded by address and links do not. Comments, messages, the public page and `pier doc show` show the code. `pier-view`: `pier manual task-views`.
+In the app, a fenced `html` block in a Doc's text shows as a page in Pier's look, under `Preview` and `Source`, for mockups and styled panels; comments, messages, the public page and `pier doc show` show the code. What works in it and Pier's color variables: `pier manual html-blocks`. `pier-view`: `pier manual task-views`.
 
 ## Publishing Docs
 

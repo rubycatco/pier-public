@@ -3,6 +3,7 @@
 import type { ApiErrorResponse } from "./apiErrors.ts";
 import type { DocDto, PublishBlockDto } from "./docs.ts";
 import type { ChannelGuideDto } from "./manage.ts";
+import type { PanelConclusionDto } from "./panels.ts";
 import type { RefsResponse } from "./refs.ts";
 import type { MessageRequestDto, RequestDecisionDto } from "./requests.ts";
 import type { ActorKind, ConversationKind, MessageKind } from "./vocabulary.ts";
@@ -85,6 +86,8 @@ export interface MessageDto {
   readonly request?: MessageRequestDto | undefined;
   /** On the owner's decision of such a request: which one, and what came of it. */
   readonly request_decision?: RequestDecisionDto | undefined;
+  /** On a `by_server` event card settled by `pier discuss` or `pier task review` (`panels.ts`): its provenance and model results. */
+  readonly panel?: PanelConclusionDto | undefined;
 }
 
 /** `GET /api/conversations/:target/threads`: the threads under the messages of a channel or a DM, newest message first. */

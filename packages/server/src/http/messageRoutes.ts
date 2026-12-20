@@ -8,7 +8,7 @@
 import type { Hono } from "hono";
 
 import { markAllReadBodySchema, parseWith, pinChannelBodySchema, receiptsQuerySchema, sendPreviewBodySchema, watchBodySchema } from "@pier/shared/core";
-import { SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, type WatchResponse } from "@pier/shared/protocol";
+import { READ_AT_HEADER, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, type WatchResponse } from "@pier/shared/protocol";
 
 import { setWatching } from "../conversations/attention.ts";
 import { listThreads } from "../conversations/listThreads.ts";
@@ -25,12 +25,14 @@ import { followersNotWoken } from "../runs/notWoken.ts";
 import { apiV1 } from "./apiV1.ts";
 import type { AppDependencies } from "./app.ts";
 import type { DocsRoutesOptions } from "./docsRoutes.ts";
-import { jsonBody, parseSeenCursor, parseSeenParentFrom, valid, type Env } from "./requestHelpers.ts";
+import { jsonBody, parseReadAt, parseSeenCursor, parseSeenParentFrom, valid, type Env } from "./requestHelpers.ts";
 
 export function serveMessages(
   app: Hono<Env>,
-  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy }: {
+  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy, wakeDepthLimit }: {
     readonly db: DbPool;
+    /** How many hops of agents waking agents wake an agent (`WakeLimits`): what is further reaches nobody. */
+    readonly wakeDepthLimit: number;
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onReceiptsChanged: AppDependencies["onReceiptsChanged"];
     readonly onInboxChanged: AppDependencies["onInboxChanged"];
@@ -49,7 +51,8 @@ export function serveMessages(
   app.on(...apiV1.listMessages.route, async (c) => {
     const query = valid(parseWith(apiV1.listMessages.query, c.req.query()));
     const changes: ReceiptChanges = new Set();
-    const page = await messageTransaction(db, (tx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes));
+    const readAt = parseReadAt(c.req.header(READ_AT_HEADER));
+    const page = await messageTransaction(db, (tx) => readMessages(tx, c.var.actor, c.req.param("target"), query, changes, wakeDepthLimit, readAt));
     tellReceipts(changes);
     return c.json(page);
   });
@@ -117,7 +120,7 @@ export function serveMessages(
     const changes: ReceiptChanges = new Set();
     // Sent again from the start when a Task reported in the thread meanwhile (messages/passToTask.ts).
     const { joinEvent, passedEvent, ...result } = await retryWhenReportMoves(() => messageTransaction(db, async (tx) => {
-      const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen, { parentSeenFrom, changes });
+      const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen, { parentSeenFrom, changes, wakeDepthLimit });
       // A message sent again was answered for the first time it was sent.
       if (sent.replayed) return sent;
       const followers = await followersNotWoken(tx, sent.message.id);

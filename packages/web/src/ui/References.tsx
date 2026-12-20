@@ -14,7 +14,7 @@ import type { RefsView } from "../api/client.ts";
 import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/messageRef.ts";
 import { excerptPieces } from "../messages/refExcerpt.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
-import { ALERT, Icon, LINK, OUTLINE_BUTTON } from "./bits.tsx";
+import { ALERT, COUNT_BUTTON, Icon, LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 
@@ -258,7 +258,7 @@ export function ReferencesChip({
       aria-haspopup="dialog"
       aria-label={compact ? label : undefined}
       onClick={() => setOpen(true)}
-      className={`inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500 ${className}`}
+      className={`${COUNT_BUTTON} ${className}`}
     >
       <Icon name="backlink" className="size-3.5" />
       <span>{compact ? total : label}</span>

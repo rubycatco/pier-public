@@ -8,7 +8,8 @@
  * ended, the subscription is still valid, and, for a question, the Task still waits on this person for the same
  * question (`waiting_event_id`) and they can still see it; for a request in a message, that it still waits for them
  * and they can still see it (T-1027); for a message, or an event that names them, its conversation still has a message that
- * needs them (`newestNeedingMessage`), and the push tells of the newest such one. So a question already answered, a
+ * needs them (`newestNeedingMessage`) and it is not the workroom of a Task waiting on them since, whose question rang
+ * (T-1186), and the push tells of the newest such one. So a question already answered, a
  * Task reassigned, a message read at a computer, a mention in a Task since done or canceled, or a person removed from
  * a private channel never produces a late notification. Nor does what they put off ("Later", inbox/later.ts) while it
  * is put off: its own push comes when it comes back.
@@ -39,6 +40,7 @@ import { returnDueLater } from "../inbox/later.ts";
 import { newestNeedingMessage, putOffSql } from "../inbox/needsMe.ts";
 import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
 import { prunePushOutcomes, recordPushOutcome } from "./outcomes.ts";
+import { taskWaitsOnSql } from "./queue.ts";
 import { activeSubscription, instanceKeys, supportedEndpoint } from "./subscriptions.ts";
 
 type Job = typeof pushDeliveries.$inferSelect;
@@ -124,8 +126,10 @@ async function messageNews(db: DbPool, job: Job, recipient: Recipient, conversat
     .innerJoin(pushSubscriptions, eq(pushSubscriptions.id, pushDeliveries.subscriptionId))
     .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId)).where(currentJob(job, recipient.id));
   if (!current) return undefined;
-  const [putOff] = await db.select({ yes: putOffSql(recipient.id, conversationId) }).from(sql`(SELECT 1) AS one`);
-  if (putOff?.yes === true) return undefined;
+  // What they put off, and a Task that has asked them since, whose question rang for it (queue.ts), ring no more.
+  const [quiet] = await db.select({ putOff: putOffSql(recipient.id, conversationId), asked: taskWaitsOnSql(recipient.id, conversationId) })
+    .from(sql`(SELECT 1) AS one`);
+  if (quiet?.putOff === true || quiet?.asked === true) return undefined;
   const newest = await newestNeedingMessage(db, recipient, conversationId);
   if (!newest) return undefined;
   const [news] = await db.select({

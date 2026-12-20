@@ -275,7 +275,7 @@
     "/api/inbox": {
       "get": {
         "operationId": "getInbox",
-        "summary": "List conversations with unread activity, or all participated threads, Tasks and Docs when include_read=true.",
+        "summary": "List conversations with unread activity, or all participated threads, Tasks and Docs (only threads with kind=thread) when include_read=true.",
         "parameters": [
           {
             "name": "kind",
@@ -483,6 +483,15 @@
               "minimum": 1,
               "maximum": 200
             }
+          },
+          {
+            "name": "x-pier-read-at",
+            "in": "header",
+            "schema": {
+              "type": "string",
+              "format": "date-time"
+            },
+            "description": "Sent by a daemon for a Run: when it passed the read on, by the clock it dates the end of the Run's turns by."
           }
         ],
         "responses": {

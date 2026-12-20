@@ -540,7 +540,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(primaryChannelTarget([archive])).toBe("#archive");
   });
 
-  it("lands mobile / on #/activity when Activity has attention, waits while pending, and lands on primary channel when caught up", () => {
+  it("lands mobile / on #/threads when a thread has unread replies, waits while pending, and lands on primary channel otherwise (T-1207)", () => {
     const caughtUpInbox = {
       entries: [],
       threads: { unread: 0, unread_capped: false, mentioned: false },
@@ -553,8 +553,14 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
       board: { needs_me: 1, needs_me_capped: false, has_unread: true },
       docs: { needs_me: 0, needs_me_capped: false, has_unread: false },
     };
+    // Task and Doc updates, read or waiting, no longer pull a phone to Activity: the Board and Docs tabs count them.
+    const tasksAndDocsOnly = {
+      ...caughtUpInbox,
+      board: { needs_me: 2, needs_me_capped: false, has_unread: true },
+      docs: { needs_me: 1, needs_me_capped: false, has_unread: true },
+    };
 
-    // Waits for inbox even if channels settled first, so unread/waiting Activity is never skipped.
+    // Waits for inbox even if channels settled first, so unread threads are never skipped.
     expect(
       resolveMobileDefaultLanding({
         inbox: undefined,
@@ -564,7 +570,7 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
       }),
     ).toBeUndefined();
 
-    // Lands immediately on Activity when inbox reports attention, even before channels settle.
+    // Lands immediately on Threads when inbox reports unread threads, even before channels settle.
     expect(
       resolveMobileDefaultLanding({
         inbox: busyInbox,
@@ -572,9 +578,17 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
         channels: undefined,
         channelsSettled: false,
       }),
-    ).toBe("#/activity");
+    ).toBe("#/threads");
+    expect(
+      resolveMobileDefaultLanding({
+        inbox: tasksAndDocsOnly,
+        inboxSettled: true,
+        channels: [archive, dev, general, dogfood],
+        channelsSettled: true,
+      }),
+    ).toBe("#/c/pier-dogfooding");
 
-    // Waits for channels once Activity is confirmed clear, then lands on the primary channel.
+    // Waits for channels once no thread is unread, then lands on the primary channel.
     expect(
       resolveMobileDefaultLanding({
         inbox: caughtUpInbox,
@@ -618,8 +632,11 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "conversation", target: "#general" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "conversation", target: "@pick" })).toBe("channels");
     expect(mobileNavActiveTab({ kind: "search", q: "fly", sort: "relevance" })).toBe("channels");
-    expect(mobileNavActiveTab({ kind: "activity" })).toBe("activity");
-    expect(mobileNavActiveTab({ kind: "push", actorId: "a", target: { kind: "task", ref: "T-1" } })).toBe("activity");
+    expect(mobileNavActiveTab({ kind: "activity", threads: true })).toBe("threads");
+    expect(mobileNavActiveTab({ kind: "activity", threads: true, allThreads: true })).toBe("threads");
+    // Activity has no tab since Threads took its place (T-1207); it stays open by address.
+    expect(mobileNavActiveTab({ kind: "activity" })).toBeUndefined();
+    expect(mobileNavActiveTab({ kind: "push", actorId: "a", target: { kind: "task", ref: "T-1" } })).toBeUndefined();
     expect(mobileNavActiveTab({ kind: "board" })).toBe("board");
     expect(mobileNavActiveTab({ kind: "docs" })).toBe("docs");
     expect(mobileNavActiveTab({ kind: "doc", ref: "D-2" })).toBe("docs");

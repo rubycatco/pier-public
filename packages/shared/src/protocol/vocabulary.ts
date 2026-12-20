@@ -74,6 +74,13 @@ export const MAX_SEEN_MESSAGE_IDS = 500;
 export const SEEN_PARENT_FROM_SEQ_HEADER = "x-pier-seen-parent-from-seq";
 
 /**
+ * Sent by the same proxy with a read of messages: when it passed the read on, by the daemon's clock, as an ISO instant.
+ * The daemon dates the end of a turn by the same clock, so the server tells whether a Run read a message before its
+ * turn ended without comparing the clocks of two machines (obligations/settle.ts, T-1136).
+ */
+export const READ_AT_HEADER = "x-pier-read-at";
+
+/**
  * Names the Run a request is made for. Sent only by a daemon, with its runner
  * token: the request then acts as that Run's agent, for as long as the Run is live.
  */

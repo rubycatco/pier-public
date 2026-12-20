@@ -376,6 +376,7 @@ export interface DocCommentDto {
 /**
  * Optional headers sent by `DocPage` with a non-peek `GET /api/docs/:ref/comments` so the server never
  * advances the Doc cursor past a newer version or status event that arrived before the browser showed it.
+ * `pier doc show` sends them for the whole Doc it shows, so an agent has seen its versions up to that one.
  */
 export const SEEN_DOC_VERSION_HEADER = "x-pier-seen-doc-version";
 export const SEEN_DOC_STATUS_HEADER = "x-pier-seen-doc-status";

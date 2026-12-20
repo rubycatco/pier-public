@@ -4,6 +4,7 @@ import type { ActorDto } from "./actors.ts";
 import type { ConversationBackgroundDto } from "./background.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
+import type { LivePanelRunDto } from "./panels.ts";
 import type { RunContextReading } from "./usage.ts";
 import type { ActiveRunStatus, RunStatus } from "./vocabulary.ts";
 
@@ -149,6 +150,8 @@ export interface RunsResponse {
    * Absent for anyone else, from a server older than this, and when there is none.
    */
   readonly background?: readonly ConversationBackgroundDto[];
+  /** In-flight isolated `discuss` and `task review` model runs (`panels.ts`), on the same machines as `runs`. */
+  readonly panels?: readonly LivePanelRunDto[];
 }
 
 /** A Run of an agent, alive or ended, with what it has spent so far. */

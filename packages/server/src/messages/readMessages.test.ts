@@ -6,6 +6,7 @@ import type { Database } from "../db/client.ts";
 import { readStates, runs, tasks } from "../db/schema.ts";
 import { createActor, createConversation, createPgliteDatabase, emptyDatabase, insertTask, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
 import { RunFencedError } from "../errors.ts";
+import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds, SELF_WAKE } from "../runs/wake.ts";
 import { appendMessage } from "./appendMessage.ts";
 import { readMessages } from "./readMessages.ts";
@@ -95,12 +96,16 @@ describe("a session reading where another session of the agent's is woken (T-572
     expect(needs[0]?.causes).toEqual([{ id: sent.id, convSeq: sent.convSeq }]);
   });
 
-  it("reads the workroom for the agent from the Task's own session", async () => {
-    const { workspace, task, taskRun } = await world();
+  it("reads the workroom for the agent from the Task's own session, done with it once that turn ends well (T-1136)", async () => {
+    const { workspace, task, taskRun, taskRunId } = await world();
     await say(task.workroomId, workspace.ownerId, "Scope change: leave the importer out.");
 
     const page = await read(taskRun, `T-${task.number}`);
     expect(page.last_read_seq).toBe(1);
+    // The turn in flight has it, and is not handed it again. Until that turn ends well it is still owed: a turn that
+    // fails has it to do again (obligations.scenarios.ts).
+    expect(await needsOf(workspace.agentId)).toEqual([]);
+    await database.db.transaction((tx) => acknowledgeDeliveries(tx, workspace.agentId, {}, { markRead: true, runId: taskRunId }));
     expect(await needsOf(workspace.agentId)).toEqual([]);
   });
 
@@ -136,7 +141,7 @@ describe("a session reading where another session of the agent's is woken (T-572
     expect(task.workroomId).not.toBe(other.workroomId);
   });
 
-  it("still reads an agent's mention in a channel for the agent from its session outside Tasks, so it is not woken twice", async () => {
+  it("does not read an agent's mention in a channel for the agent from its session outside Tasks, which is still handed it there (T-1136:39)", async () => {
     const { workspace, otherRun } = await world();
     await database.db.transaction(async (tx) => {
       const colleague = await createActor(tx, "agent");
@@ -152,8 +157,9 @@ describe("a session reading where another session of the agent's is woken (T-572
     });
 
     await read(otherRun, `#${workspace.channelName}`);
-    expect(await position(workspace.agentId, workspace.channelId)).toBe(1);
-    expect(await needsOf(workspace.agentId)).toEqual([]);
+    expect(await position(workspace.agentId, workspace.channelId)).toBe(0);
+    // Read in a conversation the Run was not started for, it settles nothing: the agent is woken there for it.
+    expect((await needsOf(workspace.agentId)).map((need) => need.conversationId)).toEqual([workspace.channelId]);
   });
 
   it("stops short of the agent's own wake that no turn was given yet, read from a session started elsewhere", async () => {
@@ -177,8 +183,9 @@ describe("a session reading where another session of the agent's is woken (T-572
     expect(needs.map((need) => need.conversationId)).toEqual([thread.id]);
     expect(needs[0]?.causes[0]).toEqual({ id: wake.id, convSeq: wake.convSeq });
 
-    // Once a turn there was given it, the wake holds nothing up.
-    await database.db.update(readStates).set({ lastDeliveredSeq: wake.convSeq }).where(eq(readStates.targetId, thread.id));
+    // Once a turn there was given it and ended well, the wake holds nothing up.
+    const shown = [{ id: wake.id, delivery: 0 }];
+    await database.db.transaction((tx) => acknowledgeDeliveries(tx, workspace.agentId, { [thread.id]: { delivered: wake.convSeq, shown } }, { markRead: true }));
     await read(otherRun, thread.id, { after: 0 });
     expect(await position(workspace.agentId, thread.id)).toBe(3);
   });

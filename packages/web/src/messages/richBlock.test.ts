@@ -12,8 +12,9 @@ const code = (language: string | undefined, source: string): MarkdownNode => ({
 /** A `pre` as the page's Markdown gives it: where its fence starts, and the code in it. */
 const pre = (column: number, ...children: MarkdownNode[]): MarkdownNode =>
   ({ type: "element", tagName: "pre", children, position: { start: { line: 3, column } } }) as MarkdownNode;
-const MESSAGE = { docText: false };
-const DOC = { docText: true };
+const MESSAGE = { htmlBlocks: false };
+/** A Doc's text, or a question's detail on its card. */
+const DOC = { htmlBlocks: true };
 
 describe("which blocks Markdown shows as more than code", () => {
   it("a diagram, wherever it is and in any text", () => {
@@ -31,7 +32,7 @@ describe("which blocks Markdown shows as more than code", () => {
     expect(richBlockOf({ type: "element", tagName: "pre", children: [code("pier-view", "group: status\n")] }, DOC)).toBeUndefined();
   });
 
-  it("an html block only in a Doc's text: in a message it is code", () => {
+  it("an html block only in a Doc's text or a question's detail: in a message it is code", () => {
     expect(richBlockOf(pre(1, code("html", "<p>Hi</p>\n")), DOC)).toEqual({ kind: "html", source: "<p>Hi</p>\n" });
     expect(richBlockOf(pre(1, code("html", "<p>Hi</p>\n")), MESSAGE)).toBeUndefined();
   });

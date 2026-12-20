@@ -132,22 +132,51 @@ export interface InboxResponse {
   readonly requests?: readonly InboxRequest[] | undefined;
 }
 
-/** The page title and device badge count conversation unreads, distinct actionable Tasks and Docs, and requests in messages. */
-export function inboxAttentionCount(inbox: InboxResponse | undefined): number {
-  if (inbox === undefined) return 0;
-  const conversationUnreads = inbox.entries.reduce(
-    (sum, entry) =>
-      entry.conversation.kind === "task" ||
-      entry.conversation.kind === "doc" ||
-      (inbox.threads !== undefined && entry.conversation.kind === "thread")
-        ? sum
-        : sum + entry.unread,
-    0,
-  );
-  // A request already counted as unread where it was asked is not counted again; one put off is not counted.
-  const requests = (inbox.requests ?? []).filter((request) => !request.counted_unread && request.later_until === undefined).length;
-  return conversationUnreads + (inbox.threads?.unread ?? 0) + (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0) + requests;
+/** The most unread conversations `GET /api/inbox` lists, newest first; pinned ones and those below come on top. */
+export const INBOX_UNREAD_LIMIT = 200;
+/** Past `INBOX_UNREAD_LIMIT`, how many more conversations that need the reader it lists (T-1186). */
+export const INBOX_NEEDING_OVERFLOW_LIMIT = 100;
+/** The most requests in messages it lists, those waiting now first (`InboxResponse.requests`). */
+export const INBOX_REQUESTS_LIMIT = 100;
+
+/** How many things wait on the reader (`inboxAttention`); `capped` when a summary stopped counting at 99. */
+export interface InboxAttention {
+  readonly count: number;
+  readonly capped: boolean;
 }
+
+/**
+ * What waits on the reader, each thing once, none of what they put off ("Later"), as Activity's "Waiting on you" lists it
+ * and Web Push rings for it (docs/DESIGN.md §4.7): Tasks waiting on their answer or approval or with an unread mention of
+ * them (`board`), Docs with a review or mention for them (`docs`), requests in messages, read or not, and every other
+ * conversation with a message that needs them, such as a direct message or a mention. Unread messages that need nobody
+ * are not counted, however many (T-1186). The page title, the device badge, the favicon, the harbour chime and the
+ * Activity badge read this, and so does the server for a push's badge.
+ */
+export function inboxAttention(inbox: InboxResponse | undefined): InboxAttention {
+  if (inbox === undefined) return { count: 0, capped: false };
+  const listed = inbox.requests ?? [];
+  const conversations = inbox.entries.filter(
+    (entry) =>
+      entry.needs_me === true &&
+      entry.later_until === undefined &&
+      entry.conversation.kind !== "task" &&
+      entry.conversation.kind !== "doc",
+  ).length;
+  const requests = listed.filter((request) => request.later_until === undefined).length;
+  // A list cut at its limit may leave more out: the count is then at least this (`N+`). Requests are listed waiting
+  // first, so one put off among them means none waiting was cut; conversations past the newest unread fill the overflow.
+  const requestsCut = listed.length >= INBOX_REQUESTS_LIMIT && requests === listed.length;
+  const conversationsCut =
+    inbox.entries.length >= INBOX_UNREAD_LIMIT + INBOX_NEEDING_OVERFLOW_LIMIT && conversations >= INBOX_NEEDING_OVERFLOW_LIMIT;
+  return {
+    count: (inbox.board?.needs_me ?? 0) + (inbox.docs?.needs_me ?? 0) + requests + conversations,
+    capped: inbox.board?.needs_me_capped === true || inbox.docs?.needs_me_capped === true || requestsCut || conversationsCut,
+  };
+}
+
+/** `inboxAttention`'s count. */
+export const inboxAttentionCount = (inbox: InboxResponse | undefined): number => inboxAttention(inbox).count;
 
 /**
  * `POST /api/conversations/:target/read`: the caller has seen the conversation

@@ -9,7 +9,7 @@
  * led to (`wake_traces`), which are kept a week: an older Run's are unknown, never none.
  */
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 
 import {
   CONVERSATION_USAGE_RUNS_LISTED,
@@ -30,7 +30,7 @@ import { isOwnerOrAdminAgent, isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import { findConversation, parseTarget, type VisibleConversation } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, messages, runners, runs, runTurnUsage, wakeTraces, wakeTraceSources, type ModelTokens } from "../db/schema.ts";
+import { actors, messages, panelRuns, panels, runners, runs, runTurnUsage, wakeTraces, wakeTraceSources, type ModelTokens } from "../db/schema.ts";
 import { ConversationNotFoundError, ForbiddenError } from "../errors.ts";
 import { isByServer } from "../messages/byServer.ts";
 import { wakeReturnOf } from "../messages/queries.ts";
@@ -69,11 +69,45 @@ function summaryOf(rows: readonly UsageRow[]): ConversationUsageSummaryResponse[
   return { runs: rows.length, tokens: sumTokens(spent.map((one) => one.counts)), cost: sumCosts(spent.map((one) => one.cost)) };
 }
 
+async function panelUsageRowsOfConversation(executor: DbPool | DbTx, conversationId: string): Promise<UsageRow[]> {
+  const rows = await executor
+    .select({
+      priceVersion: panelRuns.priceVersion,
+      inputTokens: panelRuns.inputTokens,
+      inputNewTokens: panelRuns.inputNewTokens,
+      cacheReadTokens: panelRuns.cacheReadTokens,
+      cacheWriteTokens: panelRuns.cacheWriteTokens,
+      outputTokens: panelRuns.outputTokens,
+      usageByModel: panelRuns.usageByModel,
+    })
+    .from(panelRuns)
+    .innerJoin(panels, eq(panels.id, panelRuns.panelId))
+    .where(and(eq(panels.conversationId, conversationId), isNotNull(panelRuns.inputNewTokens)));
+  return rows.flatMap((row) =>
+    row.inputNewTokens === null
+      ? []
+      : [
+          {
+            priceVersion: row.priceVersion,
+            inputTokens: row.inputTokens,
+            inputNewTokens: row.inputNewTokens,
+            cacheReadTokens: row.cacheReadTokens,
+            cacheWriteTokens: row.cacheWriteTokens,
+            outputTokens: row.outputTokens ?? 0,
+            usageByModel: row.usageByModel,
+          },
+        ],
+  );
+}
+
 /** `GET /api/conversations/:id/usage/summary`. */
 export async function getConversationUsageSummary(db: DbPool, actor: Actor, conversationId: string): Promise<ConversationUsageSummaryResponse> {
   const { id } = await seenConversation(db, actor, conversationId);
-  const rows = await db.select(usageColumns).from(runs).where(eq(runs.targetConversationId, id));
-  return { conversation_id: id, total: summaryOf(rows) };
+  const [rows, panelRows] = await Promise.all([
+    db.select(usageColumns).from(runs).where(eq(runs.targetConversationId, id)),
+    panelUsageRowsOfConversation(db, id),
+  ]);
+  return { conversation_id: id, total: summaryOf([...rows, ...panelRows]) };
 }
 
 /** `GET /api/conversations/:id/usage`. */
@@ -130,10 +164,12 @@ async function readConversationUsage(tx: DbTx, id: string): Promise<Conversation
     status: numbered.length === 0 ? "unknown" : numbered.length === rows.length ? "complete" : "partial",
   };
 
+  const panelRows = await panelUsageRowsOfConversation(tx, id);
+
   return {
     conversation_id: id,
     estimate: { basis: "api_list_price", current_price_version: CURRENT_PRICE_VERSION, cache_write_rate: "shortest" },
-    total: summaryOf(rows),
+    total: summaryOf([...rows, ...panelRows]),
     starts,
     turns,
     runs: listed.map((row): ConversationRunDto => {

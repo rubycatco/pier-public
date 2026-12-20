@@ -135,8 +135,8 @@ export interface BoardSources {
 export type AssigneeFilterValue = "all" | "none" | `@${string}`;
 /** `"all"`, `"none"` (no Home, visible to everyone), or `"#<channel>"`. */
 export type HomeFilterValue = "all" | "none" | `#${string}`;
-/** Mutually exclusive top-bar quick filters on the Board. */
-export type BoardFocus = "all" | "waiting_on_me" | "not_in_build";
+/** Mutually exclusive top-bar quick filters on the Board; `review` is GTD's weekly review of all work (T-1236). */
+export type BoardFocus = "all" | "waiting_on_me" | "not_in_build" | "review";
 
 export interface BoardFilters {
   readonly assignee: AssigneeFilterValue;

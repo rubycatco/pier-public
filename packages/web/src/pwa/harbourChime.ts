@@ -3,19 +3,16 @@
  *
  * Strictly off by default (persisted per browser in `localStorage`). Synthesizes a soft two-tone
  * triangle-wave chime with zero audio asset files, rings only while `document.visibilityState === "hidden"`
- * for newly arrived high-signal attention items (a new `Waiting on me` Task, unread mention, or direct
- * message), skips initial loads, reconnect baseline syncs, and routine channel messages, enforces a
- * burst cooldown, and fails silently when Web Audio is unavailable or blocked.
+ * for each new thing that waits on the reader, as the title counts it (T-1186: a Task's question, a request
+ * in a message, a mention or direct message for them) and for one put off with Later that comes back,
+ * skips initial loads, reconnect baseline syncs, and unread messages that need nobody, enforces a burst
+ * cooldown, and fails silently when Web Audio is unavailable or blocked.
  */
 
-import type { InboxResponse, ReadMessagesResponse, TaskDto } from "@pier/shared/protocol";
-
-import { isDmThreadConversation } from "../routes.ts";
+import type { InboxResponse, TaskDto } from "@pier/shared/protocol";
 
 export const HARBOUR_CHIME_STORAGE_KEY = "pier.notifications.harbourChime";
 export const DEFAULT_CHIME_COOLDOWN_MS = 10_000;
-export const MENTION_PEEK_LIMIT = 20;
-const MAX_CONCURRENT_MENTION_CHECKS = 5;
 
 const ENABLED_STORAGE_VALUE = "on";
 const RESUME_TIMEOUT_BACKGROUND_MS = 250;
@@ -268,155 +265,75 @@ export function createHarbourChimePlayer(options: HarbourChimePlayerOptions = {}
 /** Shared browser-wide chime player so user gestures in settings unlock later background chimes. */
 export const harbourChimePlayer: HarbourChimePlayer = createHarbourChimePlayer();
 
-interface ConversationActivitySnapshot {
-  readonly unread: number;
-  readonly unreadCapped: boolean;
-  readonly lastChatAtMs: number;
+type WaitingTaskLike = Pick<
+  TaskDto,
+  "id" | "status" | "waiting_on" | "waiting_event_id" | "waiting_since" | "waiting_later_until" | "workroom_conversation_id"
+>;
+
+/** One thing that waits on the reader, as the title counts it (`inboxAttention`, T-1186). */
+interface ChimeItem {
+  /** Put off with Later: when it comes back, in ms. */
+  readonly putOffUntil: number | undefined;
+  /** A mention in a Task that already waits on the reader: its question rang, the mention does not (DESIGN §4.7). */
+  readonly quiet: boolean;
+  /** For a conversation's newest message for the reader: which conversation, and that message's `seq`. */
+  readonly newest?: { readonly conversation: string; readonly seq: number } | undefined;
 }
 
-interface InboxAttentionSnapshot {
-  readonly mentionedConversations: ReadonlyMap<string, ConversationActivitySnapshot>;
-  readonly unreadDms: ReadonlyMap<string, ConversationActivitySnapshot>;
-  readonly threadsMentioned: boolean;
-  /** Requests asked in messages that wait for the reader (T-1027), by message id. */
-  readonly requests: ReadonlySet<string>;
-}
+/**
+ * How far off the page's estimate of the server's clock may be (`serverClock`: a `Date` header names whole seconds).
+ * What the server brings back once it came due is back at or after its time, and rings; one brought back by hand
+ * before its time is silent. A mention sent by the time the page saw its Task stop waiting counts as sent while it
+ * waited; one sent after that rings.
+ */
+const CLOCK_ERROR_MS = 1_000;
+/** How long the end of a Task's wait is kept, for a mention sent during it that the inbox lists only afterwards. */
+const ASKED_KEPT_MS = 10 * 60_000;
 
-function parseTimestampMs(iso: string | null | undefined): number {
-  if (iso == null || iso === "") return Number.NEGATIVE_INFINITY;
-  const parsed = Date.parse(iso);
-  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
-}
+const untilMs = (iso: string | null | undefined): number | undefined => {
+  const at = iso == null ? Number.NaN : Date.parse(iso);
+  return Number.isNaN(at) ? undefined : at;
+};
 
-function hasNewConversationActivity(
-  before: ConversationActivitySnapshot,
-  current: ConversationActivitySnapshot,
-): boolean {
-  if (current.unread > before.unread) return true;
-  if (current.unreadCapped && !before.unreadCapped) return true;
-  if (current.lastChatAtMs > before.lastChatAtMs) return true;
-  return false;
-}
-
-function snapshotInboxAttention(inbox: InboxResponse): InboxAttentionSnapshot {
-  const mentionedConversations = new Map<string, ConversationActivitySnapshot>();
-  const unreadDms = new Map<string, ConversationActivitySnapshot>();
-  for (const entry of inbox.entries) {
-    const hasUnread = entry.unread > 0 || entry.unread_capped;
-    if (!hasUnread) continue;
-    const activity: ConversationActivitySnapshot = {
-      unread: entry.unread,
-      unreadCapped: entry.unread_capped,
-      lastChatAtMs: parseTimestampMs(entry.last_chat_at),
-    };
-    if (entry.conversation.kind === "dm" || isDmThreadConversation(entry.conversation)) {
-      unreadDms.set(entry.conversation.id, activity);
-    } else if (entry.mentioned) {
-      mentionedConversations.set(entry.conversation.id, activity);
-    }
+/**
+ * What waits on the reader, one key per thing: a Task's question (by the event that asks it), a request in a message
+ * (by its message), and a conversation's newest message for them (by its `seq`), so a newer one there is a new thing.
+ */
+function chimeItems(
+  inbox: InboxResponse | undefined,
+  tasks: readonly WaitingTaskLike[] | undefined,
+  asked: ReadonlyMap<string, number>,
+): Map<string, ChimeItem> {
+  const items = new Map<string, ChimeItem>();
+  for (const task of asking(tasks)) {
+    items.set(`task:${task.id}:${task.waiting_event_id ?? task.waiting_since ?? ""}`, { putOffUntil: untilMs(task.waiting_later_until), quiet: false });
   }
-  return {
-    mentionedConversations,
-    unreadDms,
-    threadsMentioned: inbox.threads?.mentioned === true,
-    requests: new Set((inbox.requests ?? []).map((request) => request.message.id)),
-  };
+  for (const request of inbox?.requests ?? []) {
+    items.set(`request:${request.message.id}`, { putOffUntil: untilMs(request.later_until), quiet: false });
+  }
+  for (const entry of inbox?.entries ?? []) {
+    if (entry.needs_me !== true) continue;
+    const newest = entry.needs_me_message?.seq ?? entry.last_chat_at ?? "";
+    // Sent while its Task waited on the reader, even if the inbox lists it only after the answer.
+    const until = asked.get(entry.conversation.id);
+    const sent = untilMs(entry.needs_me_message?.created_at ?? entry.last_chat_at);
+    const quiet = until !== undefined && (until === Number.POSITIVE_INFINITY || (sent !== undefined && sent <= until + CLOCK_ERROR_MS));
+    const seq = entry.needs_me_message?.seq;
+    items.set(`message:${entry.conversation.id}:${newest}`, {
+      putOffUntil: untilMs(entry.later_until),
+      quiet,
+      newest: seq === undefined ? undefined : { conversation: entry.conversation.id, seq },
+    });
+  }
+  return items;
 }
 
-export interface AttentionCheckCandidate {
-  readonly kind: "mention" | "dm";
-  readonly conversationId: string;
-  readonly unreadDelta: number;
-  readonly prevLastChatAtMs: number;
-  readonly prevSeenSeq: number | undefined;
-}
+/** The Tasks that wait on the reader's answer or approval. */
+const asking = (tasks: readonly WaitingTaskLike[] | undefined): WaitingTaskLike[] =>
+  (tasks ?? []).filter((task) => task.status === "waiting" && (task.waiting_on === "answer" || task.waiting_on === "approval"));
 
-function diffInboxAttention(
-  previous: InboxAttentionSnapshot | undefined,
-  next: InboxAttentionSnapshot,
-  seenConversationSeq: ReadonlyMap<string, number>,
-): {
-  readonly immediateAttention: boolean;
-  readonly inspectCandidates: readonly AttentionCheckCandidate[];
-  readonly changedIds: readonly string[];
-} {
-  if (previous === undefined) {
-    return { immediateAttention: false, inspectCandidates: [], changedIds: [] };
-  }
-
-  // A new request in a message rings as a Task's new question does.
-  let immediateAttention = (next.threadsMentioned && !previous.threadsMentioned) || [...next.requests].some((id) => !previous.requests.has(id));
-  const inspectCandidates: AttentionCheckCandidate[] = [];
-  const changedIds: string[] = [];
-
-  for (const [id, current] of next.mentionedConversations) {
-    const before = previous.mentionedConversations.get(id);
-    if (before === undefined) {
-      immediateAttention = true;
-      changedIds.push(id);
-    } else if (hasNewConversationActivity(before, current)) {
-      changedIds.push(id);
-      inspectCandidates.push({
-        kind: "mention",
-        conversationId: id,
-        unreadDelta: Math.max(0, current.unread - before.unread),
-        prevLastChatAtMs: before.lastChatAtMs,
-        prevSeenSeq: seenConversationSeq.get(id),
-      });
-    }
-  }
-
-  for (const [id, current] of next.unreadDms) {
-    const before = previous.unreadDms.get(id);
-    if (before === undefined) {
-      immediateAttention = true;
-      changedIds.push(id);
-    } else if (current.unread > before.unread || (current.unreadCapped && !before.unreadCapped)) {
-      immediateAttention = true;
-      changedIds.push(id);
-    } else if (current.lastChatAtMs > before.lastChatAtMs) {
-      // A newer `last_chat_at` with unchanged unread count may be an outgoing DM from another client
-      // or an incoming message in a 99+-capped DM: verify via read-only peek before chiming.
-      changedIds.push(id);
-      inspectCandidates.push({
-        kind: "dm",
-        conversationId: id,
-        unreadDelta: 0,
-        prevLastChatAtMs: before.lastChatAtMs,
-        prevSeenSeq: seenConversationSeq.get(id),
-      });
-    }
-  }
-
-  return {
-    immediateAttention,
-    inspectCandidates: inspectCandidates.slice(0, MAX_CONCURRENT_MENTION_CHECKS),
-    changedIds,
-  };
-}
-
-type WaitingTaskLike = Pick<TaskDto, "id" | "status" | "waiting_on" | "waiting_event_id" | "waiting_since">;
-
-function snapshotWaitingTasks(tasks: readonly WaitingTaskLike[]): ReadonlySet<string> {
-  const keys = new Set<string>();
-  for (const task of tasks) {
-    if (task.status !== "waiting") continue;
-    if (task.waiting_on !== "answer" && task.waiting_on !== "approval") continue;
-    keys.add(`${task.id}:${task.waiting_event_id ?? task.waiting_since ?? task.waiting_on}`);
-  }
-  return keys;
-}
-
-function hasNewWaitingTask(
-  previous: ReadonlySet<string> | undefined,
-  next: ReadonlySet<string>,
-): boolean {
-  if (previous === undefined) return false;
-  for (const key of next) {
-    if (!previous.has(key)) return true;
-  }
-  return false;
-}
+/** Past this many things seen, only those on the list now are kept. */
+const MAX_KNOWN_ITEMS = 5_000;
 
 export interface HarbourChimeObservation {
   readonly enabled: boolean;
@@ -427,206 +344,100 @@ export interface HarbourChimeObservation {
   readonly inboxUpdatedAt: number;
   readonly waitingOnMeTasks: readonly WaitingTaskLike[] | undefined;
   readonly waitingUpdatedAt: number;
+  /** The server's time as the page estimates it (`serverClock.now()`): Later's times and messages are stamped with it. */
   readonly now?: number | undefined;
 }
 
-export type HarbourChimeDecision =
-  | { readonly kind: "none" }
-  | { readonly kind: "ring" }
-  | {
-      readonly kind: "inspect_conversations";
-      readonly epoch: number;
-      readonly candidates: readonly AttentionCheckCandidate[];
-    };
-
-export interface ConversationInspectionInput {
-  readonly epoch: number;
-  readonly actorId: string;
-  readonly candidate: AttentionCheckCandidate;
-  readonly response: Pick<ReadMessagesResponse, "last_seq" | "last_read_seq" | "messages">;
-  readonly enabled: boolean;
-  readonly hidden: boolean;
-  readonly live: boolean;
-  readonly now?: number | undefined;
-}
+export type HarbourChimeDecision = { readonly kind: "none" } | { readonly kind: "ring" };
 
 export interface HarbourChimeTracker {
-  /**
-   * Observes the latest workspace snapshots and returns whether to stay silent, ring immediately,
-   * or peek already-mentioned conversations and timestamp-only DM updates before deciding.
-   */
+  /** Observes the latest inbox and Tasks waiting on the reader, and says whether to ring now. */
   observe(observation: HarbourChimeObservation): HarbourChimeDecision;
-  /**
-   * Checks peeked messages for a newly arrived incoming DM or unread mention of `actorId`,
-   * advances the conversation's `conv_seq` watermark, and returns `true` when the chime should ring.
-   */
-  inspectConversationMessages(input: ConversationInspectionInput): boolean;
 }
 
 /**
- * Tracks high-signal attention baselines across initial loads, reconnects, visibility changes,
- * subsequent mentions, timestamp-only DM updates, and bursts so the harbour chime rings only
- * for newly arrived incoming background attention items.
+ * Rings once for each new thing that waits on the reader, and once more when one they put off with Later comes back
+ * on time. Silent for what is there at the first load and after a reconnect (a baseline), for one brought back by hand
+ * before its time, for a mention sent while its Task waited on them, in whichever order the inbox and the Tasks tell of
+ * it and the answer, for one seen before, and for a message older than one seen in the same conversation. Rings only
+ * when enabled and hidden, at most once per cooldown.
  */
 export function createHarbourChimeTracker(
   options: { readonly cooldownMs?: number | undefined } = {},
 ): HarbourChimeTracker {
   const cooldownMs = Math.max(0, options.cooldownMs ?? DEFAULT_CHIME_COOLDOWN_MS);
-  let epoch = 0;
-  let wasLive = false;
-  let inboxBaselineReady = false;
-  let waitingBaselineReady = false;
-  let inboxSyncCutoffAt = 0;
-  let waitingSyncCutoffAt = 0;
-  let lastInboxUpdatedAt = 0;
-  let lastWaitingUpdatedAt = 0;
-  let prevInboxSnapshot: InboxAttentionSnapshot | undefined;
-  let prevWaitingKeys: ReadonlySet<string> | undefined;
-  const seenConversationSeq = new Map<string, number>();
+  const ready = { inbox: false, tasks: false };
+  const cutoff = { inbox: 0, tasks: 0 };
+  const last = { inbox: 0, tasks: 0 };
+  const known = new Set<string>();
+  const putOff = new Map<string, number>();
+  // Workrooms of Tasks that waited on the reader: until when, by this page's clock (infinite while they still wait).
+  const asked = new Map<string, number>();
+  // The newest message for the reader seen in each conversation. One older than it is not new, though a Doc can show
+  // it later: reading a newer review there leaves an older unread mention in its discussion (Codex on #628).
+  const highest = new Map<string, number>();
   let lastChimeAt = Number.NEGATIVE_INFINITY;
 
   return {
     observe(input) {
-      if (!input.live) {
-        if (wasLive) {
-          epoch += 1;
-          wasLive = false;
-        }
-        inboxBaselineReady = false;
-        waitingBaselineReady = false;
-        seenConversationSeq.clear();
-        if (input.inbox !== undefined && input.inboxUpdatedAt > lastInboxUpdatedAt) {
-          prevInboxSnapshot = snapshotInboxAttention(input.inbox);
-          lastInboxUpdatedAt = input.inboxUpdatedAt;
-        }
-        if (input.waitingOnMeTasks !== undefined && input.waitingUpdatedAt > lastWaitingUpdatedAt) {
-          prevWaitingKeys = snapshotWaitingTasks(input.waitingOnMeTasks);
-          lastWaitingUpdatedAt = input.waitingUpdatedAt;
-        }
-        inboxSyncCutoffAt = lastInboxUpdatedAt;
-        waitingSyncCutoffAt = lastWaitingUpdatedAt;
-        return { kind: "none" };
-      }
-
-      wasLive = true;
-      let immediateAttention = false;
-      let inspectCandidates: readonly AttentionCheckCandidate[] = [];
-      let changedIds: readonly string[] = [];
-
-      if (input.inbox !== undefined && input.inboxUpdatedAt !== lastInboxUpdatedAt) {
-        const nextInbox = snapshotInboxAttention(input.inbox);
-        if (!inboxBaselineReady) {
-          if (input.inboxUpdatedAt > inboxSyncCutoffAt) {
-            inboxBaselineReady = true;
-          }
-        } else {
-          const diff = diffInboxAttention(prevInboxSnapshot, nextInbox, seenConversationSeq);
-          if (diff.immediateAttention) immediateAttention = true;
-          inspectCandidates = diff.inspectCandidates;
-          changedIds = diff.changedIds;
-        }
-        for (const id of seenConversationSeq.keys()) {
-          if (!nextInbox.mentionedConversations.has(id) && !nextInbox.unreadDms.has(id)) {
-            seenConversationSeq.delete(id);
-          }
-        }
-        prevInboxSnapshot = nextInbox;
-        lastInboxUpdatedAt = input.inboxUpdatedAt;
-      }
-
-      if (input.waitingOnMeTasks !== undefined && input.waitingUpdatedAt !== lastWaitingUpdatedAt) {
-        const nextWaiting = snapshotWaitingTasks(input.waitingOnMeTasks);
-        if (!waitingBaselineReady) {
-          if (input.waitingUpdatedAt > waitingSyncCutoffAt) {
-            waitingBaselineReady = true;
-          }
-        } else if (hasNewWaitingTask(prevWaitingKeys, nextWaiting)) {
-          immediateAttention = true;
-        }
-        prevWaitingKeys = nextWaiting;
-        lastWaitingUpdatedAt = input.waitingUpdatedAt;
-      }
-
       const now = input.now ?? Date.now();
-      const canRingNow = input.enabled && input.hidden && now - lastChimeAt >= cooldownMs;
-
-      if (!canRingNow) {
-        for (const id of changedIds) {
-          seenConversationSeq.delete(id);
-        }
-        return { kind: "none" };
-      }
-
-      if (immediateAttention) {
-        lastChimeAt = now;
-        for (const id of changedIds) {
-          seenConversationSeq.delete(id);
-        }
-        return { kind: "ring" };
-      }
-
-      if (inspectCandidates.length > 0) {
-        const inspectedIds = new Set(inspectCandidates.map((candidate) => candidate.conversationId));
-        for (const id of changedIds) {
-          if (!inspectedIds.has(id)) seenConversationSeq.delete(id);
-        }
-        return { kind: "inspect_conversations", epoch, candidates: inspectCandidates };
-      }
-
-      return { kind: "none" };
-    },
-    inspectConversationMessages(input) {
-      if (input.epoch !== epoch) return false;
-      const conversationId = input.candidate.conversationId;
-      const stillTracked =
-        input.candidate.kind === "dm"
-          ? prevInboxSnapshot?.unreadDms.has(conversationId) === true
-          : prevInboxSnapshot?.mentionedConversations.has(conversationId) === true;
-      if (!stillTracked) {
-        return false;
-      }
-      const previousSeq = seenConversationSeq.get(conversationId) ?? 0;
-      seenConversationSeq.set(conversationId, Math.max(previousSeq, input.response.last_seq));
-
-      const unreadFromOthers = input.response.messages.filter(
-        (message) =>
-          message.conv_seq > input.response.last_read_seq &&
-          (message.sender_id !== input.actorId || message.by_server === true),
-      );
-
-      let newlyArrived: readonly (typeof unreadFromOthers)[number][];
-      if (input.candidate.prevSeenSeq !== undefined) {
-        newlyArrived = unreadFromOthers.filter((message) => message.conv_seq > input.candidate.prevSeenSeq!);
+      const changed = {
+        inbox: input.inbox !== undefined && input.inboxUpdatedAt !== last.inbox,
+        tasks: input.waitingOnMeTasks !== undefined && input.waitingUpdatedAt !== last.tasks,
+      };
+      // What a source shows only rings once a baseline from it was taken while live: the first fetch after the
+      // socket opened is that baseline.
+      const rings = { inbox: input.live && ready.inbox, tasks: input.live && ready.tasks };
+      if (input.live) {
+        if (changed.inbox && input.inboxUpdatedAt > cutoff.inbox) ready.inbox = true;
+        if (changed.tasks && input.waitingUpdatedAt > cutoff.tasks) ready.tasks = true;
       } else {
-        const strictlyNewer = unreadFromOthers.filter(
-          (message) => parseTimestampMs(message.created_at) > input.candidate.prevLastChatAtMs,
-        );
-        if (strictlyNewer.length > 0) {
-          newlyArrived = strictlyNewer;
-        } else if (input.candidate.unreadDelta > 0) {
-          const atOrAfter = unreadFromOthers.filter(
-            (message) => parseTimestampMs(message.created_at) >= input.candidate.prevLastChatAtMs,
-          );
-          newlyArrived = atOrAfter.slice(-input.candidate.unreadDelta);
-        } else {
-          newlyArrived = [];
+        ready.inbox = false;
+        ready.tasks = false;
+      }
+      if (input.inbox !== undefined) last.inbox = Math.max(last.inbox, input.inboxUpdatedAt);
+      if (input.waitingOnMeTasks !== undefined) last.tasks = Math.max(last.tasks, input.waitingUpdatedAt);
+      if (!input.live) {
+        cutoff.inbox = last.inbox;
+        cutoff.tasks = last.tasks;
+      }
+      if (!changed.inbox && !changed.tasks) return { kind: "none" };
+
+      if (changed.tasks) {
+        const waitingRooms = new Set(asking(input.waitingOnMeTasks).map((task) => task.workroom_conversation_id));
+        for (const [room, until] of asked) {
+          if (waitingRooms.has(room)) continue;
+          if (until === Number.POSITIVE_INFINITY) asked.set(room, now);
+          else if (now - until > ASKED_KEPT_MS) asked.delete(room);
         }
+        for (const room of waitingRooms) asked.set(room, Number.POSITIVE_INFINITY);
+      }
+      const items = chimeItems(input.inbox, input.waitingOnMeTasks, asked);
+      if (known.size > MAX_KNOWN_ITEMS) {
+        for (const key of known) if (!items.has(key)) known.delete(key);
+        for (const key of putOff.keys()) if (!items.has(key)) putOff.delete(key);
+      }
+      let ring = false;
+      for (const [key, item] of items) {
+        const source = key.startsWith("task:") ? "tasks" : "inbox";
+        const { newest } = item;
+        const older = newest !== undefined && newest.seq <= (highest.get(newest.conversation) ?? Number.NEGATIVE_INFINITY);
+        if (newest !== undefined && !older) highest.set(newest.conversation, newest.seq);
+        if (item.putOffUntil !== undefined) {
+          putOff.set(key, item.putOffUntil);
+          known.add(key);
+          continue;
+        }
+        const back = putOff.get(key);
+        putOff.delete(key);
+        const fresh = (!known.has(key) && !older) || (back !== undefined && now >= back - CLOCK_ERROR_MS);
+        known.add(key);
+        if (fresh && !item.quiet && changed[source] && rings[source]) ring = true;
       }
 
-      const hasNewAttention =
-        input.candidate.kind === "dm"
-          ? newlyArrived.length > 0
-          : newlyArrived.some((message) => message.mentions.includes(input.actorId));
-      if (!hasNewAttention || !input.enabled || !input.hidden || !input.live) {
-        return false;
-      }
-
-      const now = input.now ?? Date.now();
-      if (now - lastChimeAt < cooldownMs) {
-        return false;
-      }
+      if (!ring || !input.enabled || !input.hidden || now - lastChimeAt < cooldownMs) return { kind: "none" };
       lastChimeAt = now;
-      return true;
+      return { kind: "ring" };
     },
   };
 }

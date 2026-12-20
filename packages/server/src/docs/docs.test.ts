@@ -463,6 +463,52 @@ describe("comments", () => {
     expect((await compare()).error?.code).toBe("INVALID_REQUEST");
   });
 
+  it("gives the owner's web session an earlier version's text and blocks, as the Doc was then", async () => {
+    const { owner, agent } = await seed();
+    const session = await api.webLogin(owner);
+    const doc = await make(owner, { content: "# Plan\n\nShip on Monday.\n" });
+    await api.editDoc(agent, doc.ref, { edits: [{ old_text: "Monday", new_text: "Friday" }] });
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "# Plan", new_text: "# Release plan" }] });
+    const peek = async () => (await api.comments(owner, doc.ref, "?peek=true")).body;
+    const before = await peek();
+
+    const first = await api.docVersion(session, doc.ref, "1");
+    expect(first.status, JSON.stringify(first.body)).toBe(200);
+    expect(first.body.doc.version).toBe(3);
+    expect(blame(first.body)).toEqual([
+      ["# Plan", owner.handle, 1],
+      ["Ship on Monday.", owner.handle, 1],
+    ]);
+    expect(blame((await api.docVersion(session, doc.ref, "2")).body)).toEqual([
+      ["# Plan", owner.handle, 1],
+      ["Ship on Friday.", agent.handle, 2],
+    ]);
+    expect((await api.docVersion(session, doc.ref, "3")).body).toEqual(await read(owner, doc.ref));
+    // Reading an earlier version moves no read cursor.
+    expect(await peek()).toEqual(before);
+
+    for (const version of ["4", "0", "-1", "1.5", "x", ""]) {
+      expect((await api.docVersion(session, doc.ref, version)).error?.code, version).toBe("INVALID_REQUEST");
+    }
+  });
+
+  it("gives an earlier version only to the owner's web session, and only of a Doc they can see", async () => {
+    const { owner, agent } = await seed();
+    const session = await api.webLogin(owner);
+    const doc = await make(owner, { content: "Ship on Monday." });
+    await api.editDoc(owner, doc.ref, { edits: [{ old_text: "Monday", new_text: "Friday" }] });
+    expect((await api.docVersion(agent, doc.ref, "1")).status).toBe(403);
+    expect((await api.docVersion(owner, doc.ref, "1")).status).toBe(403);
+
+    // A Doc in a private channel the owner is not in stays out of sight, as its latest version does.
+    const hidden = await inTx((tx) => createConversation(tx, { kind: "private" }, [agent.id]));
+    const theirs = await make(agent, { home: `#${hidden.name}`, content: "Draft one." });
+    await api.editDoc(agent, theirs.ref, { edits: [{ old_text: "one", new_text: "two" }] });
+    expect((await api.doc(owner, theirs.ref)).error?.code).toBe("DOC_NOT_FOUND");
+    expect((await api.docVersion(session, theirs.ref, "1")).error?.code).toBe("DOC_NOT_FOUND");
+    expect((await api.docVersion(agent, theirs.ref, "1")).status).toBe(403);
+  });
+
   it("only compares visible quoted comments on this Doc in the owner's web session", async () => {
     const { owner, agent } = await seed();
     const session = await api.webLogin(owner);

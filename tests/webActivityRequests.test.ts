@@ -1,7 +1,14 @@
 import { expect } from "vitest";
 
-import type { DocResponse, InboxEntry, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { Route } from "playwright";
+
+import { conversationMembers } from "../packages/server/src/db/schema.ts";
+import { createActor } from "../packages/server/src/db/testing.ts";
+import { inboxAttentionCount, type AskOwnerResponse, type DocResponse, type InboxEntry, type InboxResponse, type MessageDto, type TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+/** The side pane shows a conversation at this message. */
+const shownAt = (seq: number) => new RegExp(`[?&]m=${seq}(?!\\d)`);
 
 describeWeb("Responding from Activity", () => {
   it("distinguishes an incomplete waiting list from an empty one", async ({ web }) => {
@@ -232,6 +239,215 @@ describeWeb("Responding from Activity", () => {
         const box = await message.boundingBox();
         return box !== null && box.y >= 0 && box.y + Math.min(box.height, 40) <= 830;
       }).toBe(true);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+  it("lists a request in a message, read or not, and the title counts it once, not the unread messages around it (T-1186)", async ({ web }) => {
+    const { api, browser, server, signIn, workspace: { agent, channelName, owner } } = web;
+    const post = async (target: string, content: string, token?: string) =>
+      (await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content, force: true }, token)).message;
+    const channel = `#${channelName}`;
+    const topic = await post(channel, "Could we have a reviewer agent?");
+    const thread = `${channel}:${topic.conv_seq}`;
+    for (let i = 0; i < 7; i++) await post(channel, `Status line ${i}`, agent.token);
+    const asked = await post(thread, "Create agent @keel:\n- runtime: codex", agent.token);
+    // A mention beside it in the same thread has a row of its own.
+    await post(thread, `@${owner.handle} the request is above`, agent.token);
+    const request = { kind: "create_agent", state: "open", options: [{ text: "Create @keel", decision: "approved" }, { text: "Don't", decision: "declined" }] };
+    // The server lists it as waiting, read or not (inbox/requests.ts); the page takes it from there.
+    const withRequest = async (route: Route) => {
+      try {
+        const response = await route.fetch();
+        const body = (await response.json()) as InboxResponse;
+        await route.fulfill({ response, json: { ...body, requests: [{ message: { ...asked, request }, target: thread, counted_unread: false }] } });
+      } catch {
+        // The page closed while it asked.
+      }
+    };
+
+    const inbox = await api<InboxResponse>("GET", "/api/inbox");
+    expect(inbox.entries.find((entry) => entry.conversation.target === channel)?.unread).toBe(7);
+    const before = inboxAttentionCount(inbox);
+
+    const context = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await page.route("**/api/inbox", withRequest);
+      await signIn(page);
+      await page.goto(`${server.url}/#/activity`);
+      const rows = page.getByRole("region", { name: "Waiting on you" }).locator(`[data-activity-target="${thread}"]`);
+      const row = rows.filter({ hasText: "asks for your approval" });
+      await row.waitFor();
+      const text = await row.textContent();
+      expect(text).toContain(`@${agent.handle} asks for your approval`);
+      expect(text).toContain("Create agent @keel");
+      expect(await row.getAttribute("href")).toBe(`#/c/${encodeURIComponent(thread.slice(1))}?m=${asked.conv_seq}`);
+      // Seven unread status lines need nobody: the title counts the request, beside what earlier cases left waiting.
+      await expect.poll(() => page.title(), { timeout: 15_000 }).toBe(`(${before + 1}) Pier`);
+
+      // Two rows for one thread: stepping goes from one to the other and on, not stuck on the first (Codex on #619).
+      expect(await rows.count()).toBe(2);
+      const hrefs = await rows.evaluateAll((links) => links.map((link) => link.getAttribute("href")));
+      await rows.first().focus();
+      const focused = () => page.evaluate('document.activeElement?.closest("[data-activity-target]")?.getAttribute("href")');
+      await page.keyboard.press("ArrowDown");
+      await expect.poll(focused).toBe(hrefs[1]);
+      await page.keyboard.press("ArrowUp");
+      await expect.poll(focused).toBe(hrefs[0]);
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+
+  it("steps through a request and a mention of one thread one row at a time, returns to its row on a phone, and puts it off and back (T-1186)", async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+    const admin = await database.db.transaction(async (tx) => {
+      const actor = await createActor(tx, "agent", { role: "admin", defaultRunnerId: workspace.runnerId, runtime: "claude" });
+      await tx.insert(conversationMembers).values({ conversationId: workspace.channelId, actorId: actor.id });
+      return actor;
+    });
+    const post = async (target: string, content: string, token?: string) =>
+      (await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content, force: true }, token)).message;
+    const channel = `#${workspace.channelName}`;
+    const thread = `${channel}:${(await post(channel, "Who reviews the release?")).conv_seq}`;
+    const { message: asked } = await api<AskOwnerResponse>("POST", `/api/conversations/${encodeURIComponent(thread)}/requests`, {
+      action: { kind: "create_agent", handle: "release-review", runtime: "claude", runner: `laptop-${workspace.owner.handle}` },
+      reason: "Review the release.",
+    }, admin.token);
+    const mention = await post(thread, `@${workspace.owner.handle} the request is above`, admin.token);
+    await post(`@${workspace.owner.handle}`, "Lunch at noon?", workspace.agent.token);
+
+    const desk = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await desk.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/activity`);
+      const mentions = page.getByRole("region", { name: "Waiting on you" }).locator("[data-activity-mentions]");
+      const links = mentions.locator("a[data-activity-target]");
+      const ours = mentions.locator(`a[data-activity-target="${thread}"]`);
+      await expect.poll(() => ours.count(), { timeout: 10_000 }).toBe(2);
+      await mentions.locator(`a[data-activity-target="@${workspace.agent.handle}"]`).waitFor();
+      // Every row, from the first down one at a time and back up one: both rows of the thread are reached and passed.
+      const hrefs = await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+      expect(hrefs).toContain(`#/c/${encodeURIComponent(thread.slice(1))}?m=${asked.conv_seq}`);
+      expect(hrefs).toContain(`#/c/${encodeURIComponent(thread.slice(1))}?m=${mention.conv_seq}`);
+      const focused = () => page.evaluate('document.activeElement?.closest("a[data-activity-target]")?.getAttribute("href")');
+      const current = () => mentions.locator('a[aria-current="true"]').count();
+      await links.first().focus();
+      for (const [key, at] of [...hrefs.slice(1).map((_, index) => ["j", index + 1] as const), ["k", hrefs.length - 2] as const]) {
+        await page.keyboard.press(key);
+        await expect.poll(focused).toBe(hrefs[at]);
+        await expect.poll(current).toBeLessThanOrEqual(1);
+      }
+      // Opened beside the list, the request's row is the one marked, not its thread's mention as well.
+      const opened = ours.filter({ hasText: "asks for your approval" });
+      await opened.click();
+      await expect.poll(() => opened.getAttribute("aria-current")).toBe("true");
+      expect(await ours.and(page.locator('[aria-current="true"]')).count()).toBe(1);
+
+      // On a phone the request opens its message, and the way back is to Activity, at its row.
+      const small = await phone.newPage();
+      await signIn(small);
+      await small.goto(`${server.url}/#/activity`);
+      const row = small.locator(`a[href="${hrefs.find((href) => href?.endsWith(`?m=${asked.conv_seq}`))}"]`);
+      await row.click();
+      await expect.poll(() => small.evaluate("location.hash")).toContain(`?m=${asked.conv_seq}`);
+      await small.getByRole("link", { name: "Back to Activity" }).or(small.getByRole("button", { name: "Back to Activity" })).first().click();
+      await expect.poll(() => small.evaluate("location.hash")).toBe("#/activity");
+      await expect.poll(() => small.evaluate('document.activeElement?.getAttribute("href")')).toBe(await row.getAttribute("href"));
+
+      // Read, put off and brought back by hand: out of the count and back in it.
+      await page.goto(`${server.url}/#/c/${encodeURIComponent(thread.slice(1))}`);
+      await page.goto(`${server.url}/#/activity`);
+      const title = async () => Number(/^\((\d+)\+?\)/.exec(await page.title())?.[1] ?? 0);
+      const request = mentions.locator("[data-request-target]").filter({ hasText: "asks for your approval" });
+      await request.waitFor();
+      // The thread is read: its mention row goes, the request stays.
+      await expect.poll(() => ours.count()).toBe(1);
+      const counted = await title();
+      await request.locator("[data-later-menu]").click();
+      await page.getByRole("menuitem", { name: "1 hour" }).click();
+      await expect.poll(title, { timeout: 15_000 }).toBe(counted - 1);
+      const fold = page.getByRole("region", { name: "Waiting on you" }).locator("[data-later-fold]");
+      await fold.locator("summary").click();
+      const back = fold.getByRole("button", { name: `Bring back ${thread} now` });
+      const brought = page.waitForResponse((response) => response.url().includes("/api/inbox/later/") && response.request().method() === "DELETE");
+      await back.click();
+      expect((await brought).status()).toBe(200);
+      await expect.poll(title, { timeout: 15_000 }).toBe(counted);
+      await request.waitFor();
+    } finally {
+      await phone.close();
+      await desk.close();
+    }
+  }, 90_000);
+  it("opens each of two requests in one thread when stepping from one to the other (Codex on #619)", async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+    const admins = await database.db.transaction(async (tx) => {
+      const made = [];
+      for (let i = 0; i < 2; i++) {
+        const actor = await createActor(tx, "agent", { role: "admin", defaultRunnerId: workspace.runnerId, runtime: "claude" });
+        await tx.insert(conversationMembers).values({ conversationId: workspace.channelId, actorId: actor.id });
+        made.push(actor);
+      }
+      return made;
+    });
+    const channel = `#${workspace.channelName}`;
+    const topic = (await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: "Who checks the build?", force: true })).message;
+    const thread = `${channel}:${topic.conv_seq}`;
+    const asks: MessageDto[] = [];
+    for (const [index, admin] of admins.entries()) {
+      // The second agent has seen the first one's request in the thread.
+      const response = await fetch(`${server.url}/api/conversations/${encodeURIComponent(thread)}/requests`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${admin.token}`, "content-type": "application/json", "x-pier-seen-seq": String(asks.at(-1)?.conv_seq ?? 0) },
+        body: JSON.stringify({
+          action: { kind: "create_agent", handle: `build-check-${index}`, runtime: "claude", runner: `laptop-${workspace.owner.handle}` },
+          reason: "Check the build.",
+        }),
+      });
+      expect(response.status).toBe(201);
+      asks.push(((await response.json()) as AskOwnerResponse).message);
+    }
+
+    const context = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/activity`);
+      const links = page.getByRole("region", { name: "Waiting on you" }).locator("a[data-activity-target]");
+      const hrefOf = (seq: number) => `#/c/${encodeURIComponent(thread.slice(1))}?m=${seq}`;
+      const rowOf = (seq: number) => links.and(page.locator(`[href="${hrefOf(seq)}"]`));
+      await rowOf(asks[1]!.conv_seq).waitFor();
+      const hrefs = await links.evaluateAll((all) => all.map((link) => link.getAttribute("href")));
+      const [from, to] = asks.map((ask) => hrefs.indexOf(hrefOf(ask.conv_seq)));
+      expect(Math.abs(from! - to!)).toBe(1);
+      const hash = () => page.evaluate("decodeURIComponent(location.hash)");
+
+      // Both rows open the same thread, each at its own request: the step opens the other one beside the list.
+      const first = rowOf(asks[0]!.conv_seq);
+      await first.click();
+      await expect.poll(hash, { timeout: 15_000 }).toMatch(shownAt(asks[0]!.conv_seq));
+      await first.focus();
+      await page.keyboard.press(to! > from! ? "j" : "k");
+      await expect.poll(hash, { timeout: 15_000 }).toMatch(shownAt(asks[1]!.conv_seq));
+      await expect.poll(() => rowOf(asks[1]!.conv_seq).getAttribute("aria-current"), { timeout: 15_000 }).toBe("true");
+      await page.keyboard.press(to! > from! ? "k" : "j");
+      await expect.poll(hash, { timeout: 15_000 }).toMatch(shownAt(asks[0]!.conv_seq));
+      await expect.poll(() => first.getAttribute("aria-current"), { timeout: 15_000 }).toBe("true");
+
+      // After a reload the row marked is the one open beside the list, not its thread's, and stepping goes on from it.
+      await page.keyboard.press(to! > from! ? "j" : "k");
+      await expect.poll(hash, { timeout: 15_000 }).toMatch(shownAt(asks[1]!.conv_seq));
+      await page.reload();
+      const marked = page.locator(`a[data-activity-target="${thread}"][aria-current="true"]`);
+      await expect.poll(() => marked.evaluateAll((all) => all.map((link) => link.getAttribute("href"))), { timeout: 15_000 }).toEqual([hrefOf(asks[1]!.conv_seq)]);
+      await page.evaluate("document.activeElement?.blur()");
+      await page.keyboard.press(to! > from! ? "k" : "j");
+      await expect.poll(hash, { timeout: 15_000 }).toMatch(shownAt(asks[0]!.conv_seq));
+      await expect.poll(() => marked.evaluateAll((all) => all.map((link) => link.getAttribute("href"))), { timeout: 15_000 }).toEqual([hrefOf(asks[0]!.conv_seq)]);
     } finally {
       await context.close();
     }

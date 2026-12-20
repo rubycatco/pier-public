@@ -4,7 +4,7 @@ import { z } from "zod";
 import { actorKindSchema, actorRoleSchema, conversationKindSchema, docStatusSchema, messageKindSchema, taskStatusSchema, taskWaitingOnSchema } from "@pier/shared/core";
 import {
   MAX_AVATAR_SEED_LENGTH,
-  MAX_SEEN_MESSAGE_IDS, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
+  MAX_SEEN_MESSAGE_IDS, READ_AT_HEADER, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
   type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
   type ImageSizeDto, type ReceiptDto, type TaskReportDto, type ThreadReplyPreview, type ThreadSummaryDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
 } from "@pier/shared/protocol";
@@ -233,7 +233,7 @@ const operations = {
     },
   },
   getInbox: {
-    summary: "List conversations with unread activity, or all participated threads, Tasks and Docs when include_read=true.",
+    summary: "List conversations with unread activity, or all participated threads, Tasks and Docs (only threads with kind=thread) when include_read=true.",
     parameters: queryParameters(apiV1.getInbox.query),
     responses: {
       ...protectedResponses,
@@ -244,7 +244,10 @@ const operations = {
   listMessages: {
     summary: "Read a page of messages in conversation sequence order.",
     description: "Choose at most one of after, before and unread=true. Omit them for the newest page. Use peek=true when prefetching.",
-    parameters: [target, ...queryParameters(apiV1.listMessages.query)],
+    parameters: [target, ...queryParameters(apiV1.listMessages.query), {
+      name: READ_AT_HEADER, in: "header", schema: { type: "string", format: "date-time" },
+      description: "Sent by a daemon for a Run: when it passed the read on, by the clock it dates the end of the Run's turns by.",
+    }],
     responses: { ...conversationResponses, 200: response("The page and the caller's resulting read cursor.", "MessagePage") },
   },
   sendMessage: {

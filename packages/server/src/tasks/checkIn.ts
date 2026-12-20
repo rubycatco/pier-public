@@ -8,7 +8,7 @@
  * (`last_turn_ended_at`; a Run ended between turns keeps its turn's end, so ending an idle Run does not put the quiet
  * off) `CHECK_IN_AFTER_MS` have passed with nothing that would bring the agent back:
  * - no wake of its still to come there, once or by a rule, however far ahead (it chose when to come back);
- * - nothing there that needs it and that it is not done with (`needsAgent` with `unhandledBy`), as when its machine is
+ * - nothing there that it owes a response to and that may be handed over now (`firstOwedIn`), as when its machine is
  *   away, every slot is taken or it waits out failures: that is served when it can be, and nothing is added to it;
  * - no turn there to be done again (`retry_through` past what it was given, as `findRetries` reads it).
  * A Task that waits, for anyone or anything, is not to do or in progress, so it is never quiet. Nor is one whose
@@ -43,12 +43,13 @@ import { ACTIVE_RUN_STATUSES, CHECK_IN_AFTER_MS, CHECK_IN_LOOK_EVERY_MS, CHECK_I
 
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { actors, conversations, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
+import { actors, conversations, messages, panels, readStates, runs, tasks, wakes } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { follow } from "../conversations/readState.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
-import { needsAgent, readStateOf, SELF_WAKE, taskWakeDepthLimit, unhandledBy, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { firstOwedIn } from "../obligations/owed.ts";
+import { SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { heldUpByNothing } from "./dependencies.ts";
 import { quietSinceOf } from "./quietSince.ts";
 import { handleOf, ownerWhoSees } from "./taskActors.ts";
@@ -158,6 +159,13 @@ async function quietTasks(db: DbPool | DbTx, now: Date, taskId?: string): Promis
               ),
             ),
         ),
+        // An in-flight headless review panel will post its card (or time out at deadline_at) and wake the assignee.
+        notExists(
+          db
+            .select({ one: sql`1` })
+            .from(panels)
+            .where(and(eq(panels.taskId, tasks.id), eq(panels.status, "running"))),
+        ),
         // This quiet spell was not checked in on yet.
         notExists(
           db
@@ -178,16 +186,15 @@ async function quietTasks(db: DbPool | DbTx, now: Date, taskId?: string): Promis
   });
 }
 
-/** True when nothing in the workroom needs the agent that it is not done with. */
+/**
+ * True when the agent owes nothing in the workroom that may be handed over now (obligations/owed.ts). A row held back
+ * by the limit on hops is no reason to stay away: nothing will hand it over.
+ */
 async function nothingNeeds(db: DbPool | DbTx, quiet: Quiet, wakeDepthLimit: number): Promise<boolean> {
-  const [need] = await db
-    .select({ id: messages.id })
-    .from(messages)
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-    .leftJoin(readStates, readStateOf(quiet.agentId))
-    .where(and(eq(messages.conversationId, quiet.workroomId), unhandledBy(quiet.agentId), needsAgent(quiet.agentId, wakeDepthLimit)))
-    .limit(1);
-  return need === undefined;
+  const owed = (await db.execute(sql`SELECT ${firstOwedIn(quiet.agentId, quiet.workroomId, wakeDepthLimit)} AS "seq"`)) as {
+    readonly rows: readonly { readonly seq: number | string | null }[];
+  };
+  return (owed.rows[0]?.seq ?? null) === null;
 }
 
 /** What wakes the agent there and is no check-in: from here on, check-ins count again. */

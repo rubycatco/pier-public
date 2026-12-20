@@ -427,16 +427,19 @@ export function buildRunsPageModel({
     }
   });
 
+  const panelRuns = runsResponse.panels?.length ?? 0;
   const showEmptyState =
     limits.length === 0 &&
     blockedWakes.length === 0 &&
     atWork.length === 0 &&
     slotWakes.length === 0 &&
     idle.length === 0 &&
-    processes.length === 0;
+    processes.length === 0 &&
+    panelRuns === 0;
 
   return {
-    headerAtWorkLabel: `${atWork.length} at work`,
+    // Agents at work; the models of discussions and reviews, which are no agents, are counted apart (T-1231).
+    headerAtWorkLabel: `${atWork.length} at work${panelRuns > 0 ? ` · ${panelRuns} in discussions and reviews` : ""}`,
     limits,
     blockedWakes,
     atWork,

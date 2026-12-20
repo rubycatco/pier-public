@@ -9,8 +9,8 @@
  * `#/t/<conversation id>`, `#/t/T-42` for a Task's standalone
  * conversation, `#/board` (or `#/board?task=T-42`) for the board of Tasks
  * (`#/board?home=general` for the Tasks whose Home is #general, T-913),
- * `#/threads` for the threads with unread replies (T-1213; `#/activity?kind=thread` before it),
- * `#/collab` (or `#/collab?period=today`, `?period=30d`) for who reached whom,
+ * `#/threads` for the threads with unread replies (T-1213; `#/activity?kind=thread` before it), `#/threads?view=all` for
+ * every thread the reader follows, read ones too (T-1241),
  * `#/search?q=fly%20deploy` for messages and Docs that hold every word (`&sort=newest` for the newest first),
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
@@ -34,7 +34,6 @@ import {
   type WorkspaceUsagePeriod,
 } from "@pier/shared/protocol";
 
-import { COLLAB_PERIODS, DEFAULT_COLLAB_PERIOD, type CollabPeriod } from "./collab/graph.ts";
 import { pushTargetFromPath, type PushTarget } from "./pushTarget.ts";
 import { hashForDoc, hashForTarget, messageFromHash, splitHashQuery, targetFromHash } from "./routeHash.ts";
 
@@ -44,13 +43,24 @@ export const CHANNELS_HASH = "#/";
 export const ACTIVITY_HASH = "#/activity";
 /** The threads with unread replies, the sidebar's Threads entry (T-655, its own page since T-1213). */
 export const THREADS_HASH = "#/threads";
+/** Every thread the reader follows, read ones too: the Threads page's All (T-1241). */
+export const ALL_THREADS_HASH = `${THREADS_HASH}?view=all`;
+
+/** The Threads page's Unread or All (T-1241) from `hash`, keeping what is open beside the list when it is that page. */
+export function threadsViewHash(hash: string, all: boolean): string {
+  const { path, query } = splitHashQuery(hash);
+  const params = new URLSearchParams(path === THREADS_HASH ? query : "");
+  params.delete("view");
+  const rest = params.toString();
+  if (all) return rest === "" ? ALL_THREADS_HASH : `${ALL_THREADS_HASH}&${rest}`;
+  return rest === "" ? THREADS_HASH : `${THREADS_HASH}?${rest}`;
+}
 export const INBOX_HASH = "#/inbox";
 export const BOARD_HASH = "#/board";
 export const DOCS_HASH = "#/docs";
 export const RUNS_HASH = "#/runs";
 export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
-export const COLLAB_HASH = "#/collab";
 export const SETTINGS_HASH = "#/settings";
 export const MANAGE_HASH = "#/manage";
 const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes", "github"] as const;
@@ -58,8 +68,11 @@ export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
 /** Where the retired Agent review page was (T-499, removed in T-690); old links open Manage at its Agents. */
 const RETIRED_REVIEW_HASH = "#/manage/review";
-/** Where the retired Today page was (T-422, removed in T-1192), `?day=` included; old links open the Board. */
-const RETIRED_TODAY_HASH = "#/today";
+/**
+ * Where retired pages were, their queries included; old links open the Board: Today (T-422, removed in T-1192), the
+ * collaboration map (T-251, removed in T-1274) and the Agent DMs page it had replaced (removed in T-471).
+ */
+const RETIRED_FOR_BOARD = new Set(["#/today", "#/collab", "#/agent-dms"]);
 export const MANAGE_USAGE_HASH = "#/manage/usage";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
@@ -159,7 +172,13 @@ export interface ManageUsageFilters {
 export type Place =
   /** A tapped notification (`#/push/<actor id>/<pushTargetPath>`), checked before it opens its target. */
   | { readonly kind: "push"; readonly actorId: string; readonly target: PushTarget }
-  | { readonly kind: "activity"; readonly taskRef?: string; readonly threads?: true }
+  | {
+      readonly kind: "activity";
+      readonly taskRef?: string;
+      readonly threads?: true;
+      /** The Threads page's All: every thread followed, read ones too (`#/threads?view=all`, T-1241). */
+      readonly allThreads?: true;
+    }
   | {
       readonly kind: "board";
       readonly taskRef?: string;
@@ -171,8 +190,6 @@ export type Place =
       readonly home?: `#${string}`;
     }
   | { readonly kind: "runs" }
-  /** Who reached whom over `period` (T-251). */
-  | { readonly kind: "collab"; readonly period: CollabPeriod }
   /** Messages and Docs that hold every word of `q` (empty: nothing asked yet), in `sort` order. */
   | { readonly kind: "search"; readonly q: string; readonly sort: SearchSort }
   /** The messages the reader saved, the newest first (T-410). */
@@ -262,11 +279,14 @@ export function hashForConversation(conversation: Pick<ConversationDto, "kind" |
 
 /** The fragment for the Activity stream, optionally with a Task open in its right sidebar. */
 export function hashForActivity(taskRef?: string, baseHash: string = ACTIVITY_HASH): string {
-  const path = splitHashQuery(baseHash).path;
+  const { path, query } = splitHashQuery(baseHash);
+  // The Threads page's All stays All with a Task open beside it.
+  const all = path === THREADS_HASH && new URLSearchParams(query).get("view") === "all";
   const base = path === INBOX_HASH || path === THREADS_HASH ? path : ACTIVITY_HASH;
   const clean = taskRef?.trim();
-  if (clean === undefined || !TASK_REF_PATTERN.test(clean)) return base;
-  return `${base}?task=${clean.toUpperCase()}`;
+  const params = new URLSearchParams(all ? { view: "all" } : {});
+  if (clean !== undefined && TASK_REF_PATTERN.test(clean)) params.set("task", clean.toUpperCase());
+  return params.size === 0 ? base : `${base}?${params}`;
 }
 
 /** What the Board shows in place of all work: one Doc's work (T-593), or a row per piece of work (D-166 ③). */
@@ -366,7 +386,13 @@ export function placeFromHash(hash: string): Place | undefined {
     const taskRef = taskFromSearch(query);
     // Until T-1213 Threads was Activity's filter at `#/activity?kind=thread`: old links open Threads.
     const threads = path === THREADS_HASH || (path === ACTIVITY_HASH && new URLSearchParams(query).get("kind") === "thread");
-    return { kind: "activity", ...(taskRef === undefined ? {} : { taskRef }), ...(threads ? { threads: true as const } : {}) };
+    const allThreads = path === THREADS_HASH && new URLSearchParams(query).get("view") === "all";
+    return {
+      kind: "activity",
+      ...(taskRef === undefined ? {} : { taskRef }),
+      ...(threads ? { threads: true as const } : {}),
+      ...(allThreads ? { allThreads: true as const } : {}),
+    };
   }
   if (path === BOARD_HASH) {
     const taskRef = taskFromSearch(query);
@@ -384,15 +410,9 @@ export function placeFromHash(hash: string): Place | undefined {
   }
   if (path === DOCS_HASH) return docsPlaceFromSearch(query);
   if (path === RUNS_HASH && query === "") return { kind: "runs" };
-  // The owner's list of others' direct conversations until T-471: the map lists them by who reached whom.
-  if (path === "#/agent-dms") return { kind: "collab", period: DEFAULT_COLLAB_PERIOD };
   if (path === SEARCH_HASH) return searchPlaceFromSearch(query);
   if (path === SAVED_HASH && query === "") return { kind: "saved" };
-  if (path === COLLAB_HASH) {
-    const period = new URLSearchParams(query).get("period");
-    return { kind: "collab", period: COLLAB_PERIODS.find((each) => each === period) ?? DEFAULT_COLLAB_PERIOD };
-  }
-  if (path === RETIRED_TODAY_HASH) return { kind: "board" };
+  if (RETIRED_FOR_BOARD.has(path)) return { kind: "board" };
   if (path === SETTINGS_HASH && query === "") return { kind: "settings" };
   if (path === MANAGE_HASH) {
     const requested = new URLSearchParams(query).get("section");
@@ -426,11 +446,6 @@ export function placeFromHash(hash: string): Place | undefined {
   // The retired Map of a Task (T-1210) was `?v=links` or `?v=flow`: an old link opens the conversation.
   const message = messageFromHash(hash);
   return message === undefined ? { kind: "conversation", target } : { kind: "conversation", target, message };
-}
-
-/** `#/collab`, for a period other than the default. */
-export function hashForCollab(period: CollabPeriod = DEFAULT_COLLAB_PERIOD): string {
-  return period === DEFAULT_COLLAB_PERIOD ? COLLAB_HASH : `${COLLAB_HASH}?period=${period}`;
 }
 
 /**

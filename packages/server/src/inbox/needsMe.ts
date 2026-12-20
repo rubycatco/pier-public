@@ -9,6 +9,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docs, messages, readStates, tasks } from "../db/schema.ts";
 import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
 import { BY_SERVER, notWrittenBy } from "../messages/byServer.ts";
+import { REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { REPORT_SOURCE_CHARS, type ReportRow } from "../tasks/taskReports.ts";
 
 /**
@@ -26,6 +27,8 @@ const needingSender = alias(actors, "needing_sender");
 const needingSenderFrom = sql`${actors} AS ${sql.identifier("needing_sender")}`;
 export const convLastReadSql = sql`coalesce(${readStates.lastReadSeq}, 0)`;
 export const docPageSeenSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${docRead.lastReadSeq}, 0))`;
+/** How far an agent has read a Doc's conversation, or been shown the Doc's versions (docs/versionsShown.ts). */
+const versionsShownSeqSql = sql`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${docRead.lastDeliveredSeq}, 0))`;
 
 /**
  * True for a message in `conversations` that is news to the actor as far as following goes: in a thread the actor
@@ -65,22 +68,23 @@ export function isNewsOfTaskSql(actor: Pick<Actor, "kind">): SQL {
  * - For people on `doc` conversations, actual `DocPage` version/status events (`isDocVersionOrStatusEventSql`) and
  *   published reviews (`metadata ? 'doc_review'`) clear once seen on `DocPage` (`docRead`) or in Discussion
  *   (`readStates`), while plain Discussion chat and Discussion-only events (such as Run failure or runtime limit
- *   notices) clear only via the conversation cursor (`readStates`). Agents keep using `readStates` (`'conv'`) here so
- *   `UNREAD_COMMENTS` comment fetches never hide unread Doc messages from `pier inbox`.
+ *   notices) clear only via the conversation cursor (`readStates`). For agents, version/status events also clear once
+ *   shown as their guide or by `pier doc show` (`docRead.last_delivered_seq`, docs/versionsShown.ts); everything else,
+ *   reviews too, only via `readStates` (`'conv'`), so fetching comments never hides unread Doc messages from `pier inbox`.
  * - Pure readers who pinned a Doc without following it (`NOT following AND pinned_at IS NOT NULL`) see only updates
  *   created after `pinned_at`; existing followers keep all unreads after their cursor.
  * - In a thread the actor does not follow, only what mentions it (`isNewsWhereFollowedSql`).
  * - In a thread, for a person, only the Task reports that still tell something (`isNewsOfTaskSql`).
  */
 export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
-  const docPageMatchSql =
+  const docPage =
     actor.kind === "human"
-      ? sql`(${isDocVersionOrStatusEventSql(docs.id)} OR ${messages.metadata} ? 'doc_review')`
-      : sql`false`;
+      ? { match: sql`(${isDocVersionOrStatusEventSql(docs.id)} OR ${messages.metadata} ? 'doc_review')`, seen: docPageSeenSeqSql }
+      : { match: isDocVersionOrStatusEventSql(docs.id), seen: versionsShownSeqSql };
   return sql`${messages.conversationId} = ${conversations.id}
     AND (CASE
-      WHEN ${conversations.kind} = 'doc' AND ${docPageMatchSql}
-        THEN ${messages.convSeq} > ${docPageSeenSeqSql}
+      WHEN ${conversations.kind} = 'doc' AND ${docPage.match}
+        THEN ${messages.convSeq} > ${docPage.seen}
       ELSE ${messages.convSeq} > ${convLastReadSql}
     END)
     AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
@@ -142,6 +146,9 @@ const isClosedTaskWorkroomSql = sql`EXISTS (
    WHERE ${closedTask.workroomConversationId} = ${conversations.id} AND ${closedTask.status} IN ('done', 'canceled')
 )`;
 
+/** True for a request in a message to the actor (messages/ownerRequests.ts), with `messages` in scope. */
+const isRequestFor = (actorId: string): SQL => sql`coalesce(${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${actorId}, false)`;
+
 /**
  * True for an unread message that needs the actor, which the inbox shows under "Waiting on you" and Web Push sends:
  * - in a direct conversation, any chat message, or an event mentioning it, such as Pier's notice that it stopped
@@ -153,7 +160,9 @@ const isClosedTaskWorkroomSql = sql`EXISTS (
  *   the work is over, and such a mention stays only unread (T-585);
  * - in a channel or a thread under one, a message mentioning it.
  * Task projections and other events in a direct conversation are unread but need nobody. A Task waiting on the actor's
- * answer or approval needs it too; that is the Task's state, not a message (`getInbox`'s `isTaskWaitingOnMe`).
+ * answer or approval needs it too; that is the Task's state, not a message (`getInbox`'s `isTaskWaitingOnMe`). So is a
+ * request in a message to the actor: it is counted as a request while it waits (requests.ts), and its own mention of
+ * them needs them neither then nor once decided, so the badge counts it once and a decision clears it (T-1186).
  * Use it in a conversation `inboxConversationSql` admits, with `messages` in scope as for `isInboxMessageUnreadSql`.
  */
 export function needsMeMessageSql(actor: Pick<Actor, "id" | "kind">): SQL {
@@ -168,7 +177,7 @@ export function needsMeMessageSql(actor: Pick<Actor, "id" | "kind">): SQL {
         ELSE ${mentioned} END
       WHEN ${conversations.kind} = 'task' THEN ${following} AND ${mentioned} AND NOT ${isClosedTaskWorkroomSql}
       ELSE ${mentioned}
-    END)`;
+    END AND NOT ${isRequestFor(actor.id)})`;
 }
 
 /** How many characters of the needing message `needingMessageSql` returns, before the inbox shortens it to a line. */

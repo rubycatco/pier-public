@@ -138,7 +138,7 @@ export function CitedMessageCard({ item, found, full = false }: { readonly full?
         </span>
         <MessageTime at={found.created_at} />
       </CardHead>
-      {full ? <div className="request-prose mt-1.5"><Markdown chat text={found.content} tldr deferMedia /></div> : <Clamped>
+      {full ? <div className="request-prose mt-1.5"><Markdown chat text={found.content} tldr /></div> : <Clamped>
         <div className="message-prose">
           <Markdown chat text={found.content} tldr />
         </div>
@@ -202,7 +202,7 @@ export function CitedDocCard({ item, full = false }: { readonly full?: boolean; 
       )}
       {text !== undefined && (
         <div className={full ? "request-prose mt-1.5" : "request-prose mt-1.5 max-h-80 overflow-y-auto rounded-lg bg-ink-50 px-3 py-2 text-[13px] dark:bg-ink-950/50"}>
-          <Markdown text={text} docText deferMedia />
+          <Markdown text={text} htmlBlocks />
         </div>
       )}
     </div>

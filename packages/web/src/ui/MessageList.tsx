@@ -117,6 +117,8 @@ import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions, reviewedOnTaskPage } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
+import { useDiscussActions } from "./discussActions.ts";
+import { PanelRow } from "./PanelRow.tsx";
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
   if (!(target instanceof Element)) return false;
@@ -187,6 +189,7 @@ export function MessageMoreMenu({
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const referenceActions = useReferenceActions(message.conv_seq, refTarget, triggerRef, copyMessageClipboard);
+  const discussActions = useDiscussActions(message);
   const actions: MenuAction[] = [...useSaveActions(message)];
   if (copyText !== undefined) {
     actions.push({
@@ -205,7 +208,7 @@ export function MessageMoreMenu({
         ),
     });
   }
-  actions.push(...referenceActions);
+  actions.push(...referenceActions, ...discussActions);
   if (onReceipts !== undefined) {
     actions.push({
       label: "Receipts",
@@ -391,6 +394,10 @@ function EventRow({
       variant={coarsePointer ? "touchBar" : "compact"}
     />
   );
+  if (message.panel !== undefined) {
+    const panelMenu = <MessageMoreMenu message={message} copyText={message.content} variant={coarsePointer ? "quietTouch" : "compact"} />;
+    return <PanelRow message={message} panel={message.panel} anchor={anchor} menu={panelMenu} onResize={onUserBodyResize} />;
+  }
   if (release) {
     return (
       <ReleaseRow
@@ -560,7 +567,7 @@ function ProjectionRow({
           </p>
           {shownPrompt !== null && (
             <div className="request-prose mt-1.5">
-              <Markdown text={shownPrompt} tldr deferMedia deferBlocks />
+              <Markdown chat text={shownPrompt} tldr deferBlocks />
             </div>
           )}
           {(answerable || mayDecide || activePrompt.hasMore || shownPrompt !== null) && (

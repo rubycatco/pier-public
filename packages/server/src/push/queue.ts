@@ -6,7 +6,8 @@
  *   `waiting_for_id` is a person). Each question is pushed once and at once, enqueued in the same transaction as the
  *   Task change (`enqueueTaskPush`, from tasks/updateTask.ts). The earlier question it replaces is not counted
  *   against the limits.
- * - A message that needs them (`needsMeMessageSql`) and is the newest such one in its conversation, enqueued in the
+ * - A message that needs them (`needsMeMessageSql`) and is the newest such one in its conversation, unless it is in the
+ *   workroom of a Task that waits on their answer or approval, whose question rang already (T-1186), enqueued in the
  *   same transaction as the message, after whatever the message makes them follow, since following decides what
  *   needs them (`enqueueMessagePush`, from messages/sendMessage.ts, tasks/sayInWorkroom.ts for briefs and reopening
  *   notes, and docs/comments.ts for reviews). It must be unread by the inbox's rules (`isInboxMessageUnreadSql`) in
@@ -30,15 +31,24 @@
  * them. Beyond a limit nothing is pushed, and the change that asked for the push is unaffected (a savepoint).
  */
 
-import { and, asc, countDistinct, eq, gt, inArray, ne, sql, TransactionRollbackError } from "drizzle-orm";
+import { and, asc, countDistinct, eq, gt, inArray, ne, sql, TransactionRollbackError, type SQL } from "drizzle-orm";
 
 import type { DbTx } from "../db/client.ts";
 import { isRootOfConversation, root } from "../conversations/access.ts";
-import { actors, conversationMembers, conversations, messages, pushDeliveries, pushRateLimits, pushSubscriptions, webSessions } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, pushDeliveries, pushRateLimits, pushSubscriptions, tasks, webSessions } from "../db/schema.ts";
 import { bringBackForNews, newestNeedingMessage } from "../inbox/needsMe.ts";
 import { isRequest } from "../messages/requestStanding.ts";
 import { recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, MAX_INSTALLATIONS_PER_ACTOR } from "./subscriptions.ts";
+
+/**
+ * True while the Task whose workroom is `conversationId` waits on this person's answer or approval: that question is
+ * what rings for the Task (`enqueueTaskPush`), once, so a mention of them in its workroom meanwhile is not pushed (T-1186).
+ */
+export const taskWaitsOnSql = (personId: string, conversationId: string): SQL<boolean> => sql<boolean>`EXISTS (
+  SELECT 1 FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${conversationId} AND ${tasks.status} = 'waiting'
+     AND ${tasks.waitingOn} IN ('answer', 'approval') AND ${tasks.waitingForId} = ${personId}
+)`;
 
 export const PENDING_PER_SENDER_RECIPIENT = 3;
 export const PENDING_PER_RECIPIENT = 12;
@@ -200,6 +210,9 @@ export async function enqueueMessagePush(
   const admissions: Admission[] = [];
   for (const person of people) {
     if ((await newestNeedingMessage(tx, person, message.conversationId))?.id !== message.id) continue;
+    // A Task that waits on them rang for its question: a mention of them in it rings no more, nor brings back what they put off.
+    const [asked] = await tx.select({ yes: taskWaitsOnSql(person.id, message.conversationId) }).from(sql`(SELECT 1) AS one`);
+    if (asked?.yes === true) continue;
     // Something new needs them there: what they put off there comes back now, and this rings for itself.
     await bringBackForNews(tx, person.id, message.conversationId);
     const devices = await devicesOf(tx, person.id);

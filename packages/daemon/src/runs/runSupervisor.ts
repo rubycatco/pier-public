@@ -554,7 +554,10 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
       }),
       // The Run's own way to the server: its proxy and its token, as `pier` uses them.
       mcpEntry: (connection) => ({ name: connection, url: `${proxy.url}/api/mcp/${connection}`, headers: { authorization: `Bearer ${runToken}` } }),
-      systemPrompt: pierSystemPrompt(spec.currentHandle === undefined ? { handle: spec.handle } : { handle: spec.currentHandle, firstHandle: spec.handle }),
+      systemPrompt: pierSystemPrompt({
+        ...(spec.currentHandle === undefined ? { handle: spec.handle } : { handle: spec.currentHandle, firstHandle: spec.handle }),
+        inTask: spec.taskRef !== undefined,
+      }),
       // Always the agent's own directory, wherever the session works: the memory is the agent's, not the repository's.
       memory: memoryOf(spec.handle, spec.agentDir),
       guides,

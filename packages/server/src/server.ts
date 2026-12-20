@@ -32,6 +32,7 @@ import { createRunActivityRegistry } from "./runs/runActivity.ts";
 import { createWaitingWakesRegistry } from "./runs/waitingWakes.ts";
 import { createRunLogs } from "./runs/runLogs.ts";
 import { createSideQuestions } from "./runs/sideQuestions.ts";
+import { createPanels } from "./panels/service.ts";
 import { createRuntimeAccounts, type RuntimeAccounts } from "./runs/runtimeAccounts.ts";
 import { createRuntimeUsage } from "./runs/runtimeUsage.ts";
 import { startReleaseAnnouncement } from "./tasks/announceRelease.ts";
@@ -148,6 +149,19 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       if (frame.type === "bg:output") return background.answered(runnerId, frame);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
       if (frame.type === "task:prs" || frame.type === "task:pr_watch") return taskPrs.answered(runnerId, frame);
+      if (frame.type === "task:review_material") return panels.materialAnswered(runnerId, frame);
+      if (frame.type === "panel:event") {
+        panels.eventReported(runnerId, frame).catch((error: unknown) => {
+          console.error(`Recording panel event ${frame.panel_run_id} from runner ${runnerId} failed:`, error);
+        });
+        return;
+      }
+      if (frame.type === "panel:answer") {
+        panels.answered(runnerId, frame).catch((error: unknown) => {
+          console.error(`Recording panel answer ${frame.panel_run_id} from runner ${runnerId} failed:`, error);
+        });
+        return;
+      }
       if (frame.type === "run:side_answer") {
         sideQuestions.answered(runnerId, frame).catch((error: unknown) => {
           console.error(`Recording the side answer ${frame.request_id} of runner ${runnerId} failed:`, error);
@@ -175,6 +189,9 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
         taskPrs.ready(runnerId, frame.features);
         runtimeAccounts.ready(runnerId, frame.features);
         runLogs.ready(runnerId, frame.features);
+        panels.ready(runnerId, frame.features, frame.active_panel_run_ids).catch((error: unknown) => {
+          console.error(`Reconciling panels of runner ${runnerId} failed:`, error);
+        });
       }
       orchestrator.handleFrame(runnerId, frame).catch((error: unknown) => {
         console.error(`Handling ${frame.type} from runner ${runnerId} failed:`, error);
@@ -184,6 +201,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       background.disconnected(runnerId);
       runLogs.disconnected(runnerId);
       taskPrs.disconnected(runnerId);
+      panels.disconnected(runnerId);
       runtimeUsage.disconnected(runnerId);
       runtimeAccounts.disconnected(runnerId);
       // A daemon cut off by a restart sends its answers again to whichever server it reaches next (T-849).
@@ -259,6 +277,21 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     mcp: options.mcp,
     ...(options.orchestrator === undefined ? {} : { config: options.orchestrator }),
   });
+  const panels = createPanels({
+    db: options.db,
+    send: (runnerId, frame) => daemons.send(runnerId, frame),
+    isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
+    acceptsWork: (runnerId) => orchestrator.acceptsWork(runnerId),
+    taskPrs,
+    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
+    now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
+    onRunsChanged: () => browsers.runsChanged(),
+    onTasksChanged: () => browsers.tasksChanged(),
+    onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
+    onInboxChanged: (actorId) => browsers.inboxChanged(actorId),
+    onTaskWake: () => orchestrator.taskChanged(),
+    onTraced: tracesChanged,
+  });
   // What became of the Tasks' pull requests, said in their workrooms as the daemons that hold them read it, and sooner
   // when GitHub says something changed (github/webhook.ts). Started before the routes that ring it.
   const prWatch = startPrWatch({
@@ -270,6 +303,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       browsers.conversationUpdated(workroomId);
       if (wakes) orchestrator.taskChanged();
     },
+    onOpenPrs: (taskId, prs) => panels.reviewOpenPrs(taskId, prs),
     ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
   });
   const app = createApp({
@@ -292,6 +326,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       }
       browsers.tasksChanged();
       if (change.endedRun !== undefined) orchestrator.runEnded(change.endedRun);
+      if (change.stoppedPanelRuns !== undefined) panels.stopRuns(change.stoppedPanelRuns, "ended");
       orchestrator.taskChanged();
     },
     onDocChanged: (actorId, doc) => (doc === undefined ? browsers.docsChanged(actorId) : browsers.docChanged(doc)),
@@ -304,11 +339,13 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     onChannelRenamed: (conversationId) => browsers.channelRenamed(conversationId),
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
     onRunEnded: (run) => orchestrator.runEnded(run),
+    onRunsChanged: () => browsers.runsChanged(),
     // On a primary of several, what would change a machine is asked of the database first (T-849:26).
     background: confirmedBefore(background, ["stop"], primary?.confirm),
     runLogs,
     taskPrs,
     sideQuestions: confirmedBefore(sideQuestions, ["ask"], primary?.confirm),
+    panels: confirmedBefore(panels, ["discuss", "reviewTask"], primary?.confirm),
     runtimeUsage: confirmedBefore(runtimeUsage, ["redeem"], primary?.confirm),
     runtimeAccounts: confirmedBefore(runtimeAccounts, ["switchTo"], primary?.confirm),
     runActivity,
@@ -389,6 +426,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       await prWatch.stop();
       await stopPush?.();
       sideQuestions.close();
+      panels.close();
       runtimeAccounts.close();
       await Promise.all([daemons.close(), browsers.close()]);
       await orchestrator.stop();

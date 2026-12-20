@@ -1,0 +1,436 @@
+/** Samples of the Kit's lists, states, popups and marks (D-239 §1). */
+import { Menu } from "@base-ui/react/menu";
+import { Popover } from "@base-ui/react/popover";
+import { useRef, useState } from "react";
+
+import {
+  ActionBadge,
+  AgentTag,
+  ALERT,
+  Avatar,
+  ChannelIcon,
+  CHIP,
+  EMPTY_LIST,
+  Fact,
+  Facts,
+  Icon,
+  LINK,
+  LIST_PANEL,
+  OUTLINE_BUTTON,
+  PAGE_NOTICE,
+  PierMark,
+  PinIcon,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  REF,
+  RuntimeIcon,
+  TONE,
+  UnreadBadge,
+  UrgentLine,
+  Wordmark,
+  Working,
+} from "../ui/bits.tsx";
+import { MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../ui/kit.tsx";
+import type { KitSection } from "./KitSamples.tsx";
+
+const WHY = "The release is held until you approve the migration, and the next deploy window closes at 16:00 UTC.";
+
+/** A click does not focus a button in WebKit, so the dialog is told where the focus goes back to. */
+function DialogSample() {
+  const [open, setOpen] = useState(false);
+  const openerRef = useRef<HTMLButtonElement | null>(null);
+  return (
+    <>
+      <button ref={openerRef} type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className={OUTLINE_BUTTON}>
+        Rename…
+      </button>
+      <ModalDialog
+        open={open}
+        onClose={() => setOpen(false)}
+        finalFocus={() => (openerRef.current?.isConnected === true ? openerRef.current : true)}
+        title="Rename the Doc"
+        subtitle="Escape, the backdrop and Close all dismiss it; the focus goes back to Rename."
+        footer={
+          <div className="flex justify-end gap-2 border-t border-ink-200 px-4 py-3 dark:border-ink-700/80">
+            <button type="button" className={QUIET_BUTTON} onClick={() => setOpen(false)}>Cancel</button>
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => setOpen(false)}>Rename</button>
+          </div>
+        }
+      >
+        <p className="px-4 py-3 text-sm">The body scrolls; the footer stays in view.</p>
+      </ModalDialog>
+    </>
+  );
+}
+
+function PopoverSample() {
+  return (
+    <Popover.Root>
+      <Popover.Trigger className={OUTLINE_BUTTON}>Who has read it</Popover.Trigger>
+      <Popover.Portal>
+        <Popover.Positioner className="z-50 outline-none" sideOffset={4} align="start">
+          <Popover.Popup className={`${SURFACE} ${POP} w-64 p-3 text-sm`}>
+            <span className="flex items-center gap-2">
+              <Avatar handle="alice" agent={false} size="tiny" /> alice
+            </span>
+            <span className="mt-2 flex items-center gap-2">
+              <Avatar handle="bob" agent size="tiny" /> bob <AgentTag />
+            </span>
+          </Popover.Popup>
+        </Popover.Positioner>
+      </Popover.Portal>
+    </Popover.Root>
+  );
+}
+
+const ZONES = ["UTC", "Europe/London", "Asia/Shanghai"] as const;
+
+/** A menu of one's own on Base UI, as the time zone picker has: items take MENU_ITEM. */
+function MenuItemSample() {
+  const [zone, setZone] = useState<(typeof ZONES)[number]>("UTC");
+  return (
+    <Menu.Root>
+      <Menu.Trigger className={OUTLINE_BUTTON}>
+        <Icon name="clock" className="size-3.5" />
+        {zone}
+      </Menu.Trigger>
+      <Menu.Portal>
+        <Menu.Positioner className="z-50 outline-none" sideOffset={4} align="start">
+          <Menu.Popup className={`${SURFACE} ${POP} min-w-44 p-1`}>
+            {ZONES.map((choice) => (
+              <Menu.Item key={choice} onClick={() => setZone(choice)} className={MENU_ITEM}>
+                <span className="w-3.5 shrink-0 text-signal-600 dark:text-signal-400">{choice === zone && <Icon name="check" className="size-3.5" />}</span>
+                {choice}
+              </Menu.Item>
+            ))}
+          </Menu.Popup>
+        </Menu.Positioner>
+      </Menu.Portal>
+    </Menu.Root>
+  );
+}
+
+export const STATUS_SECTIONS: readonly KitSection[] = [
+  {
+    id: "lists",
+    title: "Lists and feedback",
+    samples: [
+      {
+        name: "LIST_PANEL",
+        from: "ui/bits.tsx",
+        use: "Rows on one panel, divided by hairlines. Give empty, loading and failed lists their own states below.",
+        code: `<ul className={LIST_PANEL}>\n  <li className="px-3 py-2">…</li>\n</ul>`,
+        sample: (
+          <ul className={`${LIST_PANEL} w-full`}>
+            {["Deploy notes", "Release checklist", "Postmortem: stalled builds"].map((title) => (
+              <li key={title} className="px-3 py-2 text-sm">{title}</li>
+            ))}
+          </ul>
+        ),
+      },
+      {
+        name: "EMPTY_LIST",
+        from: "ui/bits.tsx",
+        use: "What a list says when it has nothing, in its place.",
+        code: `<p className={EMPTY_LIST}>Nothing waits on you.</p>`,
+        sample: <p className={`${EMPTY_LIST} w-full`}>Nothing waits on you.</p>,
+      },
+      {
+        name: "PAGE_NOTICE",
+        from: "ui/bits.tsx",
+        use: "A whole page's state, centered: not found, no access, still loading.",
+        code: `<p className={PAGE_NOTICE}>This Doc was deleted.</p>`,
+        sample: <p className={PAGE_NOTICE}>This Doc was deleted or you cannot see it.</p>,
+      },
+      {
+        name: "ALERT",
+        from: "ui/bits.tsx",
+        use: "Why something failed, next to the form or list it is about. Keep the way to try again beside it.",
+        code: `<p role="alert" className={ALERT}>Could not save: {why}</p>`,
+        sample: (
+          <span className="flex flex-wrap items-center gap-2">
+            <span role="alert" className={ALERT}>Could not load the list: the server did not answer.</span>
+            <button type="button" className={OUTLINE_BUTTON}>Try again</button>
+          </span>
+        ),
+      },
+      {
+        name: "Facts",
+        from: "ui/bits.tsx",
+        use: "What is known about one thing, such as a Run, a computer or a decision: names and values in two columns. The names line up with no width given; a long name wraps at two fifths of the width, and values wrap beside it.",
+        code: `<Facts className="mt-2">\n  <Fact name="Ran">14:02 – 14:09 · 7 min</Fact>\n  {model !== null && <Fact name="Model">{model}</Fact>}\n</Facts>`,
+        sample: (
+          <Facts className="w-full">
+            <Fact name="Ran">14:02 – 14:09 · 7 min</Fact>
+            <Fact name="Spent">$0.42</Fact>
+            <Fact name="Tokens">1.2M in (980k cache read, 64k cache write) · 18k out</Fact>
+            <Fact name="Others waited on them">2 h 10 min · 1 still waiting</Fact>
+            <Fact name="deploy_window_closes_at_utc">16:00 UTC</Fact>
+            <Fact name="Where">build-mac · a-model-name-long-enough-to-wrap-on-a-phone-2026-12-01</Fact>
+          </Facts>
+        ),
+      },
+      {
+        name: "Fact",
+        from: "ui/bits.tsx",
+        use: "One name and its value in Facts. The value may hold a reference, a chip or a link; the name may be words or a colored legend.",
+        code: `<Fact name="Task"><span className={REF}>T-42</span></Fact>`,
+        sample: (
+          <Facts className="w-full">
+            <Fact name="Task">
+              <span className={REF}>T-42</span>
+            </Fact>
+            <Fact name="State">
+              <span className={`${CHIP} ${TONE.sea}`}>in progress</span>
+            </Fact>
+            <Fact name="Doc">
+              <a className={LINK} href="#Fact">
+                Release checklist
+              </a>
+            </Fact>
+            <Fact name={<span className="font-medium text-sky-700 dark:text-sky-400">Sent · 12</span>}>8 messages, 4 Tasks</Fact>
+          </Facts>
+        ),
+      },
+    ],
+  },
+  {
+    id: "state",
+    title: "State and counts",
+    samples: [
+      {
+        name: "UnreadBadge",
+        from: "ui/bits.tsx",
+        use: "How much is unread, red when it mentions the reader. Nothing when nothing is unread. `unit` where a bare number could mislead.",
+        code: `<UnreadBadge unread={{ count, capped, mentioned }} />`,
+        sample: (
+          <>
+            <UnreadBadge unread={{ count: 3, capped: false, mentioned: false }} />
+            <UnreadBadge unread={{ count: 2, capped: false, mentioned: true }} />
+            <UnreadBadge unread={{ count: 99, capped: true, mentioned: false }} />
+            <UnreadBadge unread={{ count: 5, capped: false, mentioned: false }} unit="new" />
+          </>
+        ),
+      },
+      {
+        name: "ActionBadge",
+        from: "ui/bits.tsx",
+        use: "What waits on the reader on Board or Docs: a count, or a quiet dot for activity that asks nothing.",
+        code: `<ActionBadge indicator={{ kind: "count", count: 2, capped: false }} />`,
+        sample: (
+          <>
+            <ActionBadge indicator={{ kind: "count", count: 2, capped: false }} />
+            <ActionBadge indicator={{ kind: "count", count: 9, capped: true }} />
+            <ActionBadge indicator={{ kind: "dot" }} />
+          </>
+        ),
+      },
+      {
+        name: "Working",
+        from: "ui/bits.tsx",
+        use: "An agent is working. The label is read out and shown on hover.",
+        code: `<Working label="bob is working" />`,
+        sample: <Working label="bob is working" />,
+      },
+      {
+        name: "CHIP",
+        from: "ui/bits.tsx",
+        use: "A word about state. Always with a TONE.",
+        code: `<span className={\`\${CHIP} \${TONE.sea}\`}>In progress</span>`,
+        sample: (
+          <>
+            <span className={`${CHIP} ${TONE.sea}`}>In progress</span>
+            <span className={`${CHIP} ${TONE.emerald}`}>Done</span>
+            <span className={`${CHIP} ${TONE.neutral}`}>Canceled</span>
+          </>
+        ),
+      },
+      {
+        name: "TONE",
+        from: "ui/bits.tsx",
+        use: "The few tones a CHIP comes in: sea for in motion, signal for what asks for attention.",
+        code: `TONE.neutral | TONE.signal | TONE.sea | TONE.amber | TONE.rose | TONE.emerald`,
+        sample: (
+          <>
+            {(Object.keys(TONE) as (keyof typeof TONE)[]).map((tone) => (
+              <span key={tone} className={`${CHIP} ${TONE[tone]}`}>{tone}</span>
+            ))}
+          </>
+        ),
+      },
+      {
+        name: "REF",
+        from: "ui/bits.tsx",
+        use: "A Task's or a Doc's number, like the plate on a berth.",
+        code: `<span className={REF}>T-42</span>`,
+        sample: (
+          <>
+            <span className={REF}>T-42</span>
+            <span className={REF}>D-239</span>
+          </>
+        ),
+      },
+      {
+        name: "UrgentLine",
+        from: "ui/bits.tsx",
+        use: "What an agent asked as urgent: the label and why. Only spans, so it fits inside a link. lines={1} or {2} clamps why; the page gives the margin.",
+        code: `{urgent !== null && <UrgentLine why={urgent} lines={compact ? 1 : 2} className="mt-1.5" />}`,
+        sample: (
+          <span className="flex w-full max-w-sm flex-col gap-3">
+            <UrgentLine why={WHY} lines={1} />
+            <UrgentLine why={WHY} lines={2} />
+            <UrgentLine why={WHY} />
+          </span>
+        ),
+      },
+    ],
+  },
+  {
+    id: "popups",
+    title: "Menus, dialogs and failures",
+    samples: [
+      {
+        name: "MoreMenu",
+        from: "ui/kit.tsx",
+        use: "What is less often wanted, behind a More button. handsOffFocus when the action opens a dialog or pane.",
+        code: `<MoreMenu label="More for D-239" actions={[{ label: "Copy link", onSelect: copy }]} />`,
+        sample: (
+          <MoreMenu
+            label="More for this sample"
+            actions={[
+              { label: "Copy link", onSelect: () => {} },
+              { label: "Move to folder…", onSelect: () => {} },
+              { label: "Delete", danger: true, onSelect: () => reportFailure("Could not delete the sample", "Samples cannot be deleted.") },
+            ]}
+          />
+        ),
+      },
+      {
+        name: "ModalDialog",
+        from: "ui/kit.tsx",
+        use: "A modal sheet. Give finalFocus the button that opened it; size medium or wide for figures or a timeline.",
+        code: `<ModalDialog open={open} onClose={close} finalFocus={() => openerRef.current ?? true}\n  title="Rename the Doc" footer={…}>…</ModalDialog>`,
+        sample: <DialogSample />,
+      },
+      {
+        name: "reportFailure",
+        from: "ui/kit.tsx",
+        use: "An action failed where no form can say so beside it: a toast at the top right.",
+        code: `reportFailure("Could not pin the message", why);`,
+        sample: (
+          <button type="button" className={OUTLINE_BUTTON} onClick={() => reportFailure("Could not pin the message", "The server did not answer. Try again.")}>
+            Fail an action
+          </button>
+        ),
+      },
+      {
+        name: "SURFACE",
+        from: "ui/kit.tsx",
+        use: "The surface of a popup of one's own on Base UI. Reach for Select, MoreMenu or ModalDialog first.",
+        code: `<Popover.Popup className={\`\${SURFACE} \${POP} w-64 p-3\`}>…</Popover.Popup>`,
+        sample: <PopoverSample />,
+      },
+      {
+        name: "POP",
+        from: "ui/kit.tsx",
+        use: "How every popup fades and settles in, and back out. Goes with SURFACE.",
+        code: `className={\`\${SURFACE} \${POP}\`}`,
+        sample: <PopoverSample />,
+      },
+      {
+        name: "MENU_ITEM",
+        from: "ui/kit.tsx",
+        use: "An item of a menu of one's own, highlighted by Base UI as the pointer or the arrow keys reach it.",
+        code: `<Menu.Item className={MENU_ITEM} onClick={choose}>UTC</Menu.Item>`,
+        sample: <MenuItemSample />,
+      },
+    ],
+  },
+  {
+    id: "marks",
+    title: "People, places and marks",
+    samples: [
+      {
+        name: "Avatar",
+        from: "ui/bits.tsx",
+        use: "People have round portraits and agents square ones. Pick the size; it is decorative, so name them in text.",
+        code: `<Avatar handle="ada" agent={false} size="small" />`,
+        sample: (
+          <>
+            <Avatar handle="ada" agent={false} size="small" />
+            <Avatar handle="alice" agent={false} size="normal" />
+            <Avatar handle="bob" agent size="small" />
+            <Avatar handle="bob" agent size="normal" />
+          </>
+        ),
+      },
+      {
+        name: "AgentTag",
+        from: "ui/bits.tsx",
+        use: "After a name, where it matters that an agent wrote or did it.",
+        code: `<AgentTag />`,
+        sample: (
+          <span className="flex items-center gap-1.5 text-sm font-medium">
+            bob <AgentTag />
+          </span>
+        ),
+      },
+      {
+        name: "ChannelIcon",
+        from: "ui/bits.tsx",
+        use: "A channel's visibility: # when the whole workspace can read it, a padlock when private.",
+        code: `<ChannelIcon kind={isPrivate ? "private" : "channel"} />`,
+        sample: (
+          <>
+            <span className="flex items-center gap-1 text-sm"><ChannelIcon kind="channel" />general</span>
+            <span className="flex items-center gap-1 text-sm"><ChannelIcon kind="private" />ops</span>
+          </>
+        ),
+      },
+      {
+        name: "RuntimeIcon",
+        from: "ui/bits.tsx",
+        use: "A runtime's own product icon, light and dark where the brand has both; a terminal for one Pier does not know.",
+        code: `<RuntimeIcon runtime={agent.runtime} />`,
+        sample: (
+          <>
+            <RuntimeIcon runtime="claude" title="claude" />
+            <RuntimeIcon runtime="codex" title="codex" />
+            <RuntimeIcon runtime="unknown" title="unknown" />
+          </>
+        ),
+      },
+      {
+        name: "PinIcon",
+        from: "ui/bits.tsx",
+        use: "A push pin: outlined when unpinned, filled when pinned.",
+        code: `<PinIcon pinned={pinned} />`,
+        sample: (
+          <>
+            <PinIcon />
+            <PinIcon pinned />
+          </>
+        ),
+      },
+      {
+        name: "Wordmark",
+        from: "ui/bits.tsx",
+        use: "Pier's name in pixels; clicking the beacon flashes PIER in Morse code.",
+        code: `<Wordmark />`,
+        sample: (
+          <>
+            <Wordmark />
+            <Wordmark large />
+          </>
+        ),
+      },
+      {
+        name: "PierMark",
+        from: "ui/bits.tsx",
+        use: "The lighthouse alone, where the name would not fit.",
+        code: `<PierMark className="size-6 text-brand" />`,
+        sample: <PierMark className="size-6.75 text-brand" />,
+      },
+    ],
+  },
+];

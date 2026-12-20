@@ -8,6 +8,7 @@ import { expect } from "vitest";
 
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor } from "../packages/server/src/db/testing.ts";
+import { acknowledgeDeliveries } from "../packages/server/src/runs/runLifecycle.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const IPHONE_USER_AGENT =
@@ -79,7 +80,7 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
     );
     rootSeq = root.message.conv_seq;
 
-    await apiCall(
+    const looping = await apiCall<{ message: { id: string; conv_seq: number } }>(
       "POST",
       `/api/conversations/${encodeURIComponent(channel)}/messages`,
       { content: `Looping in @${idleAgentHandle} for visibility.` },
@@ -92,12 +93,17 @@ describeWeb("UNIX finger / .plan member popover cards in WebKit (T-174)", () => 
       keel.token,
     );
 
-    // Have `sam` read the mention so it has no queued wake and reports `Idle`.
+    // Have `sam` read the mention, and a turn of its given it (reading alone settles nothing, T-1136), so it has no
+    // queued wake and reports `Idle`.
     await apiCall(
       "GET",
       `/api/conversations/${encodeURIComponent(channel)}/messages`,
       undefined,
       sam.token,
+    );
+    const seq = looping.message.conv_seq;
+    await database.db.transaction((tx) =>
+      acknowledgeDeliveries(tx, sam.id, { [workspace.channelId]: { delivered: seq, shown: [{ id: looping.message.id, delivery: seq }] } }, { markRead: true }),
     );
 
     await apiCall(

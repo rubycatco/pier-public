@@ -83,6 +83,11 @@ export const submitDocBodySchema: z.ZodType<SubmitDocBody> = z.strictObject({
     .optional(),
 });
 
+/** `GET /api/docs/:ref`: `version=n` gives that version's text instead of the latest. */
+export const docContentQuerySchema = z.strictObject({
+  version: z.string().regex(/^[1-9][0-9]{0,8}$/, "Name a version by its number, from 1.").transform(Number).optional(),
+});
+
 /** `GET /api/docs/:ref/comments`: `peek=true` leaves the caller's seen-comments cursor where it is. */
 export const listDocCommentsQuerySchema = z.strictObject({
   peek: z.enum(["true", "false"]).optional(),

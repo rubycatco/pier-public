@@ -1,14 +1,15 @@
 import { GitMerge, SlidersHorizontal } from "lucide-react";
-import type { Ref } from "react";
-import { COLLAB_HASH, navigateHash } from "../routes.ts";
+import type { RefObject } from "react";
 import type { BoardFocus } from "../tasks/board.ts";
 import { Icon, PRIMARY_BUTTON, PRESSED_BUTTON, QUIET_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { MoreMenu, type MenuAction } from "./kit.tsx";
 
 /**
- * Mark all read and Collab share the More menu on every screen. The phone menu also holds the release filter.
+ * Mark all read is in the More menu on every screen; the phone menu also holds the release filter. With neither, there
+ * is no More button, so when Mark all read was all it held, the keyboard's focus goes on to New Task beside it.
  */
-const PHONE_TARGET = "relative max-[360px]:gap-1 max-[360px]:px-1.5 max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
+const TAP_AREA = "relative max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
+const PHONE_TARGET = `max-[360px]:gap-1 max-[360px]:px-1.5 ${TAP_AREA}`;
 
 export function BoardHeaderActions({
   phone,
@@ -38,13 +39,25 @@ export function BoardHeaderActions({
   onMarkAllRead(): void;
   onFocus(next: BoardFocus): void;
   onNewTask(): void;
-  readonly newTaskButtonRef: Ref<HTMLButtonElement>;
+  readonly newTaskButtonRef: RefObject<HTMLButtonElement | null>;
 }) {
   const onlyMine = focus === "waiting_on_me";
   const onlyNotInBuild = focus === "not_in_build";
+  const reviewing = focus === "review";
   const menu: MenuAction[] = [];
-  if (hasUnreadTasks && !markingAllRead) menu.push({ label: "Mark all read", onSelect: onMarkAllRead });
-  menu.push({ label: "Collab", onSelect: () => navigateHash(COLLAB_HASH, "push") });
+  // Only the phone's release filter outlives Mark all read in the menu.
+  const lastInMenu = !(phone && (onlyNotInBuild || releaseTracked));
+  if (hasUnreadTasks && !markingAllRead) {
+    menu.push({
+      label: "Mark all read",
+      handsOffFocus: lastInMenu,
+      onSelect: () => {
+        onMarkAllRead();
+        // The menu goes as this renders, the item holding focus with it: focus New Task once it has gone.
+        if (lastInMenu) requestAnimationFrame(() => newTaskButtonRef.current?.focus());
+      },
+    });
+  }
   if (phone && onlyNotInBuild) {
     menu.push({ label: `Decisions${waitingCount > 0 ? ` (${waitingCount})` : ""}`, onSelect: () => onFocus("waiting_on_me") });
   } else if (phone && releaseTracked) {
@@ -58,12 +71,15 @@ export function BoardHeaderActions({
     <div className="ml-auto flex flex-wrap items-center justify-end gap-1.5 max-sm:gap-0.5 max-sm:min-h-11 max-sm:flex-nowrap @min-[50rem]:flex-1">
       {!(phone && onlyNotInBuild) && (
         <div className={`${SEGMENT_GROUP} decision-switch shrink-0 @min-[50rem]:mr-auto`} role="group" aria-label="Board view">
-          <button type="button" className={`${segmentClass(!onlyMine && !onlyNotInBuild)} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={!onlyMine && !onlyNotInBuild} onClick={() => onFocus("all")}>
+          <button type="button" className={`${segmentClass(focus === "all")} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={focus === "all"} onClick={() => onFocus("all")}>
             {phone ? "All" : "Overview"}
           </button>
           <button type="button" className={`${segmentClass(onlyMine)} ${PHONE_TARGET} max-sm:min-h-6.5`} aria-pressed={onlyMine} onClick={() => onFocus("waiting_on_me")}>
             {phone ? "For me" : "Decisions"}
             {waitingCount > 0 && <span className="font-semibold text-signal-700 tabular-nums dark:text-signal-300">{waitingCount}</span>}
+          </button>
+          <button type="button" title="GTD's weekly review: what is stuck, what waits long, what closed, and the Backlog" className={`${segmentClass(reviewing)} ${TAP_AREA} max-sm:min-h-6.5`} aria-pressed={reviewing} onClick={() => onFocus("review")}>
+            Review
           </button>
         </div>
       )}

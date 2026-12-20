@@ -35,6 +35,7 @@ import type { DbPool } from "../db/client.ts";
 import { runners, runs } from "../db/schema.ts";
 import { ForbiddenError, RunNotFoundError, RunnerUnavailableError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
+import { lookupPanelRunForLogs } from "../panels/panelView.ts";
 
 export interface RunLogs {
   /** The entries from number `after` on, or the newest ones. For the person Pier serves and admin agents. */
@@ -107,11 +108,12 @@ export function createRunLogs({
       }
       const noSuchRun = new RunNotFoundError(runId, `No Run ${runId}.`);
       if (!isUuid(runId)) throw noSuchRun;
-      const [run] = await db
+      const [directRun] = await db
         .select({ runnerId: runs.runnerId, runnerName: runners.name })
         .from(runs)
         .innerJoin(runners, eq(runners.id, runs.runnerId))
         .where(eq(runs.id, runId.toLowerCase()));
+      const run = directRun ?? (await lookupPanelRunForLogs(db, actor, runId));
       if (run === undefined) throw noSuchRun;
 
       const requestId = randomUUID();

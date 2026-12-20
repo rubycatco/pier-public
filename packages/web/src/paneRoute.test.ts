@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { detailHash, managePaneHash, paneHref, paneRoute } from "./paneRoute.ts";
+import { detailHash, managePaneHash, paneHref, paneRoute, samePaneSource } from "./paneRoute.ts";
 
 describe("Workspace pane links", () => {
   const id = "db0bd255-3a54-44fa-aea3-b652967eaa17";
@@ -24,6 +24,29 @@ describe("Workspace pane links", () => {
     expect(paneRoute("#/board?outcome=D-82&task=T-8")).toMatchObject({ base: "#/board?outcome=D-82", open: true, task: "T-8" });
     expect(paneHref("#/board?by=work", "#/t/T-8")).toBe("#/board?by=work&task=T-8");
     expect(paneRoute("#/board?by=work&task=T-8")).toMatchObject({ base: "#/board?by=work", open: true, task: "T-8" });
+  });
+
+  it("keeps the Threads page's All under a Task or a thread, and back when it closes (T-1241)", () => {
+    const all = "#/threads?view=all";
+    expect(paneHref(all, "#/t/T-42")).toBe(`${all}&task=T-42`);
+    expect(paneRoute(`${all}&task=T-42`)).toMatchObject({ base: all, open: true, task: "T-42" });
+    expect(paneRoute(`#/threads?task=T-42&view=all`)).toMatchObject({ base: all, task: "T-42" });
+    // From a Task to a thread and back to a Task: All throughout.
+    const thread = paneHref(paneRoute(`${all}&task=T-42`).base, "#/c/general%3A3?m=2")!;
+    expect(paneRoute(thread)).toMatchObject({ base: all, detail: { target: "#general:3", message: 2 } });
+    expect(paneRoute(paneHref(paneRoute(thread).base, "#/t/T-7")!)).toMatchObject({ base: all, task: "T-7" });
+    // Unread is unchanged, and so is Activity.
+    expect(paneRoute("#/threads?task=T-42").base).toBe("#/threads");
+    expect(paneRoute("#/activity?kind=thread&task=T-42").base).toBe("#/activity");
+  });
+
+  it("keeps how the pane is shown while the Threads page goes between Unread and All, and nowhere else (T-1241)", () => {
+    expect(samePaneSource("#/threads", "#/threads?view=all")).toBe(true);
+    expect(samePaneSource("#/threads?view=all", "#/threads")).toBe(true);
+    expect(samePaneSource("#/board", "#/board")).toBe(true);
+    expect(samePaneSource("#/threads", "#/activity")).toBe(false);
+    expect(samePaneSource("#/board", "#/board?home=general")).toBe(false);
+    expect(samePaneSource("#/c/general", "#/c/ops")).toBe(false);
   });
 
   it("recovers the source and the destination section or reply after a reload", () => {

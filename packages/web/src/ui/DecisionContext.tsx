@@ -55,7 +55,7 @@ function RequestCard({ task }: { readonly task: TaskDto }) {
       </p>
       {task.waiting_note !== null && (
         <div className="request-prose mt-2 text-[15px]">
-          <Markdown text={task.waiting_note} tldr />
+          <Markdown chat text={task.waiting_note} tldr />
         </div>
       )}
     </div>

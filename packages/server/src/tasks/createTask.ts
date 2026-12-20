@@ -11,7 +11,7 @@
  */
 import { and, eq } from "drizzle-orm";
 
-import { OUTCOME_LABEL, taskRef, type CreateTaskBody } from "@pier/shared/protocol";
+import { OUTCOME_LABEL, TASK_REVIEW_LABEL, taskRef, type CreateTaskBody } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { actorsWhoSee, findConversation, findHome, homeOfRun, parseTarget } from "../conversations/access.ts";
@@ -23,6 +23,7 @@ import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestErr
 import { appendMessage } from "../messages/appendMessage.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { refuseArchivedAgents } from "../actors/agentArchive.ts";
+import { checkReviewLabelPermission } from "../panels/panelView.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
 import { addDependencies, lockDependencyGraph } from "./dependencies.ts";
@@ -87,6 +88,13 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
   const asked = source === undefined ? body.labels : labelsFromDoc(source, body.labels);
   const inherited = await outcomeToInherit(tx, creator.id, run?.taskId, homeId, asked);
   const labels = Object.fromEntries(Object.entries(asked ?? {}).filter((entry): entry is [string, string] => entry[1] !== null));
+  checkReviewLabelPermission({
+    actor: creator,
+    nextReviewLabel: labels[TASK_REVIEW_LABEL],
+    previousReviewLabel: undefined,
+    allowedForAgent: false,
+    taskDisplay: "a new Task",
+  });
   // The Doc's row after the Run's, as any change to a Doc takes it, and before anything else this locks.
   const link = source === undefined || body.from_doc?.quote === undefined ? undefined : await docLinkFor(tx, creator, source, body.from_doc.quote);
 

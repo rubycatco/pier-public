@@ -10,6 +10,7 @@ import type { Hono } from "hono";
 import {
   createDocBodySchema,
   createDocCommentBodySchema,
+  docContentQuerySchema,
   editDocBodySchema,
   listDocCommentsQuerySchema,
   listDocsQuerySchema,
@@ -48,6 +49,7 @@ import { reviewWaitingAction } from "../tasks/waitingActionReview.ts";
 import { createComment, getCommentChange, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
 import type { ChangedDoc } from "../docs/docLock.ts";
 import { getDoc, getDocContent, listDocs } from "../docs/docView.ts";
+import { markDocShown } from "../docs/versionsShown.ts";
 import {
   discardDocPublicationDraft,
   getDocPublicationState,
@@ -99,7 +101,12 @@ export function serveDocs(
     return c.json(response, 201);
   });
 
-  app.get("/api/docs/:ref", async (c) => c.json(await getDocContent(db, c.var.actor.id, c.req.param("ref"))));
+  app.get("/api/docs/:ref", async (c) => {
+    const { version } = valid(parseWith(docContentQuerySchema, c.req.query()));
+    // Like a quoted passage's change, an earlier version is for the owner's comparison on the page, not for agents.
+    if (version !== undefined) requireOwnerWebSession(c.var.actor, "Only the signed-in owner can compare earlier versions of a Doc.");
+    return c.json(await getDocContent(db, c.var.actor.id, c.req.param("ref"), version));
+  });
 
   app.post("/api/docs/:ref/edits", async (c) => {
     const body = valid(parseWith(editDocBodySchema, await jsonBody(c.req)));
@@ -150,9 +157,9 @@ export function serveDocs(
         ? (rawSeenStatus as DocStatus)
         : undefined;
     let readAdvanced = false;
-    const response: DocCommentsResponse = await db.transaction((tx) => {
+    const response: DocCommentsResponse = await db.transaction(async (tx) => {
       readAdvanced = false;
-      return listComments(tx, c.var.actor, c.req.param("ref"), {
+      const listed = await listComments(tx, c.var.actor, c.req.param("ref"), {
         peek: query.peek === "true",
         seenVersion,
         seenStatus,
@@ -160,6 +167,11 @@ export function serveDocs(
           readAdvanced = true;
         },
       });
+      // `pier doc show` fetches the comments of the whole Doc it shows, and says which version and status that was.
+      if (c.var.actor.kind === "agent" && query.peek !== "true" && seenVersion !== undefined) {
+        await markDocShown(tx, c.var.actor.id, c.req.param("ref"), { version: seenVersion, status: seenStatus });
+      }
+      return listed;
     });
     if (readAdvanced && c.var.actor.kind === "human") onInboxChanged?.(c.var.actor.id);
     return c.json(response);

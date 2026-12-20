@@ -438,6 +438,7 @@ export async function watchPullRequests(request: Pick<TaskPrWatchRequestFrame, "
             url: node.url,
             state,
             head: node.headRefOid.toLowerCase(),
+            ...(node.baseRefName === undefined || node.baseRefName === "" ? {} : { base_ref: node.baseRefName }),
             ...(state === "merged" && merge !== undefined && SHA.test(merge) ? { merge_commit: merge } : {}),
             ...(state === "open"
               ? { ...sameHead(details.get(node.number), node.headRefOid.toLowerCase()), ...feedbackToSay(details.get(node.number), made, said, signers) }

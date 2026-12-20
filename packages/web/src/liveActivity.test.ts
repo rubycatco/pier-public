@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { InboxEntry, InboxResponse, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
+import type { InboxEntry, InboxRequest, InboxResponse, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
 
 import { DEFAULT_ACTIVITY_FILTER, filterActivityRows, groupActivityRows, isMentionRequest } from "./activityFeed.ts";
 import { buildActivityRows, canConfirmNoRequests, countRequests } from "./liveActivity.ts";
@@ -38,7 +38,37 @@ describe("the live Activity overview", () => {
     expect(canConfirmNoRequests({ entries: [history] })).toBe(true);
     expect(canConfirmNoRequests({ entries: [], docs: summary })).toBe(false);
     expect(canConfirmNoRequests({ entries: [], board: summary })).toBe(false);
-    expect(canConfirmNoRequests({ entries: Array.from({ length: 200 }, () => history) })).toBe(false);
+    // Past 200 entries the server lists every other conversation that needs the reader, up to 100 more (T-1186).
+    expect(canConfirmNoRequests({ entries: Array.from({ length: 200 }, () => history) })).toBe(true);
+    expect(canConfirmNoRequests({ entries: Array.from({ length: 100 }, () => ({ ...history, needs_me: true })) })).toBe(false);
+  });
+
+  it("lists each request in a message that waits for the reader, read or not, beside a mention in the same thread (T-1186)", () => {
+    const thread = { id: "thread", target: "#general:3", kind: "thread", name: null } as const;
+    const asked = {
+      id: "ask-1", conversation_id: "thread", conv_seq: 5, sender_handle: "max", created_at: "2026-12-12T12:00:00Z",
+      content: "Create agent @keel:\n- runtime: codex",
+    } as InboxRequest["message"];
+    const mention: InboxEntry = {
+      conversation: thread, unread: 1, mentioned: true, unread_capped: false, last_chat_at: "2026-12-12T13:00:00Z", needs_me: true,
+      needs_me_message: { seq: 7, sender_handle: "scout", kind: "chat", text: "@owner and one more thing", created_at: "2026-12-12T13:00:00Z" },
+    };
+    const requests: InboxRequest[] = [
+      { message: asked, target: "#general:3", counted_unread: false },
+      { message: { ...asked, id: "ask-2", conversation_id: "dm", conv_seq: 2, content: "Delete agent @lark" }, target: "@max", counted_unread: false, later_until: "2026-12-13T00:00:00Z" },
+    ];
+    const rows = buildActivityRows({ ...inputs, pages: [], work: { ...work, open: [], wakes: [], inbox: [mention], requests } });
+    const waiting = rows.filter((row) => row.group === "requests");
+    expect(waiting.map((row) => [row.target, row.needing?.text, row.needing?.approval === true, row.href])).toEqual([
+      ["#general:3", "@owner and one more thing", false, "#/c/general%3A3?m=7"],
+      ["#general:3", "Create agent @keel", true, "#/c/general%3A3?m=5"],
+    ]);
+    expect(waiting.every(isMentionRequest)).toBe(true);
+    expect(waiting[1]?.laterTarget).toEqual({ conversationId: "thread", seq: 5 });
+    // Put off, it is under Later, out of the count, until when the reader chose.
+    expect(rows.filter((row) => row.group === "later").map((row) => [row.target, row.later])).toEqual([["@max", "2026-12-13T00:00:00Z"]]);
+    expect(countRequests(rows, "all")).toBe(2);
+    expect(countRequests(rows, "thread")).toBe(2);
   });
 
   it("shows the local check-in and elapsed wait, and places a working Task by time, not by its status", () => {

@@ -1,4 +1,4 @@
-import type { ConversationKind, InboxEntry, InboxResponse } from "@pier/shared/protocol";
+import type { ConversationKind, InboxEntry, InboxRequest, InboxResponse } from "@pier/shared/protocol";
 import { describe, expect, it } from "vitest";
 
 import {
@@ -24,6 +24,17 @@ function entry(
     unread_capped: overrides.unread_capped ?? false,
     mentioned: overrides.mentioned ?? false,
     last_chat_at: "2026-12-09T12:00:00.000Z",
+  };
+}
+
+function needing(kind: ConversationKind): InboxEntry {
+  return { ...entry(kind), needs_me: true, needs_me_message: { sender_handle: "keel", kind: "chat", text: "@ada look", seq: 3, created_at: "2026-12-09T12:00:00.000Z" } };
+}
+
+function request(laterUntil?: string): InboxRequest {
+  return {
+    message: { id: "m1", conversation_id: "thread-1" } as InboxRequest["message"], target: "#general:2", counted_unread: false,
+    ...(laterUntil === undefined ? {} : { later_until: laterUntil }),
   };
 }
 
@@ -122,70 +133,29 @@ describe("dynamic beacon favicon", () => {
     expect(deriveBeaconFaviconState({ inbox: routineInbox, runs: [{ status: "running" }] })).toBe("working");
     expect(deriveBeaconFaviconState({ inbox: routineInbox, runs: [{ status: "starting" }] })).toBe("working");
 
-    // Unread direct mention overrides active runs.
-    expect(
-      deriveBeaconFaviconState({
-        inbox: { ...routineInbox, entries: [entry("channel", { unread: 1, mentioned: true })] },
-        runs: [{ status: "running" }],
-      }),
-    ).toBe("attention");
+    // What waits on the reader, as the title counts it (T-1186), overrides active runs: a mention or a DM that needs them.
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, entries: [needing("channel")] }, runs: [{ status: "running" }] })).toBe("attention");
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, entries: [needing("dm")] }, runs: [] })).toBe("attention");
+    // A request in a message, read or not, until decided; not while put off.
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, requests: [request()] }, runs: [] })).toBe("attention");
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, requests: [request("2026-12-10T12:00:00.000Z")] }, runs: [] })).toBe("quiet");
+    // A Task waiting on the reader, from the server's summary; capped counts too.
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, board: { needs_me: 1, needs_me_capped: false, has_unread: true } }, runs: [] })).toBe("attention");
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, docs: { needs_me: 99, needs_me_capped: true, has_unread: true } }, runs: [] })).toBe("attention");
 
-    // Unread mention in a followed thread beyond the entries slice triggers attention.
+    // Unread mentions and DMs that no longer need the reader (put off, or nothing new for them) are routine.
+    expect(deriveBeaconFaviconState({ inbox: { ...routineInbox, entries: [entry("dm"), entry("channel", { mentioned: true })] }, runs: [] })).toBe("quiet");
     expect(
-      deriveBeaconFaviconState({
-        inbox: { ...routineInbox, threads: { unread: 1, unread_capped: false, mentioned: true } },
-        runs: [],
-      }),
-    ).toBe("attention");
-
-    // Unread DM triggers attention even without an explicit `@mention`.
-    expect(
-      deriveBeaconFaviconState({
-        inbox: { ...routineInbox, entries: [entry("dm", { unread: 1, mentioned: false })] },
-        runs: [],
-      }),
-    ).toBe("attention");
-
-    // Unread DM thread (`@max:12`) triggers attention just like a DM main-stream reply, even without `@mention`.
-    expect(
-      deriveBeaconFaviconState({
-        inbox: {
-          ...routineInbox,
-          entries: [
-            {
-              conversation: { id: "dm-thread-1", kind: "thread", name: null, target: "@max:12" },
-              unread: 1,
-              unread_capped: false,
-              mentioned: false,
-              last_chat_at: "2026-12-09T12:00:00.000Z",
-            },
-          ],
-        },
-        runs: [{ status: "running" }],
-      }),
-    ).toBe("attention");
-
-    // A `Waiting on me` Task (from inbox board summary or direct waiting-on-me query) triggers attention.
-    expect(
-      deriveBeaconFaviconState({
-        inbox: { ...routineInbox, board: { needs_me: 1, needs_me_capped: false, has_unread: true } },
-        runs: [],
-      }),
-    ).toBe("attention");
-    expect(
-      deriveBeaconFaviconState({
-        inbox: routineInbox,
-        runs: [],
-        waitingOnMeTasks: [{ status: "waiting", waiting_on: "approval" }],
-      }),
-    ).toBe("attention");
-    expect(
-      deriveBeaconFaviconState({
-        inbox: routineInbox,
-        runs: [],
-        waitingOnMeTasks: [{ status: "waiting", waiting_on: "external" }],
-      }),
+      deriveBeaconFaviconState({ inbox: { ...routineInbox, entries: [{ ...needing("dm"), later_until: "2026-12-10T12:00:00.000Z" }] }, runs: [] }),
     ).toBe("quiet");
+    // The inbox's summary decides once loaded: the Task list is only for before it.
+    const waits = [{ status: "waiting", waiting_on: "approval", waiting_later_until: null }] as const;
+    expect(deriveBeaconFaviconState({ inbox: routineInbox, runs: [], waitingOnMeTasks: waits })).toBe("quiet");
+    expect(deriveBeaconFaviconState({ inbox: undefined, runs: [], waitingOnMeTasks: waits })).toBe("attention");
+    expect(
+      deriveBeaconFaviconState({ inbox: undefined, runs: [], waitingOnMeTasks: [{ ...waits[0], waiting_later_until: "2026-12-10T12:00:00.000Z" }] }),
+    ).toBe("quiet");
+    expect(deriveBeaconFaviconState({ inbox: undefined, runs: [], waitingOnMeTasks: [{ status: "waiting", waiting_on: "external" }] })).toBe("quiet");
   });
 
   it("updates <link rel=icon> without redundant writes and restores /favicon.svg cleanly", () => {

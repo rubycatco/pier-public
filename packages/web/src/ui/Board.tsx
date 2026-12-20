@@ -30,6 +30,7 @@ import {
   type HomeFilterValue,
 } from "../tasks/board.ts";
 import { BOOKMARK_COLUMNS, columnHolding, foldedTaskCount, isBookmarkColumn, layOutBoard } from "../tasks/boardBookmarks.ts";
+import { boardDependencies } from "../tasks/boardDependencies.ts";
 import { boardBackground } from "../tasks/boardBackground.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
@@ -61,7 +62,7 @@ import { ballOf } from "../tasks/ball.ts";
 import { allCards, byWork as workRows } from "../tasks/byWork.ts";
 import { arrangeDesk, deskOrder, emptyRequestNote, groupByWork } from "../tasks/desk.ts";
 import { useLiveWork } from "./useLiveWork.ts";
-import { useBoardMedia } from "./useBoardMedia.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
 import { useBoardPaneScroll } from "./useBoardPaneScroll.ts";
 import { NewTaskDialog } from "./NewTaskDialog.tsx";
 import { usePageIntent } from "./pageIntents.ts";
@@ -70,6 +71,7 @@ import "./boardDesktop.css";
 import "./boardViews.css";
 import { boardDecisions, decisionCursor, type DecisionCursor } from "../tasks/boardDecisions.ts";
 import { boardOverview } from "../tasks/boardOverview.ts";
+import { boardReview } from "../tasks/boardReview.ts";
 
 const BOARD_FILTER =
   "max-w-full rounded-md px-1.5 py-1 text-xs font-medium text-ink-600 max-[375px]:gap-1 max-[375px]:px-1 hover:bg-ink-100 max-sm:border-ink-200 max-sm:bg-ink-50 max-sm:flex-1 sm:border-transparent sm:pl-0 sm:pr-3 dark:text-ink-300 dark:hover:bg-ink-800 dark:max-sm:border-ink-700 dark:max-sm:bg-ink-900";
@@ -100,7 +102,7 @@ export function Board({
   // A channel's Board (T-913) shows its Tasks whatever Home the dropdown last chose.
   const homeFilter: HomeFilterValue = home ?? homeChoice;
 
-  const phone = useBoardMedia("(width < 40rem)");
+  const phone = useMediaQuery("(width < 40rem)");
   const [revealFilters, setRevealFilters] = useState(false);
   const openTaskRef = taskRef?.toUpperCase();
   const { open: hasRightPane, show } = usePane();
@@ -145,6 +147,7 @@ export function Board({
   const outcomeTasks = useOutcomeTasks(outcome ?? "", outcome !== undefined);
   const onlyMine = outcome === undefined && !byWork && effectiveFocus === "waiting_on_me";
   const onlyNotInBuild = outcome === undefined && !byWork && effectiveFocus === "not_in_build";
+  const onlyReview = outcome === undefined && !byWork && effectiveFocus === "review";
   const failure = open.error ?? closed.error ?? (onlyNotInBuild ? undeployed.error : null) ?? (outcome === undefined ? null : outcomeTasks.error);
 
   const everyOpenTask = sources.open;
@@ -168,9 +171,14 @@ export function Board({
     }
     return list;
   }, [allOpenTasks, docTitles, me.handle, outcome, byWork]);
+  // Keep the progress line, list and diagram on the same channel scope.
+  const scopedTasks = useMemo(() => {
+    const tasks = outcomeTasks.data?.tasks;
+    return home === undefined ? tasks : tasks?.filter((task) => task.home?.target === home);
+  }, [home, outcomeTasks.data]);
   const outcomeProgress = useMemo(
-    () => (outcome === undefined || outcomeTasks.data === undefined ? undefined : outcomeSummary(outcomeTasks.data.tasks, me.handle, outcomeTasks.data.truncated === true)),
-    [outcome, outcomeTasks.data, me.handle],
+    () => scopedTasks && outcomeSummary(scopedTasks, me.handle, outcomeTasks.data?.truncated === true),
+    [scopedTasks, outcomeTasks.data, me.handle],
   );
   const chooseOutcome = (next: string): void => navigateHash(hashForBoard(openTaskRef, next === "all" ? undefined : next, home));
 
@@ -224,12 +232,10 @@ export function Board({
     // By work (D-166 ③) is the desk with its lines grouped by the Doc of their work: every open Task, whatever the filters say.
     if (byWork) return arrangeBoard({ ...sources, open: allOpenTasks, closed: [], now: minute });
     if (outcome !== undefined) {
-      if (outcomeTasks.data === undefined) return undefined;
+      if (scopedTasks === undefined) return undefined;
       const ofIt = (task: { readonly labels: Readonly<Record<string, string>> }) => outcomeOf(task.labels) === outcome;
-      // On a channel's Board (T-913) only the Doc's Tasks whose Home is the channel.
-      const itsTasks = home === undefined ? outcomeTasks.data.tasks : outcomeTasks.data.tasks.filter((task) => task.home?.target === home);
-      const closedOfIt = itsTasks.filter((task) => task.status === "done" || task.status === "canceled");
-      const openOfIt = itsTasks.filter((task) => task.status !== "done" && task.status !== "canceled");
+      const closedOfIt = scopedTasks.filter((task) => task.status === "done" || task.status === "canceled");
+      const openOfIt = scopedTasks.filter((task) => task.status !== "done" && task.status !== "canceled");
       // The Board's own open list first, as live as it is; then any of the Doc's it did not reach.
       return arrangeBoard({ ...sources, open: mergeTasksById(allOpenTasks.filter(ofIt), openOfIt), closed: closedOfIt, now: minute });
     }
@@ -241,13 +247,14 @@ export function Board({
       matchesBoardFilters(task, filters),
     );
     return arrangeBoard({ ...sources, open: sourceOpen, closed: sourceClosed, now: minute });
-  }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, homeFilter, home, outcome, outcomeTasks.data, byWork]);
+  }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waitingOnMe, undeployedTasks, assignee, homeFilter, outcome, scopedTasks, byWork]);
 
   // The overview keeps Backlog and Closed in tabs. A single Doc or work group can show them directly.
   const tabbed = outcome === undefined && !byWork && effectiveFocus === "all";
   const bookmarks = useBoardBookmarks({ actorId: me.id, escapable: tabbed && !hasRightPane });
   const { wide, out, reveal } = bookmarks;
   const layout = useMemo(() => (columns === undefined || !tabbed ? undefined : layOutBoard(columns, effectiveFocus, { wide, out })), [columns, tabbed, effectiveFocus, wide, out]);
+  const closedTruncated = closed.data?.truncated === true;
   // The desk puts requests before all other work (T-1013, T-1028).
   const desk = useMemo(() => {
     if (columns === undefined) return undefined;
@@ -260,7 +267,7 @@ export function Board({
     // Pulled out by hand on All work; on one Doc's work and Not in this build, whatever of them holds a Task.
     const pulledOut = tabbed
       ? [...out].flatMap((id) => columns.find((column) => column.id === id && isBookmarkColumn(id)) ?? [])
-      : byWork || onlyMine ? []
+      : byWork || onlyMine || onlyReview ? []
       : onlyNotInBuild ? columns.filter(({ id }) => id === "closed")
       : columns.filter(({ id, cards }) => (id === "todo" || isBookmarkColumn(id)) && cards.length > 0);
     // Without the toolbar's tabs (a narrow screen), the folded ones are offered under the work.
@@ -269,8 +276,9 @@ export function Board({
     const work = byWork ? groupByWork(arranged, columns, workRows(allCards(columns), { now, zone: displayTimeZone }).rows, ballFor) : undefined;
     const overview = tabbed ? boardOverview(arranged, columns.find(({ id }) => id === "todo")?.cards ?? [],
       home === undefined ? inbox : undefined, ballFor, { now, zone: displayTimeZone, runOf: (card) => describeTaskActivity(card.task, runs, now) }) : undefined;
-    return { desk: arranged, ballFor, pulledOut, folded, work, overview };
-  }, [columns, now, runs, displayTimeZone, out, wide, tabbed, byWork, onlyMine, onlyNotInBuild, waitingRequests, outcome, inbox, home]);
+    const review = onlyReview ? boardReview(arranged, columns, ballFor, { now, me: me.handle, closedCapped: closedTruncated ? CLOSED_TASKS_FETCHED : undefined }) : undefined;
+    return { desk: arranged, ballFor, pulledOut, folded, work, overview, review };
+  }, [columns, now, runs, displayTimeZone, out, wide, tabbed, byWork, onlyMine, onlyNotInBuild, onlyReview, closedTruncated, me.handle, waitingRequests, outcome, inbox, home]);
   const items = useMemo(() => desk ? boardDecisions(desk.desk) : [], [desk]);
   const [last, setLast] = useState<DecisionCursor>();
   const cursor = decisionCursor(items, last);
@@ -281,7 +289,7 @@ export function Board({
   };
   const background = useMemo(() => {
     const entries = live.data?.background;
-    if (columns === undefined || !entries?.length || live.isError || onlyMine || onlyNotInBuild) return undefined;
+    if (columns === undefined || !entries?.length || live.isError || onlyMine || onlyNotInBuild || onlyReview) return undefined;
     // By work and one Doc ignore the dropdowns. A channel's Board always keeps its Home.
     const scope = home ?? (byWork || outcome !== undefined ? "all" : homeFilter);
     const homeId = scope === "all" ? undefined : scope === "none" ? null : channels.find((channel) => channel.target === scope)?.id;
@@ -290,19 +298,31 @@ export function Board({
       homeId,
       taskRefs: outcome !== undefined || (!byWork && assignee !== "all") ? new Set(allCards(columns).map(({ task }) => task.ref)) : undefined,
     });
-  }, [columns, live.data, live.isError, onlyMine, onlyNotInBuild, home, homeFilter, byWork, outcome, channels, now, assignee]);
+  }, [columns, live.data, live.isError, onlyMine, onlyNotInBuild, onlyReview, home, homeFilter, byWork, outcome, channels, now, assignee]);
+  // One Doc's work always opens as a list. Its Task pane can open and close without losing the diagram.
+  const [dependencyDoc, setDependencyDoc] = useState<string>();
+  if (dependencyDoc !== undefined && dependencyDoc !== outcome) setDependencyDoc(undefined);
+  const dependencies = useMemo(
+    () => outcome !== undefined && outcome === dependencyDoc && columns ? boardDependencies(allCards(columns), everyOpenTask) : undefined,
+    [columns, everyOpenTask, outcome, dependencyDoc],
+  );
   // What the keys step through: the desk is one list, top to bottom.
   const displayedColumns = useMemo(
     () => {
       if (!desk) return undefined;
+      if (dependencies) {
+        const rest = dependencies.nodes.filter(({ request }) => !request).map(({ card }) => card);
+        return [{ cards: [...desk.desk.requests, ...rest] }];
+      }
       if (desk.overview) {
         const lines = desk.overview.flatMap(({ rows }) => rows.map(({ card }) => card));
         return [{ cards: [...lines, ...desk.pulledOut.flatMap(({ cards }) => cards)] }];
       }
+      if (desk.review) return [{ cards: desk.review.sections.flatMap(({ rows }) => rows.map(({ card }) => card)) }];
       if (desk.work) return [{ cards: [...desk.desk.requests, ...desk.work.flatMap(({ lines }) => lines.map(({ card }) => card))] }];
       return [{ cards: deskOrder(desk.desk, desk.pulledOut) }];
     },
-    [desk],
+    [desk, dependencies],
   );
   // The open Task's column shows, found where the Board put it; once per Task and column, so folding it by hand sticks.
   const openHolding = columns === undefined || openTaskRef === undefined ? undefined : columnHolding(columns, openTaskRef);
@@ -338,7 +358,8 @@ export function Board({
     const card = ref === undefined ? undefined : cardElements.current.get(ref.toUpperCase());
     if (scroller === null || scroller.clientHeight === 0 || card === undefined) return false;
     card.focus({ preventScroll: true });
-    card.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // The whole line: in an Upcoming card what comes next and who has it are under the title (T-1336).
+    (card.closest("li") ?? card).scrollIntoView({ block: "nearest", inline: "nearest" });
     return true;
   }, []);
 
@@ -450,7 +471,7 @@ export function Board({
   const filtersOn = hasDropdownFilters || byWork || outcome !== undefined;
   const showFilters = !phone || filtersOn || revealFilters;
   const waitingCount = waitingOnMe.filter((task) => task.waiting_later_until == null).length + waitingRequests.length;
-  // The owner's figures for today (T-1192) sit above all work, not over one channel's, one Doc's, a focus or a filter,
+  // The owner's figures for today (T-1192) sit beside all work, not one channel's, one Doc's, a focus or a filter,
   // whose sections would not add up to them.
   const figures = useBoardMetrics(home === undefined && tabbed && !hasDropdownFilters);
   const showClosed = () => {
@@ -570,7 +591,7 @@ export function Board({
                 <button type="button" className="underline underline-offset-2" onClick={() => chooseOutcome("all")}>Show all work</button>
               </div>
             )}
-            {open.data?.truncated === true && (
+            {outcome === undefined && open.data?.truncated === true && (
               <p className="px-3 pb-2 text-xs text-ink-500 sm:px-4">Only the {open.data.tasks.length} newest open Tasks are shown.</p>
             )}
           </header>
@@ -583,14 +604,22 @@ export function Board({
           {desk !== undefined && closed.data !== undefined ? (
             <TaskSidebarContext value={openCardFromClick}>
               <BoardDesk
-                metrics={figures && <BoardMetrics figures={figures} waiting={waitingFigure(waitingOnMe, waitingRequests, now)} onShowClosed={showClosed} />}
+                metrics={figures && <BoardMetrics figures={figures} onShowClosed={showClosed} />}
+                oldest={figures && waitingFigure(waitingOnMe, waitingRequests, now)}
                 overview={desk.overview}
+                review={desk.review}
                 decisions={{ items, cursor, select }}
                 background={background}
                 phone={phone}
                 requestNote={requestNote}
                 desk={desk.desk}
                 work={desk.work}
+                outcomeView={outcome === undefined ? undefined : {
+                  doc: outcome,
+                  dependencies,
+                  incomplete: outcomeTasks.isError || outcomeTasks.data?.truncated === true || open.isError,
+                  toggle: (enabled) => setDependencyDoc(enabled ? outcome : undefined),
+                }}
                 only={onlyNotInBuild ? "closed" : onlyMine ? "requests" : undefined}
                 home={home}
                 docs={docTitles}

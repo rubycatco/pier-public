@@ -66,6 +66,8 @@ import { conversations, runs, wakes } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { endRun, type EndedRun } from "../runs/runLifecycle.ts";
+import { cancelRunningPanelsOfArchivedChannel } from "../panels/discussTransaction.ts";
+import type { StoppedPanelRun } from "../panels/settlePanel.ts";
 import { isRootOfConversation, root, visibleTo } from "./access.ts";
 import { recordChannelChange } from "./channelAdmin.ts";
 import { CHANNEL_NAME_RULE, claimChannelName, lockChannelNames } from "./channelNames.ts";
@@ -74,6 +76,8 @@ export interface ArchivedChannelResult {
   readonly channel: ArchiveChannelResponse["channel"];
   /** Active Runs in the channel or its threads fenced by this archive; their daemons are to stop them after commit. */
   readonly endedRuns: readonly EndedRun[];
+  /** In-flight `discuss` panel runs in the channel or its threads canceled by this archive; stopped after commit. */
+  readonly stoppedPanelRuns?: readonly StoppedPanelRun[] | undefined;
   /** The `archived #name` event written in the channel; undefined when the channel was already archived. */
   readonly event?: MessageDto | undefined;
 }
@@ -182,6 +186,8 @@ export async function archiveChannel(
       );
   }
 
+  const stoppedPanelRuns = await cancelRunningPanelsOfArchivedChannel(tx, channelId, now);
+
   await hooks?.beforeConversationLock?.();
 
   // L5 -> L6: serialize with channel writes, renames, thread writes, and Task projections.
@@ -206,10 +212,14 @@ export async function archiveChannel(
         archived_at: locked.archivedAt.toISOString(),
       },
       endedRuns,
+      ...(stoppedPanelRuns.length === 0 ? {} : { stoppedPanelRuns }),
     };
   }
 
   await tx.update(conversations).set({ archivedAt: now }).where(eq(conversations.id, channelId));
+  // Sweep any `discuss` panel that committed before `L5` without blocking on one already inside `trySettlePanel`.
+  const lateStopped = await cancelRunningPanelsOfArchivedChannel(tx, channelId, now, { skipLocked: true });
+  if (lateStopped.length > 0) stoppedPanelRuns.push(...lateStopped);
   const event = await recordChannelChange(tx, caller, channelId, `archived #${locked.name}`, 0);
   await hooks?.beforeCommit?.();
 
@@ -221,6 +231,7 @@ export async function archiveChannel(
       archived_at: now.toISOString(),
     },
     endedRuns,
+    ...(stoppedPanelRuns.length === 0 ? {} : { stoppedPanelRuns }),
     event,
   };
 }

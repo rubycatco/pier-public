@@ -6,7 +6,7 @@
  * `sumTokens`, `sumCosts`), attributing each Run to the calendar day it started.
  */
 
-import { and, eq, gte, lt } from "drizzle-orm";
+import { and, eq, gte, isNotNull, lt } from "drizzle-orm";
 
 import {
   WORKSPACE_USAGE_PERIODS,
@@ -23,7 +23,7 @@ import {
 import { requireOwnerOrAgent } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, runners, runs, type ModelTokens } from "../db/schema.ts";
+import { actors, panelRuns, runners, runs, type ModelTokens } from "../db/schema.ts";
 import { InvalidRequestError } from "../errors.ts";
 import {
   costOf,
@@ -50,6 +50,8 @@ const MAX_TIME_ZONE_LENGTH = 64;
 
 export const NO_MODEL_KEY = "no_model";
 export const NO_RUNTIME_KEY = "no_runtime";
+export const HEADLESS_PANELS_SERIES_KEY = "Headless panels";
+export const NO_COMPUTER_KEY = "computer:unknown";
 
 export function parseWorkspaceUsagePeriod(text: string | undefined): WorkspaceUsagePeriod {
   if (text === undefined || text === "") return "14d";
@@ -406,6 +408,33 @@ async function readWorkspaceUsage(
     .where(and(gte(runs.startedAt, since), lt(runs.startedAt, until)))
     .orderBy(runs.startedAt, runs.id);
 
+  const foundPanels = await db
+    .select({
+      id: panelRuns.id,
+      startedAt: panelRuns.startedAt,
+      runnerId: panelRuns.runnerId,
+      runnerName: runners.name,
+      runtime: panelRuns.runtime,
+      model: panelRuns.model,
+      priceVersion: panelRuns.priceVersion,
+      inputTokens: panelRuns.inputTokens,
+      inputNewTokens: panelRuns.inputNewTokens,
+      cacheReadTokens: panelRuns.cacheReadTokens,
+      cacheWriteTokens: panelRuns.cacheWriteTokens,
+      outputTokens: panelRuns.outputTokens,
+      usageByModel: panelRuns.usageByModel,
+    })
+    .from(panelRuns)
+    .leftJoin(runners, eq(runners.id, panelRuns.runnerId))
+    .where(
+      and(
+        gte(panelRuns.startedAt, since),
+        lt(panelRuns.startedAt, until),
+        isNotNull(panelRuns.inputNewTokens),
+      ),
+    )
+    .orderBy(panelRuns.startedAt, panelRuns.id);
+
   const allContributions: Contribution[] = [];
   const dayContributions = new Map<string, Contribution[]>(dateKeys.map((date) => [date, []]));
   const models = new DimensionAccumulator();
@@ -475,6 +504,96 @@ async function readWorkspaceUsage(
         agent_avatar_seed: null,
         runtime: null,
         runner_name: row.runnerName,
+      },
+      wholeRun,
+    );
+
+    for (const slice of modelSlices) {
+      models.add(
+        dateKey,
+        {
+          key: slice.key,
+          dimension: "model",
+          model: slice.model,
+          agent_handle: null,
+          agent_display_name: null,
+          agent_avatar_seed: null,
+          runtime: null,
+          runner_name: null,
+        },
+        slice.contribution,
+      );
+    }
+  }
+
+  for (const row of foundPanels) {
+    if (row.inputNewTokens === null) continue;
+    const rawDateKey = wallPartsInZone(row.startedAt, formatter).dateKey;
+    const dateKey = dayContributions.has(rawDateKey)
+      ? rawDateKey
+      : rawDateKey < firstDayKey
+        ? firstDayKey
+        : todayKey;
+    const counts = countsOfRun({
+      inputTokens: row.inputTokens,
+      inputNewTokens: row.inputNewTokens,
+      cacheReadTokens: row.cacheReadTokens,
+      cacheWriteTokens: row.cacheWriteTokens,
+      outputTokens: row.outputTokens ?? 0,
+    });
+    const byModel = row.usageByModel ?? [];
+    const cost = costOf({ counts, byModel }, row.priceVersion);
+    const modelSlices = modelSlicesOfRun(counts, byModel, row.priceVersion);
+    const wholeRun: Contribution = {
+      countsList: modelSlices.flatMap((slice) => slice.contribution.countsList),
+      cost,
+    };
+
+    allContributions.push(wholeRun);
+    dayContributions.get(dateKey)?.push(wholeRun);
+
+    agents.add(
+      dateKey,
+      {
+        key: HEADLESS_PANELS_SERIES_KEY,
+        dimension: "agent",
+        model: null,
+        agent_handle: null,
+        agent_display_name: "Headless panels",
+        agent_avatar_seed: null,
+        runtime: null,
+        runner_name: null,
+      },
+      wholeRun,
+    );
+
+    const runtimeId = row.runtime.trim() !== "" ? row.runtime.trim().toLowerCase() : null;
+    runtimes.add(
+      dateKey,
+      {
+        key: runtimeId === null ? NO_RUNTIME_KEY : `runtime:${runtimeId}`,
+        dimension: "runtime",
+        model: null,
+        agent_handle: null,
+        agent_display_name: null,
+        agent_avatar_seed: null,
+        runtime: runtimeId,
+        runner_name: null,
+      },
+      wholeRun,
+    );
+
+    computers.add(
+      dateKey,
+      {
+        key: row.runnerId === null ? NO_COMPUTER_KEY : `computer:${row.runnerId}`,
+        dimension: "computer",
+        model: null,
+        agent_handle: null,
+        agent_display_name: null,
+        agent_avatar_seed: null,
+        runtime: null,
+        runner_name: row.runnerName ?? null,
       },
       wholeRun,
     );

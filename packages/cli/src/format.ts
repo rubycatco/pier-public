@@ -6,62 +6,20 @@
  */
 
 import {
-  docStructure,
-  formatCredentialLimit,
-  describeStoredEvery,
-  formatSectionLine,
-  lengthWithinTokens,
-  topLevelOf,
-  type DocSection,
-  formatDuration,
-  foldWakeReturns,
-  formatMessage,
-  formatMinute as minute,
-  formatWakeReturns,
-  type ListedMessage,
-  formatNotWoken,
-  formatNotWokenArchived,
-  formatNotWokenFollowers,
-  formatWakeWait,
-  QUOTE_GUTTER,
-  threadOf,
+  docStructure, formatCredentialLimit, describeStoredEvery, formatSectionLine, lengthWithinTokens, topLevelOf,
+  formatDuration, foldWakeReturns, formatMessage, formatMinute as minute, formatWakeReturns, formatNotWoken,
+  formatNotWokenArchived, formatNotWokenFollowers, formatWakeWait, QUOTE_GUTTER, SIDE_QUESTION_LIMITS, threadOf,
   waitingQuestionLines,
-  type SendMessageResponse,
-  type WakeDto,
-  type WakeResponse,
-  type WakesResponse,
-  type ActorsResponse,
-  type ActiveRunStatus,
-  type ChannelMembersResponse,
-  type ChannelMembershipResponse,
-  type CreateChannelResponse,
-  type ChannelGuideResponse,
-  type WatchResponse,
-  type ChannelsResponse,
-  type RenameChannelResponse,
-  type ConversationDto,
-  type RefSourceDto,
-  type RefsResponse,
-  type DocCommentDto,
-  type DocConflictDetails,
-  type DocContentResponse,
-  type OverwritesOthersDetails,
-  type SubmitDocResponse,
-  type EditDocResponse,
-  type RefusedDocEdit,
-  type InboxResponse,
-  type MessageDto,
-  type ReadMessagesResponse,
-  type RunLogEntry,
-  type RunsResponse,
-  SIDE_QUESTION_LIMITS,
-  type SideQuestionDto,
-  type RunLogsResponse,
-  type SearchResponse,
-  type TaskDto,
-  type TasksResponse,
-  type TaskWorkspaceResponse,
+  type ActiveRunStatus, type ActorsResponse, type ChannelGuideResponse, type ChannelMembersResponse,
+  type ChannelMembershipResponse, type ChannelsResponse, type ConversationDto, type CreateChannelResponse,
+  type DocCommentDto, type DocConflictDetails, type DocContentResponse, type DocSection, type EditDocResponse,
+  type InboxResponse, type ListedMessage, type MessageDto, type OverwritesOthersDetails, type ReadMessagesResponse,
+  type RefSourceDto, type RefsResponse, type RefusedDocEdit, type RenameChannelResponse, type RunLogEntry,
+  type RunLogsResponse, type RunsResponse, type SearchResponse, type SendMessageResponse, type SideQuestionDto,
+  type SubmitDocResponse, type TaskDto, type TasksResponse, type TaskWorkspaceResponse, type WakeDto,
+  type WakeResponse, type WakesResponse, type WatchResponse,
 } from "@pier/shared/protocol";
+import { formatLivePanelRuns, formatTaskActivePanel } from "./panels.ts";
 
 /** A message's receipt, and after it a line naming those its mentions put in the channel, if any. */
 export const withJoined = (receipt: string, response: Pick<SendMessageResponse, "joined">): string =>
@@ -407,7 +365,7 @@ export function formatRuns(response: RunsResponse, now: Date = new Date()): stri
   // Accounts waiting for a limit have no live Run, so they are said apart. A server older than this says none.
   const limits = (response.limits ?? []).map((limit) => formatCredentialLimit(limit, minute));
   const atWork = response.runs.length === 0 ? "No agent is at work." : runsTable(response, now);
-  return [atWork, ...limits, ...queuedTable(response)].join("\n");
+  return [atWork, ...formatLivePanelRuns(response.panels, now), ...limits, ...queuedTable(response)].join("\n");
 }
 
 /** What needs an agent but has no Run yet, and why: `@pick  queued  in T-8  since …  no slot for Tasks is free …`. */
@@ -544,6 +502,7 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
     `${task.ref}  ${task.title}`,
     `  status      ${taskState(task)}`,
     ...nowLine,
+    ...formatTaskActivePanel(task.active_panel),
     ...(task.waiting_note === null ? [] : [`  waits for   ${task.waiting_note}`]),
     ...((task.waiting_options ?? []).length === 0
       ? []

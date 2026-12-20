@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Database, DbTx } from "../db/client.ts";
@@ -45,9 +45,16 @@ export function describeMentionAll(where: string, open: () => Promise<{ readonly
     return state?.following;
   }
 
-  /** What a turn that was given the conversation up to `seq` in full, and ended well, leaves behind. */
-  const turnEnded = (agentId: string, conversationId: string, seq: number) =>
-    inTx((tx) => acknowledgeDeliveries(tx, agentId, { [conversationId]: { delivered: seq, read: { from: 0, to: seq } } }, { markRead: true }));
+  /** What a turn that was given the conversation up to `seq` in full, and shown it, and ended well, leaves behind. */
+  const turnEnded = async (agentId: string, conversationId: string, seq: number) => {
+    const shown = (
+      await database.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(and(eq(messages.conversationId, conversationId), lte(messages.convSeq, seq)))
+    ).map(({ id }) => ({ id, delivery: seq }));
+    await inTx((tx) => acknowledgeDeliveries(tx, agentId, { [conversationId]: { delivered: seq, read: { from: 0, to: seq }, shown } }, { markRead: true }));
+  };
 
   const threadOf = async (channelId: string, seq: number): Promise<string> => {
     const [thread] = await database.db

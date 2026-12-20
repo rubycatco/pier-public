@@ -27,7 +27,7 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { readdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 
 import type { RuntimeKind } from "./runtimeSession.ts";
@@ -81,6 +81,20 @@ export async function keptRepositories(pierHome: string): Promise<KeptRepository
   );
   const gitDirs = [...new Set(found.flat().filter((gitDir) => gitDir !== undefined))].toSorted();
   return Promise.all(gitDirs.map((gitDir) => described(gitDir)));
+}
+
+/**
+ * The repository of the Task worktree at `worktree`, as `keptRepositories` finds it while the worktree is there; undefined
+ * for a path that is not `<pierHome>/worktrees/T-n/<name>`, or no worktree. Read before a worktree is removed, the
+ * repository is known even when it was its last (T-1258).
+ */
+export async function keptRepositoryAt(pierHome: string, worktree: string): Promise<KeptRepository | undefined> {
+  const [root, real] = await Promise.all([realpath(join(pierHome, "worktrees")), realpath(worktree)]).catch(() => [undefined, undefined]);
+  if (root === undefined || real === undefined) return undefined;
+  const parts = relative(root, real).split(sep);
+  if (parts.length !== 2 || parts.some((part) => part === "" || part === "..")) return undefined;
+  const gitDir = await sharedGitDir(real);
+  return gitDir === undefined ? undefined : described(gitDir);
 }
 
 /** A setting of the repository whose git directory is `gitDir`, as git reads it; undefined when it has none. */

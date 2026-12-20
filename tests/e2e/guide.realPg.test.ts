@@ -9,6 +9,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
+import { follow } from "../../packages/server/src/conversations/readState.ts";
 import { runsOf } from "../../packages/server/src/db/testing.ts";
 import { eventually, startStack, type Stack } from "./stack.ts";
 
@@ -23,6 +24,9 @@ const untilGiven = (inputs: readonly string[], count: number) =>
     const atWork = (await runsOf(stack.database.db)).filter((run) => run.status === "starting" || run.status === "running");
     return inputs.length >= count && atWork.length === 0 ? true : undefined;
   }, `${count} inputs, and every Run at rest`);
+
+/** How many unread messages `pier inbox` lists for the Doc. */
+const listed = (inbox: string | undefined, ref: string) => new RegExp(`^${ref} +(\\d+) unread`, "m").exec(inbox ?? "")?.[1];
 
 describe("a channel's guide", () => {
   it("is shown to the agent's session there once, above what woke it, and later what changed in it", async () => {
@@ -59,4 +63,61 @@ describe("a channel's guide", () => {
     // One session all along: the guide was not shown again.
     expect(await runsOf(stack.database.db)).toHaveLength(1);
   }, 15_000);
+
+  it("is no longer unread for its versions once shown, while comments and talk on it are (T-1259)", async () => {
+    const inputs: string[] = [];
+    const inboxes: string[] = [];
+    stack = await startStack({
+      agent: async (agent) => {
+        inputs.push(agent.turn.input);
+        const shows = /show-whole (D-\d+)/.exec(agent.turn.input)?.[1];
+        if (shows !== undefined) inboxes.push((await agent.pier("inbox")).stdout);
+        if (shows !== undefined) expect((await agent.pier("doc", "show", shows)).code).toBe(0);
+        if (/list-inbox/.test(agent.turn.input)) inboxes.push((await agent.pier("inbox")).stdout);
+      },
+    });
+    const { channel, workspace } = stack;
+    const file = join(await mkdtemp(join(tmpdir(), "pier-guide-")), "rules.md");
+    const write = async (title: string) => {
+      await writeFile(file, `# ${title}\n\nRule 1.\n`);
+      const created = await stack.asOwner("doc", "create", title, "--home", channel, "--file", file);
+      expect(created.code, created.stderr).toBe(0);
+      const ref = /D-\d+/.exec(created.stdout)?.[0] ?? "";
+      // As an agent that once edited or commented on it: it follows the Doc's conversation.
+      const shown = JSON.parse((await stack.asOwner("--json", "doc", "show", ref, "--outline")).stdout) as { doc: { conversation_id: string } };
+      await stack.database.db.transaction((tx) => follow(tx, [workspace.agentId], shown.doc.conversation_id));
+      return ref;
+    };
+    const editTimes = async (ref: string, times: number) => {
+      for (let rule = 1; rule <= times; rule += 1) {
+        const edited = await stack.asOwner("doc", "edit", ref, `--old=Rule ${rule}.`, `--new=Rule ${rule + 1}.`);
+        expect(edited.code, edited.stderr).toBe(0);
+      }
+    };
+    const guide = await write("Rules");
+    const other = await write("Notes");
+    expect((await stack.asOwner("guide", channel, guide)).code).toBe(0);
+    await editTimes(guide, 3);
+    await editTimes(other, 2);
+
+    // The first turn in the channel is shown the guide, and told its versions are unread as they stand.
+    await stack.asOwner("send", channel, `@${workspace.agent.handle} first`);
+    await untilGiven(inputs, 1);
+    expect(inputs[0]).toContain(`<channel-guide channel="${channel}" doc="${guide}" version="4"`);
+    expect(inputs[0]).toMatch(new RegExp(`Unread elsewhere: [^\\n]*\\b${guide} 3\\b`));
+
+    // That turn ended well: none of the versions is unread now. A comment on the guide, and a word in its conversation, are.
+    expect((await stack.asOwner("doc", "comment", guide, "Whole Doc: shorter, please.")).code).toBe(0);
+    expect((await stack.asOwner("send", guide, "Rule 4 is new.")).code).toBe(0);
+    await stack.asOwner("send", channel, `@${workspace.agent.handle} list-inbox`);
+    await untilGiven(inputs, 2);
+    expect(listed(inboxes[0], guide)).toBe("2");
+
+    // `pier doc show` through the daemon's proxy: the whole Doc shown, its versions are no longer unread either.
+    await stack.asOwner("send", channel, `@${workspace.agent.handle} show-whole ${other}, then list-inbox`);
+    await untilGiven(inputs, 3);
+    expect(listed(inboxes[1], other)).toBe("2");
+    expect(listed(inboxes[2], other)).toBeUndefined();
+    expect(listed(inboxes[2], guide)).toBe("2");
+  }, 30_000);
 });

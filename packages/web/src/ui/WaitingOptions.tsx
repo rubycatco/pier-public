@@ -5,7 +5,7 @@ import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/prot
 
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { optionLabel } from "../tasks/waitingOptions.ts";
-import { Icon, OUTLINE_BUTTON, PRIMARY_BUTTON } from "./bits.tsx";
+import { Icon, OPTION_BUTTON, OptionLabel, OUTLINE_BUTTON, PRIMARY_BUTTON } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -48,17 +48,12 @@ export function WaitingOptionButtons({
     setSending(undefined);
   };
 
-  const size = compact ? " px-2.5 py-1 text-xs" : "";
   return (
     <>
       {options.map((option) => {
         const declines = option.decision === "declined";
         const approves = option.decision === "approved";
-        const style = approves
-          ? PRIMARY_BUTTON
-          : declines
-            ? OUTLINE_BUTTON
-            : `${OUTLINE_BUTTON} border-ink-300 font-semibold dark:border-ink-500/70 dark:bg-ink-950/60 dark:text-ink-50 dark:hover:bg-ink-800`;
+        const style = approves ? PRIMARY_BUTTON : declines ? OUTLINE_BUTTON : OPTION_BUTTON;
         return (
           <button
             key={option.text}
@@ -67,7 +62,7 @@ export function WaitingOptionButtons({
             title={optionLabel(option)}
             aria-label={optionLabel(option)}
             aria-busy={sending === option.text}
-            className={`${style}${size} max-w-full text-left`}
+            className={`${style} max-w-full`}
             disabled={disabled || sending !== undefined}
             onClick={(event) => {
               event.stopPropagation();
@@ -76,14 +71,7 @@ export function WaitingOptionButtons({
           >
             {approves && <Icon name="check" className={compact ? "size-3.5" : "size-4"} />}
             {declines && <Icon name="close" className={`${compact ? "size-3.5" : "size-4"} text-red-600 dark:text-red-400`} />}
-            {option.detail === undefined ? (
-              <span className="min-w-0 break-words">{option.text}</span>
-            ) : (
-              <span className="flex min-w-0 flex-col items-start">
-                <span className="break-words">{option.text}</span>
-                <span className="text-[11px] font-normal break-words opacity-70">{option.detail}</span>
-              </span>
-            )}
+            <OptionLabel text={option.text} detail={option.detail} />
             {(approves || declines) && (
               <span aria-hidden="true" className="text-[0.7rem] font-normal uppercase tracking-wide opacity-70">
                 {approves ? "Approve" : "Decline"}

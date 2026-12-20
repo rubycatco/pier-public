@@ -14,8 +14,13 @@ import { ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import type { QueueProps } from "./BoardDecisions.tsx";
-import { BoardOverview } from "./BoardOverview.tsx";
+import { BoardOverview, GtdName } from "./BoardOverview.tsx";
 import type { OverviewSection } from "../tasks/boardOverview.ts";
+import type { WaitingFigure } from "../tasks/boardMetrics.ts";
+import type { Review } from "../tasks/boardReview.ts";
+import { BoardDependencies, DependencySummary } from "./BoardDependencies.tsx";
+import type { Dependencies } from "../tasks/boardDependencies.ts";
+import { Segmented } from "./Segmented.tsx";
 import { BoardIcon } from "./BoardIcon.tsx";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import { Card } from "./BoardCard.tsx";
@@ -25,11 +30,16 @@ import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
 import { WaitingRequests } from "./WaitingRequests.tsx";
 
 const BoardDecisions = createLazyComponent(async () => (await import("./BoardDecisions.tsx")).BoardDecisions);
+const BoardReview = createLazyComponent(async () => (await import("./BoardReview.tsx")).BoardReview);
 
 export interface DeskProps {
-  /** The owner's figures for today, above the overview (`BoardMetrics.tsx`, T-1192). */
+  /** The owner's figures for today, beside the overview (`BoardMetrics.tsx`, T-1192, T-1336). */
   readonly metrics?: ReactNode;
+  /** What waits on the owner and since when, beside the title of that list where the figures show. */
+  readonly oldest?: WaitingFigure | undefined;
   readonly overview: readonly OverviewSection[] | undefined;
+  /** GTD's weekly review of the same work (T-1236), in place of the overview. */
+  readonly review?: Review | undefined;
   readonly decisions: QueueProps;
 
   readonly background: BoardBackground | undefined;
@@ -42,6 +52,12 @@ export interface DeskProps {
   readonly only?: "requests" | "closed" | undefined;
   /** By work: the desk's lines grouped by the Doc of their work, in place of Nobody on it and Other work. */
   readonly work?: readonly WorkGroup[] | undefined;
+  readonly outcomeView?: {
+    readonly doc: string;
+    readonly dependencies: Dependencies | undefined;
+    readonly incomplete: boolean;
+    toggle(show: boolean): void;
+  } | undefined;
   /** The channel the Board is narrowed to (T-913): a work's heading keeps it when it opens that work. */
   readonly home?: string | undefined;
   /** Titles and status lines of the Docs work is labelled with, as they load. */
@@ -261,12 +277,13 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
   );
 }
 
-function Section({ id, title, count, tone, aside, onFold, requestColumns, children }: {
+function Section({ id, title, count, tone, aside, tools, onFold, requestColumns, children }: {
   readonly id: BoardColumnId | "work";
   readonly title: string;
   readonly count?: number | undefined;
   readonly tone?: string | undefined;
   readonly aside?: ReactNode;
+  readonly tools?: ReactNode;
   readonly requestColumns?: boolean;
   readonly onFold?: (() => void) | undefined;
   readonly children: ReactNode;
@@ -274,11 +291,13 @@ function Section({ id, title, count, tone, aside, onFold, requestColumns, childr
   const titleId = `board-column-${id}`;
   return (
     <section id={`${titleId}-list`} aria-labelledby={titleId} data-desk-section={id}>
-      <div className={`flex items-center gap-2 px-1 pb-1.5 ${requestColumns ? "board-request-head" : ""} ${id === "requests" ? "max-sm:sr-only" : ""}`}>
+      <div className={`flex items-center gap-2 px-1 pb-1.5 ${tools ? "flex-wrap" : ""} ${requestColumns ? "board-request-head" : ""} ${id === "requests" ? "max-sm:sr-only" : ""}`}>
         <h2 id={titleId} className={`flex shrink-0 items-baseline gap-1.5 text-sm font-semibold ${tone ?? "text-ink-900 dark:text-ink-50"}`}>
           {title}
           {count !== undefined && <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-300">{count}</span>}
+          <GtdName id={id} />
         </h2>
+        {tools}
         {requestColumns && (
           <>
             <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Request</span>
@@ -375,19 +394,33 @@ export function BoardDesk(props: DeskProps) {
 
   const later = only !== "closed" && desk.later.length > 0 && <LaterFold cards={desk.later} now={now} onSelectCard={props.onSelectCard} />;
   const processes = props.background && <BackgroundFold background={props.background} />;
+  const { outcomeView } = props;
+  const dependencies = outcomeView?.dependencies;
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 dark:data-board-view:bg-ink-900">
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 dark:data-board-view:bg-ink-900">
       <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
-            {props.metrics}
-            <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} empty={empty} />
+            <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty} />
             {emptyNote && props.overview.every(({ rows, messages }) => !rows.length && !messages.length) && (
               <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote}</p>
             )}
           </>
+        ) : props.review ? (
+          <LazySlot resetKey="review" label="review" loadingLabel="Loading the review…">
+            <BoardReview
+              review={props.review}
+              settings={{
+                selectedTaskRef,
+                onSelectCard: props.onSelectCard,
+                onRegisterCard: props.onRegisterCard,
+                onDecisions: () => props.decisions.select(props.decisions.items[0]?.id ?? ""),
+                requestNote: props.requestNote,
+              }}
+            />
+          </LazySlot>
         ) : only === "requests" ? (
           <LazySlot resetKey="decisions" label="requests" loadingLabel="Loading requests…">
             <div data-desk-section="requests">
@@ -457,13 +490,38 @@ export function BoardDesk(props: DeskProps) {
                   )
                 ) : (
                   <>
-                  {desk.nobody.length > 0 && (
+                  {!dependencies && desk.nobody.length > 0 && (
                     <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
                       <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
                     </Section>
                   )}
-                  <Section id="work" title="Other work" count={desk.work.length}>
-                    {nothingElse ? (
+                  <Section
+                    id="work"
+                    title={dependencies && count > 0 ? "Open Tasks" : "Other work"}
+                    count={dependencies?.nodes.length ?? desk.work.length}
+                    tools={outcomeView && (
+                      <>
+                        <Segmented
+                          label="Work view"
+                          options={["list", "dependencies"] as const}
+                          labels={{ list: "List", dependencies: "Dependencies" }}
+                          value={dependencies ? "dependencies" : "list"}
+                          onChange={(view) => outcomeView.toggle(view === "dependencies")}
+                        />
+                        {dependencies && <DependencySummary data={dependencies} />}
+                      </>
+                    )}
+                  >
+                    {dependencies && outcomeView ? (
+                      <BoardDependencies
+                        data={dependencies}
+                        doc={outcomeView.doc}
+                        incomplete={outcomeView.incomplete}
+                        home={props.home}
+                        selected={selectedTaskRef}
+                        register={props.onRegisterCard}
+                      />
+                    ) : nothingElse ? (
                       <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote ?? "Nothing else is open."}</p>
                     ) : (
                       <>
@@ -483,7 +541,7 @@ export function BoardDesk(props: DeskProps) {
             )}
           </>
         )}
-        {pulledOut.map((column) => (
+        {!dependencies && pulledOut.map((column) => (
           <Section
             key={column.id}
             id={column.id}

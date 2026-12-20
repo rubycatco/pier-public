@@ -33,6 +33,7 @@ import {
 import { ApiError, UsageError, type Client } from "./api.ts";
 import { atMost, conversationTarget } from "./arguments.ts";
 import { formatAudience, formatTask, formatTasks, formatTaskWorkspace, withNotWoken } from "./format.ts";
+import { taskReviewCommand } from "./panels.ts";
 import { waitingOfferOf } from "./taskQuestions.ts";
 
 export const TASK_HELP = `Usage: pier task <command> [options]
@@ -56,7 +57,7 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    known, never "as above". A link to an attachment lets nobody in: it opens only
                                    for whoever sees the conversation it was posted in. Attach it again in the Task's
                                    Home first, if everyone there may see it (pier manual tasks)
-      --depends-on <T-n>           a Task that must be done first (repeatable)
+      --depends-on <T-n>           a Task whose result this one needs (repeatable), not a queue: Tasks run at once
       --assign <@handle>           who is responsible
       --backlog                    not to be picked up yet
       --label <name=value>         (repeatable)
@@ -76,6 +77,14 @@ export const TASK_HELP = `Usage: pier task <command> [options]
   claim <T-n>                    Take a Task and start it
   workspace [path]               In a Task's own session: a git worktree for the Task of the repository
                                  at path (default: where you are), on a branch of its own. Change code there
+  review <T-n>                   Run an isolated headless review of the Task's plan or committed code with a
+                                 heterogeneous model (never replaces human approval or a named H1 reviewer).
+                                 Posts one advisory event card in T-n and carries forward unresolved findings
+      --plan <T-n:seq|D-m>         review a pinned plan message in T-n or the current immutable version of Doc D-m
+      --repo <name|path>           when T-n has multiple git workspaces, choose which repository to review
+      --commit <sha>               review a specific commit in T-n's workspace instead of clean HEAD
+      --pr <number>                review the current head and target base branch of PR #<number>
+      --wait                       wait for the review card instead of returning right after dispatch
   block <T-n> --reason <text>    Stop and wait for an answer, an approval or something outside Pier; you keep the Task.
                                  A Task waits for one thing at a time: blocking it again while it waits replaces
                                  the question or approval before, and an answer to that is refused. Ask for one
@@ -136,7 +145,7 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --result <text>              with --status done or canceled
       --title <text>
       --assign <@handle> | --unassign
-      --depends-on <T-n> | --no-depends-on <T-n>   (repeatable)
+      --depends-on <T-n> | --no-depends-on <T-n>   (repeatable): a result it needs, not a queue
       --label <name=value> | --no-label <name>     (repeatable)
 
 Talk in a Task's workroom like in any conversation: pier read T-42, pier send T-42 "..."`;
@@ -570,6 +579,7 @@ const COMMANDS: Record<PierVerb<"task">, (context: TaskContext, args: string[]) 
   show: showOne,
   claim,
   workspace,
+  review: taskReviewCommand,
   block,
   answer,
   approve: decide("approve"),

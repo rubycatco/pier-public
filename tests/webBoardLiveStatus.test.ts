@@ -499,6 +499,14 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       }
       await page.setViewportSize({ width: 1280, height: 800 });
 
+      // Its owner and status sit in the same columns waiting as at work, its age at the same right edge (on 2026-12-18 such
+      // a line took a layout of its own, T-1170).
+      const columns = async (ref: string) => Promise.all([".overview-who", ".overview-status", ".overview-since"].map(async (cell, index) => {
+        const box = (await card(ref).locator(cell).boundingBox())!;
+        return Math.round(index === 2 ? box.x + box.width : box.x);
+      }));
+      const waitingColumns = await columns(handed.ref);
+
       // The agent it asks starts work in the workroom: the line says it is at work, and on what.
       runs = { ...runs, runs: [helperRun] };
       await page.reload({ waitUntil: "networkidle" });
@@ -506,10 +514,8 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const text = (await card(handed.ref).textContent()) ?? "";
       expect(text).toContain("Reading the numbers");
       expect(text).toContain(`@${helper}`);
-      // Its owner and status sit in the same columns as any other line's (on 2026-12-18 such a line took a layout of its own, T-1170).
-      const columns = async (ref: string) => Promise.all([".overview-who", ".overview-status", ".overview-since"].map(async (cell) =>
-        Math.round((await card(ref).locator(cell).boundingBox())!.x)));
-      expect(await columns(handed.ref)).toEqual(await columns(routine.ref));
+      expect(await cardIn("running", handed.ref).count()).toBe(1);
+      expect(await columns(handed.ref)).toEqual(waitingColumns);
       // Its cells sit above the title's link, so a hover shows their own full text and what the age means (T-1170).
       const titleAt = (cell: string) => card(handed.ref).locator(cell).evaluate((element) => {
         const box = element.getBoundingClientRect();
@@ -532,7 +538,12 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
     }
   }, 35_000);
 
-  it("keeps the phone toolbar on one line until Filters opens and the rarer actions behind More (T-355, T-1079)", async ({ web: { browser, server, signIn } }) => {
+  it("keeps the phone toolbar on one line until Filters opens and the rarer actions behind More (T-355, T-1079)", async ({
+    web: { api, browser, server, signIn, workspace },
+  }) => {
+    // A Task the agent wrote in is unread, so Mark all read puts More in the toolbar.
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Unread for the phone toolbar", assignee: workspace.agent.handle });
+    await api("POST", `/api/conversations/${task.ref}/messages`, { content: "Started on it.", force: true }, workspace.agent.token);
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
     const page = await context.newPage();
     try {
@@ -558,13 +569,16 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(filterY - titleY).toBeGreaterThan(20);
       expect(Math.abs((centerY(await header.getByRole("combobox", { name: "Filter Tasks by Home channel" }).boundingBox())) - filterY)).toBeLessThanOrEqual(2);
       expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(84);
-      expect(await header.getByRole("link", { name: "Collab" }).isVisible()).toBe(false);
 
       await filters.tap();
       expect(await header.getByRole("combobox").count()).toBe(0);
       await more.click();
-      await page.getByRole("menuitem", { name: "Collab" }).click();
-      await expect.poll(() => page.evaluate("location.hash")).toBe("#/collab");
+      // The collaboration map it also held is gone (T-1274): with nothing left to mark read, so is More.
+      const markRead = page.getByRole("menuitem", { name: "Mark all read" });
+      await markRead.waitFor();
+      expect(await page.getByRole("menuitem").allTextContents()).toEqual(["Mark all read"]);
+      await markRead.click();
+      await more.waitFor({ state: "detached" });
     } finally {
       await context.close();
     }
@@ -593,10 +607,9 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(await line.textContent()).toContain("Waiting for the host.");
       expect(await line.textContent()).toContain("Waiting outside Pier");
       const title = line.locator("[data-task-card]");
-      // The title and its unread count share the first line, above the reason and owner.
-      const subject = line.locator(".overview-subject");
-      expect((await subject.boundingBox())?.width).toBeGreaterThan(330);
-      // The unread count says `1 new`, so the title keeps a little less than the whole line.
+      // In Upcoming a card takes the width (T-1336): when it comes back, the title, the reason, then the Task, owner and
+      // unread count on its last line.
+      expect((await line.locator(".overview-line").boundingBox())?.width).toBeGreaterThan(330);
       expect((await title.boundingBox())?.width).toBeGreaterThan(280);
       expect((await title.boundingBox())?.height).toBeGreaterThan(30);
       expect(await title.evaluate((a) => a.scrollHeight <= a.clientHeight + 1)).toBe(true);
@@ -604,7 +617,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       expect(await page.locator("[data-board-desk]").evaluate((desk) => desk.scrollWidth <= desk.clientWidth)).toBe(true);
       // The unread count is part of the same touch target.
       await line.scrollIntoViewIfNeeded();
-      const badge = await subject.locator('[aria-label*="unread"]').boundingBox();
+      const badge = await line.locator('[aria-label*="unread"]').boundingBox();
       if (badge === null) throw new Error("The unread count should be visible.");
       await page.touchscreen.tap(badge.x + badge.width / 2, badge.y + badge.height / 2);
       await page.waitForURL(`**/#/board?task=${task.ref}`);

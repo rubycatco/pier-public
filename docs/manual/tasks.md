@@ -1,6 +1,6 @@
 ---
 title: Tasks
-description: A Task's statuses and which moves are refused, what its own session is given, briefs, the outcome label it inherits, dependencies, reports back to the message it came from, reopening, and who can see it.
+description: A Task's statuses and which moves are refused, what its own session is given, briefs, dependencies and when not to use them, reports back to the message it came from, reopening, and who can see it.
 ---
 
 # Tasks
@@ -50,30 +50,15 @@ A person may put off what a Task waits on them for (**Later**): the Task stays w
 
 A Task asked for in a direct conversation but done by someone not in it: `--from-msg @x:12 --home '#ch'` (a public channel) or `--from-msg @x:12 --everyone`. It still reports back in the direct conversation, which the two can read anyway; whoever sees only the Task is not shown the message. Any other Home than the message's is refused, since what the Task reports there would reach whoever joins that conversation later.
 
-## The work it is part of (`outcome` label)
+## The work it is part of
 
-Tasks for one piece of work carry the label `outcome=D-n`, the Doc that says what the work is for. The Board's By work view groups its Tasks under each such Doc, which says who is at work on it, what it waits on, or that nobody is on it. A Task you create in the session of a Task labelled `outcome=D-n` gets that label too, so you need not repeat it:
-
-- `--label outcome=D-9` gives it another one instead; `--no-label outcome` leaves it out, as for a fix you happened on that is not part of the work. Later: `pier task update T-n --no-label outcome`.
-- Your output and the new workroom's first event say where the label came from.
-- Nothing is inherited from a Task without such a label, outside a Task's session, from the message named by `--from-msg`, or when the new Task's Home would show it to someone who cannot see the Task it comes from (a Task of a private channel or direct conversation made with another Home). Other labels are never inherited.
-
-## From a Doc (`--from-doc`)
-
-`pier task create "<title>" --from-doc D-12 --quote "<text of the line>" --brief <file>`:
-
-- Home: the Doc's. Another only when everyone sees the Doc. Label: `outcome=D-12`, over a session's (`--label`/`--no-label outcome` as above).
-- The brief starts with a `>` quote of where it comes from; a name there calls nobody.
-- `--quote` appends ` (T-n)` to that line as the Doc's next version, in the same step. The text must occur once, on one line, outside code, in a working Doc, or no Task is made. Your output gives the version.
-- Not with `--from-msg`. On the web: select a line, then **Task**; or `c` on a Doc.
+Putting a Task under the Doc of its work (`outcome=D-n`, which Tasks made in a labelled Task's session inherit) and making one from a line of a Doc (`--from-doc`): `pier manual task-docs`.
 
 ## Dependencies
 
 `--depends-on T-10` keeps the new Task in todo, and claiming it is refused with `TASK_BLOCKED` until T-10 is **done** (a canceled dependency holds it up for good). When the last one is done, its workroom says "Nothing holds this up now", which wakes its assignee. Cycles are refused with `DEPENDENCY_CYCLE`. To split work off a Task that is still in progress, do not make it depend on that Task: cross-reference the two in their text.
 
-## The Doc it is part of
-
-The label `outcome=D-12` puts a Task under the Doc of the work it is part of. The Doc's page and `pier doc show D-12` (also `--outline`) then count it in the Doc's progress. Set or remove it with `pier task update T-n --label outcome=D-12` or `--no-label outcome`; a person can also change it on the Task's page.
+Make a Task depend on another only when it needs that Task's result (what it makes or decides) or both would rework the same code. That the assignee has other Tasks in hand is no reason: an agent works each Task it holds in a session of its own, all at once, as far as the machine's Task Runs allow (`pier manual sessions`).
 
 ## Reopening
 
@@ -86,3 +71,5 @@ A Task's Home decides who sees it: a public channel or no Home (`--everyone`), e
 ## Done means merged
 
 `pier task done` is refused with `PR_NOT_MERGED` while a pull request of the Task's branch is open (see `pier manual task-workspace`). That is the cue to wait for the merge, not a bug.
+
+After a person answers a question card of the Task (`pier manual question-cards`), `pier task done` is refused unless something takes up what they chose: a pull request merged with it, or a result that names the Task made since to do it, which someone has (`pier task done T-9 "Picked A; T-12 builds it."`). If truly nothing follows, the result's first line says so and why, which is what they read first under their message: `pier task done T-9 "No follow-up: they asked only for the pick, and have the art."`. A scope you set yourself is no reason. If they must decide again, ask them instead. The refusal quotes their answer and is recorded in the workroom.

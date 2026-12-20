@@ -13,9 +13,10 @@
 
 import { expect } from "vitest";
 
+import { readStates } from "../packages/server/src/db/schema.ts";
 import { createActor, type TestActor } from "../packages/server/src/db/testing.ts";
 import { seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
-
+import type { SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
@@ -190,8 +191,14 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
       expect(await mAgentHeaderPin.getAttribute("aria-pressed")).toBe("true");
       expect((await mPage.evaluate("document.documentElement.scrollWidth")) as number).toBeLessThanOrEqual(375);
 
-      // 3) Overflow unread DM (> 200 inbox cap): send unread DM from workspace.agent, push it past 200 unread Tasks.
-      await api("POST", `/api/conversations/@${reader.handle}/messages`, { content: "Older unread agent DM" }, workspace.agent.token);
+      // 3) Overflow unread DM (> 200 inbox cap): send unread DM from workspace.agent, push it past 200 unread Tasks. Put off
+      // with Later, as one that needs the reader is listed past the cap (T-1186).
+      const { message: older } = await api<SendMessageResponse>(
+        "POST", `/api/conversations/@${reader.handle}/messages`, { content: "Older unread agent DM" }, workspace.agent.token,
+      );
+      const putOff = { laterUntil: new Date(Date.now() + 3_600_000), laterSeq: older.conv_seq };
+      await database.db.insert(readStates).values({ actorId: reader.id, targetKind: "conv", targetId: older.conversation_id, following: true, ...putOff })
+        .onConflictDoUpdate({ target: [readStates.actorId, readStates.targetKind, readStates.targetId], set: putOff });
       await new Promise((resolve) => setTimeout(resolve, 5));
       await seedUnreadTasks(database.db, reader.id, workspace.agentId, 202);
 

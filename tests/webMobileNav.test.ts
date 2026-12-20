@@ -82,7 +82,55 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
     });
   }, 60_000);
 
-  it("lands mobile / on joined #general or first pinned channel when caught up, switches to Activity when work arrives, and preserves desktop layout", async ({ web: { api, browser, server, signIn, workspace } }) => {
+  it("keeps a two- or three-digit Threads count off the tab's icon from 320 to 420 px, open or not (T-1207)", async ({ web: { browser, signIn, workspace } }) => {
+    // 99 and 100 threads with unread replies, one mentioning the reader: `@99` and `@99+` drop the `@` where it would reach
+    // the icon, stay red, and the tab says the exact number.
+    const threads = (total: number) => Array.from({ length: total }, (_, n) => ({
+      conversation: { id: `00000000-0000-4000-8000-${String(n + 1).padStart(12, "0")}`, kind: "thread", name: null, target: `#${workspace.channelName}:${n + 1}` },
+      unread: 1,
+      unread_capped: false,
+      mentioned: n === 0,
+      last_chat_at: new Date(Date.now() - n * 60_000).toISOString(),
+    }));
+    for (const total of [99, 100]) {
+      const entries = threads(total);
+      for (const width of [320, 375, 390, 420]) {
+        const context = await browser.newContext({
+          viewport: { width, height: 740 },
+          deviceScaleFactor: 2,
+          isMobile: true,
+          hasTouch: true,
+          serviceWorkers: "block",
+          userAgent: IPHONE_USER_AGENT,
+        });
+        try {
+          const page = await context.newPage();
+          await page.route(/\/api\/inbox\?kind=thread$/, (route) =>
+            route.fulfill({ json: { entries, threads: { unread: total, unread_capped: false, mentioned: true } } }));
+          await signIn(page);
+          const tab = page.locator('[data-mobile-bottom-nav] a[data-mobile-nav="threads"]');
+          for (const hash of ["#/", "#/threads"]) {
+            const at = `${total} threads, ${width}px, ${hash}`;
+            await page.evaluate(`location.hash = "${hash}"`);
+            await expect.poll(() => tab.getAttribute("aria-label")).toBe(`Threads, ${total} threads have new replies, one mentions you`);
+            expect(await tab.getAttribute("aria-current"), at).toBe(hash === "#/threads" ? "page" : null);
+            const badge = tab.locator(".tabular-nums");
+            const icon = (await tab.locator("svg").first().boundingBox())!;
+            const count = (await badge.boundingBox())!;
+            const cell = (await tab.boundingBox())!;
+            expect(count.x, `${at}: the count starts after the icon`).toBeGreaterThanOrEqual(icon.x + icon.width);
+            expect(count.x + count.width, `${at}: the count stays in its tab`).toBeLessThanOrEqual(cell.x + cell.width);
+            expect((await badge.innerText()).replace(/\s+/g, ""), at).toMatch(total === 100 ? /^@?99\+$/ : /^@?99$/);
+            expect(await badge.getAttribute("class"), at).toContain("bg-red-600");
+          }
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }, 180_000);
+
+  it("lands mobile / on joined #general or first pinned channel when caught up, on For me for a decision, on Threads for unread replies, and preserves desktop layout", async ({ web: { api, browser, server, signIn, workspace } }) => {
     const mobileContext = await browser.newContext({
       viewport: { width: 375, height: 812 },
       deviceScaleFactor: 3,
@@ -147,7 +195,8 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
       await page.keyboard.press("Escape");
 
-      // 5. Owner mentions member in `#general` (Channels badge turns red `@1`) AND blocks a Task on member (`/` now lands on `#/activity`).
+      // 5. Owner mentions member in `#general` (Channels badge turns red `@1`) AND blocks a Task on member (`/` now lands on the
+      // Board's For me, the decision queue: T-1186).
       const rootMsg = await api<{ message: { conv_seq: number } }>(
         "POST",
         `/api/conversations/${encodeURIComponent(generalChannel)}/messages`,
@@ -168,8 +217,8 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       });
 
       await page.goto(server.url, { waitUntil: "networkidle" });
-      await page.waitForURL("**/#/activity");
-      await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
+      await page.waitForURL("**/#/board");
+      await expect.poll(() => page.getByRole("group", { name: "Board view" }).getByRole("button", { name: /^For me/ }).getAttribute("aria-pressed")).toBe("true");
       await expect
         .poll(async () => bottomNav.locator('a[data-mobile-nav="channels"]').getAttribute("aria-label"))
         .toContain("you are mentioned");
@@ -192,7 +241,21 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       await runs.waitFor();
       expect(await runs.innerText()).toContain("1 at work");
       await page.keyboard.press("Escape");
-      await assertMobileFit("Activity landing with live badges");
+      await assertMobileFit("For me landing with live badges");
+
+      // 5b. Decided, with only an unread reply in a thread the member follows: `/` lands on Threads, whose tab took
+      // Activity's place (T-1207).
+      await api("PATCH", `/api/tasks/${createdTask.task.ref}`, { status: "in_progress" });
+      const thread = `${generalChannel}:${rootMsg.message.conv_seq}`;
+      await api("POST", `/api/conversations/${encodeURIComponent(thread)}/messages`, { content: "Looks fine to me." }, member.token);
+      await api("POST", `/api/conversations/${encodeURIComponent(thread)}/messages`, { content: "Thanks, merging." });
+      await page.goto(server.url, { waitUntil: "networkidle" });
+      await page.waitForURL("**/#/threads");
+      const threadsTab = bottomNav.locator('a[data-mobile-nav="threads"]');
+      expect(await threadsTab.getAttribute("aria-current")).toBe("page");
+      await expect.poll(() => threadsTab.getAttribute("aria-label")).toBe("Threads, 1 thread has new replies");
+      expect(await bottomNav.locator('a[href="#/activity"]').count()).toBe(0);
+      await assertMobileFit("Threads landing");
 
       // 6. Keyboard open (`data-keyboard-open="true"`) hides the bottom bar immediately.
       await page.goto(`${server.url}/#/c/zeta-focus`, { waitUntil: "networkidle" });

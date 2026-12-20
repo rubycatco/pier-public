@@ -35,6 +35,7 @@ import {
   threadOf,
   threadTarget,
 } from "../routes.ts";
+import { discussionsBySeq } from "../panels/livePanels.ts";
 import { channelBareName } from "../sidebar.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import {
@@ -57,6 +58,7 @@ import {
 import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
+import { DiscussContext } from "./discussActions.ts";
 import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { UnreadThreadsMenu } from "./UnreadThreads.tsx";
 import { toasts } from "./kit.tsx";
@@ -131,7 +133,8 @@ function Stream({
   const queries = useQueryClient();
   const actorList = useActors().data?.actors;
   const actors = useMemo(() => new Map(actorList?.map((actor) => [actor.id, actor])), [actorList]);
-  const runs = useRuns().data?.runs ?? [];
+  const liveWork = useRuns().data;
+  const runs = liveWork?.runs ?? [];
   const openChannels = useChannels().data?.channels;
   const kept = useContext(KeepOpenContext)?.chat;
   const target = asDetail && openThread !== undefined ? detailParent(routeTarget, kept, openChannels) : routeTarget;
@@ -241,6 +244,8 @@ function Stream({
     () => (threadParent !== undefined ? activeThreadRunsBySeq(threadParent, runs) : new Map()),
     [threadParent, runs],
   );
+  // A discussion by models under a message shows on its row as agents at work in its thread do (T-1231).
+  const discussions = useMemo(() => discussionsBySeq(threadParent, liveWork?.panels), [threadParent, liveWork?.panels]);
   const headerThreadWork = useMemo(
     () => (threadParent !== undefined ? summarizeChannelHeaderThreadWork(threadRunsBySeq) : null),
     [threadParent, threadRunsBySeq],
@@ -309,7 +314,7 @@ function Stream({
               ? {}
               : {
                   inbox: (seq: number) => threadInboxBySeq.get(seq),
-                  working: (seq: number) => threadRunsBySeq.get(seq),
+                  working: (seq: number) => threadRunsBySeq.get(seq) ?? discussions.get(seq),
                 }),
             open: openThread,
             // A direct conversation has no threads (T-669): nothing starts one, and one kept from before only opens.
@@ -350,8 +355,16 @@ function Stream({
       timeline.data?.messages,
       threadInboxBySeq,
       threadRunsBySeq,
+      discussions,
       openThread,
     ],
+  );
+  const discussScope = useMemo(
+    () =>
+      threads !== undefined && isChannel && !readOnly && threadParent?.startsWith("#") === true
+        ? { channel: threadParent, threadHref: threads.href, discussing: (seq: number) => discussions.has(seq) }
+        : undefined,
+    [threads, isChannel, readOnly, threadParent, discussions],
   );
   const working = runs.filter((run) => run.status !== "idle" && run.conversation?.id === conversationId);
   const channelWorkingText =
@@ -613,7 +626,7 @@ function Stream({
             ) : timeline.data !== undefined ? (
               <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
-                  <MessageList
+                  <DiscussContext value={discussScope}><MessageList
                     fullWidth={fullWidth}
                     timeline={timeline.data}
                     title={listTitle}
@@ -626,7 +639,7 @@ function Stream({
                     welcome={channelWelcome}
                     top={isTask && compactViewport ? <LazyTaskOverviewSlot taskRef={target} /> : undefined}
                     locateRequest={locateRequest}
-                  />
+                  /></DiscussContext>
                   <AboveComposer conversationId={timeline.data.conversation?.id} target={addressTarget} readOnly={readOnly} />
                   {between !== undefined ? (
                     <LookOnNotice between={between} />

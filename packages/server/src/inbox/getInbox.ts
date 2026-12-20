@@ -2,6 +2,8 @@ import { and, desc, eq, gt, inArray, isNotNull, isNull, ne, notInArray, or, sql,
 import { alias } from "drizzle-orm/pg-core";
 
 import {
+  INBOX_NEEDING_OVERFLOW_LIMIT,
+  INBOX_UNREAD_LIMIT,
   summarizeThreadTopic,
   UUID_PATTERN,
   type ConversationKind,
@@ -37,8 +39,10 @@ import { taskReportOf, type ReportRow } from "../tasks/taskReports.ts";
 
 /** Unread counts are shown as "99+" beyond this, so counting stops one past it. */
 const UNREAD_DISPLAY_CAP = 99;
-const MAX_ENTRIES = 200;
+const MAX_ENTRIES = INBOX_UNREAD_LIMIT;
 const MAX_PINNED_OVERFLOW_ENTRIES = 1_000;
+/** Past `MAX_ENTRIES`, how many more conversations that need the reader are listed, so none of them is left out (T-1186). */
+const MAX_NEEDING_OVERFLOW_ENTRIES = INBOX_NEEDING_OVERFLOW_LIMIT;
 const MAX_LAST_MESSAGE_CHARS = 100;
 
 const ISO_MICROSECOND_UTC_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
@@ -54,6 +58,9 @@ export interface ActivityCursor {
   readonly at: string;
   readonly id: string;
 }
+
+/** The kinds `include_read=true` lists: all of them, or the one `kind` names (the route takes only `thread`). */
+const ACTIVITY_KINDS = ["thread", "task", "doc"] as const satisfies readonly ConversationKind[];
 
 export interface GetInboxOptions {
   readonly kind?: ConversationKind | undefined;
@@ -287,7 +294,11 @@ interface ActivityPage {
 async function getActivityPage(
   db: DbPool,
   actor: Actor,
-  options: { readonly before?: ActivityCursor | undefined; readonly limit?: number | undefined },
+  options: {
+    readonly kind?: ConversationKind | undefined;
+    readonly before?: ActivityCursor | undefined;
+    readonly limit?: number | undefined;
+  },
 ): Promise<ActivityPage> {
   const pageLimit = Math.min(MAX_ENTRIES, Math.max(1, options.limit ?? MAX_ENTRIES));
   const lastRead = convLastReadSql;
@@ -410,7 +421,7 @@ async function getActivityPage(
     .where(
       and(
         isNull(conversations.archivedAt),
-        inArray(conversations.kind, ["thread", "task", "doc"]),
+        inArray(conversations.kind, options.kind === undefined ? [...ACTIVITY_KINDS] : [options.kind]),
         or(sql`${conversations.kind} <> 'thread'`, isNull(root.archivedAt)),
         or(
           eq(readStates.following, true),
@@ -493,8 +504,9 @@ async function getActivityPage(
 
 /**
  * Conversations with something new for the actor (`includeRead` omitted or false), or all visible
- * threads, Tasks and Docs the actor participates in ordered by latest activity (`includeRead: true`),
- * along with uncapped `board`, `docs` and `threads` summaries.
+ * threads, Tasks and Docs the actor participates in ordered by latest activity (`includeRead: true`; only
+ * threads with `kind: "thread"`, for the Threads page's All, T-1241), along with uncapped `board`,
+ * `docs` and `threads` summaries.
  */
 export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOptions = {}): Promise<InboxResponse> {
   const includeRead = options.includeRead === true;
@@ -575,7 +587,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
 
   if (includeRead) {
     const [activityPage, boardNeedsRows, docsNeedsRows, threadsSummary, requests] = await Promise.all([
-      getActivityPage(db, actor, { before: options.before, limit: options.limit }),
+      getActivityPage(db, actor, { kind: options.kind, before: options.before, limit: options.limit }),
       boardNeedsPromise,
       docsNeedsPromise,
       threadsSummaryPromise,
@@ -704,7 +716,22 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
           ),
           MAX_PINNED_OVERFLOW_ENTRIES,
         );
-  const allRows = pinnedOverflowRows.length === 0 ? rows : [...rows, ...pinnedOverflowRows];
+  // What waits on the reader is counted from the entries (`inboxAttention`, Activity's "Waiting on you"): a direct
+  // message or a mention older than the newest `MAX_ENTRIES` is listed too, unless put off, which is not counted.
+  // Tasks and Docs have `board` and `docs`.
+  const needingOverflowRows =
+    options.kind !== undefined || rows.length < MAX_ENTRIES
+      ? []
+      : await selectUnreadRows(
+          and(
+            notInArray(conversations.id, [...rows, ...pinnedOverflowRows].map((row) => row.id)),
+            inArray(conversations.kind, ["channel", "private", "dm", "thread"]),
+            sql`NOT ${laterInEffectSql}`,
+            sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe})`,
+          ),
+          MAX_NEEDING_OVERFLOW_ENTRIES,
+        );
+  const allRows = [...rows, ...pinnedOverflowRows, ...needingOverflowRows];
 
   const rawKinds = allRows.map((row) => ({ kind: row.kind, unread: row.unread }));
   const completeUnreadSlice = options.kind === undefined && rows.length < MAX_ENTRIES;

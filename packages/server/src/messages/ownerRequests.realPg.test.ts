@@ -2,7 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import pg from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { AskOwnerResponse, MessageDto, PierPush, RequestDecisionResponse } from "@pier/shared/protocol";
+import { inboxAttentionCount, type AskOwnerResponse, type MessageDto, type PierPush, type RequestDecisionResponse } from "@pier/shared/protocol";
 
 import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, pushDeliveries, readStates } from "../db/schema.ts";
@@ -70,7 +70,7 @@ describe("asking the owner in a message", () => {
 
     const listed = await requests();
     expect(listed.map((each) => each.message.id)).toEqual([request.id]);
-    expect(listed[0]).toMatchObject({ target: thread, counted_unread: true });
+    expect(listed[0]).toMatchObject({ target: thread });
 
     const approved = await decide(request.id, "approve");
     expect(approved.status, JSON.stringify(approved.body)).toBe(200);
@@ -160,18 +160,62 @@ describe("asking the owner in a message", () => {
     expect(await agentNamed(db, n("keel"))).toBeUndefined();
   });
 
-  it("stays among the owner's requests once read, until decided, and is counted once", async () => {
-    const { ws, thread, ask, decide, requests, api } = await fixture();
+  it("is counted once, read or not, until decided, and plain unread messages beside it are not counted at all (T-1186)", async () => {
+    const { ws, channel, thread, ask, decide, requests, api } = await fixture();
+    for (let i = 1; i <= 7; i++) await api.send(ws.agent, channel, { content: `Status line ${i}`, force: true });
     const request = (await ask(thread, { handle: "keel" })).body.message;
     const before = (await api.inbox(ws.owner)).body;
+    expect(before.entries.find((entry) => entry.conversation.target === channel)?.unread).toBe(7);
     expect(before.threads?.unread).toBe(1);
-    expect(before.requests?.[0]?.counted_unread).toBe(true);
+    // Its own mention of the owner does not make the thread need them as well: it is counted as the request.
+    expect(before.entries.find((entry) => entry.conversation.target === thread)?.needs_me).toBe(false);
+    expect(inboxAttentionCount(before)).toBe(1);
     await api.markRead(ws.owner, thread, { up_to_seq: request.conv_seq });
-    const after = (await api.inbox(ws.owner)).body;
-    expect(after.threads?.unread).toBe(0);
-    expect(after.requests?.map((each) => each.counted_unread)).toEqual([false]);
+    const read = (await api.inbox(ws.owner)).body;
+    expect(read.threads?.unread).toBe(0);
+    expect(inboxAttentionCount(read)).toBe(1);
     await decide(request.id, "decline");
     expect(await requests()).toEqual([]);
+    const decided = (await api.inbox(ws.owner)).body;
+    expect(inboxAttentionCount(decided)).toBe(0);
+    expect(decided.entries.find((entry) => entry.conversation.target === channel)?.unread).toBe(7);
+  });
+
+  it("lists what waits now before what is put off, so a list cut at 100 still counts the one that waits (T-1186)", async () => {
+    const { db, ws, channel, ask, api } = await fixture();
+    const asked: MessageDto[] = [];
+    for (let i = 0; i < 101; i++) {
+      const topic = await api.send(ws.owner, channel, { content: `Topic ${i}` });
+      const made = await ask(`${channel}:${topic.body.message!.conv_seq}`, { handle: `keel${i}` });
+      expect(made.status, JSON.stringify(made.body)).toBe(201);
+      asked.push(made.body.message);
+    }
+    // The 100 oldest are put off; the newest waits now.
+    for (const request of asked.slice(0, 100)) {
+      await db.insert(readStates).values({
+        actorId: ws.owner.id, targetKind: "conv", targetId: request.conversation_id, following: true,
+        laterUntil: sql`now() + interval '1 hour'`, laterSeq: request.conv_seq,
+      }).onConflictDoUpdate({
+        target: [readStates.actorId, readStates.targetKind, readStates.targetId],
+        set: { laterUntil: sql`now() + interval '1 hour'`, laterSeq: request.conv_seq },
+      });
+    }
+    const inbox = (await api.inbox(ws.owner)).body;
+    expect(inbox.requests).toHaveLength(100);
+    expect(inbox.requests?.filter((each) => each.later_until === undefined).map((each) => each.message.id)).toEqual([asked[100]!.id]);
+    // Still oldest first.
+    expect(inbox.requests?.at(-1)?.message.id).toBe(asked[100]!.id);
+    expect(inboxAttentionCount(inbox)).toBe(1);
+  });
+
+  it("is no longer counted once decided, though the owner never opened its thread", async () => {
+    const { ws, thread, ask, decide, api } = await fixture();
+    const request = (await ask(thread, { handle: "keel" })).body.message;
+    expect(inboxAttentionCount((await api.inbox(ws.owner)).body)).toBe(1);
+    await decide(request.id, "approve");
+    const after = (await api.inbox(ws.owner)).body;
+    expect(after.threads?.unread).toBe(1);
+    expect(inboxAttentionCount(after)).toBe(0);
   });
 });
 

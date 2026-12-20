@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { findRunProcesses, killRunProcesses } from "../runs/processSweep.ts";
-import { keptRepositories, sandboxedCommand, signalSandboxAvailable, whyNotSandboxed } from "./signalSandbox.ts";
+import { keptRepositories, keptRepositoryAt, sandboxedCommand, signalSandboxAvailable, whyNotSandboxed } from "./signalSandbox.ts";
 
 /**
  * A process id the test may signal: a whole number above 1. Anything else fails the test, which never signals 0, -1
@@ -378,5 +378,18 @@ describe("the repositories whose main checkout a Run's runtime may not change (T
 
   it("are none where there is no Task worktree", async () => {
     expect(await keptRepositories(join(directory, "no such home"))).toEqual([]);
+  });
+
+  it("include one read from a single Task worktree, as found among all, and none from a path elsewhere (T-1258)", async () => {
+    const { checkout, worktree, pierHome } = await repositoryWithTask();
+    const [found] = await keptRepositories(pierHome);
+    expect(found).toBeDefined();
+
+    expect(await keptRepositoryAt(pierHome, worktree)).toEqual(found);
+    // The main checkout itself, a Task's directory, a clone in a Task's place, a path that is not there.
+    await unsandboxed(`git clone -q "${checkout}" "${join(pierHome, "worktrees", "T-4", "clone")}"`, checkout);
+    for (const path of [checkout, join(pierHome, "worktrees", "T-1"), join(pierHome, "worktrees", "T-4", "clone"), join(pierHome, "worktrees", "T-9", "gone")]) {
+      expect(await keptRepositoryAt(pierHome, path)).toBeUndefined();
+    }
   });
 });

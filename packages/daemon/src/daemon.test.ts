@@ -150,7 +150,7 @@ onThisPlatform("a Run the server starts", () => {
     const turn = await runtime.untilTurn(1);
 
     expect(turn.options.cwd).toBe(join(home, "agents", "scout"));
-    expect(turn.options.appendSystemPrompt).toBe(pierSystemPrompt({ handle: "ranger", firstHandle: "scout" }));
+    expect(turn.options.appendSystemPrompt).toBe(pierSystemPrompt({ handle: "ranger", firstHandle: "scout", inTask: false }));
     turn.say("on it");
     runtime.finishTurn();
     await untilSent("run:turn_end");
@@ -662,8 +662,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report", "panel_run"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report", "panel_run"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });

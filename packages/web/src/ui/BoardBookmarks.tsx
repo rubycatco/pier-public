@@ -15,7 +15,7 @@ import {
 } from "../tasks/boardBookmarks.ts";
 import { Icon, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { useBoardMedia } from "./useBoardMedia.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
 
 const columnSection = (id: BoardColumnId): HTMLElement | null => document.getElementById(`board-column-${id}-list`);
 
@@ -32,7 +32,7 @@ export function focusBookmark(id: BoardColumnId | undefined): boolean {
  * gives focus to its tab when focus was in that column.
  */
 export function useBoardBookmarks({ actorId, escapable }: { readonly actorId: string; readonly escapable: boolean }) {
-  const wide = useBoardMedia(BOOKMARKS_MEDIA_QUERY);
+  const wide = useMediaQuery(BOOKMARKS_MEDIA_QUERY);
   const [state, setState] = useState(() => initialBookmarks(readKeptBookmarks(actorId)));
   const out = useMemo(() => new Set<BoardColumnId>(state.out), [state.out]);
   const latest = useRef(state);

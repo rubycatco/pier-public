@@ -27,7 +27,7 @@ import {
 } from "../usage/conversationUsage.ts";
 import { comparePeers, contextWithin, type PeerComparison } from "../usage/peerAdvice.ts";
 import { chainRows, coverageNotes, sourceKind } from "../usage/runTimeline.ts";
-import { ALERT, CHIP, formatTime, RuntimeIcon, SEGMENT_GROUP, segmentClass, TONE } from "./bits.tsx";
+import { ALERT, CHIP, Fact, Facts, formatTime, RuntimeIcon, SEGMENT_GROUP, segmentClass, TONE } from "./bits.tsx";
 import { Chain, Rows, RunPanel, START_TONE } from "./ConversationRunPanel.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
@@ -255,14 +255,11 @@ function Summary({
       <div className="@container">
         <UsageSummary summary={data.total} />
       </div>
-      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs">
-        <dt className="text-ink-500 dark:text-ink-400">Sessions</dt>
-        <dd className="tabular-nums">{startsLine(data.starts)}</dd>
-        <dt className="text-ink-500 dark:text-ink-400">Turns</dt>
-        <dd className="tabular-nums">{data.turns.value === null ? "Not numbered" : `${exactCount(data.turns.value)}${data.turns.status === "partial" ? " (some runs numbered none)" : ""}`}</dd>
-        <dt className="text-ink-500 dark:text-ink-400">Largest parts</dt>
-        <dd>{contextError !== null ? "Not available" : context === undefined ? "Reading…" : rows.length === 0 ? "Nothing recorded" : topParts(rows)}</dd>
-      </dl>
+      <Facts className="mt-3">
+        <Fact name="Sessions">{startsLine(data.starts)}</Fact>
+        <Fact name="Turns">{data.turns.value === null ? "Not numbered" : `${exactCount(data.turns.value)}${data.turns.status === "partial" ? " (some runs numbered none)" : ""}`}</Fact>
+        <Fact name="Largest parts">{contextError !== null ? "Not available" : context === undefined ? "Reading…" : rows.length === 0 ? "Nothing recorded" : topParts(rows)}</Fact>
+      </Facts>
       <p className={`mt-2 leading-relaxed ${NOTE}`}>{estimateNote(data.estimate)}</p>
 
       {comparison !== null && <Peers comparison={comparison} />}

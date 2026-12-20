@@ -35,17 +35,20 @@ import {
   MCP_ENTRY_FEATURE,
   RUNTIME_ACCOUNTS_FEATURE,
   DRAIN_REPORT_FEATURE,
+  PANEL_RUN_FEATURE,
   RUN_CONTEXT_FEATURE,
   RUN_MCP_FEATURE,
   TASK_PRS_FEATURE,
   type TaskPrsRequestFrame,
   type TaskPrWatchRequestFrame,
+  type TaskReviewMaterialRequestFrame,
   type TokenUsage,
   type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
+import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
 import { createRuntimeAccounts, signInChecks, type Exec } from "./runtime/runtimeAccounts.ts";
 import { reportRuntimeModels, RUNTIME_MODELS_INTERVAL_MS, runtimeModelsLister } from "./runtimeModels.ts";
@@ -59,7 +62,9 @@ import { createMcpReader } from "./runs/mcpCalls.ts";
 import { readTranscript } from "./runs/transcripts.ts";
 import { readMachine, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, drainReport, removeDrainStatus, writeDrainStatus, type DrainReported } from "./service/drainStatus.ts";
+import { followMainCheckouts } from "./workspaces/mainCheckouts.ts";
 import { watchPullRequests } from "./workspaces/prWatch.ts";
+import { extractReviewMaterial } from "./workspaces/reviewMaterial.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
 
 export interface DaemonOptions {
@@ -97,6 +102,8 @@ export interface DaemonOptions {
   readonly readPrs?: typeof readPullRequests;
   /** Reads how the watched Tasks' pull requests stand; tests give one that does not ask GitHub. */
   readonly watchPrs?: typeof watchPullRequests;
+  /** Extracts immutable git commit SHAs and static diffs for `pier task review`; tests may supply a scripted one. */
+  readonly readReviewMaterial?: typeof extractReviewMaterial;
   /** Reads the machine's memory and disk for `runner:machine`; tests give a scripted one. */
   readonly readMachine?: (pierHome: string) => Promise<MachineReading>;
   /** How often the machine's memory and disk are reported while connected. Default `MACHINE_REPORT_INTERVAL_MS`. */
@@ -249,6 +256,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     ...(options.memoryTidyIntervalMs === undefined ? {} : { memoryTidyIntervalMs: options.memoryTidyIntervalMs }),
     ...(options.idleLimitMs === undefined ? {} : { idleLimitMs: options.idleLimitMs }),
   });
+  /** The main checkouts Runs here may not change, moved on to their remote's default branch (T-1258). */
+  const mainCheckouts = followMainCheckouts({ pierHome: options.pierHome });
+
+  const panels = createPanelRunner({
+    pierHome: options.pierHome, loginOf: accounts.gateOf,
+    loadDriver: options.loadDriver ?? loadRuntimeDriver,
+    wireUsage,
+    send: (frame, sendOptions) => link.send(frame, sendOptions),
+    connected: () => linked && link.connected,
+    activityThrottleMs,
+    ...(options.killGraceMs === undefined ? {} : { killGraceMs: options.killGraceMs }),
+    onCountChanged: () => {
+      if (drain !== undefined) writeStanding();
+    },
+  });
 
   const link = connectToServer({
     serverUrl: options.serverUrl,
@@ -256,6 +278,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     ready: () => {
       const activities = supervisor.activity();
       const runIds = [...new Set([...activities.map((run) => run.runId), ...starting])];
+      const panelRunIds = panels.activeIds();
       const now = Date.now();
       const runActivities: Record<string, RunActivityReport> = {};
       for (const run of activities) {
@@ -278,12 +301,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         runner_version: options.version,
         default_idle_stop_minutes: (options.idleLimitMs ?? IDLE_LIMIT_MS) / 60_000,
         active_run_ids: runIds,
+        active_panel_run_ids: panelRunIds,
         // A delivery the server sent as the connection went never arrives: what a Run's process or this daemon has.
         received_through: Object.fromEntries(runIds.map((runId) => [runId, Math.max(receivedThrough.get(runId) ?? 0, supervisor.receivedThrough(runId))])),
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -544,7 +568,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   }
 
   async function settle(frame: WorkspaceSettleFrame): Promise<void> {
-    const settled = await supervisor.settleWorkspace({ taskRef: frame.task_ref, repoPath: frame.repo_path, path: frame.path });
+    const settled = await mainCheckouts.settling(frame.path, () => supervisor.settleWorkspace({ taskRef: frame.task_ref, repoPath: frame.repo_path, path: frame.path }));
     // Nothing is said while the Task is at work here: the server asks again once it is closed and at rest.
     if (settled === undefined) return;
     link.send({ type: "workspace:settled", task_ref: frame.task_ref, path: frame.path, ...settled }, { keep: true });
@@ -591,6 +615,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       return frame.tasks.map((task) => ({ task_ref: task.task_ref, prs: [], error: said }));
     });
     link.send({ type: "task:pr_watch", request_id: frame.request_id, tasks });
+  }
+
+  async function sendReviewMaterial(frame: TaskReviewMaterialRequestFrame): Promise<void> {
+    const result = await (options.readReviewMaterial ?? extractReviewMaterial)(frame).catch((error: unknown) => ({
+      outcome: "invalid_repo" as const,
+      reason: (error instanceof Error ? error.message : String(error)).slice(0, 2_000),
+    }));
+    link.send({ type: "task:review_material", request_id: frame.request_id, ...result });
   }
 
   /**
@@ -701,7 +733,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   /** What keeps the daemon from being quiet: what it has in hand, and under an owner's pause its Runs' business (T-1138). */
   function standing() {
     const busy = supervisor.busy();
-    const inHand = workByRun.size > 0 || inFlight.sideQuestions > 0 || inFlight.limitResets > 0 || inFlight.settles > 0 || inFlight.accounts > 0;
+    const inHand =
+      workByRun.size > 0 ||
+      panels.count() > 0 ||
+      inFlight.sideQuestions > 0 ||
+      inFlight.limitResets > 0 ||
+      inFlight.settles > 0 ||
+      inFlight.accounts > 0;
     return { busy, quiet: !inHand && (drain?.pause.by === "upgrade" || busy.length === 0) };
   }
 
@@ -767,6 +805,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         for (const runId of here) {
           if (!live.has(runId)) inRunOrder(runId, () => supervisor.stop(runId, "fenced"), "stop_failed");
         }
+        panels.reconcileWelcome(frame.live_panel_run_ids);
         break;
       }
       case "runner:paused":
@@ -808,6 +847,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "task:pr_watch_request":
         void sendPrWatch(frame);
+        break;
+      case "task:review_material_request":
+        void sendReviewMaterial(frame);
+        break;
+      case "panel:start":
+        panels.start(frame);
+        break;
+      case "panel:stop":
+        panels.stop(frame.panel_run_id);
         break;
       case "run:side_question":
         void counted("sideQuestions", () => answerSideQuestion(frame));
@@ -890,7 +938,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // Until the link is closed, what the server sends still goes to the Runs, whose processes go on (T-1138).
         await link.close();
         await Promise.allSettled(workByRun.values());
+        await panels.close();
         await supervisor.close();
+        // After the last settle: a merge already begun is waited for, never cut off.
+        await mainCheckouts.close();
         // Background processes outlive the daemon on purpose; the next one picks them up.
         await background.close();
         await statusWrites;

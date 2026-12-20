@@ -22,7 +22,7 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docComments, docPublicLinks, docs, docVersions, messages, readStates } from "../db/schema.ts";
-import { DocNotFoundError } from "../errors.ts";
+import { DocNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { isInboxMessageUnreadSql } from "../inbox/needsMe.ts";
 import { blameBlocks, splitBlocks } from "./blocks.ts";
@@ -227,19 +227,24 @@ export async function getDoc(db: DbPool, actorId: string, reference: string): Pr
   return doc;
 }
 
-/** The Doc's latest version, with who last changed each of its blocks. */
-export async function getDocContent(db: DbPool, actorId: string, reference: string): Promise<DocContentResponse> {
+/**
+ * The Doc's latest version, or the `shown` one, with who last changed each of its blocks. Either is read under the
+ * same visibility as the Doc itself; who may ask for an earlier version is the route's to decide.
+ */
+export async function getDocContent(db: DbPool, actorId: string, reference: string, shown?: number): Promise<DocContentResponse> {
   const doc = await getDoc(db, actorId, reference);
+  const number = shown ?? doc.version;
+  if (number > doc.version) throw new InvalidRequestError(`${doc.ref} has no version ${number}; its latest is ${doc.version}.`);
   const [version] = await db
     .select({ content: docVersions.content, blame: docVersions.blockBlame, authorId: docVersions.authorId })
     .from(docVersions)
-    .where(and(eq(docVersions.docId, doc.id), eq(docVersions.version, doc.version)));
-  if (version === undefined) throw new Error(`${doc.ref} has no version ${doc.version}`);
+    .where(and(eq(docVersions.docId, doc.id), eq(docVersions.version, number)));
+  if (version === undefined) throw new Error(`${doc.ref} has no version ${number}`);
 
   const blocks = splitBlocks(version.content);
   // Normally the stored blame, entry for entry. Should a newer parser cut the text otherwise, a block
   // it does not recognize is put on whoever wrote this version.
-  const blame = blameBlocks(blocks, version.blame, { authorId: version.authorId, version: doc.version });
+  const blame = blameBlocks(blocks, version.blame, { authorId: version.authorId, version: number });
   const authorIds = [...new Set(blame.map((entry) => entry.author_id))];
   const authors =
     authorIds.length === 0

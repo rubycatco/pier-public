@@ -15,6 +15,10 @@ import { PASSED_REPLY_KEY } from "../runs/wake.ts";
 
 /** On the event a Task asks its question with (tasks/updateTask.ts): the id of the actor it asks. */
 export const ASKS_KEY = "asks";
+/** On a reminder of a question left unanswered (recall.ts): the question it asks again. */
+export const REMINDS_KEY = "reminds";
+/** On what tells whoever has the Task that a question went unanswered (recall.ts): the question. */
+export const UNANSWERED_KEY = "unanswered";
 /** `runs/wake.ts`'s `WAKES_ASSIGNEE` and `SELF_WAKE`, as keys. */
 const WAKES_ASSIGNEE_KEY = "wakes_assignee";
 const SELF_WAKE_KEY = "self_wake";
@@ -42,7 +46,7 @@ export interface CallingPlace {
 export interface Candidate {
   readonly id: string;
   readonly kind: "human" | "agent";
-  /** It sees the conversation, and is not archived. */
+  /** It sees the conversation. Archived or not: what is left for an agent meanwhile is handed once it is back. */
   readonly reachable: boolean;
   readonly mentioned: boolean;
   /** A member of the conversation itself (for a direct conversation, one of its two). */

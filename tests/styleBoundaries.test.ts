@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -146,6 +146,114 @@ it("finds a page giving a shared control a look of its own", () => {
   ]);
 });
 
+it("catches the button copied between References and ConversationUsage even though every class is on scale", () => {
+  const classes = "inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500";
+  const page = component("ui/Example.tsx", [
+    'const button = <button type="button" aria-haspopup="dialog"',
+    '  className={`' + classes + ' ${className}`} />;',
+  ].join("\n"), shared());
+  expect(keys(page, "scale")).toEqual([]);
+  expect(keys(page, "control")).toEqual([]);
+  expect(addedSince(new Map(), new Map([["ui/Example.tsx", page]]), new Map())).toEqual([
+    expect.stringMatching(/^ui\/Example\.tsx:2 kit <button> .*bg-white.*hover:bg-ink-100.*px-1\.5/),
+  ]);
+});
+
+it("follows the styles of a native control through local constants, choices and inline styles", () => {
+  const page = component("ui/Example.tsx", [
+    'const LOCAL_BUTTON = "rounded-md bg-white";',
+    'const box = { borderColor: "var(--color-ink-200)", width: 80 };',
+    'function Save() { const look = LOCAL_BUTTON; return <button className={look} />; }',
+    'function Retry() { const look = "mx-2"; return <button className={look} />; }',
+    '<>',
+    '  <input type="search" className="w-full rounded-lg border px-2 text-base" />',
+    '  <textarea style={{ padding: 8, marginTop: 4 }} />',
+    '  <select style={box} />',
+    '  <button className={active ? PRESSED_BUTTON : "bg-white"} />',
+    '  <button className={["rounded", active && "bg-ink-100"].join(" ")} />',
+    '  <div role="button" className="px-2" />',
+    '  <input className={["w-full", enabled && "bg-white"].filter(Boolean).join(" ")} />',
+    '  <button className={cn("mx-1", danger && "bg-red-600")} />',
+    '  <input style={active ? { ...box, marginTop: 4 } as const : undefined} />',
+    '</>;',
+  ].join("\n"), shared());
+  expect(page.map((f) => `${f.line} ${f.rule} ${f.key}`)).toEqual([
+    "3 kit <button> bg-white rounded-md",
+    "6 kit <input> border px-2 rounded-lg text-base",
+    "7 kit <textarea> style padding: 8",
+    '8 kit <select> style border-color: "var(--color-ink-200)"',
+    "9 kit <button> bg-white",
+    "10 kit <button> bg-ink-100 rounded",
+    "11 kit [role=button] px-2",
+    "12 kit <input> bg-white",
+    "13 kit <button> bg-red-600",
+    '14 kit <input> style border-color: "var(--color-ink-200)"',
+  ]);
+});
+
+it("allows native semantics, page layout and shared extensions, and still protects the new preset", () => {
+  const extension = 'export const V2_BUTTON = "rounded-md bg-white px-2";\nexport const BUTTON_LABEL = "block";';
+  const ctx = controlContext((path) => readFileSync(join(root, path), "utf8") + (path === "ui/bits.tsx" ? "\n" + extension : ""));
+  expect(ctx.presets.has("BUTTON_LABEL")).toBe(false);
+  expect(component("ui/bits.tsx", extension + '\nexport const Demo = () => <button className="bg-white px-2" />;', ctx)).toEqual([]);
+  expect(component("ui/Example.tsx", [
+    'import { V2_BUTTON, FIELD } from "./bits.tsx";',
+    'const input = `${FIELD} w-full`;',
+    '<>',
+    '  <button type="submit" className={`${V2_BUTTON} ml-auto w-full`} />',
+    '  <input className={input} style={{ width: 200 }} />',
+    '  <button className={segmentClass(active)} aria-pressed={active} />',
+    '  <button type="button" className="absolute right-0 shrink-0 sm:hidden" />',
+    '  <label className="flex gap-2 text-sm"><input type="checkbox" className="mt-1" /> All</label>',
+    '  <input type="file" hidden />',
+    '  <textarea />',
+    '  <a href="#docs" className="text-ink-900 underline">Docs</a>',
+    '</>;',
+  ].join("\n"), ctx)).toEqual([]);
+  expect(controls(component("ui/Example.tsx", '<button className={`${V2_BUTTON} bg-ink-50`} />;', ctx))).toEqual(["1 V2_BUTTON + bg-ink-50"]);
+});
+
+it("checks both new CSS for a control and another use of existing CSS, leaving layout and unrelated elements alone", () => {
+  const dir = mkdtempSync(join(tmpdir(), "pier-kit-"));
+  try {
+    const ui = join(dir, "ui");
+    mkdirSync(ui);
+    for (const name of ["bits.tsx", "kit.tsx"]) writeFileSync(join(ui, name), "");
+    writeFileSync(join(ui, "Page.tsx"), '<button className="save-action selected truncate" />;');
+    writeFileSync(join(ui, "page.css"), [
+      ".save-action { margin: 4px; width: 100%; }",
+      ".save-action:hover { color: var(--color-ink-500); }",
+      ".save-action { @apply border w-full; }",
+      ".save-action span, .row.selected, li.selected, .card > .truncate { font-weight: 500; }",
+    ].join("\n"));
+    const before = scan(dir);
+    expect(before.get("ui/page.css")).toEqual([
+      { rule: "kit", line: 2, key: ".save-action:hover { color: var(--color-ink-500) }" },
+      { rule: "kit", line: 3, key: ".save-action { @apply border }" },
+    ]);
+    writeFileSync(join(ui, "More.tsx"), '<button className="save-action" />;');
+    expect(addedSince(before, scan(dir), new Map())).toEqual(["ui/More.tsx:1 kit <button> .save-action"]);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+function scanButtons(...classes: string[]) {
+  const path = "ui/Example.tsx";
+  const page = ["<>", ...classes.map((c) => `<button className="${c}" />`), "</>;"].join("\n");
+  return new Map([[path, component(path, page, shared())]]);
+}
+
+it("rejects an extra or restyled copy, even in a file that already has that kind of button", () => {
+  const before = scanButtons("bg-white px-2");
+  expect(addedSince(before, scanButtons("ml-auto px-2 bg-white"), new Map())).toEqual([]);
+  expect(addedSince(before, scanButtons("bg-white px-2", "bg-white px-2"), new Map())).toEqual([
+    "ui/Example.tsx:2,3 kit <button> bg-white px-2 (2 here, 1 on the target branch)",
+  ]);
+  expect(addedSince(before, scanButtons("bg-ink-50 px-2"), new Map())).toEqual(["ui/Example.tsx:2 kit <button> bg-ink-50 px-2"]);
+  expect(addedSince(before, scanButtons(), new Map())).toEqual([]);
+});
+
 it("finds stylesheets that style a control itself, by tag, role, state or a class put on a shared control", () => {
   const ctx = shared();
   component("ui/Example.tsx", "<button className={`${PRIMARY_BUTTON} board-create`} />;", ctx);
@@ -204,8 +312,9 @@ it.runIf(process.env.GITHUB_ACTIONS)("finds the target branch to compare with in
   expect(base, "Fetch the target branch's history (actions/checkout with fetch-depth: 0).").toBeDefined();
 });
 
-it.runIf(base)("adds no exception the target branch does not have, in that file and as often", { timeout: 60_000 }, () => {
-  expect(addedSince(scanAt(base!), scan(root), movedSince(base!)), `New since ${base}: take a step of the scales and a preset as it is (packages/web/AGENTS.md, Look).`)
+it.runIf(base)("adds no off-scale values, overrides or page-styled controls beyond the target branch", { timeout: 60_000 }, () => {
+  expect(addedSince(scanAt(base!), scan(root), movedSince(base!)),
+    `New since ${base}. Use PRIMARY_BUTTON, QUIET_BUTTON or FIELD from ui/bits.tsx, Select from ui/kit.tsx, or extend the kit. See packages/web/UI_KIT.md and tests/styleScale.ts.`)
     .toEqual([]);
 });
 

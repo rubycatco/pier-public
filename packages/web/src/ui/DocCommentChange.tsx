@@ -3,6 +3,7 @@ import { useState } from "react";
 
 import { passageDiff } from "../docs/passageDiff.ts";
 import { Icon } from "./bits.tsx";
+import { PassageDiffText } from "./PassageDiffText.tsx";
 import { useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
 
@@ -64,17 +65,13 @@ function Comparison({ docRef, number, version }: ChangeProps) {
       <div>
         <div className="mb-0.5 font-medium text-ink-500 dark:text-ink-400">Before · v{version - 1}</div>
         <p className="whitespace-pre-wrap">
-          {parts.map((part, i) => part.added ? null : part.removed ? (
-            <del key={i} className="rounded-sm bg-rose-100 text-rose-900 underline decoration-dashed underline-offset-2 dark:bg-rose-900/60 dark:text-rose-100">{part.value}</del>
-          ) : part.value)}
+          <PassageDiffText parts={parts} side="before" />
         </p>
       </div>
       <div>
         <div className="mb-0.5 font-medium text-ink-500 dark:text-ink-400">After · v{version} · <Who handle={author} /></div>
         <p className="whitespace-pre-wrap">
-          {removed ? "This passage was removed." : parts.map((part, i) => part.removed ? null : part.added ? (
-            <ins key={i} className="rounded-sm bg-emerald-100 text-emerald-900 underline-offset-2 dark:bg-emerald-900/60 dark:text-emerald-100">{part.value}</ins>
-          ) : part.value)}
+          {removed ? "This passage was removed." : <PassageDiffText parts={parts} side="after" />}
         </p>
       </div>
     </div>

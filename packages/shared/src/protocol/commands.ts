@@ -10,6 +10,7 @@ export const PIER_COMMANDS = {
   inbox: [],
   read: [],
   send: [],
+  discuss: [],
   search: [],
   channels: ["create", "add", "remove", "rename"],
   guide: [],
@@ -24,7 +25,7 @@ export const PIER_COMMANDS = {
   wake: ["list", "cancel"],
   mcp: ["request", "revoke", "list", "calls"],
   debug: ["report", "trace"],
-  task: ["create", "list", "show", "claim", "workspace", "block", "answer", "approve", "decline", "done", "reopen", "update"],
+  task: ["create", "list", "show", "claim", "workspace", "review", "block", "answer", "approve", "decline", "done", "reopen", "update"],
   doc: [
     "create",
     "list",

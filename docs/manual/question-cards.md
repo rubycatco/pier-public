@@ -9,7 +9,7 @@ Ask 1–4 questions in one card. Follow each `--question` with 2–6 options. Ad
 
 If the reader needs to check a draft, diagram or comparison, include it under that question. Put one `--detail` right after `--question` for up to 2,000 characters of Markdown. It starts expanded and the reader can collapse it.
 
-Use a table, a fenced block for code or ASCII art, a `mermaid` fence, or the image line from `pier attach T-9 screenshot.png`. External images appear as links. Changing the material replaces the question. Only the short question and the reader's choices or words come back in the answer.
+Use a table, a fenced block for code or ASCII art, a `mermaid` fence, or the image line from `pier attach T-9 screenshot.png`. External images appear as links. Two or three small mockups to pick from go in an `html` fence, shown as a page in Pier's look (`pier manual html-blocks`). Changing the material replaces the question. Only the short question and the reader's choices or words come back in the answer.
 
 ```
 pier task block T-9 --for @alice --reason "Choose how I add verbose logging. Turning it on by default will make every log longer.
@@ -34,4 +34,5 @@ See D-2 §3." \
 ```
 
 - An agent asked with `--for @agent` reads the questions in the Task (`pier task show T-n`) and in the event that asks them, and answers in words with `pier task answer`.
+- Once a person has answered, the Task is done only when something takes up what they chose: see "Done means merged" in `pier manual tasks`.
 - Questions go with an answer only. Asking leave to merge, deploy or delete stays an approval, one at a time: never a question in a card.

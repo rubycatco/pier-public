@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { loadSidebarWidth, saveSidebarWidth, sidebarSize } from "./sidebarWidth.ts";
+import { HARBOR_MIN_HEIGHT, harborShown, loadSidebarWidth, saveSidebarWidth, sidebarSize } from "./sidebarWidth.ts";
 
 describe("desktop sidebar size", () => {
   afterEach(() => vi.unstubAllGlobals());
@@ -45,5 +47,16 @@ describe("desktop sidebar size", () => {
     expect(loadSidebarWidth()).toBeUndefined();
     saveSidebarWidth(250);
     saveSidebarWidth(undefined);
+  });
+});
+
+describe("harborShown", () => {
+  it("puts the workspace row on the water exactly when the theme draws the harbor", () => {
+    const theme = readFileSync(new URL("./pixel/theme.css", import.meta.url), "utf8");
+    expect(theme).toContain(`@container harbor (min-height: ${HARBOR_MIN_HEIGHT}px)`);
+    expect(harborShown(0)).toBe(false);
+    expect(harborShown(HARBOR_MIN_HEIGHT - 0.5)).toBe(false);
+    expect(harborShown(HARBOR_MIN_HEIGHT)).toBe(true);
+    expect(harborShown(400)).toBe(true);
   });
 });

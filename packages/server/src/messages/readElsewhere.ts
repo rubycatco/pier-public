@@ -1,19 +1,19 @@
 /**
  * What an agent's Run outside Tasks reads in a conversation other than the one it was started for (T-1075).
  *
- * Read there, what a person says to the agent is only looked at: the Run is busy with something else, and once its
- * turn ends Pier wakes the agent where it was said (docs/DESIGN.md §4.5). So the read position stops short of the first
- * such message (`firstToWake`, for readMessages.ts), until a turn there was given it or the agent answers it from the
- * Run that looked (`settleAnswered`, for sendMessage.ts). What agents say counts as read wherever it is read.
+ * Read there, what calls on the agent is only looked at: the Run is busy with something else, and once its turn ends
+ * Pier wakes the agent where it was said (docs/DESIGN.md §4.5). So the read position stops short of the first such
+ * message (`firstToWake`, for readMessages.ts), until a turn there was given it or the agent answers it from the Run that
+ * looked (`settleAnswered`, for sendMessage.ts). The rest of what agents say counts as read wherever it is read.
  */
 
-import { and, asc, eq, gt, lt, ne, notInArray, or } from "drizzle-orm";
+import { and, asc, eq, gt, isNull, lt, ne, notInArray, or, sql } from "drizzle-orm";
 
 import { isNotArchived, isRootOfConversation, root } from "../conversations/access.ts";
 import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
-import { actors, conversations, messages, readStates, tasks } from "../db/schema.ts";
-import { deliveredSeq, handledSeq, isOwnWake, readStateOf, wouldWake } from "../runs/wake.ts";
+import { conversations, messages, obligations, tasks } from "../db/schema.ts";
+import { withinHopsSql } from "../obligations/owed.ts";
 import { markReadThrough, type ReceiptChanges } from "./receipts.ts";
 import type { SeenCursor } from "./sendMessage.ts";
 
@@ -36,37 +36,38 @@ export async function isServedBy(tx: DbTx, agentId: string, run: LiveRun, conver
 }
 
 /**
- * The first message after `after` and before `before` for which Pier still wakes the agent there whatever it looked at:
- * a person's that wakes it (`wouldWake`) and that it neither read nor was given, or the return of a `pier wake` of its
- * own that no turn was given. A person's message is no hops from a person, so no limit keeps it from waking.
+ * The first message after `after` and before `before` that the agent still owes a response to there, whatever it
+ * looked at (obligations/owed.ts): a person's, another agent's that names it, the return of a `pier wake` of its own.
+ * No read position moves past it from elsewhere, so none can stand for having dealt with it (T-1136:39). Not one
+ * too many hops from a person's message to wake it (`wakeDepthLimit`): nothing will (T-1136:55).
  */
 export async function firstToWake(
   tx: DbTx,
   agentId: string,
   conversationId: string,
   { after, before }: { readonly after: number; readonly before: number },
+  wakeDepthLimit: number,
 ): Promise<number | undefined> {
   const [first] = await tx
-    .select({ convSeq: messages.convSeq })
-    .from(messages)
-    .innerJoin(actors, eq(actors.id, messages.senderId))
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .select({ convSeq: obligations.causeSeq })
+    .from(obligations)
+    .innerJoin(conversations, eq(conversations.id, obligations.conversationId))
     .innerJoin(root, isRootOfConversation)
-    .leftJoin(readStates, readStateOf(agentId))
     .where(
       and(
-        eq(messages.conversationId, conversationId),
-        gt(messages.convSeq, after),
-        lt(messages.convSeq, before),
+        eq(obligations.debtorId, agentId),
+        eq(obligations.conversationId, conversationId),
+        isNull(obligations.settledAt),
+        gt(obligations.causeSeq, after),
+        lt(obligations.causeSeq, before),
+        withinHopsSql(wakeDepthLimit),
+        // A question once given waits on an answer, not on a turn (obligations/owed.ts).
+        or(ne(obligations.kind, "answer"), isNull(obligations.givenAt)),
         // Nothing in an archived channel wakes anyone.
         isNotArchived,
-        or(
-          and(isOwnWake(agentId), gt(messages.convSeq, deliveredSeq)),
-          and(eq(actors.kind, "human"), gt(messages.convSeq, handledSeq), wouldWake(agentId)),
-        ),
       ),
     )
-    .orderBy(asc(messages.convSeq))
+    .orderBy(asc(obligations.causeSeq))
     .limit(1);
   return first?.convSeq;
 }
@@ -93,6 +94,7 @@ export async function settleAnswered(
   sentSeq: number,
   { seen, parentSeenFrom }: Evidence,
   changes: ReceiptChanges,
+  wakeDepthLimit: number,
 ): Promise<void> {
   if (run.taskId !== null || conversation.kind === "channel" || conversation.kind === "private") return;
   // Where the Run was started, reading counts in full, and its turn's end settles what it was given.
@@ -113,11 +115,11 @@ export async function settleAnswered(
   const cursor = await lastReadSeq(tx, agentId, parent.id);
   if (parentSeenFrom > cursor + 1) return;
   // Another message before it that the agent is still to be woken for was not answered by this.
-  if ((await firstToWake(tx, agentId, parent.id, { after: cursor, before: parent.convSeq })) !== undefined) return;
+  if ((await firstToWake(tx, agentId, parent.id, { after: cursor, before: parent.convSeq }, wakeDepthLimit)) !== undefined) return;
   await readThrough(tx, agentId, parent, cursor, parent.convSeq, changes);
 }
 
-/** The first message in the stretch the Run did not see, its agent's own words apart, or a `pier wake` of the agent's that no turn was given. */
+/** The first message in the stretch the Run did not see, its agent's own words apart, or a `pier wake` of the agent's it still owes a turn. */
 async function firstUnseen(
   tx: DbTx,
   agentId: string,
@@ -128,8 +130,6 @@ async function firstUnseen(
   const [unseen] = await tx
     .select({ convSeq: messages.convSeq })
     .from(messages)
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
-    .leftJoin(readStates, readStateOf(agentId))
     .where(
       and(
         eq(messages.conversationId, conversationId),
@@ -137,7 +137,8 @@ async function firstUnseen(
         lt(messages.convSeq, before),
         or(
           and(ne(messages.senderId, agentId), gt(messages.convSeq, seen.upToSeq), notInArray(messages.id, [...seen.messageIds])),
-          and(isOwnWake(agentId), gt(messages.convSeq, deliveredSeq)),
+          sql`EXISTS (SELECT 1 FROM ${obligations} WHERE ${obligations.causeId} = ${messages.id}
+            AND ${obligations.debtorId} = ${agentId} AND ${obligations.reason} = 'own_wake' AND ${obligations.settledAt} IS NULL)`,
         ),
       ),
     )

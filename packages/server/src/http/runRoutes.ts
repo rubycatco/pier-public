@@ -30,10 +30,12 @@ import type { DbPool } from "../db/client.ts";
 import {
   BackgroundNotFoundError,
   InvalidRequestError,
+  RunNotFoundError,
   RunnerUnavailableError,
   SideQuestionNotFoundError,
   SideQuestionUnavailableError,
 } from "../errors.ts";
+import { stopPanelRunAsked } from "../panels/panelView.ts";
 import { debugReport } from "../runs/debugReport.ts";
 import { listLiveRuns } from "../runs/listLiveRuns.ts";
 import { stopRunAsked } from "../runs/stopRun.ts";
@@ -43,7 +45,7 @@ import { beforeParsing, errorBody, jsonBody, valid, type Env } from "./requestHe
 
 export function serveRuns(
   app: Hono<Env>,
-  { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, onRunEnded }: {
+  { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged }: {
     readonly db: DbPool;
     readonly now: () => Date;
     readonly runActivity: AppDependencies["runActivity"];
@@ -53,7 +55,9 @@ export function serveRuns(
     readonly background: AppDependencies["background"];
     readonly runLogs: AppDependencies["runLogs"];
     readonly sideQuestions: AppDependencies["sideQuestions"];
+    readonly panels?: AppDependencies["panels"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
+    readonly onRunsChanged?: (() => void) | undefined;
   },
 ): void {
   app.get("/api/runs", async (c) => {
@@ -105,9 +109,22 @@ export function serveRuns(
   });
 
   app.post("/api/runs/:id/stop", async (c) => {
-    const ended = await db.transaction((tx) => stopRunAsked(tx, c.var.actor, c.req.param("id")));
-    onRunEnded?.(ended);
-    return c.json({ stopped: true, run_id: ended.id });
+    const id = c.req.param("id");
+    try {
+      const ended = await db.transaction((tx) => stopRunAsked(tx, c.var.actor, id));
+      onRunEnded?.(ended);
+      return c.json({ stopped: true, run_id: ended.id });
+    } catch (error) {
+      if (!(error instanceof RunNotFoundError)) throw error;
+      const stoppedPanel = await stopPanelRunAsked(db, c.var.actor, id, now());
+      if (stoppedPanel === undefined) throw error;
+      if (stoppedPanel.runnerId !== null) {
+        panels?.stopRuns([{ runnerId: stoppedPanel.runnerId, panelRunId: stoppedPanel.id }], "requested");
+      }
+      onRunsChanged?.();
+      await panels?.settleAfterStop(stoppedPanel.panelId);
+      return c.json({ stopped: true, run_id: stoppedPanel.id });
+    }
   });
 
   // What messages led to: whom they woke, what waits and why, what Runs did (runs/wakeTraces.ts). Owner and agents.

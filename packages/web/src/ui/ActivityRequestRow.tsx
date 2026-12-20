@@ -1,7 +1,7 @@
 import type { ActivityRowView } from "../activityFeed.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { hashForTarget, isPlainLeftClick, navigateHash } from "../routes.ts";
-import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { ChannelIcon, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, UnreadBadge, UrgentLine, Working } from "./bits.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { widePaneLayout } from "./PaneContext.ts";
@@ -18,16 +18,6 @@ interface RequestRowProps {
 
 /** An urgent request's hairline ring, with its tint (T-699): no bar down an edge (packages/web/AGENTS.md「Look」). */
 const URGENT_ROW = "ring-1 ring-signal-300 ring-inset dark:ring-signal-800";
-
-/** An urgent request's label and why, as its agent put it (T-699). */
-function UrgentLine({ why, compact }: { readonly why: string; readonly compact: boolean }) {
-  return (
-    <span className={`flex items-start gap-1.5 text-[13px] leading-[18px] font-semibold text-signal-800 dark:text-signal-200 ${compact ? "mt-0.5" : "mt-1.5"}`}>
-      <span className="shrink-0 rounded bg-signal-700 px-1.5 text-[11px] leading-[18px] text-white dark:bg-signal-300 dark:text-ink-950">Urgent</span>
-      <span className={compact ? "truncate" : "line-clamp-2 break-words"}>{why}</span>
-    </span>
-  );
-}
 
 /** Keep sources and one-tap answers outside the link that opens the Task. */
 export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOpenTask }: RequestRowProps) {
@@ -116,7 +106,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
               </span>
               <UnreadBadge unread={row.unread} />
             </span>
-            {urgent !== null && !note && <UrgentLine why={urgent} compact={compact} />}
+            {urgent !== null && !note && <UrgentLine why={urgent} lines={compact ? 1 : 2} className={compact ? "mt-0.5" : "mt-1.5"} />}
           </span>
           {note ? (
             <span className={`${OUTLINE_BUTTON} ml-auto shrink-0 gap-1 px-2`}>Open Task<Icon name="next" className="size-3.5" /></span>
@@ -146,7 +136,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
       </div>
       {urgent !== null && note && (
         <div className="relative mt-2 max-w-3xl px-2.5 @[34rem]:px-4">
-          <UrgentLine why={urgent} compact={false} />
+          <UrgentLine why={urgent} lines={2} className="mt-1.5" />
         </div>
       )}
       {note && (

@@ -2,8 +2,9 @@ import { expect } from "vitest";
 
 import { conversationMembers } from "../packages/server/src/db/schema.ts";
 import { createActor } from "../packages/server/src/db/testing.ts";
-import type { AskOwnerResponse, DocResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { AskOwnerResponse, AttachmentResponse, DocResponse, ReadMessagesResponse, SendMessageResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+import { buildSolidPng } from "./web/png.ts";
 
 describeWeb("Board decisions (T-1100)", () => {
   it("advances to a heading after Enter and keeps an approval draft closed until explicitly resumed", { timeout: 45_000 }, async ({
@@ -324,6 +325,139 @@ describeWeb("Board decisions (T-1100)", () => {
       expect(Math.abs(shown - (row - 16 - Math.max(352, row * 0.355)))).toBeLessThanOrEqual(1);
     } finally {
       await context.close();
+    }
+  });
+
+  it("shows the pictures of a cited message and of the request as thumbnails that open one gallery (T-1242)", { timeout: 45_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { owner, agent } },
+  }) => {
+    const { task: { ref } } = await api<TaskResponse>("POST", "/api/tasks", { title: "Pick a layout", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    const upload = async (name: string) => {
+      const response = await fetch(`${server.url}/api/attachments?${new URLSearchParams({ to: ref, name })}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${agent.token}`, "content-type": "image/png" },
+        body: new Uint8Array(buildSolidPng(1200, 800)),
+      });
+      expect(response.status).toBe(201);
+      return (await response.json() as AttachmentResponse).attachment.markdown;
+    };
+    const shots = [await upload("light.png"), await upload("dark.png"), await upload("phone.png")];
+    const { message } = await api<SendMessageResponse>("POST", `/api/conversations/${ref}/messages`, {
+      content: `Two layouts, drawn below.\n\n${shots.join("\n")}\n\nPick one.`, force: true,
+    }, agent.token);
+    await api("PATCH", `/api/tasks/${ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle,
+      waiting_note: `Which layout? See \`${ref}:${message.conv_seq}\`.\n\n${await upload("both.png")}`, waiting_options: [{ text: "One" }, { text: "Two" }],
+    }, agent.token);
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`);
+      await page.locator(`[data-task-card="${ref}"]`).click();
+      const cited = page.locator(`[data-decision="${ref}"] [data-cited="${ref}:${message.conv_seq}"]`);
+      const thumbnails = cited.locator(".chat-images img");
+      await expect.poll(() => thumbnails.count()).toBe(3);
+      expect(await cited.locator('a[href*="/api/attachments/"]').count()).toBe(0);
+      await expect.poll(() => page.locator(`[data-decision="${ref}"] .decision-note img`).getAttribute("alt")).toBe("both.png");
+
+      await cited.locator(".chat-images button").nth(1).click();
+      const viewer = page.getByRole("dialog");
+      await expect.poll(() => viewer.locator("[data-image-stage] img").getAttribute("alt")).toBe("dark.png");
+      for (const name of ["light.png", "dark.png", "phone.png"]) await viewer.getByRole("button", { name: `Show ${name}` }).waitFor();
+      expect(await viewer.getByRole("button", { name: "Show both.png" }).count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("asks a follow-up and takes the request to its Home channel, the question left open (T-1243)", { timeout: 90_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { owner, agent, channelName } },
+  }) => {
+    const channel = `#${channelName}`;
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Pick a build", assignee: agent.handle, home: channel });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+    const asked = (await api<TaskResponse>("PATCH", `/api/tasks/${task.ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle,
+      waiting_note: "Which build should I ship? I recommend A.\n\nThe rest is in the plan.", waiting_options: [{ text: "A" }, { text: "B" }],
+    }, agent.token)).task;
+    const workroom = async () => (await api<ReadMessagesResponse>("GET", `/api/conversations/${task.ref}/messages?limit=200&peek=true`)).messages;
+    const askedSeq = (await workroom()).find((message) => message.id === asked.waiting_event_id)?.conv_seq;
+    const request = async () => {
+      const { task: now } = await api<TaskResponse>("GET", `/api/tasks/${task.ref}`);
+      return [now.status, now.waiting_on, now.waiting_for, now.waiting_event_id];
+    };
+    const open = ["waiting", "answer", owner.handle, asked.waiting_event_id];
+    const draft = `${task.ref}:${askedSeq}\n> Which build should I ship? I recommend A.\n\n@${agent.handle} `;
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1475, height: 803 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`);
+      await page.locator(`[data-task-card="${task.ref}"]`).click();
+      const reply = page.locator(`[data-decision="${task.ref}"] .decision-answer`);
+      await reply.getByRole("button", { name: "Ask a follow-up…" }).click();
+      const followUp = reply.getByRole("combobox", { name: "Ask a follow-up…" });
+      await expect.poll(() => followUp.evaluate((box) => box === box.ownerDocument.activeElement)).toBe(true);
+      await followUp.fill("Why not B?");
+      await reply.getByRole("button", { name: "Comment" }).click();
+      await reply.getByRole("status").filter({ hasText: "the request stays open" }).waitFor();
+      expect((await workroom()).at(-1)?.content).toBe("Why not B?");
+      expect(await request()).toEqual(open);
+
+      // A long talk since the request pushes it off the latest page of the workroom: the draft still cites it.
+      for (let n = 1; n <= 60; n++) {
+        await api("POST", `/api/conversations/${task.ref}/messages`, { content: `Note ${n} on the builds.`, force: true }, agent.token);
+      }
+      await reply.getByRole("button", { name: `Discuss in ${channel}` }).click();
+      const box = page.getByRole("combobox", { name: `Message ${channel}` });
+      await expect.poll(() => box.inputValue().catch(() => "")).toBe(draft);
+      expect(await request()).toEqual(open);
+
+      // Asked again from the Task's page, the draft already quoting it stays as it is.
+      await page.goto(`${server.url}/#/t/${task.ref}`);
+      await page.locator(`[data-task-waiting="${task.ref}"]`).getByRole("button", { name: `Discuss in ${channel}` }).click();
+      await expect.poll(() => box.inputValue().catch(() => "")).toBe(draft);
+      expect(await request()).toEqual(open);
+    } finally {
+      await context.close();
+    }
+
+    const phone = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await phone.newPage();
+      await signIn(page);
+      // Folded on the Task's page, the request can still be taken to its Home in one tap.
+      await page.goto(`${server.url}/#/t/${task.ref}`);
+      await page.locator(`[data-task-waiting="${task.ref}"][data-folded="true"]`).getByRole("button", { name: `Discuss in ${channel}` }).waitFor();
+      // Opened at the bottom of the screen, the box comes into sight with its buttons.
+      await page.goto(`${server.url}/#/board`);
+      await page.getByRole("group", { name: "Board view" }).getByRole("button").nth(1).click();
+      if (!(await page.locator(`[data-decision="${task.ref}"]`).count())) {
+        await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").filter({ hasText: task.ref }).click();
+      }
+      const reply = page.locator(`[data-decision="${task.ref}"] .decision-answer`);
+      await reply.getByRole("button", { name: "Ask a follow-up…" }).waitFor();
+      await page.evaluate(`(() => {
+        const desk = document.querySelector("[data-board-desk]");
+        const card = document.querySelector('[data-decision="${task.ref}"] .decision-answer');
+        desk.scrollTop += card.getBoundingClientRect().bottom - desk.getBoundingClientRect().bottom;
+      })()`);
+      await reply.getByRole("button", { name: "Ask a follow-up…" }).click();
+      const desk = (await page.locator("[data-board-desk]").boundingBox())!;
+      // And as it grows with what is written.
+      await reply.getByRole("combobox", { name: "Ask a follow-up…" }).fill("One\nTwo\nThree\nFour");
+      for (const name of ["Comment", "Not yet"]) {
+        await expect.poll(async () => {
+          const button = (await reply.getByRole("button", { name, exact: true }).boundingBox())!;
+          return button.y >= desk.y && button.y + button.height <= desk.y + desk.height;
+        }).toBe(true);
+      }
+      expect(await request()).toEqual(open);
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+    } finally {
+      await phone.close();
     }
   });
 });

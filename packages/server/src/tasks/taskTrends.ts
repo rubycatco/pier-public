@@ -7,14 +7,13 @@ import type { TaskTrendsResponse } from "@pier/shared/protocol";
 
 import { requireOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
-import { eventReaches, type WorkroomEvent } from "../collab/collab.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, tasks } from "../db/schema.ts";
 import { isByServer } from "../messages/byServer.ts";
 import { isRequest, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { parseUsageTimeZone, reportDay, shiftDateKey, startOfDayInZone } from "../usage/workspaceUsage.ts";
-import { readDay } from "./taskDay.ts";
+import { asksOf, readDay, type AskEvent } from "./taskDay.ts";
 
 export async function getTaskTrends(
   db: DbPool, reader: Actor, selected: string, tz: string | undefined, now: Date,
@@ -58,13 +57,13 @@ export async function getTaskTrends(
       .innerJoin(actors, eq(actors.id, messages.senderId))
       .where(and(visible, isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${reader.id}`));
 
-    const daily = days.map(() => new Map<string, WorkroomEvent<null>[]>());
+    const daily = days.map(() => new Map<string, AskEvent[]>());
     const recorded = new Map<string, (typeof events)[number]["prs"]>();
     for (const { room, by, at, content, metadata, index, prs } of events) {
       recorded.set(room, prs);
       const rooms = daily[index]!;
       const list = rooms.get(room) ?? [];
-      list.push({ by: isByServer(metadata) ? null : by, at, content, metadata, where: null });
+      list.push({ by: isByServer(metadata) ? null : by, at, content, metadata });
       rooms.set(room, list);
     }
     const result = days.map(({ date, until }, index) => {
@@ -81,11 +80,11 @@ export async function getTaskTrends(
             if (reading.merged.has(key)) merged.add(key);
           }
         }
-        // Requests count across all visible rooms, just as on the collaboration map.
-        for (const reach of eventReaches(list, until)) {
-          if (reach.kind !== "ask" || reach.to !== reader.handle) continue;
+        // Requests count across all visible rooms.
+        for (const ask of asksOf(list, until)) {
+          if (ask.to !== reader.handle) continue;
           asks++;
-          waited += reach.waitedMs ?? 0;
+          waited += ask.waitedMs;
         }
       }
       for (const ask of askedInMessages) {

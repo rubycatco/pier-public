@@ -1,6 +1,6 @@
 /**
  * Later (T-687, docs/DESIGN.md §4.7 item 8): a person puts off what waits on them in one conversation, a Task's
- * question or approval, a message or a Doc comment for them, for an hour, a day or a week. Stored as a member's own
+ * question or approval, a request in a message, a message or a Doc comment for them, for an hour, a day or a week. Stored as a member's own
  * attribute, `read_states.later_until` with `later_seq`, on the row the inbox already reads; nothing else changes:
  * the Task still waits on them, unread stays unread, no agent is told or woken.
  *
@@ -10,26 +10,27 @@
  *   push/queue.ts): a new question, a new mention, a new direct message, a new Doc comment for them. Chat that does
  *   not need them leaves it put off.
  * - When it comes due (`returnDueLater`, from the push loop), one transaction clears it, looks again at what it put
- *   off, and queues at most one push for it as when it first needed them: the question before a message.
- *   Answered, read or gone by then, nothing rings.
+ *   off, and queues at most one push for it as when it first needed them: the question, then a request, then a
+ *   message. Answered, decided, asked again, read or gone by then, nothing rings.
  * - "Bring back" clears it and rings nothing. Putting off drops the pushes still waiting to tell of it.
  *
  * Only a person's own web session sets or clears it; agents and API tokens are refused.
  */
 
-import { and, asc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, lte, sql } from "drizzle-orm";
 
 import { parseWith } from "@pier/shared/core";
 import { LATER_CHOICE_KEYS, LATER_CHOICES, type LaterResponse, type SetLaterBody } from "@pier/shared/protocol";
 import { z } from "zod";
 
 import type { Actor } from "../auth/tokens.ts";
-import { findConversation, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
+import { findConversation, isNotArchived, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversations, messages, pushDeliveries, pushSubscriptions, readStates, tasks, webSessions } from "../db/schema.ts";
 import { ConversationNotFoundError, ForbiddenError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
+import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
 import { enqueueReturnPush } from "../push/queue.ts";
 import { newestNeedingMessage } from "./needsMe.ts";
 
@@ -45,6 +46,8 @@ const RETURN_BATCH = 50;
 interface WhatNeeds {
   /** The Task's question or approval waiting on them in its workroom. */
   readonly question?: { readonly id: string; readonly seq: number; readonly senderId: string } | undefined;
+  /** The newest request in a message there that still waits for their decision, read or not (requests.ts). */
+  readonly request?: { readonly id: string; readonly seq: number; readonly senderId: string } | undefined;
   /** The newest unread message there that needs them (needsMe.ts). */
   readonly message?: { readonly id: string; readonly seq: number; readonly senderId: string } | undefined;
 }
@@ -62,11 +65,22 @@ async function whatNeeds(db: DbPool | DbTx, actor: Pick<Actor, "id" | "kind">, c
       inArray(tasks.waitingOn, ["answer", "approval"]), eq(tasks.waitingForId, actor.id),
       sql`${conversations.archivedAt} IS NULL`, visibleTo(actor.id),
     ));
+  const [request] = await db
+    .select({ id: messages.id, seq: messages.convSeq, senderId: messages.senderId })
+    .from(messages)
+    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .innerJoin(root, isRootOfConversation)
+    .where(and(
+      eq(messages.conversationId, conversationId), isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${actor.id}`,
+      stillWaits(), isNotArchived, visibleTo(actor.id),
+    ))
+    .orderBy(desc(messages.convSeq))
+    .limit(1);
   const newest = await newestNeedingMessage(db, actor, conversationId);
   const [message] = newest === undefined ? [] : await db
     .select({ id: messages.id, seq: messages.convSeq, senderId: messages.senderId })
     .from(messages).where(eq(messages.id, newest.id));
-  return { question, message };
+  return { question, request, message };
 }
 
 function refuseUnlessOwnWebSession(actor: Actor): void {
@@ -92,18 +106,18 @@ export async function setLater(tx: DbTx, actor: Actor, conversationId: string, b
   // A message or a question appended meanwhile holds this lock until it commits: either it is seen below, or it
   // comes after and brings this back (push/queue.ts).
   await lockConversationsInOrder(tx, [conversation.id]);
-  const { question, message } = await whatNeeds(tx, actor, conversation.id);
-  if (question === undefined && message === undefined) {
+  const { question, request, message } = await whatNeeds(tx, actor, conversation.id);
+  if (question === undefined && request === undefined && message === undefined) {
     throw new InvalidRequestError(`Nothing in ${conversation.target} waits on you now.`);
   }
   const seen = parsed.value;
   const sameQuestion = question === undefined || question.id === seen.waiting_event_id?.toLowerCase();
   // What came before the question they saw was there when they saw it.
   const seenUpTo = Math.max(seen.seq ?? 0, question === undefined ? 0 : question.seq);
-  if (!sameQuestion || (message !== undefined && message.seq > seenUpTo)) {
+  if (!sameQuestion || (message !== undefined && message.seq > seenUpTo) || (request !== undefined && request.seq > seenUpTo)) {
     throw new InvalidRequestError(`Something newer in ${conversation.target} waits on you: look at it before putting it off.`);
   }
-  const laterSeq = Math.max(question?.seq ?? 0, message?.seq ?? 0);
+  const laterSeq = Math.max(question?.seq ?? 0, request?.seq ?? 0, message?.seq ?? 0);
   const laterUntil = sql`now() + make_interval(secs => ${LATER_CHOICES[seen.for]})`;
   const [state] = await tx
     .insert(readStates)
@@ -158,11 +172,14 @@ export async function returnDueLater(db: DbPool): Promise<{ readonly actorId: st
         eq(readStates.actorId, row.actorId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, row.conversationId),
       ));
       if (row.kind !== "human") continue;
-      const { question, message } = await whatNeeds(tx, { id: row.actorId, kind: row.kind }, row.conversationId);
+      const { question, request, message } = await whatNeeds(tx, { id: row.actorId, kind: row.kind }, row.conversationId);
       const laterSeq = row.laterSeq ?? 0;
-      // Only what was put off: anything newer brought it back already and rang for itself.
+      // Only what was put off: anything newer brought it back already and rang for itself. A request rings as itself,
+      // read or not, while it still waits (push/delivery.ts); one decided or asked again meanwhile rings nothing.
       if (question !== undefined && question.seq <= laterSeq) {
         await enqueueReturnPush(tx, row.actorId, { id: question.id, senderId: question.senderId });
+      } else if (request !== undefined && request.seq <= laterSeq) {
+        await enqueueReturnPush(tx, row.actorId, { id: request.id, senderId: request.senderId });
       } else if (message !== undefined && message.seq <= laterSeq) {
         await enqueueReturnPush(tx, row.actorId, { id: message.id, senderId: message.senderId, conversationId: row.conversationId });
       }

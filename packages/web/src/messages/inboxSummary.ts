@@ -39,41 +39,17 @@ export function sidebarActionIndicator(
   return { kind: "none" };
 }
 
-const ACTIVITY_BADGE_CAP = 99;
-
 /**
- * Decides what `Activity` shows at the right edge of its sidebar row (T-112):
- * uncapped unread messages across followed threads + `board.needs_me` + `docs.needs_me`,
- * hidden when zero and capped at `99+`.
+ * True when a followed thread has unread replies, as the Threads entry counts them: a phone opened with no address then
+ * lands on Threads (T-1207). A response without the `threads` summary comes from a server that predates it: this page's
+ * entries say instead. A `threads` summary, when present, is the only source.
  */
-export function sidebarActivityIndicator(inbox: InboxResponse | undefined): SidebarActionIndicator {
-  if (inbox === undefined) return { kind: "none" };
-  let threadUnread = 0;
-  let threadCapped = false;
-  if (inbox.threads !== undefined) {
-    threadUnread = inbox.threads.unread;
-    threadCapped = inbox.threads.unread_capped;
-  } else {
-    for (const entry of inbox.entries) {
-      if (entry.conversation.kind !== "thread") continue;
-      threadUnread += entry.unread;
-      if (entry.unread_capped) threadCapped = true;
-    }
-  }
-  const boardNeeds = inbox.board?.needs_me ?? 0;
-  const docsNeeds = inbox.docs?.needs_me ?? 0;
-  const total = threadUnread + boardNeeds + docsNeeds;
-  const capped =
-    total > ACTIVITY_BADGE_CAP ||
-    threadCapped ||
-    inbox.board?.needs_me_capped === true ||
-    inbox.docs?.needs_me_capped === true;
-  if (total <= 0 && !capped) return { kind: "none" };
-  return {
-    kind: "count",
-    count: Math.min(ACTIVITY_BADGE_CAP, Math.max(total, capped ? ACTIVITY_BADGE_CAP : 0)),
-    capped,
-  };
+export function hasUnreadThreads(
+  inbox: Pick<InboxResponse, "threads"> & { readonly entries?: readonly InboxResponse["entries"][number][] | undefined } | undefined,
+): boolean {
+  if (inbox === undefined) return false;
+  if (inbox.threads !== undefined) return inbox.threads.unread > 0 || inbox.threads.unread_capped;
+  return inbox.entries?.some((entry) => entry.conversation.kind === "thread" && (entry.unread > 0 || entry.unread_capped)) === true;
 }
 
 /**
@@ -81,8 +57,7 @@ export function sidebarActivityIndicator(inbox: InboxResponse | undefined): Side
  * across followed threads, Tasks, or Docs.
  *
  * A response with `board` or `docs` but without `threads` comes from a server that predates the
- * `threads` summary: thread unread is then read from this page's entries, as
- * `sidebarActivityIndicator` does. A `threads` summary, when present, is the only source.
+ * `threads` summary: thread unread is then read from this page's entries (`hasUnreadThreads`).
  */
 export function hasActivityAttention(
   inbox: Pick<InboxResponse, "board" | "docs" | "threads"> & { readonly entries?: readonly InboxResponse["entries"][number][] | undefined } | undefined,
@@ -96,11 +71,7 @@ export function hasActivityAttention(
       (inbox.docs?.needs_me ?? 0) > 0 ||
       inbox.docs?.needs_me_capped === true ||
       inbox.docs?.has_unread === true ||
-      (inbox.threads === undefined
-        ? inbox.entries?.some(
-            (entry) => entry.conversation.kind === "thread" && (entry.unread > 0 || entry.unread_capped === true),
-          ) === true
-        : inbox.threads.unread > 0 || inbox.threads.unread_capped)
+      hasUnreadThreads(inbox)
     );
   }
   return (

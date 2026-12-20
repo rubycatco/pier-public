@@ -112,10 +112,11 @@ import {
   type SendMessageResponse,
   type SendPreviewResponse,
   type LinksResponse,
-  type CollabResponse,
   type TaskTrendsResponse,
-  type CollabItemsResponse,
   type TaskResponse,
+  type TaskReviewRequestBody,
+  type DiscussRequestBody,
+  type PanelResponse,
   type TasksResponse,
   type ThreadsResponse,
   type UpdateMeBody,
@@ -135,6 +136,7 @@ import {
 
 import { clearPushResume, forgetPushBinding, loadPushResume, withPushTransition } from "../pwa/pushSettings.ts";
 import { updateBadge } from "../pwa/pushBinding.ts";
+import { serverClock } from "../serverClock.ts";
 import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
 import { holdingSignIn, signedInAgainSince } from "./signInLock.ts";
 import { uploadFile, type UploadOptions } from "./upload.ts";
@@ -180,6 +182,8 @@ interface DebugTracesQuery {
 }
 
 export interface ActivityQuery {
+  /** Only threads (the Threads page's All, T-1241). */
+  readonly kind?: "thread" | undefined;
   readonly before?: string | undefined;
   readonly limit?: number | undefined;
 }
@@ -274,7 +278,7 @@ export interface Api {
   inboxDocs(): Promise<InboxResponse>;
   /** All visible threads with unread replies for the caller (`GET /api/inbox?kind=thread`), however much else is unread. */
   inboxThreads(): Promise<InboxResponse>;
-  /** All visible threads, Tasks and Docs the caller participates in, newest activity first. */
+  /** All visible threads, Tasks and Docs the caller participates in (only threads with `query.kind`), newest activity first. */
   activity(query?: ActivityQuery): Promise<InboxResponse>;
   pushSettings(installation: string): Promise<PushSettings>;
   savePushSubscription(installation: string, body: PushRegistration): Promise<unknown>;
@@ -350,11 +354,12 @@ export interface Api {
   links(center: string): Promise<LinksResponse>;
   /** Visible work and formal requests over seven calendar days ending on the selected date. */
   taskTrends(day: string, tz: string): Promise<TaskTrendsResponse>;
-  collab(since: string): Promise<CollabResponse>;
-  /** Each time `from` reached `to`, over the span `collab` answered for. */
-  collabItems(span: { readonly since: string; readonly until: string; readonly from: string; readonly to: string }): Promise<CollabItemsResponse>;
   createTask(body: CreateTaskBody): Promise<TaskResponse>;
   updateTask(ref: string, body: UpdateTaskBody): Promise<TaskResponse>;
+  /** Starts a blind discussion of a channel message (`#general:12`) by isolated models; one card lands in its thread. */
+  discuss(target: string, body: DiscussRequestBody): Promise<PanelResponse>;
+  /** Starts a static, advisory review of a Task's code or plan by a model of another family than its assignee's. */
+  reviewTask(ref: string, body: TaskReviewRequestBody): Promise<PanelResponse>;
   /** Answers what the Task asks the caller; it goes back to work. */
   answerTask(ref: string, body: TaskAnswerBody): Promise<TaskResponse>;
   /** Approves, or declines, what the Task waits for; either way it goes back to work. */
@@ -371,6 +376,7 @@ export interface Api {
   /** Moves a Doc to a folder (null: none), or archives (`true`) or unarchives (`false`) it. */
   updateDoc(ref: string, body: { readonly folder: string | null } | { readonly archived: boolean }): Promise<DocResponse>;
   doc(ref: string): Promise<DocContentResponse>;
+  docVersion(ref: string, version: number): Promise<DocContentResponse>;
   createDoc(body: CreateDocBody): Promise<DocResponse>;
   /** Writes the whole Doc over `base_version`; refusals carry their details in `ApiError.body`. */
   submitDoc(ref: string, body: SubmitDocBody): Promise<SubmitDocResponse>;
@@ -446,6 +452,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
   ): Promise<Response> => {
     const sentKey = token === undefined ? loadSessionKey() : undefined;
     let response: Response;
+    const sentAt = Date.now();
     try {
       const headers = { ...credential(sentKey), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
       response = body?.upload !== undefined && body.content instanceof File
@@ -454,6 +461,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     } catch {
       throw new ApiError(0, "SERVER_UNREACHABLE", "The Pier server cannot be reached.");
     }
+    serverClock.note(response.headers?.get("date"), sentAt, Date.now());
     if (response.ok) return response;
     const failure = (await response.json().catch(() => undefined)) as Partial<ApiErrorResponse> | undefined;
     const error = new ApiError(
@@ -598,6 +606,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     inboxThreads: () => call("GET", "/api/inbox?kind=thread"),
     activity(query = {}) {
       const params = new URLSearchParams({ include_read: "true" });
+      if (query.kind !== undefined) params.set("kind", query.kind);
       if (query.before !== undefined) params.set("before", query.before);
       if (query.limit !== undefined) params.set("limit", String(query.limit));
       return call("GET", `/api/inbox?${params.toString()}`);
@@ -680,10 +689,10 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     task: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}`),
     links: (center) => call("GET", `${LINKS_PATH}?${new URLSearchParams({ center }).toString()}`),
     taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
-    collab: (since) => call("GET", `/api/collab?${new URLSearchParams({ since }).toString()}`),
-    collabItems: (span) => call("GET", `/api/collab/items?${new URLSearchParams(span).toString()}`),
     createTask: (body) => call("POST", "/api/tasks", body),
     updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
+    discuss: (target, body) => call("POST", `/api/conversations/${encodeURIComponent(target)}/discuss`, body),
+    reviewTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/review`, body),
     answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
     decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
     decideRequest: (messageId, verb, body) => call("POST", `/api/messages/${encodeURIComponent(messageId)}/${verb}`, body),
@@ -698,6 +707,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     },
     updateDoc: (ref, body) => call("PATCH", docPath(ref), body),
     doc: (ref) => call("GET", docPath(ref)),
+    docVersion: (ref, version) => call("GET", `${docPath(ref)}?version=${version}`),
     createDoc: (body) => call("POST", "/api/docs", body),
     submitDoc: (ref, body) => call("PUT", `${docPath(ref)}/content`, body),
     setDocStatus: (ref, status) => call("PATCH", docPath(ref), { status }),

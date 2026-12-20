@@ -2,18 +2,18 @@
  * Which messages need an agent, and which agents therefore need a Run
  * (docs/DESIGN.md §4.5).
  *
- * Nothing is stored about a wake that a decision reads. What needs an agent is worked out from the
- * messages and the agent's `read_states` each time it is asked, so a message
- * that arrives while the server is down, the daemon is offline or every slot is
- * taken is found by the next pass like any other. What became of it is recorded for people
- * to look at (wakeTraces.ts), and read by nothing here. No wake table exists: the one thing stored is the due time
- * of a wake the agent set itself (wakes/wakes.ts), and once due that too is only a message in the conversation.
+ * Whom a message calls on is stored with it, as a row of who owes a response (obligations/, T-1136), and only a turn
+ * that ends well, an answer, a handover or the end of what it was for settles that row: what the agent read does not.
+ * The orchestrator reads the open rows afresh each pass (`findNeeds`), so a message that arrives while the server is
+ * down, the daemon is offline or every slot is taken is found by the next pass like any other. What became of it is
+ * recorded for people to look at (wakeTraces.ts), and read by nothing here.
  *
- * What wakes an agent (`wouldWake` has the exact rules): a direct message, an `@` mention, a Task it is given and what
- * is said in that Task's workroom, a person's reply in a thread it follows or where its Task reports (messages/passToTask.ts),
- * and a person's new top-level message in a channel it watches (conversations/attention.ts). Any other channel message
- * wakes nobody and only adds to its unread; the first turn of its next wake states that as one line of fact, "`#x` has
- * N unread messages" (composeDelivery.ts).
+ * What wakes an agent (`wouldWake` has the exact rules, obligations/owedBy.ts the same as they are applied when a
+ * message is stored): a direct message, an `@` mention, a Task it is given and what is said in that Task's workroom, a
+ * person's reply in a thread it follows or where its Task reports (messages/passToTask.ts), and a person's new
+ * top-level message in a channel it watches (conversations/attention.ts). Any other channel message wakes nobody and
+ * only adds to its unread; the first turn of its next wake states that as one line of fact, "`#x` has N unread
+ * messages" (composeDelivery.ts).
  */
 
 import { and, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";
@@ -21,19 +21,11 @@ import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { isNotArchived, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, obligations, readStates, runs, tasks, wakes } from "../db/schema.ts";
 import { REQUEST_DECISION_KEY } from "../messages/requestStanding.ts";
+import { findOwed, withinHopsSql } from "../obligations/owed.ts";
+import { REMINDS_KEY, UNANSWERED_KEY } from "../obligations/owedBy.ts";
 import { heldUpByNothing } from "../tasks/dependencies.ts";
-
-/**
- * How far the agent is done with a conversation: what it read itself, or what a
- * turn that ended well was given. For a query that has the agent's `read_states`
- * row left-joined. The question a Task asks the agent is the exception: see `unhandledBy`.
- */
-export const handledSeq: SQL<number> = sql<number>`GREATEST(coalesce(${readStates.lastReadSeq}, 0), coalesce(${readStates.lastDeliveredSeq}, 0))`;
-
-/** How far turns of the agent that ended well were given the conversation, whatever it read. Scope as for `handledSeq`. */
-export const deliveredSeq: SQL<number> = sql<number>`coalesce(${readStates.lastDeliveredSeq}, 0)`;
 
 /** The agent's `read_states` row for the conversation in scope as `conversations`. */
 export const readStateOf = (agentId: string | AnyPgColumn | SQL): SQL | undefined =>
@@ -112,9 +104,8 @@ const isReplyInThreadFollowed: SQL = sql`(${conversations.kind} = 'thread' AND c
   AND ${messages.convSeq} > coalesce(${readStates.repliesWakeAfterSeq}, 0))`;
 
 /**
- * How the per-conversation and per-membership facts used by the wake rules are read in a query: either through
- * correlated subqueries (for callers that check one message or one conversation) or from columns already joined
- * once per `(agent, conversation)` pair (for `findUnreadNeeds`).
+ * How the per-conversation and per-membership facts used by the wake rules are read in a query: through correlated
+ * subqueries, for callers that check one message or one conversation.
  *
  * Every boolean expression in this scope must evaluate to `true` or `false`, never NULL: `chatOrWatchedWake`
  * negates `wakesAssignee AND isTaskOf`, where NULL would wrongly suppress a mention on an unassigned Task.
@@ -122,10 +113,6 @@ const isReplyInThreadFollowed: SQL = sql`(${conversations.kind} = 'thread' AND c
 interface WakeScope {
   readonly agentId: string | AnyPgColumn | SQL;
   readonly conversationKind: AnyPgColumn | SQL;
-  /** How far the agent read the conversation or was given it (`handledSeq`). */
-  readonly handledSeq: SQL;
-  /** How far it was given the conversation alone (`last_delivered_seq`). */
-  readonly deliveredSeq: SQL;
   readonly isReplyInThreadFollowed: SQL;
   readonly isTaskOf: SQL;
   readonly isTaskAsking: SQL;
@@ -138,8 +125,6 @@ function subqueryWakeScope(agentId: string | AnyPgColumn): WakeScope {
   return {
     agentId,
     conversationKind: conversations.kind,
-    handledSeq,
-    deliveredSeq,
     isReplyInThreadFollowed,
     isTaskOf: isWorkroomOfTaskOf(agentId),
     isTaskAsking: isWorkroomOfTaskAsking(agentId),
@@ -187,24 +172,6 @@ function taskChangeWake(scope: WakeScope): SQL {
 }
 
 /**
- * True for a message the agent is not done with. What it read or was given it is done with, except the question
- * a Task asks it: that one only a turn of its in the Task's workroom handles, by being given it. Read in another
- * session, as when the agent looks at how the Task stands from one of its own, it still waits for an answer.
- */
-function unhandledInScope(scope: WakeScope): SQL {
-  return sql`(${messages.convSeq} > ${scope.handledSeq}
-    OR (${messages.convSeq} > ${scope.deliveredSeq} AND ${scope.isWaitingEvent}))`;
-}
-
-/**
- * True for a message in the conversation in scope as `conversations` that the agent is not done with
- * (`unhandledInScope`). For a query with the agent's `read_states` row left-joined.
- */
-export function unhandledBy(agentId: string | AnyPgColumn): SQL {
-  return unhandledInScope(subqueryWakeScope(agentId));
-}
-
-/**
  * True for the question a Task asks the agent, for as long as the Task waits for its answer to it.
  * For a query with `messages` and its conversation as `conversations` in scope.
  */
@@ -245,7 +212,7 @@ function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
  * - The question a Task asks the agent, for as long as it is the one the Task
  *   waits for: asked again, of someone else, or no longer waited for, the event
  *   wakes nobody, so an agent that had no free slot is not woken for nothing later.
- *   Reading it elsewhere does not settle it (`unhandledBy`).
+ *   Reading it elsewhere does not settle it (obligations/owed.ts).
  */
 export function wouldWake(agentId: string | AnyPgColumn): SQL {
   const scope = subqueryWakeScope(agentId);
@@ -328,15 +295,39 @@ export interface NeedCause {
  * True when a failed turn of the Run in scope as `runs` is still its agent's to do: it was for no Task, or for one the
  * agent has that is in progress, or to do with nothing holding it up. While the Task is none of these, only when
  * something the turn was given needs the agent as the Task stands, such as what someone said there while it waits or
- * after it was closed. What was given before the Task last left its agent's hands or came back to them is dropped by that change
- * (`dropRetriesOfTask`). With `conversations` and the agent's `read_states` row in scope.
+ * after it was closed, or that a question the Task still waits on went unanswered (obligations/recall.ts), which is
+ * handed even while it waits. What was given before the Task last left its agent's hands or came back to them is
+ * dropped by that change (`dropRetriesOfTask`). With `conversations` and the agent's `read_states` row in scope.
  */
 const turnStillTheirs = (wakeDepthLimit: number): SQL => sql`(${runs.taskId} IS NULL OR EXISTS (SELECT 1 FROM ${tasks}
   WHERE ${tasks.id} = ${runs.taskId} AND ${tasks.assigneeId} = ${runs.agentId}
     AND (${tasks.status} = 'in_progress' OR (${tasks.status} = 'todo' AND ${heldUpByNothing})))
   OR (${isWorkroomOfTaskOf(runs.agentId)} AND EXISTS (SELECT 1 FROM ${messages}
     WHERE ${messages.conversationId} = ${runs.targetConversationId} AND ${messages.convSeq} > coalesce(${runs.turnFrom}, 0)
-      AND ${messages.convSeq} <= ${runs.retryThrough} AND ${needsAgent(runs.agentId, wakeDepthLimit)})))`;
+      AND ${messages.convSeq} <= ${runs.retryThrough} AND (${needsAgent(runs.agentId, wakeDepthLimit)}
+        OR (${messages.metadata} ? ${sql.raw(`'${UNANSWERED_KEY}'`)} AND ${questionOpen(sql`${messages.metadata} ->> ${sql.raw(`'${UNANSWERED_KEY}'`)}`)})))))`;
+
+/** True while the question with the id `questionId` (text) is still owed an answer: not answered, asked anew or no longer waited on. */
+const questionOpen = (questionId: SQL): SQL => sql`EXISTS (SELECT 1 FROM ${obligations} AS "q"
+  WHERE "q"."cause_id" = (${questionId})::uuid AND "q"."kind" = 'answer' AND "q"."settled_at" IS NULL)`;
+
+/**
+ * True when what the failed turn of the Run in scope as `runs` was given that calls on its agent asked a question again,
+ * or told of one left unanswered (obligations/recall.ts), and every such question has ended since: it was answered,
+ * asked anew or no longer waited on. Not when only the row of what told of it was settled, as a reply in the workroom
+ * settles it while the question stands (Codex on PR #606). A row held for the hops behind it calls on nobody. Done again
+ * for that alone, the turn would be for nothing (T-1136:65, T-1136:71); failures.ts `dropSpentRetries` drops it for good.
+ */
+export function onlyRecallsSettled(wakeDepthLimit: number): SQL {
+  const owedFor = sql`${obligations} JOIN ${messages} AS "m" ON "m"."id" = ${obligations.causeId}`;
+  const given = sql`${obligations.debtorId} = ${runs.agentId} AND ${obligations.conversationId} = ${runs.targetConversationId}
+    AND ${obligations.causeSeq} > coalesce(${runs.turnFrom}, 0) AND ${obligations.causeSeq} <= ${runs.retryThrough}`;
+  const recall = sql`("m"."metadata" ? ${sql.raw(`'${REMINDS_KEY}'`)} OR "m"."metadata" ? ${sql.raw(`'${UNANSWERED_KEY}'`)})`;
+  const recalled = sql`coalesce("m"."metadata" ->> ${sql.raw(`'${REMINDS_KEY}'`)}, "m"."metadata" ->> ${sql.raw(`'${UNANSWERED_KEY}'`)})`;
+  return sql`(EXISTS (SELECT 1 FROM ${owedFor} WHERE ${given} AND ${recall})
+    AND NOT EXISTS (SELECT 1 FROM ${owedFor}
+      WHERE ${given} AND ${withinHopsSql(wakeDepthLimit)} AND (NOT ${recall} OR ${questionOpen(recalled)})))`;
+}
 
 /**
  * Every failed turn still to be done again, one per agent, conversation and Task: the furthest-reaching.
@@ -369,6 +360,7 @@ async function findRetries(db: DbPool, wakeDepthLimit: number): Promise<(Need & 
         // Nor is an archived agent's failed turn done again; the archive dropped them, this is for the record.
         sql`NOT EXISTS (SELECT 1 FROM ${actors} WHERE ${actors.id} = ${runs.agentId} AND ${actors.archivedAt} IS NOT NULL)`,
         turnStillTheirs(wakeDepthLimit),
+        sql`NOT ${onlyRecallsSettled(wakeDepthLimit)}`,
         // What a Run outside the Task was given in a workroom that has since become the agent's own is the Task's Run's now.
         sql`(${runs.taskId} IS NOT NULL OR NOT ${isWorkroomOfTaskOf(runs.agentId)})`,
       ),
@@ -386,249 +378,26 @@ async function findRetries(db: DbPool, wakeDepthLimit: number): Promise<(Need & 
 }
 
 /**
- * Every agent and conversation with a message that needs the agent and that it is not done with, or a turn
- * there to be done again, longest waiting first.
+ * Every agent and conversation where the agent owes a response that may be handed over now (obligations/owed.ts), or
+ * where a turn failed and is to be done again, longest waiting first. A failed turn leaves what it was handed owed, so
+ * its rows bring it back; a turn that failed after it answered what woke it has none, and is done again all the same.
  */
 export async function findNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
-  const unread = await findUnreadNeeds(db, wakeDepthLimit);
+  const owed: Need[] = await findOwed(db, wakeDepthLimit);
   const retries = await findRetries(db, wakeDepthLimit);
-  if (retries.length === 0) return unread;
-  const needs = [...unread];
+  if (retries.length === 0) return owed.toSorted(longestWaitingFirst);
+  const needs = [...owed];
   for (const retry of retries) {
     const at = needs.findIndex((need) => need.agentId === retry.agentId && need.conversationId === retry.conversationId);
     const same = needs[at];
     if (same === undefined) needs.push(retry);
     else needs[at] = { ...same, since: same.since < retry.since ? same.since : retry.since, retry: retry.retry };
   }
-  return needs.toSorted(
-    (a, b) =>
-      a.since.getTime() - b.since.getTime() ||
-      (a.conversationId < b.conversationId ? -1 : a.conversationId > b.conversationId ? 1 : 0) ||
-      (a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0),
-  );
+  return needs.toSorted(longestWaitingFirst);
 }
 
-const scopedAgentId = sql`"scoped"."agent_id"`;
-const scopedWakeScope: WakeScope = {
-  agentId: scopedAgentId,
-  conversationKind: sql`"scoped"."conv_kind"`,
-  handledSeq: sql`"scoped"."handled_seq"`,
-  deliveredSeq: sql`"scoped"."delivered_seq"`,
-  isReplyInThreadFollowed: sql`("scoped"."conv_kind" = 'thread' AND "scoped"."following" AND ${messages.convSeq} > "scoped"."replies_wake_after_seq")`,
-  isTaskOf: sql`"scoped"."is_task_of"`,
-  isTaskAsking: sql`"scoped"."is_task_asking"`,
-  isTaskRunnable: sql`"scoped"."is_task_runnable"`,
-  isWaitingEvent: sql`coalesce("scoped"."is_task_asking" AND "scoped"."waiting_event_id" = ${messages.id}, false)`,
-  isWatchedByMember: sql`coalesce("scoped"."watch_from_seq" IS NOT NULL AND ${messages.convSeq} > "scoped"."watch_from_seq", false)`,
-};
+const longestWaitingFirst = (a: Need, b: Need): number =>
+  a.since.getTime() - b.since.getTime() ||
+  (a.conversationId < b.conversationId ? -1 : a.conversationId > b.conversationId ? 1 : 0) ||
+  (a.agentId < b.agentId ? -1 : a.agentId > b.agentId ? 1 : 0);
 
-interface UnreadNeedRow {
-  readonly agent_id: string;
-  readonly conversation_id: string;
-  readonly task_id: string | null;
-  readonly since: Date | string;
-  readonly causes: readonly NeedCause[] | string;
-}
-
-/**
- * Builds the SQL query for `findUnreadNeeds`. Exported so real-PostgreSQL plan tests can run `EXPLAIN`
- * against the exact statement executed in production.
- *
- * Instead of scanning `actors CROSS JOIN conversations` and running correlated subqueries per message,
- * this materializes `open_conversations`, `conv_read_states`, and `message_targets` (mentions and
- * self-wakes rolled up to `max(conv_seq)` per `(agent, conversation)`) once, gathers narrow deduplicated
- * `(agent_id, conversation_id)` candidates from every wake source, joins per-conversation state once in
- * `scoped`, and computes `since` and `causes` in a single `LATERAL` pass over `messages` using the
- * shared `needsAgentInScope` rules.
- */
-export function unreadNeedsQuery(wakeDepthLimit: number): SQL {
-  const candidateAgentId = sql`"candidates"."agent_id"`;
-  // `wake_from_seq` bounds the scan of a conversation from below; `unhandledInScope` then says exactly which messages count.
-  const needed = sql`${messages.conversationId} = "scoped"."conversation_id" AND ${messages.convSeq} > "scoped"."wake_from_seq"
-    AND ${unhandledInScope(scopedWakeScope)} AND ${needsAgentInScope(scopedWakeScope, wakeDepthLimit)}`;
-  const isTaskAsking = sql`coalesce(${tasks.id} IS NOT NULL AND ${tasks.status} = 'waiting' AND ${tasks.waitingForId} = ${candidateAgentId}, false)`;
-  // Where what the agent is not done with may begin: what it was given, in a Task's workroom that asks it a question, since
-  // reading that question elsewhere does not settle it; elsewhere what it read or was given.
-  const wakeFromSeq = sql`CASE WHEN ${isTaskAsking} THEN coalesce("rs"."delivered_seq", 0) ELSE coalesce("rs"."handled_seq", 0) END`;
-  const selfWakeJson = JSON.stringify(SELF_WAKE);
-
-  return sql`
-    WITH "agents" AS MATERIALIZED (
-      SELECT ${actors.id} AS "id"
-      FROM ${actors}
-      -- An archived agent is woken by nothing (actors/agentArchive.ts).
-      WHERE ${actors.kind} = 'agent' AND ${actors.archivedAt} IS NULL
-    ),
-    "open_conversations" AS MATERIALIZED (
-      -- Read once so candidate branches do not fall back to per-row PK probes if \`agents\` is underestimated.
-      SELECT ${conversations.id} AS "id", ${conversations.kind} AS "kind", ${conversations.lastSeq} AS "last_seq"
-      FROM ${conversations}
-      WHERE ${conversations.archivedAt} IS NULL
-    ),
-    "conv_read_states" AS MATERIALIZED (
-      -- Read once across Branches 2, 3, 5 and \`scoped\`. Any LEFT JOIN against this CTE must coalesce
-      -- \`handled_seq\` to 0 AFTER the join so agents with no \`read_states\` row still wake.
-      SELECT
-        ${readStates.actorId} AS "actor_id",
-        ${readStates.targetId} AS "target_id",
-        GREATEST(${readStates.lastReadSeq}, ${readStates.lastDeliveredSeq}) AS "handled_seq",
-        ${readStates.lastDeliveredSeq} AS "delivered_seq",
-        ${readStates.following} AS "following",
-        coalesce(${readStates.repliesWakeAfterSeq}, 0) AS "replies_wake_after_seq"
-      FROM ${readStates}
-      WHERE ${readStates.targetKind} = 'conv'
-    ),
-    "message_targets" AS MATERIALIZED (
-      -- Scan \`messages\` once for mentions and self-wakes before joining \`agents\`, filtering self-mentions
-      -- directly on \`target.actor_id\` so the planner cannot nest \`messages\` under \`agents\` even when
-      -- \`actors.archived_at\` has no statistics. Rolling up to \`max(conv_seq)\` only filters candidates;
-      -- \`scoped\` + \`LATERAL\` still computes \`since\` and ordered \`causes\` from every qualifying message.
-      SELECT
-        "target"."actor_id" AS "agent_id",
-        "m"."conversation_id" AS "conversation_id",
-        max("m"."conv_seq") AS "max_conv_seq"
-      FROM (
-        SELECT "msg"."conversation_id", "msg"."conv_seq", "msg"."sender_id", "msg"."kind", "msg"."mentions", "msg"."metadata"
-        FROM ${messages} AS "msg"
-        WHERE ("msg"."kind" = 'chat' AND cardinality("msg"."mentions") > 0 AND "msg"."wake_depth" < ${wakeDepthLimit})
-           OR ("msg"."kind" = 'event' AND "msg"."metadata" @> ${selfWakeJson}::jsonb)
-           -- The owner's decision of a request names the agent that asked (messages/ownerRequests.ts).
-           OR ("msg"."kind" = 'event' AND "msg"."metadata" ? ${sql.raw(`'${REQUEST_DECISION_KEY}'`)} AND "msg"."wake_depth" < ${wakeDepthLimit})
-      ) AS "m"
-      CROSS JOIN LATERAL unnest(
-        CASE
-          WHEN "m"."kind" = 'chat' OR "m"."metadata" ? ${sql.raw(`'${REQUEST_DECISION_KEY}'`)} THEN "m"."mentions"
-          ELSE ARRAY["m"."sender_id"]
-        END
-      ) AS "target"("actor_id")
-      WHERE "m"."kind" = 'event' OR "m"."sender_id" <> "target"."actor_id"
-      GROUP BY "target"."actor_id", "m"."conversation_id"
-    ),
-    "candidates" AS (
-      -- 1. DM members and agents watching open channels.
-      SELECT "cm"."actor_id" AS "agent_id", "cm"."conversation_id" AS "conversation_id"
-      FROM ${conversationMembers} AS "cm"
-      INNER JOIN "agents" AS "a" ON "a"."id" = "cm"."actor_id"
-      INNER JOIN "open_conversations" AS "c" ON "c"."id" = "cm"."conversation_id"
-      WHERE "c"."kind" = 'dm'
-         OR ("c"."kind" IN ('channel', 'private') AND "cm"."watch_from_seq" IS NOT NULL AND "c"."last_seq" > "cm"."watch_from_seq")
-
-      UNION
-
-      -- 2. Followed threads with replies after the agent's cursor and unfollow watermark.
-      SELECT "rs"."actor_id" AS "agent_id", "rs"."target_id" AS "conversation_id"
-      FROM "conv_read_states" AS "rs"
-      INNER JOIN "agents" AS "a" ON "a"."id" = "rs"."actor_id"
-      INNER JOIN "open_conversations" AS "c" ON "c"."id" = "rs"."target_id" AND "c"."kind" = 'thread'
-      WHERE "rs"."following" = true
-        AND "c"."last_seq" > GREATEST("rs"."handled_seq", "rs"."replies_wake_after_seq")
-
-      UNION
-
-      -- 3. Task assignees: active Tasks, or waiting / closed Tasks that received another actor's chat after the cursor.
-      SELECT "t"."assignee_id" AS "agent_id", "t"."workroom_conversation_id" AS "conversation_id"
-      FROM ${tasks} AS "t"
-      INNER JOIN "agents" AS "a" ON "a"."id" = "t"."assignee_id"
-      INNER JOIN "open_conversations" AS "c" ON "c"."id" = "t"."workroom_conversation_id" AND "c"."kind" = 'task'
-      LEFT JOIN "conv_read_states" AS "rs"
-        ON "rs"."actor_id" = "t"."assignee_id" AND "rs"."target_id" = "c"."id"
-      WHERE "c"."last_seq" > coalesce("rs"."handled_seq", 0)
-        AND (
-          "t"."status" IN ('in_progress', 'todo')
-          OR EXISTS (
-            SELECT 1 FROM ${messages} AS "m"
-            WHERE "m"."conversation_id" = "c"."id"
-              AND "m"."conv_seq" > coalesce("rs"."handled_seq", 0)
-              AND ("m"."kind" = 'chat' OR ("m"."kind" = 'event' AND "m"."metadata" ? ${sql.raw(`'${PASSED_REPLY_KEY}'`)}))
-              AND "m"."sender_id" <> "t"."assignee_id"
-              AND "m"."wake_depth" < ${wakeDepthLimit}
-          )
-        )
-
-      UNION
-
-      -- 4. Tasks waiting on an agent's answer.
-      SELECT "t"."waiting_for_id" AS "agent_id", "t"."workroom_conversation_id" AS "conversation_id"
-      FROM ${tasks} AS "t"
-      INNER JOIN "agents" AS "a" ON "a"."id" = "t"."waiting_for_id"
-      WHERE "t"."status" = 'waiting' AND "t"."waiting_for_id" IS NOT NULL
-
-      UNION
-
-      -- 5. Unread mentions and self-wakes from the single materialized scan of \`messages\`.
-      SELECT "mt"."agent_id" AS "agent_id", "mt"."conversation_id" AS "conversation_id"
-      FROM "message_targets" AS "mt"
-      INNER JOIN "agents" AS "a" ON "a"."id" = "mt"."agent_id"
-      LEFT JOIN "conv_read_states" AS "rs"
-        ON "rs"."actor_id" = "mt"."agent_id" AND "rs"."target_id" = "mt"."conversation_id"
-      WHERE "mt"."max_conv_seq" > coalesce("rs"."handled_seq", 0)
-    ),
-    "scoped" AS (
-      SELECT
-        ${candidateAgentId} AS "agent_id",
-        ${conversations.id} AS "conversation_id",
-        ${conversations.kind} AS "conv_kind",
-        coalesce("rs"."handled_seq", 0) AS "handled_seq",
-        coalesce("rs"."delivered_seq", 0) AS "delivered_seq",
-        ${wakeFromSeq} AS "wake_from_seq",
-        coalesce("rs"."following", false) AS "following",
-        coalesce("rs"."replies_wake_after_seq", 0) AS "replies_wake_after_seq",
-        CASE WHEN ${conversations.kind} IN ('channel', 'private') THEN (
-          SELECT "watch_cm"."watch_from_seq"
-          FROM ${conversationMembers} AS "watch_cm"
-          WHERE "watch_cm"."conversation_id" = ${conversations.id}
-            AND "watch_cm"."actor_id" = ${candidateAgentId}
-        ) END AS "watch_from_seq",
-        coalesce(${tasks.id} IS NOT NULL AND ${tasks.assigneeId} = ${candidateAgentId}, false) AS "is_task_of",
-        ${isTaskAsking} AS "is_task_asking",
-        CASE WHEN ${tasks.id} IS NOT NULL AND ${tasks.assigneeId} = ${candidateAgentId} THEN ${tasks.id} ELSE NULL END AS "task_id",
-        ${tasks.waitingEventId} AS "waiting_event_id",
-        coalesce(
-          ${tasks.id} IS NOT NULL
-            AND ${tasks.assigneeId} = ${candidateAgentId}
-            AND (${tasks.status} = 'in_progress' OR (${tasks.status} = 'todo' AND ${heldUpByNothing})),
-          false
-        ) AS "is_task_runnable"
-      FROM "candidates"
-      INNER JOIN ${conversations} ON ${conversations.id} = "candidates"."conversation_id"
-      INNER JOIN ${conversations} AS "root" ON ${isRootOfConversation}
-      LEFT JOIN "conv_read_states" AS "rs"
-        ON "rs"."actor_id" = ${candidateAgentId} AND "rs"."target_id" = ${conversations.id}
-      LEFT JOIN ${tasks} ON ${conversations.kind} = 'task' AND ${tasks.workroomConversationId} = ${conversations.id}
-      WHERE ${isNotArchived}
-        AND ${conversations.lastSeq} > ${wakeFromSeq}
-        AND ${visibleTo(candidateAgentId)}
-    )
-    SELECT
-      "scoped"."agent_id",
-      "scoped"."conversation_id",
-      "scoped"."task_id",
-      "agg"."since",
-      "agg"."causes"
-    FROM "scoped"
-    INNER JOIN LATERAL (
-      SELECT
-        min(${messages.createdAt}) AS "since",
-        coalesce(json_agg(json_strip_nulls(json_build_object('id', ${messages.id}, 'convSeq', ${messages.convSeq},
-          'carries', CASE WHEN ${messages.kind} = 'event' THEN ${messages.metadata} ->> ${sql.raw(`'${PASSED_REPLY_KEY}'`)} END))
-          ORDER BY ${messages.convSeq}), '[]'::json) AS "causes"
-      FROM ${messages}
-      WHERE ${needed}
-      HAVING count(*) > 0
-    ) AS "agg" ON true
-    ORDER BY "agg"."since" ASC, "scoped"."conversation_id" ASC, "scoped"."agent_id" ASC
-  `;
-}
-
-/** Finds every `(agent, conversation)` pair with an unhandled message that needs the agent. */
-async function findUnreadNeeds(db: DbPool, wakeDepthLimit: number): Promise<Need[]> {
-  const result = (await db.execute(unreadNeedsQuery(wakeDepthLimit))) as { readonly rows: readonly UnreadNeedRow[] };
-
-  return result.rows.map((row) => ({
-    agentId: row.agent_id,
-    conversationId: row.conversation_id,
-    taskId: row.task_id,
-    since: row.since instanceof Date ? row.since : new Date(row.since),
-    causes: typeof row.causes === "string" ? (JSON.parse(row.causes) as readonly NeedCause[]) : row.causes,
-  }));
-}

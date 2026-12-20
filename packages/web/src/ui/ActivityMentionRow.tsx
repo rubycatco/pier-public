@@ -12,13 +12,14 @@ interface MentionRowProps {
 }
 
 /**
- * A mention of the reader, or a message to them, waiting on them (T-585): who wrote it and what, where, and how long
- * ago; it opens at that message. Shown apart from the questions, which hold up an agent.
+ * A mention of the reader, a message to them, or a request in a message for their decision (T-1186), waiting on them
+ * (T-585): who wrote it and what, where, and how long ago; it opens at that message. Shown apart from the questions,
+ * which hold up an agent.
  */
 export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }: MentionRowProps) {
   const { needing, target } = row;
   const sender = needing?.senderHandle === undefined ? undefined : senderOf(needing.senderHandle);
-  const why = needing === undefined ? undefined : needing.direct ? "messaged you" : "mentioned you";
+  const why = needing === undefined ? undefined : needing.approval ? "asks for your approval" : needing.direct ? "messaged you" : "mentioned you";
   const where = row.title === target || `#${row.title}` === target ? undefined : row.title;
   const text = needing?.text ?? row.previewBody ?? row.title;
 

@@ -62,6 +62,7 @@ import { TASK_HELP, taskCommand } from "./task.ts";
 import { USAGE_HELP, usageCommand } from "./usage.ts";
 import { formatVersionReport, versionReport } from "./version.ts";
 import { mcpCommand } from "./mcp.ts";
+import { discussCommand } from "./panels.ts";
 import { wakeCommand } from "./wake.ts";
 
 const EXIT = { done: 0, failed: 1, usage: 2, heldBack: 3 } as const;
@@ -557,6 +558,7 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   bg,
   read,
   send,
+  discuss: discussCommand,
   wake: wakeCommand,
   mcp: mcpCommand,
   task: taskCommand,

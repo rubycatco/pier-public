@@ -19,8 +19,9 @@ export function MobileCount({
   readonly label?: string | undefined;
 }) {
   const compact = label === undefined;
-  // In a narrow tab, keep the count and the red mention tone when the prefix would cover the icon.
-  const prefix = capped ? "@max-[4.75rem]/tab:hidden" : count >= 10 ? "@max-[4rem]/tab:hidden" : undefined;
+  // In a narrow tab, keep the count and the red mention tone when the prefix would cover the icon. Measured in WebKit
+  // for 1, 10, 99 and 99+ at 320 to 767 px (T-1207:21): below these widths `@99+` or `@99` reaches the icon.
+  const prefix = capped ? "@max-[5.75rem]/tab:hidden" : count >= 10 ? "@max-[4.5rem]/tab:hidden" : undefined;
   return (
     <span
       aria-hidden={compact}

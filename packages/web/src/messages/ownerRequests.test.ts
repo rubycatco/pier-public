@@ -89,7 +89,7 @@ describe("how requests stand as the page holds them", () => {
     ]);
   });
 
-  it("counts a request in the badge once: not again while it is counted as unread where it was asked, nor once put off", () => {
+  it("counts a request in the badge once, read or not, and not once put off", () => {
     const threads = { unread: 1, unread_capped: false, mentioned: true };
     expect(inboxAttentionCount({ entries: [], threads, requests: [listedRequest(true)] })).toBe(1);
     expect(inboxAttentionCount({ entries: [], threads: { ...threads, unread: 0 }, requests: [listedRequest(false)] })).toBe(1);

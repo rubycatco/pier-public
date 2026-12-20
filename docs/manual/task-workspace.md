@@ -27,6 +27,7 @@ On macOS, in the sandbox Claude Code and Codex start in (`pier manual sessions`)
 
 - `git stash` is refused in every worktree, as all of a repository's worktrees share one stash list: "Cannot save the current status", and your changes stay where they were. Put work aside with a commit on your branch, or `git diff > file`. `git stash pop` on an entry already there puts it in your files, then fails to drop it (exit 1): do not run it again.
 - Give a worktree its own directories for what tools write, such as `node_modules`: one linked to the main checkout's is refused too.
+- Its files can still be behind what is merged. The daemon moves a main checkout on to `origin`'s default branch as it starts, every 6 hours, and when a Task's worktree of it is settled, but only by fast-forward, when the checkout is on that branch with nothing tracked changed, no git operation under way, no commits of its own and the same `.pier/worktree-setup`; otherwise it stays where it is. To read what is merged, use `git show origin/main:<path>` there, after `git fetch`, or your Task's worktree.
 - A repository is covered from the first session after its first Task worktree here. Not covered: `pier bg` processes, a person's terminal, other runtimes, Linux. It guards against slips: plumbing such as `git update-ref` still gets through, and so does `git reset --soft` where `core.logAllRefUpdates` is off.
 
 ## Starting in the worktree (`repo` label)

@@ -195,11 +195,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await page.getByRole("button", { name: /API token/i }).click();
       await page.locator("input#token").fill(workspace.owner.token);
       await page.getByRole("button", { name: /^Sign in$/i }).click();
-      const accountButton = page
-        .locator('nav[aria-label="Conversations"]')
-        .getByRole("button", { name: `@${workspace.owner.handle}` });
-      await accountButton.click();
-      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).click();
       const notifications = page.getByRole("region", { name: "Device notifications" });
       await notifications.waitFor();
       await waitForServiceWorkerShellCaches(page);
@@ -302,8 +298,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       const page = await context.newPage();
       await page.goto(server.url);
       await signInWithToken(page);
-      await page.locator('nav[aria-label="Conversations"]').getByRole("button", { name: `@${workspace.owner.handle}` }).click();
-      await page.getByRole("menuitem", { name: "Settings" }).click();
+      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).click();
       const notifications = page.getByRole("region", { name: "Device notifications" });
       await waitForServiceWorkerShellCaches(page);
       await notifications.getByLabel("Notification preview").selectOption("show");
@@ -396,13 +391,9 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         if (person === workspace.owner) {
           await page.waitForURL(`**/#/board?task=${task.ref}`);
           await page.getByText("Review the proposal", { exact: true }).first().waitFor();
-          await page
-            .locator('nav[aria-label="Conversations"]')
-            .getByRole("button", { name: `@${workspace.owner.handle}` })
-            .click();
-          await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
-          await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
-          await page.keyboard.press("Escape");
+          const places = page.locator('nav[aria-label="Runs, Manage and Settings"]');
+          await places.getByRole("link", { name: /^Runs\b/ }).waitFor();
+          await places.getByRole("link", { name: "Manage", exact: true }).waitFor();
         } else {
           await page.getByRole("heading", { name: "Activity", exact: true }).waitFor();
           expect(new URL(page.url()).hash).toBe("#/inbox");

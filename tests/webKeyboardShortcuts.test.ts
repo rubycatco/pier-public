@@ -390,11 +390,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       const accountButton = page
         .locator('nav[aria-label="Conversations"]')
         .getByRole("button", { name: `@${workspace.owner.handle}` });
-      await accountButton.focus();
-      await page.keyboard.press("Enter");
-      const accountMenu = page.getByRole("menu");
-      await accountMenu.waitFor();
-      await accountMenu.getByRole("menuitem", { name: "Settings" }).focus();
+      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).focus();
       await page.keyboard.press("Enter");
       await page.getByRole("button", { name: "Change avatar" }).focus();
       await page.keyboard.press("Enter");

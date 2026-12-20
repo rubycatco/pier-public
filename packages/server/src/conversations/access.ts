@@ -24,15 +24,15 @@
  * thread under one, with `between` and a target that is the same for anyone. Only reads pass `observe`, and only for
  * the owner signed in to the web page (`isOwnerWebSession`; a request made directly with the owner's API token is
  * refused, which is no second secret, since the web sign-in accepts that token too): `GET .../messages`,
- * `GET .../threads`, `GET .../receipts`, downloading an attachment of the DM or a thread under it, and the
- * collaboration map (`GET /api/collab`, T-251). Such a read moves no cursor and writes no receipt even without
- * `peek` (it returns `last_read_seq = last_seq`, so the page shows nothing unread), and `refs=` is refused, because
- * it would keep a read state. Sending, marking read, pinning, watching, wakes, Tasks from a message, search, refs and
- * wake traces still answer `404`. A Task or Doc whose Home is such a DM is not covered and stays hidden. The web page
- * opens such a DM by id from the collaboration map, without a composer and without marking anything read; there is
- * no list of them (the Agent DMs page and `GET /api/agent-dms` were retired in T-471, and `#/agent-dms` opens the
- * map). Nothing is pushed to the owner's page for them: an open one asks for what is new every 15 seconds while the
- * page is in view, and when it comes back into view. Agents see exactly what they saw before.
+ * `GET .../threads`, `GET .../receipts`, and downloading an attachment of the DM or a thread under it. Such a read
+ * moves no cursor and writes no receipt even without `peek` (it returns `last_read_seq = last_seq`, so the page shows
+ * nothing unread), and `refs=` is refused, because it would keep a read state. Sending, marking read, pinning,
+ * watching, wakes, Tasks from a message, search, refs and wake traces still answer `404`. A Task or Doc whose Home is
+ * such a DM is not covered and stays hidden. The web page opens such a DM by id, without a composer and without
+ * marking anything read, but no longer lists or links any: the Agent DMs page and `GET /api/agent-dms` were retired in
+ * T-471, and the collaboration map that linked them next (`GET /api/collab`, T-251) in T-1274. Nothing is pushed to
+ * the owner's page for them: an open one asks for what is new every 15 seconds while the page is in view, and when it
+ * comes back into view. Agents see exactly what they saw before.
  */
 
 import { and, arrayContains, eq, inArray, isNull, ne, or, sql, type SQL } from "drizzle-orm";

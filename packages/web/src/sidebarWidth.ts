@@ -28,3 +28,11 @@ export function saveSidebarWidth(width: number | undefined): void {
     // The width still works for this session if the browser denies storage.
   }
 }
+
+/**
+ * `pixel/theme.css` draws the harbor in the sidebar list's spare space once it is this high (`@container harbor`). The
+ * workspace row sits on the harbor's water only then; otherwise it is a plain row under a rule.
+ */
+export const HARBOR_MIN_HEIGHT = 80;
+
+export const harborShown = (height: number): boolean => height >= HARBOR_MIN_HEIGHT;

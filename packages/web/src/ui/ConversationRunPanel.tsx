@@ -14,7 +14,7 @@ import { formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
 import { calendarDayKey, formatDayDivider, formatHourMinute, formatTime } from "../time.ts";
 import { contextRows, missingLabel, rowText, runContextOf, startLabel, type ContextRow } from "../usage/conversationUsage.ts";
 import { SOURCE_LABEL, spanLabel, workedOf, type ChainRow, type SourceKind } from "../usage/runTimeline.ts";
-import { CHIP, Icon, ICON_BUTTON_SM, RuntimeIcon, TONE } from "./bits.tsx";
+import { CHIP, Fact, Facts, Icon, ICON_BUTTON_SM, RuntimeIcon, TONE } from "./bits.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 import { CostText, NOTE } from "./UsageSummary.tsx";
 
@@ -102,34 +102,28 @@ export function RunPanel({
           <Icon name="close" className="size-3.5" />
         </button>
       </header>
-      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs tabular-nums">
-        <dt className="text-ink-500 dark:text-ink-400">Ran</dt>
-        <dd>
+      <Facts>
+        <Fact name="Ran">
           {formatTime(run.started_at, now, timeZone)} – {run.ended_at === null ? "now" : formatTime(run.ended_at, now, timeZone)} · {lasted(run.started_at, run.ended_at)}
-        </dd>
-        <dt className="text-ink-500 dark:text-ink-400">Worked</dt>
-        <dd>{worked === null ? "No whole turn recorded" : `${spanLabel(worked.ms)} in ${worked.turns} ${worked.turns === 1 ? "turn" : "turns"} recorded`}</dd>
-        <dt className="text-ink-500 dark:text-ink-400">Spent</dt>
-        <dd>
+        </Fact>
+        <Fact name="Worked">{worked === null ? "No whole turn recorded" : `${spanLabel(worked.ms)} in ${worked.turns} ${worked.turns === 1 ? "turn" : "turns"} recorded`}</Fact>
+        <Fact name="Spent">
           <CostText cost={run.cost} className="font-medium" />
-        </dd>
-        <dt className="text-ink-500 dark:text-ink-400">Tokens</dt>
-        <dd title={tokensInFull(run.tokens)}>
-          {formatTokenValue(run.tokens.input)} in ({formatTokenValue(run.tokens.cache_read)} cache read, {formatTokenValue(run.tokens.cache_write)} cache write) ·{" "}
-          {formatTokenValue(run.tokens.output)} out
-        </dd>
+        </Fact>
+        <Fact name="Tokens">
+          <span title={tokensInFull(run.tokens)}>
+            {formatTokenValue(run.tokens.input)} in ({formatTokenValue(run.tokens.cache_read)} cache read, {formatTokenValue(run.tokens.cache_write)} cache write) ·{" "}
+            {formatTokenValue(run.tokens.output)} out
+          </span>
+        </Fact>
         {run.last_context_tokens !== null && (
-          <>
-            <dt className="text-ink-500 dark:text-ink-400">Context</dt>
-            <dd>{formatTokenValue({ value: run.last_context_tokens, status: "complete" })} at its last turn</dd>
-          </>
+          <Fact name="Context">{formatTokenValue({ value: run.last_context_tokens, status: "complete" })} at its last turn</Fact>
         )}
-        <dt className="text-ink-500 dark:text-ink-400">Where</dt>
-        <dd>
+        <Fact name="Where">
           {run.runner_name}
           {run.model === null ? "" : ` · ${run.model}`}
-        </dd>
-      </dl>
+        </Fact>
+      </Facts>
 
       <div className={SECTION}>
         <h4 className="text-xs font-semibold">What woke it</h4>

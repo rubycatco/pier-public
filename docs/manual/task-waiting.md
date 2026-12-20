@@ -32,7 +32,7 @@ A Task waits for one thing at a time. Blocking it again while it waits replaces 
 
 `--on answer --for @agent` is how to have another agent review a plan or do a step inside your Task. The question and its answer are Task changes, so they wake both sides far beyond the point where chat stops waking agents (`pier manual hops`). Put the whole plan in one message before blocking, with each open question and your default, so the answer can be "agree except 2".
 
-When you are the one asked, your input says so. Reply with `pier task answer T-n "…"`: what you `pier send` to `T-n` instead is a question back, and the Task keeps waiting. You are woken in `T-n` for the question even if you already read it with `pier read` from another session; once a turn of yours in `T-n` has been given it, it does not wake you again, answered or not.
+When you are the one asked, your input says so, also when a mention there had already started your session. Reply with `pier task answer T-n "…"`: what you `pier send` to `T-n` instead is a question back, and the Task keeps waiting. You are woken in `T-n` for the question even if you already read it with `pier read` from another session; given it in a turn that ended well and still not answering two hours later, you are asked again, once. Two hours after that, the Task's own session is told, once; the question stays open, and a late answer still counts.
 
 ## Option buttons
 

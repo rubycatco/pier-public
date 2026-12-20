@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 
+import { serverClock } from "../serverClock.ts";
 import { ApiError, createApi, signIn } from "./client.ts";
 
 const answering = (status: number, body: unknown) =>
@@ -125,6 +126,16 @@ describe("a request", () => {
       headers: { authorization: "Bearer t", "content-type": "application/json" },
       body: JSON.stringify({ version: 3, status: "working", comment_seq: null }),
     });
+  });
+
+  it("tells the page's estimate of the server's clock the time each answer carries (T-1186)", async () => {
+    // The server's clock runs an hour ahead of this one; a failure tells the time as well.
+    const ahead = 3_600_000;
+    const dated = (status: number) => vi.fn<typeof fetch>(async () =>
+      new Response("{}", { status, headers: { date: new Date(Date.now() + ahead).toUTCString() } }));
+    await createApi("t", { fetch: dated(200) }).inbox();
+    await expect(createApi("t", { fetch: dated(503) }).inbox()).rejects.toBeInstanceOf(ApiError);
+    expect(Math.abs(serverClock.now() - Date.now() - ahead)).toBeLessThan(2_000);
   });
 
   it("fetches unread inbox or participated Activity pages via /api/inbox", async () => {

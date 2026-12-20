@@ -7,7 +7,6 @@ import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 
 // Lazy-loaded top-level routes (everything outside the primary Conversation and mobile Activity entry paths).
 const LazyBoard = createLazyComponent(async () => (await import("./Board.tsx")).Board);
-const LazyCollab = createLazyComponent(async () => (await import("./Collab.tsx")).Collab);
 const LazyDocPage = createLazyComponent(async () => (await import("./DocPage.tsx")).DocPage);
 const LazyDocs = createLazyComponent<NonNullable<ComponentProps<(typeof import("./Docs.tsx"))["Docs"]>>>(
   async () => (await import("./Docs.tsx")).Docs,
@@ -23,11 +22,11 @@ const LazySaved = createLazyComponent(async () => (await import("./Saved.tsx")).
 const LazySearch = createLazyComponent(async () => (await import("./Search.tsx")).Search);
 const LazyThreads = createLazyComponent(async () => (await import("./Threads.tsx")).Threads);
 
-/** The Threads page (T-1213), loaded when first opened. */
-export function LazyThreadsPage() {
+/** The Threads page (T-1213), loaded when first opened; `all` for its All (T-1241). */
+export function LazyThreadsPage({ all }: { readonly all: boolean }) {
   return (
     <LazySlot resetKey="threads" label="Threads">
-      <LazyThreads />
+      <LazyThreads all={all} />
     </LazySlot>
   );
 }
@@ -56,8 +55,6 @@ export function LazyPlaceView({
         <LazyDocs folder={place.folder} status={place.status} home={place.home} />
       ) : place.kind === "runs" ? (
         <LazyRuns />
-      ) : place.kind === "collab" ? (
-        <LazyCollab period={place.period} />
       ) : place.kind === "saved" ? (
         <LazySaved />
       ) : place.kind === "search" ? (

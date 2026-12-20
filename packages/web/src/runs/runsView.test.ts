@@ -314,6 +314,33 @@ describe("runsView priority and partitioning (T-167)", () => {
     expect(empty.headerAtWorkLabel).toBe("0 at work");
     expect(empty.showEmptyState).toBe(true);
 
+    // Models of a discussion or review are no agents: counted apart, and the page is not empty.
+    const reviewOnly = buildRunsPageModel({
+      runsResponse: {
+        runs: [],
+        queued: [],
+        panels: [
+          {
+            id: "panel-run-1",
+            panel_id: "panel-1",
+            kind: "review",
+            trigger: "manual",
+            runtime: "codex",
+            model: null,
+            runner_id: "runner-1",
+            runner_name: "laptop",
+            conversation: null,
+            task_ref: "T-4",
+            started_at: "2026-12-19T10:00:00.000Z",
+          },
+        ],
+      },
+      nowMs: NOW_MS,
+      formatAt: formatIso,
+    });
+    expect(reviewOnly.headerAtWorkLabel).toBe("0 at work · 1 in discussions and reviews");
+    expect(reviewOnly.showEmptyState).toBe(false);
+
     const queueOnly = buildRunsPageModel({
       runsResponse: {
         runs: [],

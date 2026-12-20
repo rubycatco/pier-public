@@ -16,9 +16,8 @@ import { createApp } from "./app.ts";
 import { apiClient, type ApiClient } from "./testing.ts";
 
 /**
- * The owner reads, in the web page, the direct conversations of two others (T-235), opened by their ids from the
- * collaboration map: only reads, so nothing of theirs moves, nobody is woken, and nobody else, nor the owner's own
- * token, sees more than before.
+ * The owner reads, in the web page, the direct conversations of two others (T-235), opened by their ids: only reads,
+ * so nothing of theirs moves, nobody is woken, and nobody else, nor the owner's own token, sees more than before.
  */
 
 let database: Database;

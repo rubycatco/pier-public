@@ -56,9 +56,18 @@ import {
   OBLIGATION_KINDS,
   OBLIGATION_REASONS,
   OBLIGATION_SETTLEMENTS,
+  PANEL_KINDS,
+  PANEL_RUN_STATUSES,
+  PANEL_STATUSES,
+  PANEL_SUBJECT_KINDS,
+  PANEL_TRIGGERS,
+  PANEL_VERDICTS,
   WAKE_TRACE_STEPS,
   type MachineDiskDto,
   type MachineMemoryDto,
+  type NotWoken,
+  type PanelFindingDto,
+  type PanelSubjectDto,
   type RuntimeCatalogDto,
   type TaskMergedPrDto,
   type TaskResult,
@@ -94,10 +103,14 @@ export interface PendingDelivery {
   /** Set when every message after `from` up to `to` was shown in full: the agent has then read them. */
   readonly read?: { readonly from: number; readonly to: number };
   /**
-   * The messages shown in full, each with the `delivery_seq` of the delivery that showed it: those a turn
-   * that ended well was given count as read in their receipts.
+   * The messages shown in full, each with the `delivery_seq` of the delivery that showed it: those a turn that ended
+   * well was given count as read in their receipts, and are done with (obligations/settle.ts).
    */
   readonly shown?: readonly { readonly id: string; readonly delivery: number }[];
+  /** Messages calling on the agent too long for any delivery, which it was told where to read: done with as well. */
+  readonly announced?: readonly { readonly id: string; readonly delivery: number }[];
+  /** The guide each delivery came with: its Doc and the event of its version, or null for none (docs/versionsShown.ts). */
+  readonly guides?: readonly { readonly delivery: number; readonly doc: { readonly id: string; readonly through: number } | null }[];
 }
 
 /**
@@ -322,9 +335,9 @@ export const readStates = pgTable(
     targetId: uuid("target_id").notNull(),
     lastReadSeq: bigint("last_read_seq", { mode: "number" }).notNull().default(0),
     /**
-     * Agents only: every message up to here that could wake the agent was given
-     * to a turn that ended without failing. Together with `last_read_seq` it says
-     * what still needs the agent, so a delivery is never repeated and never lost.
+     * Agents only. On a conversation, every message up to here that could wake the agent was given to a turn that ended
+     * without failing: with `last_read_seq`, what still needs it, so a delivery is never repeated and never lost. On a
+     * Doc, its versions up to the event here were shown to the agent, as its guide or whole (docs/versionsShown.ts).
      */
     lastDeliveredSeq: bigint("last_delivered_seq", { mode: "number" }).notNull().default(0),
     following: boolean("following").notNull().default(true),
@@ -885,12 +898,10 @@ export const runtimeUsageSnapshots = pgTable(
 );
 
 /**
- * Who owes whom a response (T-1136; `@pier/shared/protocol`'s obligations.ts says what each value means): one row per
- * actor a message calls on, written in the transaction that stores the message (obligations/record.ts) and settled by
- * a response, a handover or the end of what it was for. For now only recorded, and compared each pass with the wakes
- * worked out from `read_states` (obligations/shadow.ts): nothing decides anything from it yet. `debtor_id`, `task_id`
- * and the Run columns carry no foreign key: rows are written in transactions that may hold those rows' locks, and
- * checking a key would take a lock on them out of order (docs/DESIGN.md §6 item 2). Settled rows are kept 30 days.
+ * Who owes whom a response (T-1136; values in `@pier/shared/protocol`'s obligations.ts): a row per actor a message
+ * calls on, stored with it (obligations/record.ts) and settled by a response, a handover or the end of what it was for,
+ * never by reading; agents' open rows are what Pier hands them (obligations/owed.ts). Settled rows are kept 30 days.
+ * `debtor_id`, `task_id` and the Run columns have no foreign key: checking one takes locks out of order (DESIGN.md §6.2).
  */
 export const obligations = pgTable(
   "obligations",
@@ -914,7 +925,7 @@ export const obligations = pgTable(
     /** The cause's `wake_depth`: how many hops of agents waking agents lie between it and a person's message. */
     depth: integer("depth").notNull(),
     createdAt: createdAt(),
-    /** For a question: when a turn of the debtor's was first given it, and which Run's. */
+    /** For a question: when a turn of the debtor's was first given it, and which Run's; for a turn, when a Run read it (`markRead`), and which. */
     givenAt: timestamp("given_at", { withTimezone: true }),
     givenRunId: uuid("given_run_id"),
     settledAt: timestamp("settled_at", { withTimezone: true }),
@@ -1449,3 +1460,119 @@ export const githubWebhookSecret = pgTable("github_webhook_secret", {
   secret: text("secret").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [check("github_webhook_secret_singleton", sql`${t.singleton}`)]);
+
+/**
+ * An identity-free multi-model discussion (`discuss`) or Task review (`review`) request (T-1229). Settled at most
+ * once (`status = 'running'` -> terminal) into a single `by_server` event card (`settled_message_id`), while each
+ * invited runtime's execution and late token accounting live in `panel_runs`.
+ */
+export const panels = pgTable(
+  "panels",
+  {
+    id: id(),
+    kind: text("kind", { enum: PANEL_KINDS }).notNull(),
+    trigger: text("trigger", { enum: PANEL_TRIGGERS }).notNull().default("manual"),
+    status: text("status", { enum: PANEL_STATUSES }).notNull().default("running"),
+    conversationId: uuid("conversation_id")
+      .notNull()
+      .references(() => conversations.id, { onDelete: "cascade" }),
+    /** Present if and only if `kind = 'review'`. */
+    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
+    requestedBy: uuid("requested_by")
+      .notNull()
+      .references(() => actors.id, { onDelete: "cascade" }),
+    idempotencyKey: text("idempotency_key"),
+    /** `wake_depth` of the settled workroom card (`0` for a person's request, `callerRun.wakeDepth + 1` for an agent's). */
+    wakeDepth: integer("wake_depth").notNull().default(0),
+    subjectKind: text("subject_kind", { enum: PANEL_SUBJECT_KINDS }).notNull(),
+    subject: jsonb("subject").$type<PanelSubjectDto>().notNull(),
+    sourceMessageId: uuid("source_message_id").references(() => messages.id, { onDelete: "set null" }),
+    sourceDocId: uuid("source_doc_id").references(() => docs.id, { onDelete: "set null" }),
+    sourceDocVersion: integer("source_doc_version"),
+    /** Normalized cross-machine repository key (`owner/name` from remote, else canonical path) for code reviews. */
+    repoKey: text("repo_key"),
+    repoPath: text("repo_path"),
+    baseRef: text("base_ref"),
+    baseCommit: text("base_commit"),
+    headCommit: text("head_commit"),
+    prNumber: integer("pr_number"),
+    carriedFindings: jsonb("carried_findings").$type<PanelFindingDto[]>().notNull().default([]),
+    openFindings: jsonb("open_findings").$type<PanelFindingDto[]>(),
+    resolvedFindings: jsonb("resolved_findings").$type<PanelFindingDto[]>(),
+    verdict: text("verdict", { enum: PANEL_VERDICTS }),
+    createdAt: createdAt(),
+    deadlineAt: timestamp("deadline_at", { withTimezone: true }).notNull(),
+    settledAt: timestamp("settled_at", { withTimezone: true }),
+    settledMessageId: uuid("settled_message_id").references(() => messages.id, { onDelete: "set null" }),
+    notWoken: jsonb("not_woken").$type<NotWoken>(),
+  },
+  (table) => [
+    check("panels_kind_check", isOneOf(table.kind, PANEL_KINDS)),
+    check("panels_trigger_check", isOneOf(table.trigger, PANEL_TRIGGERS)),
+    check("panels_status_check", isOneOf(table.status, PANEL_STATUSES)),
+    check("panels_subject_kind_check", isOneOf(table.subjectKind, PANEL_SUBJECT_KINDS)),
+    check("panels_verdict_check", sql`${table.verdict} IS NULL OR ${isOneOf(table.verdict, PANEL_VERDICTS)}`),
+    check("panels_task_kind_check", sql`(${table.kind} = 'review') = (${table.taskId} IS NOT NULL)`),
+    check("panels_settled_check", sql`(${table.status} = 'running') = (${table.settledAt} IS NULL)`),
+    uniqueIndex("uq_running_task_panel")
+      .on(table.taskId)
+      .where(sql`${table.taskId} IS NOT NULL AND ${table.status} = 'running'`),
+    uniqueIndex("uq_running_discuss_panel")
+      .on(table.conversationId)
+      .where(sql`${table.kind} = 'discuss' AND ${table.status} = 'running'`),
+    uniqueIndex("uq_panels_idempotency")
+      .on(table.requestedBy, table.conversationId, table.idempotencyKey)
+      .where(sql`${table.idempotencyKey} IS NOT NULL`),
+    uniqueIndex("uq_auto_pr_review_panel")
+      .on(table.taskId, table.repoKey, table.baseCommit, table.headCommit)
+      .where(sql`${table.trigger} = 'pr'`),
+    index("idx_panels_running_deadline")
+      .on(table.deadlineAt)
+      .where(sql`${table.status} = 'running'`),
+    index("idx_panels_task_settled").on(table.taskId, table.settledAt),
+  ],
+);
+
+/**
+ * One invited runtime's isolated execution within a `panels` request (T-1229). NULL token counts mean the runtime has
+ * not reported its spending yet, allowing late `panel:answer` frames after timeout or cancellation to record usage once.
+ */
+export const panelRuns = pgTable(
+  "panel_runs",
+  {
+    id: id(),
+    panelId: uuid("panel_id")
+      .notNull()
+      .references(() => panels.id, { onDelete: "cascade" }),
+    /** NULL when `status = 'unavailable'` and no connected machine could run this runtime. */
+    runnerId: uuid("runner_id").references(() => runners.id, { onDelete: "set null" }),
+    /** Invitation order (`0, 1, ...`) so model rows render deterministically. */
+    ordinal: integer("ordinal").notNull().default(0),
+    runtime: text("runtime").notNull(),
+    model: text("model"),
+    priceVersion: text("price_version"),
+    status: text("status", { enum: PANEL_RUN_STATUSES }).notNull(),
+    position: text("position"),
+    flipCondition: text("flip_condition"),
+    body: text("body"),
+    failureReason: text("failure_reason"),
+    inputNewTokens: bigint("input_new_tokens", { mode: "number" }),
+    cacheReadTokens: bigint("cache_read_tokens", { mode: "number" }),
+    cacheWriteTokens: bigint("cache_write_tokens", { mode: "number" }),
+    outputTokens: bigint("output_tokens", { mode: "number" }),
+    inputTokens: bigint("input_tokens", { mode: "number" }),
+    usageByModel: jsonb("usage_by_model").$type<readonly ModelTokens[]>(),
+    startedAt: timestamp("started_at", { withTimezone: true }).notNull().defaultNow(),
+    endedAt: timestamp("ended_at", { withTimezone: true }),
+    activitySummary: text("activity_summary"),
+    lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
+  },
+  (table) => [
+    check("panel_runs_status_check", isOneOf(table.status, PANEL_RUN_STATUSES)),
+    index("idx_panel_runs_panel").on(table.panelId, table.ordinal),
+    index("idx_panel_runs_running_runner")
+      .on(table.runnerId)
+      .where(sql`${table.status} = 'running'`),
+    index("idx_panel_runs_started_at").on(table.startedAt),
+  ],
+);

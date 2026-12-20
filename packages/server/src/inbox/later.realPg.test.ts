@@ -1,9 +1,10 @@
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
-import { SESSION_KEY_HEADER, type InboxResponse, type LaterResponse, type PierPush } from "@pier/shared/protocol";
-import { createConversation, createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "../db/testing.ts";
-import { messages, pushDeliveries, readStates } from "../db/schema.ts";
+import { inboxAttentionCount, SESSION_KEY_HEADER, type AskOwnerResponse, type InboxResponse, type LaterResponse, type PierPush } from "@pier/shared/protocol";
+import { createActor, createConversation, createRealPgDatabase, seedWorkspace, type RealPgDatabase } from "../db/testing.ts";
+import type { DbPool } from "../db/client.ts";
+import { conversationMembers, messages, pushDeliveries, readStates } from "../db/schema.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type WebSessionCaller } from "../http/testing.ts";
 import { deliverNextPush } from "../push/delivery.ts";
@@ -11,6 +12,12 @@ import { openRecord, signedInDevices } from "../push/testing.ts";
 import { returnDueLater } from "./later.ts";
 
 let server: RealPgDatabase;
+/** An admin agent in the workspace's channel, which may ask the owner in a message (messages/ownerRequests.ts). */
+const adminIn = (db: DbPool, ws: Awaited<ReturnType<typeof seedWorkspace>>) => db.transaction(async (tx) => {
+  const made = await createActor(tx, "agent", { role: "admin", defaultRunnerId: ws.runnerId, runtime: "claude" });
+  await tx.insert(conversationMembers).values({ conversationId: ws.channelId, actorId: made.id });
+  return made;
+});
 const headersOf = (caller: WebSessionCaller) => ({
   host: caller.host ?? "127.0.0.1:3000", origin: caller.origin ?? `http://${caller.host ?? "127.0.0.1:3000"}`,
   cookie: caller.cookie, [SESSION_KEY_HEADER]: caller.sessionKey,
@@ -118,27 +125,67 @@ it("puts off an approval, keeps the Task waiting, and brings it back with one pu
   expect(await deliver()).toHaveLength(0);
 });
 
-it("a new mention brings a put-off approval back for good, and its old time rings nothing", async () => {
+it("a mention in the Task that waits on them neither rings nor brings the approval back; a new question does (T-1186)", async () => {
   const { db, ws, api, deliver, later, comeDue, inbox, agentSays, stateOf, askedTask } = await fixture();
   const task = await askedTask();
   const room = task.workroom_conversation_id;
   expect((await later(room, { for: "1d", waiting_event_id: task.waiting_event_id })).status).toBe(200);
   await deliver();
 
-  const mention = await agentSays(task.ref, `@${ws.owner.handle} one more thing before you approve`);
-  expect((await stateOf(room))?.laterUntil).toBeNull();
-  expect((await api.task(ws.agent, task.ref)).body.task.waiting_later_until).toBeNull();
-  // The mention rings for itself.
-  expect(await deliver()).toHaveLength(1);
+  // The approval rang already: a mention of them in the same Task is part of it, and stays put off with it.
+  await agentSays(task.ref, `@${ws.owner.handle} one more thing before you approve`);
+  expect((await stateOf(room))?.laterUntil).not.toBeNull();
+  expect(await deliver()).toHaveLength(0);
+  expect((await inbox()).board?.needs_me).toBe(0);
 
-  // Reading the mention leaves the approval waiting in front, not put off again.
-  expect((await api.markRead(ws.owner, task.ref, { up_to_seq: mention.conv_seq })).status).toBe(200);
-  const view = await inbox();
-  expect(view.board?.needs_me).toBe(1);
-  expect(view.entries.find((entry) => entry.conversation.id === room)?.later_until).toBeUndefined();
+  // Asked anew, it comes back at once and rings for the new question, and its old time rings nothing.
+  const again = await api.updateTask(ws.agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: ws.owner.handle, waiting_note: "Ship it now?" });
+  expect(again.status).toBe(200);
+  expect((await stateOf(room))?.laterUntil).toBeNull();
+  expect((await deliver()).map((push) => push.ref)).toEqual([task.ref]);
+  expect((await inbox()).board?.needs_me).toBe(1);
   expect(await comeDue()).toHaveLength(0);
   expect(await deliver()).toHaveLength(0);
   expect(await db.select().from(pushDeliveries)).toHaveLength(0);
+});
+
+it("puts off a request in a message, read or not, and rings for it once when due while it still waits (T-1186)", async () => {
+  const { db, ws, api, deliver, later, comeDue, inbox, agentSays } = await fixture();
+  const admin = await adminIn(db, ws);
+  const topic = await agentSays(`#${ws.channelName}`, "About the reviewer agent.");
+  const thread = `#${ws.channelName}:${topic.conv_seq}`;
+  const ask = async (runtime: string) => {
+    const asked = await api.call<AskOwnerResponse>(admin.token, "POST", `/api/conversations/${encodeURIComponent(thread)}/requests`, {
+      body: { action: { kind: "create_agent", runtime, runner: `laptop-${ws.owner.handle}`, handle: `keel-${ws.owner.handle}` } },
+    });
+    expect(asked.status, JSON.stringify(asked.body)).toBe(201);
+    return asked.body.message;
+  };
+  const request = await ask("claude");
+  await deliver();
+  // Read, it still waits: it can be put off by what the card showed, and is then out of the count.
+  expect((await api.markRead(ws.owner, thread, { up_to_seq: request.conv_seq })).status).toBe(200);
+  expect((await later(request.conversation_id, { for: "1h", seq: request.conv_seq - 1 })).status).toBe(400);
+  expect((await later(request.conversation_id, { for: "1h", seq: request.conv_seq })).status).toBe(200);
+  expect(inboxAttentionCount(await inbox(""))).toBe(0);
+  expect((await inbox("")).requests?.[0]?.later_until).toBeDefined();
+
+  await comeDue();
+  const pushes = await deliver();
+  expect(pushes).toHaveLength(1);
+  expect(pushes[0]).toMatchObject({ title: `@${admin.handle} requests approval · ${thread}`, open: { kind: "message", seq: request.conv_seq } });
+  expect(inboxAttentionCount(await inbox(""))).toBe(1);
+
+  // Asked again while put off, the old one rings nothing when due: the new one rang for itself and brought it back.
+  expect((await later(request.conversation_id, { for: "1h", seq: request.conv_seq })).status).toBe(200);
+  const newer = await ask("codex");
+  expect((await deliver()).map((push) => push.open)).toEqual([{ kind: "message", conversation: newer.conversation_id, seq: newer.conv_seq }]);
+  expect((await later(request.conversation_id, { for: "1h", seq: newer.conv_seq })).status).toBe(200);
+  // Decided while put off: nothing rings when due.
+  expect((await api.call(ws.owner.token, "POST", `/api/messages/${newer.id}/decline`, { body: {} })).status).toBe(200);
+  await comeDue();
+  expect(await deliver()).toHaveLength(0);
+  expect(inboxAttentionCount(await inbox(""))).toBe(0);
 });
 
 it("puts off a direct message as seen, and brings it back with a push when due", async () => {

@@ -12,6 +12,7 @@ import { createPgliteDatabase, seedWorkspace, startRun, type Workspace } from ".
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { composeDelivery } from "../runs/composeDelivery.ts";
+import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { recordPrResults, resultsOf, startPrWatch, watchOnce } from "./prWatch.ts";
 import type { TaskPrs } from "./taskPrs.ts";
@@ -69,13 +70,21 @@ beforeEach(async () => {
 });
 
 /** A Task the agent works on in a worktree, with a Run of its own that is `depth` hops from a person; everything there read. */
+/** A turn of the Task's session was shown its workroom so far and ended well: reading alone settles nothing (T-1136). */
+async function turnGiven(task: TaskDto): Promise<void> {
+  const shown = (await database.db.select({ id: messages.id }).from(messages).where(eq(messages.conversationId, task.workroom_conversation_id))).map(
+    ({ id }) => ({ id, delivery: 0 }),
+  );
+  await inTx((tx) => acknowledgeDeliveries(tx, workspace.agentId, { [task.workroom_conversation_id]: { delivered: shown.length, shown } }, { markRead: true }));
+}
+
 async function taskInWorktree(depth = 0) {
   const task = (await api.createTask(workspace.owner, { title: "Watch the pull request", assignee: workspace.agent.handle })).body.task;
   const run = await inTx((tx) => startRun(tx, workspace, { taskId: task.id, targetConversationId: task.workroom_conversation_id, wakeDepth: depth }));
   const worktree = { repo_path: "/Users/alice/space/pier", path: `/Users/alice/.pier/worktrees/${task.ref}/pier`, branch: `pier/${task.ref}` };
   expect((await api.recordWorkspace(run.asRun, task.ref, worktree)).status).toBe(200);
   expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
-  await api.read(workspace.agent, task.ref);
+  await turnGiven(task);
   return { task, run, worktree };
 }
 
@@ -181,17 +190,17 @@ describe("what becomes of a Task's pull request", () => {
   it("watches a pull request again once it is seen open after a close, and says each close, but not from a reading asked for before", async () => {
     const { task, run } = await taskInWorktree();
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "The owner merges it" })).status).toBe(200);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
     const watched = async () => (await api.task(workspace.owner, task.ref)).body.task.watched_prs?.map((each) => each.pr);
     const early = asked();
     await record(task, [pr()]);
     await record(task, [pr({ state: "closed" })]);
     expect(await watched()).toEqual([]);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
     // A reading asked for before the close sees it open: that is old news, and revives nothing.
     expect(await record(task, [pr({ checks: passed })], early)).toEqual({ workroomId: task.workroom_conversation_id, wakes: true });
     expect(await watched()).toEqual([]);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
 
     // Opened again on GitHub: watched again, which wakes nobody, even while the Task waits for something outside Pier.
     const beforeReopen = asked();
@@ -226,7 +235,7 @@ describe("what becomes of a Task's pull request", () => {
     const { task, run } = await taskInWorktree();
     const waiting = await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "approval", waiting_for: workspace.owner.handle, waiting_note: "May I merge PR #210?" });
     expect(waiting.status).toBe(200);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
 
     await record(task, [pr({ checks: passed })]);
     expect((await said(task)).at(-1)?.wakes).toEqual(["assignee"]);
@@ -250,7 +259,7 @@ describe("what becomes of a Task's pull request", () => {
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
     // The person answers in a plain message, and the agent goes on while the Task still waits.
     expect((await api.send(workspace.owner, task.ref, { content: "go on", force: true })).status).toBe(201);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
     await record(task, [pr({ checks: passed })]);
     expect(await needsIn(task)).toEqual([]);
 
@@ -260,7 +269,7 @@ describe("what becomes of a Task's pull request", () => {
     // What the agent read while it waited, with the person's message, is not brought again.
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "answer", waiting_for: workspace.owner.handle, waiting_note: "Answer 'go on'" })).status).toBe(200);
     await record(task, [pr({ checks: failed })]);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
     expect((await api.updateTask(run.asRun, task.ref, { status: "in_progress" })).status).toBe(200);
     expect(await needsIn(task)).toEqual([]);
   });
@@ -268,7 +277,7 @@ describe("what becomes of a Task's pull request", () => {
   it("wakes at once a Task that waits for something outside Pier, without ending the wait", async () => {
     const { task, run } = await taskInWorktree();
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "The vendor's answer" })).status).toBe(200);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
     // That it is watched, before anything has finished, wakes nobody.
     expect(await record(task, [pr()])).toEqual({ workroomId: task.workroom_conversation_id, wakes: false });
     expect((await said(task)).map((each) => [each.key, each.wakes])).toEqual([["watching", []]]);
@@ -282,7 +291,7 @@ describe("what becomes of a Task's pull request", () => {
   it("is only said at the limit of hops for changes to Tasks", async () => {
     const { task, run } = await taskInWorktree(15);
     expect((await api.updateTask(run.asRun, task.ref, { status: "waiting", waiting_on: "external" })).status).toBe(200);
-    await api.read(workspace.agent, task.ref);
+    await turnGiven(task);
     expect(await record(task, [pr({ checks: passed })])).toEqual({ workroomId: task.workroom_conversation_id, wakes: false });
     expect((await said(task)).at(-1)).toMatchObject({ key: `checks:${HEAD}:pass`, wakes: ["assignee"], depth: 16 });
     expect(await needsIn(task)).toEqual([]);
@@ -539,7 +548,7 @@ describe("checks that pass, fail when run again, and pass again on one head (D-7
       await record(task, [pr({ checks: failed })]);
       const waiting = { status: "waiting", waiting_on: waitingOn, ...(waitingOn === "approval" ? { waiting_for: workspace.owner.handle, waiting_note: "May I merge?" } : {}) } as const;
       expect((await api.updateTask(run.asRun, task.ref, waiting)).status).toBe(200);
-      await api.read(workspace.agent, task.ref);
+      await turnGiven(task);
       const written = await record(task, [pr({ checks: passed })]);
       return { task, run, written, last: (await said(task)).at(-1), needs: await needsIn(task) };
     };

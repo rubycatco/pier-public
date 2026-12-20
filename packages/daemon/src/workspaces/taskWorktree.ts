@@ -22,7 +22,8 @@
  * script and run it itself. Without such a file, the answer says it is a fresh checkout (packages/cli/src/format.ts).
  *
  * When the Task closes, a clean worktree is removed with `git worktree remove` and its branch kept; one with
- * uncommitted changes, or commits on no branch, is kept. Pier never merges. A crash or a fence removes nothing.
+ * uncommitted changes, or commits on no branch, is kept. Pier never merges a Task's branch; the main checkout itself the
+ * daemon may fast-forward to the remote's default branch (`mainCheckouts.ts`). A crash or a fence removes nothing.
  */
 
 import { execFile } from "node:child_process";

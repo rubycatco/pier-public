@@ -7,6 +7,7 @@ import {
   formatCompactSidebarTime,
   formatMobileConversationPreview,
   mobilePreviewOf,
+  mobileThreadsUnread,
   mobilePreviewTargets,
   type MobileActorCandidate,
   type MobileChannelCandidate,
@@ -17,6 +18,12 @@ import { buildPinnedSidebarEntries, splitSidebarChannels } from "./sidebar.ts";
 it("describes the unread count once, including caps and mentions", () => {
   expect(describeMobileUnread({ count: 1, capped: false, mentioned: false })).toBe("1 unread");
   expect(describeMobileUnread({ count: 99, capped: true, mentioned: true })).toBe("99 or more unread, you are mentioned");
+});
+
+it("caps the Threads tab's count at 99+ as the Channels tab does, keeping the mention (T-1207)", () => {
+  expect(mobileThreadsUnread({ threads: 6, mentioned: true })).toEqual({ count: 6, capped: false, mentioned: true });
+  expect(mobileThreadsUnread({ threads: 99, mentioned: false })).toEqual({ count: 99, capped: false, mentioned: false });
+  expect(mobileThreadsUnread({ threads: 100, mentioned: true })).toEqual({ count: 99, capped: true, mentioned: true });
 });
 
 const makeChannel = (id: string, name: string, extra: Partial<MobileChannelCandidate> = {}): MobileChannelCandidate => ({

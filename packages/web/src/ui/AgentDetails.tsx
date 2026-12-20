@@ -16,7 +16,6 @@ import {
 import { hashForConversation, hashForTarget, MANAGE_HASH, RUNS_HASH } from "../routes.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
-import { AgentCollab } from "./AgentCollab.tsx";
 import { AgentConfiguration, SECTION_HEADING, useCanEditAgent } from "./AgentConfiguration.tsx";
 import { AgentMcp } from "./AgentMcp.tsx";
 import { AgentMcpGrants } from "./AgentMcpGrants.tsx";
@@ -355,10 +354,8 @@ function DetailsBody({
               controller={usageController}
               onInspectGroupRuns={() => switchTab("runs")}
             />
-          ) : tab === "memory" ? (
-            <AgentMemory handle={agent.handle} />
           ) : (
-            <AgentCollab handle={agent.handle} />
+            <AgentMemory handle={agent.handle} />
           )}
         </div>
       </div>

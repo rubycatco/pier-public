@@ -188,13 +188,15 @@ describeWeb("mobile conversation list in WebKit (T-150, T-458)", () => {
       await sidebar.locator("[data-mobile-conversations-header]").waitFor();
       await sidebar.locator("[data-mobile-active-section]").waitFor();
 
-      // 1. The wide filter and Reorder share the top bar. The one Runs count sits beside Threads.
+      // 1. The wide filter and Reorder share the top bar. The one Runs count sits above the list; Threads is a tab of the
+      // bottom bar, not a row here (T-1207).
       const headerBox = await sidebar.locator("[data-mobile-conversations-header]").boundingBox();
       expect(headerBox?.height).toBe(56);
       const workingPill = sidebar.locator("[data-mobile-working-pill]");
       await workingPill.waitFor();
       expect((await workingPill.textContent())?.trim()).toBe("2 working");
       expect(await workingPill.getAttribute("href")).toBe("#/runs");
+      expect(await sidebar.locator('a[href="#/threads"]').count()).toBe(0);
 
       const filterInput = sidebar.getByRole("searchbox", { name: "Filter conversations" });
       await filterInput.waitFor();

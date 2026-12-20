@@ -152,7 +152,7 @@ export function ActivityLaterRow({ row, now, onOpenTask }: {
         <span className="min-w-0 truncate text-sm text-ink-700 dark:text-ink-200">{text}</span>
         <UnreadBadge unread={row.unread} />
       </a>
-      {row.later !== undefined && <LaterBack conversationId={row.id} name={row.target} until={row.later} now={now} />}
+      {row.later !== undefined && <LaterBack conversationId={row.laterTarget?.conversationId ?? row.id} name={row.target} until={row.later} now={now} />}
     </li>
   );
 }

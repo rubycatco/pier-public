@@ -16,7 +16,7 @@ import {
 } from "../mobileSidebar.ts";
 import { openFrom } from "../backTo.ts";
 import { describeThreadUnreadMark, type ThreadUnreadMark } from "../messages/threadInbox.ts";
-import { CHANNELS_HASH, hashForDoc, hashForSearch, hashForTarget, isPlainLeftClick, RUNS_HASH, THREADS_HASH } from "../routes.ts";
+import { CHANNELS_HASH, hashForDoc, hashForSearch, hashForTarget, isPlainLeftClick, RUNS_HASH } from "../routes.ts";
 import {
   channelBareName,
   type PinnedSidebarEntry,
@@ -183,9 +183,8 @@ export interface MobileConversationListProps {
   readonly channelWorking: ReadonlyMap<string, string>;
   readonly dmWorking: ReadonlyMap<string, string>;
   readonly workingHandles: ReadonlySet<string>;
-  /** Unread threads by the channel or direct conversation they are under, and all of them for the Threads row. */
+  /** Unread threads by the channel or direct conversation they are under. */
   readonly threadMarks: ReadonlyMap<string, ThreadUnreadMark>;
-  readonly threadsMark: ThreadUnreadMark | undefined;
   /** The three sections in the owner's order, and how to change it (Reorder). */
   readonly sections: SidebarSections;
   onToggleSection(section: SidebarSectionId): void;
@@ -231,7 +230,6 @@ export function MobileConversationList({
   dmWorking,
   workingHandles,
   threadMarks,
-  threadsMark,
   sections,
   onToggleSection,
 }: MobileConversationListProps) {
@@ -453,9 +451,9 @@ export function MobileConversationList({
           )
         ) : (
           <ThreadMarks value={threadMarks}>
-            <ThreadsRow mark={threadsMark} atWorkCount={atWorkCount} />
+            <WorkingRow atWorkCount={atWorkCount} />
             {model.active.length > 0 && (
-              <section data-mobile-active-section="" className="border-t border-ink-200/70 pb-1.5 dark:border-ink-800">
+              <section data-mobile-active-section="" className="not-first:border-t border-ink-200/70 pb-1.5 dark:border-ink-800">
                 <h2 className="flex min-h-10 items-center gap-1.75 text-sm font-semibold text-signal-700 dark:text-signal-300">
                   Active <SectionCount count={model.active.length} />
                 </h2>
@@ -522,29 +520,24 @@ export function MobileConversationList({
   );
 }
 
-/** Keep both shortcuts one tap away without taking space from the filter. */
-function ThreadsRow({ mark, atWorkCount }: { readonly mark: ThreadUnreadMark | undefined; readonly atWorkCount: number }) {
+/**
+ * While agents work, one tap to Runs above the list, without taking space from the filter. Threads, which shared this
+ * row, is a tab of the bottom bar since T-1207.
+ */
+function WorkingRow({ atWorkCount }: { readonly atWorkCount: number }) {
+  if (atWorkCount === 0) return null;
   return (
-    <div className="flex h-13 shrink-0 items-center gap-3">
-      <a href={THREADS_HASH} data-mobile-threads="" className={`${ROW_LINK} flex min-h-11 min-w-0 flex-1 items-center gap-3`}>
-        <Icon name="thread" className="h-6 w-9 text-ink-500 dark:text-ink-400" />
-        <span className={`truncate text-[15px] leading-5 ${mark === undefined ? "font-medium text-ink-800 dark:text-ink-100" : "font-semibold text-ink-900 dark:text-white"}`}>
-          Threads
-        </span>
-        <MobileUnreadBadge unread={mark === undefined ? undefined : { count: mark.threads, capped: false, mentioned: mark.mentioned }} />
+    <div className="flex h-11 shrink-0 items-center justify-end">
+      <a
+        href={RUNS_HASH}
+        data-mobile-working-pill=""
+        aria-label={`View Runs, ${atWorkCount} working`}
+        className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-full bg-working/10 pr-1 pl-2.5 text-[13px] font-semibold text-working tabular-nums transition-colors hover:bg-working/15 dark:bg-working/15 dark:hover:bg-working/25"
+      >
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-working" />
+        {atWorkCount} working
+        <Icon name="next" className="size-3.5" />
       </a>
-      {atWorkCount > 0 && (
-        <a
-          href={RUNS_HASH}
-          data-mobile-working-pill=""
-          aria-label={`View Runs, ${atWorkCount} working`}
-          className="inline-flex h-7.5 shrink-0 items-center gap-1.5 rounded-full bg-working/10 pr-1 pl-2.5 text-[13px] font-semibold text-working tabular-nums transition-colors hover:bg-working/15 dark:bg-working/15 dark:hover:bg-working/25"
-        >
-          <span aria-hidden="true" className="size-1.5 rounded-full bg-working" />
-          {atWorkCount} working
-          <Icon name="next" className="size-3.5" />
-        </a>
-      )}
     </div>
   );
 }

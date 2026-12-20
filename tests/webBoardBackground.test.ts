@@ -19,8 +19,9 @@ describeWeb("Background processes on the Board (T-1069)", () => {
     });
     // One of each state makes the longest summary.
     const background = [process("dev", null), process("watch", null, false), process("lint", exited(0, 120)), process("check", exited(1, 60))];
-    // 922px leaves the desk 642px wide beside the sidebar, just above where the summary shares the scene's row.
-    for (const width of [922, 1280]) {
+    // 922px leaves the desk 642px wide beside the sidebar, just above where the summary shares the scene's row. At 1600 the
+    // overview has two columns (T-1336), and the left one is 865px wide.
+    for (const width of [922, 1600]) {
       const context = await browser.newContext({ viewport: { width, height: 740 }, serviceWorkers: "block" });
       try {
         const page = await context.newPage();
@@ -37,7 +38,7 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         expect(closed.x).toBeGreaterThanOrEqual(scene.x + scene.width);
         expect(closed.y).toBeGreaterThanOrEqual(sentence.y + sentence.height);
         // With room, it stays one line on the scene's bottom line.
-        if (width === 1280) expect(closed.y + closed.height).toBeCloseTo(clear.y + clear.height, 0);
+        if (width === 1600) expect(closed.y + closed.height).toBeCloseTo(clear.y + clear.height, 0);
         await summary.click();
         const list = page.locator("[data-board-background]").getByRole("list");
         await list.waitFor();
@@ -90,7 +91,8 @@ describeWeb("Background processes on the Board (T-1069)", () => {
       { ...process("check", check.conversation_id, { target: previous, home_id: workspace.channelId, tasks: [closed] }),
         end: { outcome: "exited", exit_code: 1, ended_at: ago(60), signal: null } },
     ];
-    for (const width of [1280, 320]) {
+    // At 1280 the overview's left column (T-1336) is too narrow for the summary beside the all-clear scene: 1600 has room.
+    for (const width of [1600, 320]) {
       const mobile = width < 640;
       const context = await browser.newContext({ viewport: { width, height: 800 }, isMobile: mobile, hasTouch: mobile, serviceWorkers: "block" });
       try {
@@ -149,12 +151,10 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         const preview = list.getByRole("listitem").filter({ has: page.getByRole("link", { name: dev.title }) });
         expect(await preview.innerText()).toMatch(/Running · /);
         expect(await preview.getByRole("link").getAttribute("href")).toBe(await hint.getByRole("link").getAttribute("href"));
-        if (!mobile) {
-          const owner = (await preview.locator("[data-who]").boundingBox())!;
-          const assignee = (await row.locator("[data-who]").boundingBox())!;
-          expect(owner.x).toBeCloseTo(assignee.x, 0);
-          expect((await preview.boundingBox())!.height).toBeLessThanOrEqual(32);
-        }
+        // Two lines at most where there is room: in the overview's left column (T-1336, under 56rem) the source goes under
+        // the name. The overview's lines say who has a Task under its title, so the list's owner column no longer lines
+        // up with theirs.
+        if (!mobile) expect((await preview.boundingBox())!.height).toBeLessThanOrEqual(56);
         expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
         expect(logs).toBe(0);
 

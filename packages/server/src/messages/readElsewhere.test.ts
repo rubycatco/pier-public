@@ -1,10 +1,11 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, lte } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { Actor } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
-import { conversationMembers, conversations, readStates, runs } from "../db/schema.ts";
+import { conversationMembers, conversations, messages, obligations, readStates, runs } from "../db/schema.ts";
 import { createActor, createConversation, createPgliteDatabase, emptyDatabase, insertTask, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
+import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds, SELF_WAKE } from "../runs/wake.ts";
 import { appendMessage } from "./appendMessage.ts";
 import { readMessages } from "./readMessages.ts";
@@ -72,11 +73,22 @@ const toWake = async () =>
 /** How far the agent has got with a message, as the person who wrote it is shown. */
 const receipt = async (messageId: string) =>
   (await receiptsOf(database.db, [messageId])).get(messageId)?.find((each) => each.actor_id === workspace.agentId)?.state;
-/** A thread under a message of a colleague's that the agent follows, having answered there and read all of it. */
+/** A turn of the agent's there that ended well, shown the conversation up to `through` (T-1136). */
+async function givenTurn(conversationId: string, through: number): Promise<void> {
+  const shown = (
+    await database.db
+      .select({ id: messages.id })
+      .from(messages)
+      .where(and(eq(messages.conversationId, conversationId), lte(messages.convSeq, through)))
+  ).map(({ id }) => ({ id, delivery: 0 }));
+  await database.db.transaction((tx) => acknowledgeDeliveries(tx, workspace.agentId, { [conversationId]: { delivered: through, shown } }, { markRead: true }));
+}
+/** A thread under a message of a colleague's that the agent follows, having read all of it in a turn there that ended well. */
 async function followedThread(): Promise<{ readonly id: string; readonly target: string }> {
   const topic = await byColleague(channel, "The release.");
   const target = `${channel}:${topic.conv_seq}`;
   const first = await byColleague(target, `${mention} could you look?`);
+  await givenTurn(first.conversation_id, first.conv_seq);
   await database.db
     .insert(readStates)
     .values({ actorId: workspace.agentId, targetKind: "conv", targetId: first.conversation_id, following: true, lastReadSeq: 1 })
@@ -116,19 +128,34 @@ describe("what a person says, read by a Run at work elsewhere (T-1075)", () => {
     expect(await toWake()).toEqual(expected);
   });
 
-  it("counts as read when it wakes nobody, and so does what agents say, one that names the agent included", async () => {
+  it("counts as read what wakes nobody, and stops at what calls on the agent whoever said it (T-1136:39)", async () => {
     await say(owner, channel, "Lunch anyone?");
-    await byColleague(channel, `${mention} a question`);
+    const named = await byColleague(channel, `${mention} a question`);
 
     await look(channel);
-    expect(await position(workspace.channelId)).toBe(2);
+    // An agent's mention holds the position as a person's does: read past it, it could not show it was dealt with.
+    expect(await position(workspace.channelId)).toBe(1);
+    expect(await toWake()).toEqual({ [workspace.channelId]: [named.conv_seq] });
+  });
+
+  it("reads past a mention too many hops from a person's message, which nothing will wake the agent for (T-1136:55, 7b)", async () => {
+    const deep = await database.db.transaction((tx) =>
+      startRun(tx, workspace, { agentId: colleague.id, targetConversationId: workspace.channelId, wakeDepth: DEFAULT_WAKE_DEPTH_LIMIT - 1 }),
+    );
+    // Sent from that Run, so one hop further: at the limit.
+    await say({ id: colleague.id, kind: "agent", handle: colleague.handle, role: "member", run: { id: deep.id, runnerId: workspace.runnerId } }, channel, `${mention} too far`);
+    await say(owner, channel, "Lunch anyone?");
     expect(await toWake()).toEqual({});
+
+    expect((await look(channel)).messages.map((message) => message.conv_seq)).toEqual([1, 2]);
+    expect(await position(workspace.channelId)).toBe(2);
+    expect((await look(channel)).messages).toEqual([]);
   });
 
   it("holds the position from the first such message on, past what was read or given before", async () => {
     const thread = await followedThread();
-    await say(owner, thread.target, "Given to a turn there.");
-    await database.db.update(readStates).set({ lastDeliveredSeq: 2 }).where(eq(readStates.targetId, thread.id));
+    const given = await say(owner, thread.target, "Given to a turn there.");
+    await givenTurn(thread.id, given.conv_seq);
     await byColleague(thread.target, "A colleague's reply.");
     await say(owner, thread.target, "And now?");
     await byColleague(thread.target, "Another.");
@@ -143,7 +170,7 @@ describe("what a person says, read by a Run at work elsewhere (T-1075)", () => {
     const thread = await followedThread();
     const said = await say(owner, thread.target, "Any news?");
     await look(thread.target);
-    await database.db.update(readStates).set({ lastDeliveredSeq: said.conv_seq }).where(eq(readStates.targetId, thread.id));
+    await givenTurn(thread.id, said.conv_seq);
 
     expect(await toWake()).toEqual({});
     expect((await look(thread.target)).last_read_seq).toBe(said.conv_seq);
@@ -155,12 +182,20 @@ describe("what a person says, read by a Run at work elsewhere (T-1075)", () => {
     expect((await look(workspace.channelId)).last_read_seq).toBe(1);
   });
 
-  it("is read as before in the Run started for that conversation", async () => {
+  it("is read as before in the Run started for that conversation, and done with once that turn ends well (T-1136)", async () => {
     const thread = await followedThread();
-    await say(owner, thread.target, "Any news?");
+    const said = await say(owner, thread.target, "Any news?");
     await database.db.update(runs).set({ targetConversationId: thread.id }).where(eq(runs.id, busy.run?.id ?? ""));
     expect((await look(thread.target)).last_read_seq).toBe(2);
+    // The turn in flight has it: it is not handed to it again, and settles as the turn ends well.
     expect(await toWake()).toEqual({});
+    await database.db.transaction((tx) => acknowledgeDeliveries(tx, workspace.agentId, {}, { markRead: true, runId: busy.run?.id ?? "" }));
+    expect(await toWake()).toEqual({});
+    const [row] = await database.db
+      .select({ how: obligations.settledHow })
+      .from(obligations)
+      .where(and(eq(obligations.causeId, said.id), eq(obligations.debtorId, workspace.agentId)));
+    expect(row?.how).toBe("read");
   });
 });
 
@@ -185,7 +220,7 @@ describe("what that Run answers where it was said (T-1075)", () => {
     expect(await toWake()).toEqual({});
   });
 
-  it("leaves what it had not seen, sent with --force, and all that lies after it", async () => {
+  it("leaves what it had not seen, sent with --force, though not what it was shown after it (T-1136)", async () => {
     const thread = await followedThread();
     await say(owner, thread.target, "Any news?");
     const unseen = await say(owner, thread.target, "Stop the release first.");
@@ -193,7 +228,7 @@ describe("what that Run answers where it was said (T-1075)", () => {
 
     await answer(thread.target, { seen: { upToSeq: 2, messageIds: [later.id] }, force: true });
     expect(await position(thread.id)).toBe(2);
-    expect(await toWake()).toEqual({ [thread.id]: [unseen.conv_seq, later.conv_seq] });
+    expect(await toWake()).toEqual({ [thread.id]: [unseen.conv_seq] });
   });
 
   it("leaves a wake of the agent's own that no turn was given", async () => {
@@ -201,10 +236,11 @@ describe("what that Run answers where it was said (T-1075)", () => {
     const wake = await database.db.transaction((tx) =>
       appendMessage(tx, { conversationId: thread.id, senderId: workspace.agentId, kind: "event", content: "Look at the deploy.", metadata: SELF_WAKE, countsUnread: false, breaksFreshness: false }),
     );
-    const said = await say(owner, thread.target, "Any news?");
+    await say(owner, thread.target, "Any news?");
     await look(thread.target);
     await answer(thread.target, { seen: { upToSeq: 3, messageIds: [] } });
-    expect(await toWake()).toEqual({ [thread.id]: [wake.convSeq, said.conv_seq] });
+    // What it saw of the person's it answered (T-1136); its own wake still comes.
+    expect(await toWake()).toEqual({ [thread.id]: [wake.convSeq] });
   });
 
   it("settles nothing said by a Run for a Task, which only looks elsewhere", async () => {
@@ -251,18 +287,19 @@ describe("a topic in a channel, answered in its thread from a Run at work elsewh
     expect(await toWake()).toEqual({ [workspace.channelId]: [2] });
   });
 
-  it("still wakes the agent when the Run skipped messages before it", async () => {
+  it("moves the read position no further when the Run skipped messages before it, though the topic answered is done with", async () => {
     await topics("agent", "agent", "person");
     await answer(`${channel}:4`, { parentSeenFrom: 3 });
     expect(await position(workspace.channelId)).toBe(1);
-    expect(await toWake()).toEqual({ [workspace.channelId]: [4] });
+    expect(await toWake()).toEqual({});
   });
 
   it("does not take an earlier topic with it that was not answered", async () => {
     await topics("person", "person");
     await answer(`${channel}:3`, { parentSeenFrom: 1 });
     expect(await position(workspace.channelId)).toBe(1);
-    expect(await toWake()).toEqual({ [workspace.channelId]: [2, 3] });
+    // The topic answered is done with, though the read position stops short of the earlier one (T-1136).
+    expect(await toWake()).toEqual({ [workspace.channelId]: [2] });
   });
 
   it("is not answered by a new topic in the channel", async () => {

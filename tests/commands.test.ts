@@ -100,7 +100,7 @@ describe("the one list of pier's commands", () => {
   });
 
   it("has every command the agents' system prompt names", () => {
-    const prompt = pierSystemPrompt({ handle: "scout" });
+    const prompt = pierSystemPrompt({ handle: "scout", inTask: true });
     expect(prompt.match(/pier /g)?.length ?? 0).toBeGreaterThan(20);
     expect(unknownCommands(prompt)).toEqual([]);
   });

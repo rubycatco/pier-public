@@ -22,6 +22,8 @@ import { SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, type TaskResponse } fro
 
 import type { DbPool } from "../db/client.ts";
 import type { McpConnections } from "../mcp/connections.ts";
+import { toMessageDto } from "../messages/queries.ts";
+import { AnswerNotTakenUpError, recordRefusal } from "../tasks/answerTakenUp.ts";
 import { answerTask } from "../tasks/answerTask.ts";
 import { createTask } from "../tasks/createTask.ts";
 import { decideTask } from "../tasks/decideTask.ts";
@@ -113,10 +115,19 @@ export function serveTasks(
     const body = valid(parseWith(updateTaskBodySchema, await jsonBody(c.req)));
     // A Task is done once its work is merged: its open pull requests are read first, outside the transaction.
     const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
-    const { change, notWoken } = await db.transaction(async (tx) => {
-      const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp, publicPreview: publicPreviewOptions });
-      return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
-    });
+    const { change, notWoken } = await db
+      .transaction(async (tx) => {
+        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp, publicPreview: publicPreviewOptions });
+        return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
+      })
+      .catch(async (error: unknown) => {
+        // A `done` refused for a person's answer that nothing takes up is recorded in the workroom all the same.
+        if (error instanceof AnswerNotTakenUpError) {
+          const recorded = await db.transaction((tx) => recordRefusal(tx, c.var.actor, error));
+          onMessageSent?.(toMessageDto({ ...recorded, senderHandle: c.var.actor.handle }));
+        }
+        throw error;
+      });
     onTaskChanged?.(change);
     // What the Task reported where it came from is a message like any other.
     if (change.projection !== undefined) onMessageSent?.(change.projection);

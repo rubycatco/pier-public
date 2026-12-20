@@ -1,13 +1,14 @@
 /**
  * The requests in messages that wait for a person's decision (messages/ownerRequests.ts, T-1027): `GET /api/inbox`'s
- * `requests`, which the Board's "Waiting on you", Today and the badge read. Worked out when read, as "waiting on my
- * decision" is for a Task (docs/DESIGN.md §2, anti-bloat item 4): read or not, followed or not, a request stays here
- * until it is decided or asked again, so none is lost in a thread.
+ * `requests`, which the Board's Decisions, Activity's "Waiting on you" and the badge read. Worked out when read, as
+ * "waiting on my decision" is for a Task (docs/DESIGN.md §2, anti-bloat item 4): read or not, followed or not, a request
+ * stays here until it is decided or asked again, so none is lost in a thread. It is counted here only, never as a
+ * message that needs the reader (needsMe.ts), so the badge counts it once (T-1186).
  */
 
 import { and, asc, eq, sql } from "drizzle-orm";
 
-import type { InboxRequest } from "@pier/shared/protocol";
+import { INBOX_REQUESTS_LIMIT, type InboxRequest } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { isNotArchived, isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
@@ -18,19 +19,24 @@ import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStand
 import { convLastReadSql, laterInEffectSql } from "./needsMe.ts";
 
 /** How many a list holds: more than anyone leaves undecided. */
-const MAX_REQUESTS = 100;
+const MAX_REQUESTS = INBOX_REQUESTS_LIMIT;
 
-/** The requests that wait for the actor's decision, oldest first. */
+/**
+ * The requests that wait for the actor's decision, oldest first. What they put off is taken last, so a list cut at
+ * `MAX_REQUESTS` never leaves out one that waits now (T-1186).
+ */
 export async function waitingRequests(db: DbPool, actor: Pick<Actor, "id">): Promise<InboxRequest[]> {
-  const rows = await selectMessages(db)
+  const rows = (await selectMessages(db)
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(root, isRootOfConversation)
     .leftJoin(readStates, and(eq(readStates.actorId, actor.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversations.id)))
     .where(and(isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${actor.id}`, stillWaits(), isNotArchived, visibleTo(actor.id)))
-    .orderBy(asc(messages.createdAt), asc(messages.id))
-    .limit(MAX_REQUESTS);
+    .orderBy(laterInEffectSql, asc(messages.createdAt), asc(messages.id))
+    .limit(MAX_REQUESTS))
+    .toSorted((one, other) => one.createdAt.getTime() - other.createdAt.getTime() || (one.id < other.id ? -1 : 1));
   if (rows.length === 0) return [];
-  // What the inbox already counts as unread: a direct conversation's, and a followed thread's (getInbox.ts).
+  // What the inbox counts as unread already, a direct conversation's and a followed thread's (getInbox.ts): read by
+  // pages loaded before T-1186, which take such a request out of their badge; this page counts each request once.
   const extra = await db
     .select({
       id: messages.id,

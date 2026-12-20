@@ -1,0 +1,251 @@
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import type { AvailableInstallation, RawEvent, Runtime } from "@botiverse/oar/browser";
+import { describe, expect, it } from "vitest";
+
+import {
+  CLAUDE_ISOLATED_PANEL_SINCE,
+  CODEX_ISOLATED_PANEL_SINCE,
+  executeIsolatedPanel,
+  extractStructuredPanelOutput,
+  isolatedPanelCapability,
+  parseSemverTuple,
+  verifyClaudeIsolationReadback,
+  verifyCodexIsolationReadback,
+  versionAtLeast,
+} from "./oarIsolatedPanel.ts";
+
+const rawFrame = (type: string, native: Record<string, unknown>): RawEvent => ({
+  kind: "frame",
+  sessionId: "s1",
+  agentPath: [],
+  seq: 1,
+  receivedAt: 1_797_746_400_000,
+  body: { type, native, events: [] },
+});
+
+const executableInstall = (version: string, command = "/usr/bin/true"): AvailableInstallation => ({
+  kind: "available",
+  via: "executable",
+  command,
+  version,
+});
+
+describe("isolated panel version and readback verification", () => {
+  it("parses semver tuples from bare and prefixed CLI version strings", () => {
+    expect(parseSemverTuple("2.1.347")).toEqual([2, 1, 347]);
+    expect(parseSemverTuple("codex-cli 0.177.3")).toEqual([0, 177, 3]);
+    expect(parseSemverTuple("2.1.347 (Claude Code)")).toEqual([2, 1, 347]);
+    expect(versionAtLeast("2.1.347 (Claude Code)", CLAUDE_ISOLATED_PANEL_SINCE)).toBe(true);
+    expect(versionAtLeast("2.1.300", CLAUDE_ISOLATED_PANEL_SINCE)).toBe(false);
+    expect(versionAtLeast("codex-cli 0.177.3", CODEX_ISOLATED_PANEL_SINCE)).toBe(true);
+    expect(versionAtLeast("codex-cli 0.168.9", CODEX_ISOLATED_PANEL_SINCE)).toBe(false);
+  });
+
+  it("verifies Claude system/init zero-tool, zero-MCP, no-session-file readback and fails closed otherwise", () => {
+    const clean = [
+      rawFrame("system/init", {
+        type: "system",
+        subtype: "init",
+        tools: [],
+        mcp_servers: [],
+      }),
+    ];
+    expect(verifyClaudeIsolationReadback(clean, null)).toBeUndefined();
+
+    expect(verifyClaudeIsolationReadback([], null)).toContain("did not report a system/init frame");
+    expect(verifyClaudeIsolationReadback(clean, "/Users/test/.claude/projects/session.jsonl")).toContain(
+      "persisted session file",
+    );
+    expect(
+      verifyClaudeIsolationReadback(
+        [rawFrame("system/init", { type: "system", subtype: "init", tools: ["Bash"], mcp_servers: [] })],
+        null,
+      ),
+    ).toContain("non-empty tools");
+    expect(
+      verifyClaudeIsolationReadback(
+        [rawFrame("system/init", { type: "system", subtype: "init", tools: [], mcp_servers: [{ name: "sentry" }] })],
+        null,
+      ),
+    ).toContain("non-empty mcp_servers");
+  });
+
+  it("verifies Codex thread/start ephemeral=true, path=null, zero host MCP readback and fails closed otherwise", () => {
+    const clean = [
+      rawFrame("thread/start", { thread: { id: "thr_1", ephemeral: true, path: null } }),
+      rawFrame("config/read", { config: { mcp_servers: {} } }),
+    ];
+    expect(verifyCodexIsolationReadback(clean, null)).toBeUndefined();
+
+    expect(verifyCodexIsolationReadback([], null)).toContain("did not report a thread/start frame");
+    expect(verifyCodexIsolationReadback(clean, "/Users/test/.codex/sessions/rollout.jsonl")).toContain(
+      "persisted session file",
+    );
+    expect(
+      verifyCodexIsolationReadback([rawFrame("thread/start", { thread: { id: "thr_1", ephemeral: false } })], null),
+    ).toContain("did not confirm ephemeral=true");
+    expect(
+      verifyCodexIsolationReadback(
+        [rawFrame("thread/start", { thread: { id: "thr_1", ephemeral: true, path: "/tmp/rollout.jsonl" } })],
+        null,
+      ),
+    ).toContain("rollout file path");
+    expect(
+      verifyCodexIsolationReadback(
+        [
+          rawFrame("thread/start", { thread: { id: "thr_1", ephemeral: true, path: null } }),
+          rawFrame("config/read", { config: { mcp_servers: { github: {} } } }),
+        ],
+        null,
+      ),
+    ).toContain("host MCP servers");
+  });
+
+  it("extracts Claude structuredOutput and separates Codex final_answer from earlier commentary", () => {
+    expect(
+      extractStructuredPanelOutput(
+        "claude",
+        { outcome: "completed", structuredOutput: { position: "Hold", flip_condition: "Proof", body: "Analysis." } },
+        new Map(),
+        "",
+      ),
+    ).toBe('{"position":"Hold","flip_condition":"Proof","body":"Analysis."}');
+
+    // Claude without structuredOutput fails closed rather than parsing free-form text.
+    expect(
+      extractStructuredPanelOutput("claude", { outcome: "completed" }, new Map([["m1", { text: '{"position":"x"}' }]]), ""),
+    ).toBeUndefined();
+
+    const codexMessages = new Map([
+      ["m1", { text: "Let me inspect the material first.", phase: "commentary" }],
+      ["m2", { text: '{"verdict":"clean","summary":"No defects.","body":"Checked.","resolved":[],"new_findings":[]}', phase: "final_answer" }],
+    ]);
+    expect(extractStructuredPanelOutput("codex", { outcome: "completed" }, codexMessages, "")).toBe(
+      '{"verdict":"clean","summary":"No defects.","body":"Checked.","resolved":[],"new_findings":[]}',
+    );
+  });
+
+  it("explicitly marks unsupported runtimes and old CLI versions unavailable", async () => {
+    const antigravity = {
+      id: "antigravity",
+      refusedSessionOptions: {},
+    } as unknown as Runtime;
+    const unsupported = await isolatedPanelCapability(antigravity, executableInstall("1.9.0"));
+    expect(unsupported.isolated_panel).toBeUndefined();
+    expect(unsupported.isolated_panel_reason).toContain("no verified zero-tool ephemeral session channel");
+
+    const oldClaude = {
+      id: "claude",
+      refusedSessionOptions: {},
+    } as unknown as Runtime;
+    const tooOld = await isolatedPanelCapability(oldClaude, executableInstall("2.1.100"));
+    expect(tooOld.isolated_panel).toBeUndefined();
+    expect(tooOld.isolated_panel_reason).toContain(CLAUDE_ISOLATED_PANEL_SINCE);
+  });
+
+  it("allows Claude's synthetic StructuredOutput schema call while failing closed on any real tool call", async () => {
+    const scratch = await mkdtemp(join(tmpdir(), "pier-panel-test-"));
+    try {
+      const makeClaudeMock = (toolName: string): Runtime =>
+        ({
+          id: "claude",
+          refusedSessionOptions: {},
+          installation: async () => executableInstall("2.1.347"),
+          session: async () => {
+            const listeners: ((event: Record<string, unknown>) => void)[] = [];
+            let disposed = false;
+            return {
+              records: () => [
+                rawFrame("system/init", { type: "system", subtype: "init", tools: [], mcp_servers: [] }),
+              ],
+              nativeSessionFile: async () => null,
+              model: () => ({ value: "claude-opus-5-5" }),
+              usage: () => ({
+                value: {
+                  total: { inputTokens: 120, cacheReadTokens: 0, cacheWriteTokens: 0, outputTokens: 45 },
+                  withChildren: null,
+                  byModel: {},
+                },
+              }),
+              events: (listener: (event: Record<string, unknown>) => void) => {
+                listeners.push(listener);
+                return () => {};
+              },
+              dispose: async () => {
+                if (disposed) return;
+                disposed = true;
+                for (const l of listeners) {
+                  l({ kind: "exited", agentPath: [], code: 0, receivedAt: "2026-12-19T06:00:01.000Z" });
+                }
+              },
+              prompt: async () => {
+                queueMicrotask(() => {
+                  for (const l of listeners) {
+                    l({
+                      kind: "tool_call_started",
+                      agentPath: [],
+                      callId: "c1",
+                      tool: toolName,
+                      toolName,
+                      input: {},
+                      receivedAt: "2026-12-19T06:00:01.000Z",
+                    });
+                  }
+                  if (disposed) return;
+                  for (const l of listeners) {
+                    l({
+                      kind: "turn_ended",
+                      agentPath: [],
+                      outcome: {
+                        outcome: "completed",
+                        structuredOutput: { position: "Ship", flip_condition: "Regression", body: "Looks solid." },
+                      },
+                      receivedAt: "2026-12-19T06:00:02.000Z",
+                    });
+                  }
+                });
+                return { kind: "accepted" as const };
+              },
+            };
+          },
+        }) as unknown as Runtime;
+
+      const okResult = await executeIsolatedPanel(makeClaudeMock("StructuredOutput"), {
+        directory: join(scratch, "ok"),
+        env: {},
+        systemPrompt: "Sys",
+        prompt: "Prompt",
+        outputSchema: { type: "object" },
+        timeoutMs: 5_000,
+      });
+      expect(okResult.ok).toBe(true);
+      if (okResult.ok) {
+        expect(JSON.parse(okResult.output)).toEqual({
+          position: "Ship",
+          flip_condition: "Regression",
+          body: "Looks solid.",
+        });
+        expect(okResult.model).toBe("claude-opus-5-5");
+      }
+
+      const failClosed = await executeIsolatedPanel(makeClaudeMock("Bash"), {
+        directory: join(scratch, "bad"),
+        env: {},
+        systemPrompt: "Sys",
+        prompt: "Prompt",
+        outputSchema: { type: "object" },
+        timeoutMs: 5_000,
+      });
+      expect(failClosed.ok).toBe(false);
+      if (!failClosed.ok) {
+        expect(failClosed.outcome).toBe("failed");
+        expect(failClosed.reason).toContain('forbidden tool call "Bash"');
+      }
+    } finally {
+      await rm(scratch, { recursive: true, force: true });
+    }
+  });
+});

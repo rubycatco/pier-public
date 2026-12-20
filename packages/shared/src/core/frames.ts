@@ -29,6 +29,14 @@ import { backgroundEnded, backgroundOutputRequestSchema, backgroundOutputSchema,
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { idleStopMinutes, absolutePath } from "./fields.ts";
+import {
+  panelAnswerFrameSchema,
+  panelEventFrameSchema,
+  panelStartFrameSchema,
+  panelStopFrameSchema,
+  taskReviewMaterialFrameSchema,
+  taskReviewMaterialRequestSchema,
+} from "./panels.ts";
 import { prFeedbackId, prFeedbackSchema } from "./prFeedback.ts";
 
 // --- Daemon protocol (docs/SUBSTRATE_AND_STACK.md §2.1) ---
@@ -152,6 +160,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     default_idle_stop_minutes: z.number().min(0).max(MAX_IDLE_STOP_MINUTES).optional(),
     runner_version: z.string().max(100),
     active_run_ids: z.array(runId).max(1_000),
+    active_panel_run_ids: z.array(runId).max(1_000).optional(),
     received_through: z.record(runId, deliverySeq).optional(),
     background: backgroundProcesses.optional(),
     background_ended: backgroundEnded.optional(),
@@ -254,6 +263,7 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
                 url: z.string().min(1).max(500),
                 state: z.enum(["open", "merged", "closed"]),
                 head: z.string().regex(/^[0-9a-f]{40,64}$/),
+                base_ref: z.string().min(1).max(500).optional(),
                 merge_commit: z.string().regex(/^[0-9a-f]{40,64}$/).optional(),
                 checks: z
                   .object({
@@ -286,6 +296,9 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   }),
   runContextFrameSchema,
   runMcpFrameSchema,
+  taskReviewMaterialFrameSchema,
+  panelEventFrameSchema,
+  panelAnswerFrameSchema,
   z.object({
     type: z.literal("run:logs"),
     request_id: z.string().min(1).max(100),
@@ -354,6 +367,8 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
             )
             .max(RUNTIME_CATALOG_LIMITS.models),
           side_question: z.boolean().optional(),
+          isolated_panel: z.boolean().optional(),
+          isolated_panel_reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason).optional(),
         }),
         z.object({ status: z.literal("unavailable"), reason: z.string().max(RUNTIME_CATALOG_LIMITS.reason) }),
       ]),
@@ -372,7 +387,7 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
     run_id: runId,
     question: z.string().min(1).max(SIDE_QUESTION_LIMITS.questionLength),
   }),
-  z.object({ type: z.literal("runner:welcome"), live_run_ids: z.array(runId), pause: runnerPauseSchema.optional() }),
+  z.object({ type: z.literal("runner:welcome"), live_run_ids: z.array(runId), live_panel_run_ids: z.array(runId).optional(), pause: runnerPauseSchema.optional() }),
   z.object({ type: z.literal("runner:paused"), pause: runnerPauseSchema }),
   z.object({ type: z.literal("runner:resumed") }),
   z.object({ type: z.literal("runtime:usage_request"), request_id: requestId, runtime: runtimeName }),
@@ -452,6 +467,9 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("bg:stop"), id: z.string().min(1).max(100) }),
   backgroundOutputRequestSchema,
+  taskReviewMaterialRequestSchema,
+  panelStartFrameSchema,
+  panelStopFrameSchema,
   pingSchema,
   pongSchema,
 ]);

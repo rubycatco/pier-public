@@ -8,6 +8,7 @@ import type { Database, DbTx } from "../db/client.ts";
 import { readStates } from "../db/schema.ts";
 import { createActor, createPgliteDatabase, legacyDirectReply, seedWorkspace, type TestActor, type Workspace } from "../db/testing.ts";
 import { composeDelivery } from "../runs/composeDelivery.ts";
+import { acknowledgeDeliveries, pendingOf } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { createApp } from "./app.ts";
 import { apiClient, type ApiClient } from "./testing.ts";
@@ -48,6 +49,13 @@ async function say(actor: TestActor, target: string, content: string) {
 
 const needsOf = async (actorId: string): Promise<string[]> =>
   (await findNeeds(database.db, 4)).filter((need) => need.agentId === actorId).map((need) => need.conversationId);
+
+/** A turn of the agent's given what Pier delivers it in the conversation now ended well: reading alone settles nothing (T-1136). */
+async function turnGiven(conversationId: string): Promise<void> {
+  const delivery = await composeDelivery(database.db, { id: agent.id, handle: agent.handle }, conversationId, { wakeDepthLimit: 4, firstOfRun: false });
+  if (delivery === undefined) throw new Error("nothing to deliver");
+  await inTx((tx) => acknowledgeDeliveries(tx, agent.id, { [conversationId]: pendingOf(delivery) }, { markRead: true }));
+}
 
 const following = async (actorId: string, conversationId: string): Promise<boolean | undefined> => {
   const [state] = await database.db
@@ -146,10 +154,12 @@ describe("a thread kept from when direct messages had them", () => {
     });
     expect(delivery?.text).toContain("About the token: which scope?");
     expect((await api.inbox(agent)).body.entries.map((entry) => entry.conversation.id)).toContain(threadId);
-    // Reading it clears it, as in any thread.
+    // Reading it clears it from the inbox, as in any thread; a turn given it is done with it.
     await api.read(agent, threadId);
     await api.read(agent, `@${owner.handle}`);
     expect((await api.inbox(agent)).body.entries.map((entry) => entry.conversation.id)).not.toContain(threadId);
+    await turnGiven(threadId);
+    await turnGiven(dmId);
     expect(await needsOf(agent.id)).toEqual([]);
   });
 
@@ -208,8 +218,8 @@ describe("a thread kept from when direct messages had them", () => {
 
   it("sends the reports of a Task made from a message in it to the direct conversation, which wake nobody", async () => {
     const { root, reply, threadId, dmId } = await legacyThreadUnderOwnMessage();
-    await api.read(agent, threadId);
-    await api.read(agent, `@${owner.handle}`);
+    await turnGiven(threadId);
+    await turnGiven(dmId);
     const fromTop = await api.createTask(owner, { title: "Rotate the token", from_message: { target: `@${agent.handle}`, seq: root.conv_seq } });
     const fromThread = await api.createTask(owner, {
       title: "Scope the token",

@@ -19,7 +19,6 @@ import {
 } from "../routes.ts";
 import { buildDmWorkingLabels, type MobileInboxLookupEntry } from "../mobileSidebar.ts";
 import {
-  activeSidebarFooterPlace,
   buildChannelWorkingLabels,
   buildDmInboxSummaryByTarget,
   channelBareName,
@@ -50,6 +49,7 @@ import { saveBlobAs } from "./ImagePreview.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
 import { MENU_ITEM, POP, reportFailure, SURFACE } from "./kit.tsx";
 import { SidebarSection } from "./SidebarSection.tsx";
+import { SidebarWharf } from "./SidebarWharf.tsx";
 import { DmFoldRow } from "./SidebarDmFold.tsx";
 import { dmFoldLabel, foldDirectMessages } from "../dmFold.ts";
 import { ThreadMark } from "./ThreadMark.tsx";
@@ -254,18 +254,16 @@ function DirectMessageSidebarItem({
 }
 
 export interface AccountMenuItemsProps {
-  readonly footerPlaces: readonly SidebarFooterPlaceItem[];
+  /** The phone's More menu lists the workspace destinations first; the desktop sidebar shows them in its own row. */
+  readonly footerPlaces?: readonly SidebarFooterPlaceItem[] | undefined;
   onWillOpenDialog(): void;
   onOpenReleaseFromMenu(): void;
   onOpenShortcuts(): void;
 }
 
-/**
- * Shared role-filtered operational destinations (`Runs`, `Manage`) and account actions
- * rendered inside both the desktop sidebar footer menu and the mobile bottom bar's `More` menu.
- */
+/** Account actions in the desktop sidebar's account menu and the phone's `More` menu, after `footerPlaces` if any. */
 export function AccountMenuItems({
-  footerPlaces,
+  footerPlaces = [],
   onWillOpenDialog,
   onOpenReleaseFromMenu,
   onOpenShortcuts,
@@ -322,7 +320,7 @@ export function AccountMenuItems({
           )}
         </Menu.Item>
       ))}
-      <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />
+      {footerPlaces.length > 0 && <Menu.Separator className="my-1 h-px bg-ink-200 dark:bg-ink-700/80" />}
       {showShortcuts && (
         <Menu.Item
           onClick={() => {
@@ -420,6 +418,7 @@ export function Sidebar({
   const { effectiveChannels, effectiveOthers, pinnedDocRefSet, isPinned, isDmPinned, togglePin } = sections;
   const { pinnedEntries, unpinnedChannels, unpinnedOthers } = sections;
   const navRef = useRef<HTMLElement>(null);
+  const harborRef = useRef<HTMLDivElement>(null);
   const handingFocusToDialogRef = useRef(false);
   const pendingFocusPinRef = useRef<{ readonly id: string; readonly kind: "channel" | "doc" | "dm" } | undefined>(undefined);
 
@@ -454,7 +453,6 @@ export function Sidebar({
     () => sidebarFooterPlaces({ place, atWorkCount: atWork.length }),
     [place, atWork.length],
   );
-  const activeFooterPlace = activeSidebarFooterPlace(footerPlaces);
   const working = new Set(atWork.map((run) => run.agent_handle));
   const channelWorking = useMemo(() => buildChannelWorkingLabels(atWork), [atWork]);
   const dmWorking = useMemo(() => buildDmWorkingLabels(atWork), [atWork]);
@@ -579,7 +577,6 @@ export function Sidebar({
           dmWorking={dmWorking}
           workingHandles={working}
           threadMarks={threadMarks}
-          threadsMark={threadsMark}
           sections={sections}
           onToggleSection={toggleSection}
         />
@@ -730,9 +727,10 @@ export function Sidebar({
               )}
             </SidebarSection>
           )}
-          <div aria-hidden="true" className="sidebar-harbor hidden" />
+          <div ref={harborRef} aria-hidden="true" className="sidebar-harbor hidden" />
         </div>
       </div>
+      <SidebarWharf harbor={harborRef} places={footerPlaces} />
       <div className="shrink-0 border-t border-ink-200 p-1.5 dark:border-ink-800">
         <Menu.Root
           onOpenChange={(open) => {
@@ -741,11 +739,7 @@ export function Sidebar({
         >
           <Menu.Trigger
             ref={accountTriggerRef}
-            className={`flex min-h-10 w-full items-center gap-2.25 rounded-md px-2.5 py-1.5 pointer-coarse:min-h-11 text-left transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 ${
-              activeFooterPlace !== undefined
-                ? "bg-white shadow-xs ring-1 ring-ink-200 hover:bg-white data-popup-open:bg-white dark:bg-ink-800 dark:ring-ink-700/60 dark:hover:bg-ink-800 dark:data-popup-open:bg-ink-800"
-                : "hover:bg-ink-200/60 data-popup-open:bg-ink-200/70 dark:hover:bg-ink-800/70 dark:data-popup-open:bg-ink-800"
-            }`}
+            className="flex min-h-10 w-full items-center gap-2.25 rounded-md px-2.5 py-1.5 pointer-coarse:min-h-11 text-left transition-colors outline-none select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 hover:bg-ink-200/60 data-popup-open:bg-ink-200/70 dark:hover:bg-ink-800/70 dark:data-popup-open:bg-ink-800"
           >
             <Avatar handle={me.handle} agent={me.kind === "agent"} size="small" seed={me.avatar_seed} />
             <span className="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-2">
@@ -755,16 +749,6 @@ export function Sidebar({
               <span className="flex min-w-0 items-center gap-1.5 text-xs leading-tight text-ink-500 dark:text-ink-400">
                 <span aria-hidden="true" className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
                 <span className="truncate">{LIVENESS[liveness].label}</span>
-                {activeFooterPlace !== undefined && (
-                  <>
-                    <span aria-hidden="true" className="shrink-0 text-ink-400 dark:text-ink-500">
-                      ·
-                    </span>
-                    <span className="shrink-0 font-medium text-ink-700 dark:text-ink-200">
-                      {activeFooterPlace.label}
-                    </span>
-                  </>
-                )}
               </span>
             </span>
             <Icon name="updown" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
@@ -776,7 +760,6 @@ export function Sidebar({
                 className={`${SURFACE} ${POP} max-h-[calc(var(--available-height)-var(--safe-top))] w-[var(--anchor-width)] min-w-52 max-w-[calc(100vw-0.75rem-var(--safe-left)-var(--safe-right))] overflow-y-auto overscroll-contain p-1`}
               >
                 <AccountMenuItems
-                  footerPlaces={footerPlaces}
                   onWillOpenDialog={() => {
                     handingFocusToDialogRef.current = true;
                   }}

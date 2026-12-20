@@ -80,7 +80,7 @@ When something is in the way, Pier says so and changes nothing:
 
 The agents work only while the daemon is connected; what arrives while it is away waits, and is answered once it is back. By default, a Run stops after an hour of inactivity once its background commands and subagents have finished. The next message resumes the conversation on this machine or starts a new session if the context is large and the cache has gone cold.
 
-Open **Settings → Idle Runs** in the account menu to set a computer’s limit for new Runs. Enter 1 to 10080 whole minutes, 0 to turn off the timer or clear the field to follow the daemon’s `PIER_IDLE_STOP_MINUTES`. Older daemons keep using their own limit until upgraded.
+Open **Settings → Idle Runs** (at the bottom of the sidebar, or under **More** on a phone) to set a computer’s limit for new Runs. Enter 1 to 10080 whole minutes, 0 to turn off the timer or clear the field to follow the daemon’s `PIER_IDLE_STOP_MINUTES`. Older daemons keep using their own limit until upgraded.
 
 Once a week, when an agent's memory has changed, the daemon gives the agent a turn to tidy it while it has nothing else to do; `PIER_MEMORY_TIDY_DAYS` sets how often (0: never; with launchd, `install PIER_MEMORY_TIDY_DAYS`). On macOS, `deploy/launchd/pier-daemon.sh` keeps it running: it starts at login, and again whenever it exits (see [Running a computer from a checkout](computers.md#running-a-computer-from-a-checkout)).
 

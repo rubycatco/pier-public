@@ -1,7 +1,7 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
 import { withMessage } from "../routeHash.ts";
-import { paneHref, paneRoute } from "../paneRoute.ts";
+import { paneHref, paneRoute, samePaneSource } from "../paneRoute.ts";
 import { currentPushedFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
 import { LINK } from "./bits.tsx";
@@ -31,7 +31,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   const [maximized, setMaximized] = useState(false);
   const [previousBase, setPreviousBase] = useState(base);
   if (base !== previousBase) setPreviousBase(base);
-  if (!open || previousBase !== base) {
+  if (!open || !samePaneSource(previousBase, base)) {
     if (splitRequested) setDocked(false);
     if (maximized) setMaximized(false);
   }

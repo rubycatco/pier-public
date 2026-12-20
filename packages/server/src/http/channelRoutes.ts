@@ -38,9 +38,10 @@ import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 export function serveChannels(
   app: Hono<Env>,
-  { db, now, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded }: {
+  { db, now, panels, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded }: {
     readonly db: DbPool;
     readonly now: () => Date;
+    readonly panels?: AppDependencies["panels"];
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onChannelRenamed: AppDependencies["onChannelRenamed"];
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
@@ -113,8 +114,9 @@ export function serveChannels(
     return c.json({ channel: `#${channel}`, removed, members } satisfies ChannelMembershipResponse);
   });
   app.post("/api/channels/:id/archive", beforeParsing(requireOwner), async (c) => {
-    const { channel, endedRuns, event } = await db.transaction((tx) => archiveChannel(tx, c.var.actor, c.req.param("id"), now()));
+    const { channel, endedRuns, stoppedPanelRuns, event } = await db.transaction((tx) => archiveChannel(tx, c.var.actor, c.req.param("id"), now()));
     for (const run of endedRuns) onRunEnded?.(run);
+    if (stoppedPanelRuns !== undefined && stoppedPanelRuns.length > 0) panels?.stopRuns(stoppedPanelRuns, "ended");
     if (event !== undefined) {
       onMessageSent?.(event);
       onChannelArchivedChanged?.(channel.id);

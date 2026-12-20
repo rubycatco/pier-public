@@ -4,6 +4,7 @@ import type { MiddlewareHandler } from "hono";
 
 import {
   MAX_SEEN_MESSAGE_IDS,
+  READ_AT_HEADER,
   SEEN_MESSAGE_IDS_HEADER,
   SEEN_PARENT_FROM_SEQ_HEADER,
   SEEN_UP_TO_SEQ_HEADER,
@@ -56,6 +57,14 @@ export function parseSeenCursor(upToSeq: string | undefined, messageIds: string 
     );
   }
   return { upToSeq: Number(upToSeq), messageIds: ids };
+}
+
+/** Reads when the daemon passed a read on, by its own clock (`READ_AT_HEADER`). Absent: the server's clock dates the read. */
+export function parseReadAt(at: string | undefined): Date | undefined {
+  if (at === undefined) return undefined;
+  const instant = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?Z$/.test(at) ? new Date(at) : undefined;
+  if (instant === undefined || Number.isNaN(instant.getTime())) throw new InvalidRequestError(`${READ_AT_HEADER} must be an ISO instant in UTC.`);
+  return instant;
 }
 
 /** Reads from which message on the sender has seen the conversation its thread is under. Absent: it states nothing. */

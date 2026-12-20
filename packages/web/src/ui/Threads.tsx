@@ -5,11 +5,19 @@ import { rememberActivityVisit, returningActivity, returnTarget } from "../activ
 import { openFrom } from "../backTo.ts";
 import { buildHarbourWatchLog } from "../harbourWatch.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { describeThreadsPage, liveThreadsPage, tasksOfThread, threadsForVisit, threadsPageQueue, type ThreadsPageItem } from "../messages/threadsPage.ts";
-import { isPlainLeftClick, THREADS_HASH } from "../routes.ts";
-import { BackLink, EMPTY_LIST, HEADER, LIST_PANEL, PAGE_TITLE, PRIMARY_BUTTON } from "./bits.tsx";
+import {
+  allThreadsPage,
+  describeThreadsPage,
+  liveThreadsPage,
+  tasksOfThread,
+  threadsForVisit,
+  threadsPageQueue,
+  type ThreadsPageItem,
+} from "../messages/threadsPage.ts";
+import { ALL_THREADS_HASH, isPlainLeftClick, THREADS_HASH, threadsViewHash } from "../routes.ts";
+import { BackLink, EMPTY_LIST, HEADER, LIST_PANEL, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { subscribePaneLayout, usePane, widePaneLayout } from "./PaneContext.ts";
-import { messageOf, useActors, useChannels, useRuns, useSession, useThreadInbox } from "./session.ts";
+import { messageOf, useActors, useChannels, useRuns, useSession, useThreadHistory, useThreadInbox } from "./session.ts";
 import { useReadReports } from "./TaskReports.tsx";
 import { ThreadRow } from "./ThreadRow.tsx";
 import { useThreadRoots, useThreadsPageTasks } from "./useThreadsPageData.ts";
@@ -18,15 +26,31 @@ import { MAX_AVATARS, WorkingAgents } from "./WorkingAgents.tsx";
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
 
+/** Unread or All (T-1241): links, so either can be bookmarked; what is open beside the list stays open. */
+function ThreadsViews({ all }: { readonly all: boolean }) {
+  const here = typeof location === "undefined" ? THREADS_HASH : location.hash;
+  return (
+    <nav aria-label="Which threads to list" className={`${SEGMENT_GROUP} shrink-0 flex-nowrap`}>
+      {[false, true].map((view) => (
+        <a key={String(view)} href={threadsViewHash(here, view)} aria-current={view === all ? "page" : undefined} className={segmentClass(view === all)}>
+          {view ? "All" : "Unread"}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
 /**
  * Every thread with unread replies (T-1213), the sidebar's first entry: a list on the left and, on a wide screen, the
  * thread being read beside it, opened on the first one when the page opens. A thread read here stays in the list, as
  * read, until the page is opened again, and its foot offers the next unread one. j and k (or the arrows) move through
- * the list. On a phone a thread opens as a page whose back control returns here, where the list stood.
+ * the list. On a phone a thread opens as a page whose back control returns here, where the list stood. `all` lists
+ * every thread the reader follows instead, read ones too, the latest first, older ones a page at a time (T-1241).
  */
-export function Threads() {
+export function Threads({ all = false }: { readonly all?: boolean | undefined }) {
   const { api } = useSession();
   const inbox = useThreadInbox();
+  const history = useThreadHistory(all);
   const runs = useRuns().data?.runs;
   const actors = useActors().data?.actors;
   const channels = useChannels().data?.channels;
@@ -34,8 +58,13 @@ export function Threads() {
   // What was shown keeps its place during the visit: the previous list goes into the next (`threadsForVisit`).
   const [shown, setShown] = useState<{ readonly queue: typeof queue; readonly items: readonly ThreadsPageItem[] }>({ queue: [], items: [] });
   if (shown.queue !== queue) setShown({ queue, items: threadsForVisit(shown.items, queue) });
-  const items = shown.items;
-  const summary = describeThreadsPage(items);
+  const everyThread = useMemo(() => allThreadsPage(history.data?.pages), [history.data]);
+  const items = all ? everyThread : shown.items;
+  // What is unread, in either view.
+  const summary = describeThreadsPage(shown.items);
+  const source = all ? history : inbox;
+  const loaded = source.data !== undefined;
+  const pageHash = all ? ALL_THREADS_HASH : THREADS_HASH;
   const privateChannels = useMemo(
     () => new Set((channels ?? []).flatMap((channel) => (channel.kind === "private" ? [channel.target] : []))),
     [channels],
@@ -87,14 +116,14 @@ export function Threads() {
   // the list rather than over it each time one opens (its own control still floats it).
   const [started, setStarted] = useState<{ readonly opening: string | undefined }>();
   useEffect(() => {
-    if (started !== undefined || inbox.data === undefined) return;
+    if (started !== undefined || !loaded) return;
     const first = items[0]?.target;
     const opening = wide && !open && first !== undefined ? first : undefined;
     setStarted({ opening });
     // In place of the page's own entry, so going back leaves Threads rather than closing what nobody opened.
     const link = rows.current.get(opening ?? "");
     if (link !== undefined) step(link.getAttribute("href")!);
-  }, [started, wide, inbox.data, items, open, step]);
+  }, [started, wide, loaded, items, open, step]);
   // The rows ask for the messages their threads are under only once the thread being read has its own: it goes to
   // the server first, however long the list.
   const reading = selected ?? started?.opening;
@@ -122,11 +151,18 @@ export function Threads() {
   useLayoutEffect(() => {
     const visit = pendingReturn.current;
     const list = listRef.current;
-    if (visit === undefined || list === null || inbox.data === undefined) return;
+    if (visit === undefined || list === null || !loaded) return;
     pendingReturn.current = undefined;
     list.scrollTop = visit.scrollTop;
     rows.current.get(returnTarget(visit, targets) ?? "")?.focus({ preventScroll: true });
-  }, [inbox.data, targets]);
+  }, [loaded, targets]);
+  // Each view starts at its top.
+  const viewShown = useRef(all);
+  useLayoutEffect(() => {
+    if (viewShown.current === all) return;
+    viewShown.current = all;
+    listRef.current?.scrollTo(0, 0);
+  }, [all]);
 
   const openOutside = (event: MouseEvent<HTMLDivElement>) => {
     if (!isPlainLeftClick(event) || widePaneLayout() || listRef.current === null) return;
@@ -136,7 +172,7 @@ export function Threads() {
     if (link == null || target === undefined || !href?.startsWith("#/")) return;
     rememberActivityVisit(api, { hash: location.hash, target, index: targets.indexOf(target), scrollTop: listRef.current.scrollTop });
     event.preventDefault();
-    openFrom(href, THREADS_HASH);
+    openFrom(href, pageHash);
   };
 
   useEffect(() => {
@@ -169,20 +205,22 @@ export function Threads() {
       <header className={HEADER}>
         <BackLink />
         <h1 className={PAGE_TITLE}>Threads</h1>
-        {summary && <span className="min-w-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
+        <ThreadsViews all={all} />
+        {/* No width of its own on the line: it shortens rather than push who is at work onto a second line on a phone. */}
+        {summary && <span className="min-w-0 flex-1 basis-0 truncate text-xs text-ink-500 tabular-nums dark:text-ink-400">{summary}</span>}
         {watchLog && watchLog.atWorkCount > 0 && <WorkingAgents log={watchLog} />}
       </header>
       <div ref={listRef} onClickCapture={openOutside} className="min-h-0 flex-1 overflow-y-auto px-3 py-4 sm:px-4">
-        {inbox.isError && (
+        {source.isError && (
           <div role="alert" className="mb-3 flex flex-wrap items-center gap-2 text-sm">
-            {messageOf(inbox.error)}
-            <button type="button" className={PRIMARY_BUTTON} onClick={() => void inbox.refetch()}>Try again</button>
+            {messageOf(source.error)}
+            <button type="button" className={PRIMARY_BUTTON} onClick={() => void source.refetch()}>Try again</button>
           </div>
         )}
         {items.length === 0 ? (
-          !inbox.isError && <div className={EMPTY_LIST}>{inbox.data === undefined ? "Loading…" : "No unread threads."}</div>
+          !source.isError && <div className={EMPTY_LIST}>{!loaded ? "Loading…" : all ? "No threads yet." : "No unread threads."}</div>
         ) : (
-          <ul aria-label="Unread threads" className={LIST_PANEL}>
+          <ul aria-label={all ? "All threads" : "Unread threads"} className={LIST_PANEL}>
             {shownRows.map((row) => {
               const root = roots.get(row.target);
               return (
@@ -198,6 +236,13 @@ export function Threads() {
               );
             })}
           </ul>
+        )}
+        {all && history.hasNextPage && (
+          <div className="flex justify-center py-5">
+            <button type="button" className={OUTLINE_BUTTON} disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>
+              {history.isFetchingNextPage ? "Loading…" : "Show older threads"}
+            </button>
+          </div>
         )}
       </div>
     </div>

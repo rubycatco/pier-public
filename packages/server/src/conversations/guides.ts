@@ -140,6 +140,18 @@ export async function guidesOf(db: DbPool, actorId: string, channelIds: readonly
  * of the Doc's current version. Null when there is none, or none the agent can see, or the Doc is archived.
  */
 export async function guideSnapshotFor(db: DbPool, agentId: string, conversationId: string): Promise<ChannelGuideSnapshot | null> {
+  return (await guideGivenFor(db, agentId, conversationId))?.snapshot ?? null;
+}
+
+/**
+ * The guide as `guideSnapshotFor` gives it, with the `conv_seq` of the event in the Doc's conversation that recorded
+ * the version it is of: a turn given it has been shown the Doc's versions up to there, and no further (T-1259).
+ */
+export async function guideGivenFor(
+  db: DbPool,
+  agentId: string,
+  conversationId: string,
+): Promise<{ readonly snapshot: ChannelGuideSnapshot; readonly eventSeq: number } | null> {
   const [bound] = await db
     .select({ channel: root.name, docId: root.guideDocId })
     .from(conversations)
@@ -149,11 +161,14 @@ export async function guideSnapshotFor(db: DbPool, agentId: string, conversation
 
   const [doc] = await findDocs(db, agentId, eq(docs.id, bound.docId), 1);
   if (doc === undefined || doc.status === "archived") return null;
-  // A version is never changed once written: its number and its text always go together.
+  // A version is never changed once written: its number, its text and its event always go together.
   const [version] = await db
-    .select({ content: docVersions.content })
+    .select({ content: docVersions.content, eventSeq: docVersions.eventSeq })
     .from(docVersions)
     .where(and(eq(docVersions.docId, doc.id), eq(docVersions.version, doc.version)));
   if (version === undefined) return null;
-  return { channel: `#${bound.channel}`, doc: doc.ref, doc_id: doc.id, version: doc.version, content: version.content };
+  return {
+    snapshot: { channel: `#${bound.channel}`, doc: doc.ref, doc_id: doc.id, version: doc.version, content: version.content },
+    eventSeq: version.eventSeq,
+  };
 }

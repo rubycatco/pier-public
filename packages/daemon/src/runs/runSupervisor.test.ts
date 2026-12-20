@@ -153,7 +153,7 @@ describe("starting a Run", () => {
     const environment = turn.options.env ?? {};
     expect(turn.options.cwd).toBe(workspace);
     expect(turn.options.model).toBe("some-model");
-    expect(turn.options.appendSystemPrompt).toBe(pierSystemPrompt({ handle: "scout" }));
+    expect(turn.options.appendSystemPrompt).toBe(pierSystemPrompt({ handle: "scout", inTask: false }));
     expect(environment.PIER_RUN_ID).toBe(RUN_ID);
     expect(environment.PIER_RUN_TOKEN).toMatch(/^pier_run_/);
     expect(environment.PIER_PROXY_URL).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
@@ -222,23 +222,33 @@ describe("starting a Run", () => {
     expect(due).toBe(1);
   });
 
-  it("gives two Runs of one agent the same system prompt, whatever their ids and directories", async () => {
+  it("gives two Runs of one agent the same system prompt, whatever their ids and directories, and two for its Tasks the same longer one (T-1184)", async () => {
     const elsewhere = await mkdtemp(join(tmpdir(), "pier-supervisor-other-"));
     cleanups.push(() => rm(elsewhere, { recursive: true, force: true }));
     const runtime = heldTurns();
     const { supervising } = await supervisor(runtime.driver);
+    const fourthRunId = "5e000000-0000-4000-8000-0000000000b4";
 
     await supervising.start(spec());
     await supervising.start(spec({ runId: OTHER_RUN_ID, agentDir: elsewhere }));
-    await supervising.deliver(RUN_ID, { text: "one", urgent: true });
-    await supervising.deliver(OTHER_RUN_ID, { text: "two", urgent: true });
-    await runtime.untilTurn(2);
+    await supervising.start(spec({ runId: THIRD_RUN_ID, taskRef: "T-42" }));
+    await supervising.start(spec({ runId: fourthRunId, taskRef: "T-7", agentDir: elsewhere }));
+    for (const [runId, text] of [[RUN_ID, "one"], [OTHER_RUN_ID, "two"], [THIRD_RUN_ID, "three"], [fourthRunId, "four"]] as const) {
+      await supervising.deliver(runId, { text, urgent: true });
+    }
+    await runtime.untilTurn(4);
 
-    const prompts = runtime.turns.map((turn) => turn.options.appendSystemPrompt);
-    expect(prompts[0]).toBeDefined();
-    expect(Buffer.from(prompts[1] ?? "")).toEqual(Buffer.from(prompts[0] ?? ""));
-    expect(prompts[0]).not.toContain(RUN_ID);
-    expect(prompts[0]).not.toContain(workspace);
+    // Each input as the Run was given it, after anything the daemon puts above it.
+    const prompts = Object.fromEntries(runtime.turns.map((turn) => [turn.input.split("\n").at(-1), turn.options.appendSystemPrompt ?? ""]));
+    expect(prompts.one).toBe(pierSystemPrompt({ handle: "scout", inTask: false }));
+    expect(Buffer.from(prompts.two ?? "")).toEqual(Buffer.from(prompts.one ?? ""));
+    expect(prompts.three).toBe(pierSystemPrompt({ handle: "scout", inTask: true }));
+    expect(Buffer.from(prompts.four ?? "")).toEqual(Buffer.from(prompts.three ?? ""));
+    for (const prompt of Object.values(prompts)) {
+      expect(prompt).not.toContain(RUN_ID);
+      expect(prompt).not.toContain(workspace);
+      expect(prompt).not.toContain("T-7");
+    }
   });
 
   it("refuses to start the same Run twice", async () => {

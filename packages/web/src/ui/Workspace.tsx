@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncE
 
 import {
   DOC_REF_PATTERN,
+  inboxAttention,
   type ActorsResponse,
   type ChannelsResponse,
   type DocContentResponse,
@@ -19,7 +20,6 @@ import {
 } from "../docs/docEditDrafts.ts";
 import { createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
 import { saveKeptChat } from "../messages/keptChat.ts";
-import { titleAttentionCount } from "../messages/inboxSummary.ts";
 import { PierRefsContext } from "../messages/Markdown.tsx";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
 import type { Timeline } from "../messages/timeline.ts";
@@ -34,10 +34,12 @@ import {
   installForegroundResume,
   type ConnectivityController,
 } from "../pwa/connectivity.ts";
-import { createHarbourChimeTracker, harbourChimePlayer, MENTION_PEEK_LIMIT } from "../pwa/harbourChime.ts";
+import { createHarbourChimeTracker, harbourChimePlayer } from "../pwa/harbourChime.ts";
+import { serverClock } from "../serverClock.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
-import { hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
+import { BOARD_HASH, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
+import { BOARD_VIEW_FOR_DECISIONS, firstScreen } from "../firstScreen.ts";
 import { loadSessionKey, saveSessionActor } from "../session.ts";
 import {
   createChannelPinController,
@@ -506,7 +508,7 @@ function Shell({
 }) {
   // Subscribe at the shell root so changing the display time zone (here or in another tab) re-renders every visible timestamp.
   useDisplayTimeZone();
-  const { api, me, offline, drafts } = useSession();
+  const { api, me, offline, drafts, boardView } = useSession();
   const liveness = useLiveSync(api, onRefused, {
     shouldSync: () => connectivity.getSnapshot().canSend,
     offline,
@@ -533,7 +535,7 @@ function Shell({
   const waitingOnMeQuery = useTasksWaitingOnMe();
   const waitingOnMeTasks = waitingOnMeQuery.data?.tasks;
   const pageVisible = usePageVisible();
-  const unread = titleAttentionCount(inbox);
+  const attention = inboxAttention(inbox);
   const deviceNotifications = useDeviceNotifications();
   const [chimeTracker] = useState(() => createHarbourChimeTracker());
   const accountTriggerRef = useRef<HTMLButtonElement>(null);
@@ -573,19 +575,41 @@ function Shell({
   // An agent was renamed (T-752): as a channel above, its drafts and the page move to its handle now.
   useFollowRenamedAgents(drafts, place?.kind === "conversation" ? place.target : undefined);
 
+  // Opened with no hash at all: Decisions when a decision waits on the reader (T-1186), once the lists say so. Not
+  // when they went elsewhere meanwhile (`landAt` and this check leave the address and the Board's filters alone).
+  const implicitEntry = nowhere && isImplicitRootHash(rawHash);
+  const opening = useMemo(
+    () =>
+      implicitEntry
+        ? firstScreen({
+            requests: inbox?.requests,
+            inboxSettled: !inboxQuery.isPending,
+            waitingOnMe: waitingOnMeTasks,
+            waitingSettled: !waitingOnMeQuery.isPending,
+          })
+        : undefined,
+    [implicitEntry, inbox?.requests, inboxQuery.isPending, waitingOnMeTasks, waitingOnMeQuery.isPending],
+  );
+  useEffect(() => {
+    if (opening !== "decisions" || location.hash !== rawHash) return;
+    boardView.update(BOARD_VIEW_FOR_DECISIONS);
+    navigateHash(BOARD_HASH, "replace");
+  }, [boardView, opening, rawHash]);
+
   // A wide window has room for a conversation next to the list: open one instead of an empty half.
   useEffect(() => {
-    if (desktopSidebar && nowhere && firstChannel !== undefined) {
+    if (desktopSidebar && nowhere && firstChannel !== undefined && (!implicitEntry || opening === "elsewhere")) {
       landAt(hashForTarget(firstChannel), rawHash);
     }
-  }, [desktopSidebar, nowhere, firstChannel, rawHash]);
+  }, [desktopSidebar, nowhere, firstChannel, rawHash, implicitEntry, opening]);
 
-  // On a phone (`< 768px`), opening `/` without a destination hash lands on Activity when something waits or is
-  // unread there, or directly on the primary channel when Activity is caught up; explicit `#/` stays on the list.
-  const mobileImplicitEntry = !desktopSidebar && nowhere && isImplicitRootHash(rawHash);
+  // On a phone (`< 768px`), opening `/` without a destination hash and no decision waiting lands on Threads when a
+  // followed thread has unread replies, or directly on the primary channel when none has (T-1207); explicit `#/` stays
+  // on the list.
+  const mobileImplicitEntry = !desktopSidebar && implicitEntry;
   const mobileLandingHash = useMemo(
     () =>
-      mobileImplicitEntry
+      mobileImplicitEntry && opening === "elsewhere"
         ? resolveMobileDefaultLanding({
             inbox,
             inboxSettled: !inboxQuery.isPending,
@@ -593,7 +617,7 @@ function Shell({
             channelsSettled: !channelsQuery.isPending,
           })
         : undefined,
-    [mobileImplicitEntry, inbox, inboxQuery.isPending, channelsList, channelsQuery.isPending],
+    [mobileImplicitEntry, opening, inbox, inboxQuery.isPending, channelsList, channelsQuery.isPending],
   );
   const resolvingMobileLanding = mobileImplicitEntry && mobileLandingHash === undefined;
 
@@ -603,10 +627,11 @@ function Shell({
     }
   }, [mobileLandingHash, rawHash]);
 
+  // A summary cut at 99 says so (`N+`); the device's badge is set only from a loaded inbox, never cleared for a failure.
   useEffect(() => {
-    document.title = unread > 0 ? `(${unread}) Pier` : "Pier";
-    if (inbox && !offline) void updateBadge(navigator, unread);
-  }, [inbox, offline, unread]);
+    document.title = attention.count > 0 ? `(${attention.count}${attention.capped ? "+" : ""}) Pier` : "Pier";
+    if (inbox && !offline) void updateBadge(navigator, attention.count);
+  }, [attention.capped, attention.count, inbox, offline]);
 
   const hasBeaconData = inbox !== undefined || runsList !== undefined || waitingOnMeTasks !== undefined;
   const beaconState = useMemo(
@@ -620,63 +645,25 @@ function Shell({
 
   useEffect(() => () => restoreStaticFavicon(document), []);
 
-  const liveForChime = !offline && liveness === "live";
-  const shellMountedRef = useRef(true);
-  const chimeLiveStateRef = useRef({ enabled: deviceNotifications.chimeEnabled, live: liveForChime });
-  chimeLiveStateRef.current = { enabled: deviceNotifications.chimeEnabled, live: liveForChime };
-
-  useEffect(() => {
-    shellMountedRef.current = true;
-    return () => {
-      shellMountedRef.current = false;
-    };
-  }, []);
-
   useEffect(() => {
     const decision = chimeTracker.observe({
       enabled: deviceNotifications.chimeEnabled,
       hidden: !pageVisible && document.visibilityState === "hidden",
-      live: liveForChime,
+      live: !offline && liveness === "live",
       inbox,
       inboxUpdatedAt: inboxQuery.dataUpdatedAt,
       waitingOnMeTasks,
       waitingUpdatedAt: waitingOnMeQuery.dataUpdatedAt,
+      now: serverClock.now(),
     });
-    if (decision.kind === "ring") {
-      void harbourChimePlayer.play({ requireHidden: true });
-      return;
-    }
-    if (decision.kind === "inspect_conversations") {
-      for (const candidate of decision.candidates) {
-        void api
-          .messages(candidate.conversationId, { limit: MENTION_PEEK_LIMIT })
-          .then((response) => {
-            if (!shellMountedRef.current) return;
-            const current = chimeLiveStateRef.current;
-            const shouldRing = chimeTracker.inspectConversationMessages({
-              epoch: decision.epoch,
-              actorId: me.id,
-              candidate,
-              response,
-              enabled: current.enabled,
-              hidden: document.visibilityState === "hidden",
-              live: current.live,
-            });
-            if (shouldRing) {
-              void harbourChimePlayer.play({ requireHidden: true });
-            }
-          })
-          .catch(() => undefined);
-      }
-    }
+    if (decision.kind === "ring") void harbourChimePlayer.play({ requireHidden: true });
   }, [
-    api,
     chimeTracker,
     deviceNotifications.chimeEnabled,
     inbox,
     inboxQuery.dataUpdatedAt,
-    liveForChime,
-    me.id,
+    liveness,
+    offline,
     pageVisible,
     waitingOnMeQuery.dataUpdatedAt,
     waitingOnMeTasks,
@@ -740,7 +727,7 @@ function Shell({
               {place === undefined ? (
                 <p className="m-auto text-sm text-ink-400">{resolvingMobileLanding ? "Loading…" : "Pick a conversation."}</p>
               ) : place.kind === "activity" ? (
-                place.threads === true ? <LazyThreadsPage /> : <Activity taskRef={place.taskRef} />
+                place.threads === true ? <LazyThreadsPage all={place.allThreads === true} /> : <Activity taskRef={place.taskRef} />
               ) : place.kind === "conversation" ? (
                 <Conversation
                   key={streamOf(place.target)}

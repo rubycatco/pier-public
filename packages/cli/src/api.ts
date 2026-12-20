@@ -40,7 +40,8 @@ export class UsageError extends Error {
 }
 
 export interface Client {
-  get<T>(path: string): Promise<T>;
+  /** `headers`: only those the daemon's proxy passes on reach the server from a Run (daemon proxy/runProxy.ts). */
+  get<T>(path: string, headers?: Readonly<Record<string, string>>): Promise<T>;
   post<T>(path: string, body: unknown): Promise<T>;
   patch<T>(path: string, body: unknown): Promise<T>;
   put<T>(path: string, body: unknown): Promise<T>;
@@ -69,13 +70,18 @@ export function connect(env: NodeJS.ProcessEnv): Client {
   }
 
   type Method = "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
-  const send = async (method: Method, path: string, body?: { type: string; content: string | Uint8Array }): Promise<Response> => {
+  const send = async (
+    method: Method,
+    path: string,
+    body?: { type: string; content: string | Uint8Array },
+    headers: Readonly<Record<string, string>> = {},
+  ): Promise<Response> => {
     try {
       return await fetch(
         new URL(path, baseUrl),
         body === undefined
-          ? { method, headers: { authorization: `Bearer ${token}` } }
-          : { method, headers: { authorization: `Bearer ${token}`, "content-type": body.type }, body: body.content },
+          ? { method, headers: { ...headers, authorization: `Bearer ${token}` } }
+          : { method, headers: { ...headers, authorization: `Bearer ${token}`, "content-type": body.type }, body: body.content },
       );
     } catch (cause) {
       const error = new Error(`Cannot reach Pier at ${baseUrl}. Is ${inRun ? "the daemon" : "the server"} running?`, { cause });
@@ -109,7 +115,7 @@ export function connect(env: NodeJS.ProcessEnv): Client {
     answer<T>(await send(method, path, body === undefined ? undefined : { type: "application/json", content: JSON.stringify(body) }), method);
 
   return {
-    get: (path) => request("GET", path),
+    get: async (path, headers) => answer(await send("GET", path, undefined, headers), "GET"),
     post: (path, body) => request("POST", path, body),
     patch: (path, body) => request("PATCH", path, body),
     put: (path, body) => request("PUT", path, body),

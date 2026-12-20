@@ -18,8 +18,16 @@
  * substring, case-insensitively (`%`, `_` and `\` literal); every word must
  * occur. That finds Chinese text, which PostgreSQL's full-text search does not
  * cut into words, so nothing here may assume word segmentation; the cost is an
- * index, and at a single owner's scale a scan is fine. There is no index and
- * nothing is stored for searching: no column, no word list, no backfill.
+ * index, and at a single owner's scale a scan is fine. When the query contains
+ * a pure-Han word of 4 or more characters (`/^[\p{Script=Han}]{4,}$/u`) and that
+ * exact pass finds fewer than 3 results in total (`results.length + docs.length
+ * < 3`), a second pass falls back to sliding 2-grams for each such Han word (up
+ * to 12 distinct 2-grams, keeping the first and last): a text matches the word
+ * when both end 2-grams and at least half of its 2-grams occur, or when at
+ * least three quarters occur, and BM25 scores both the full word and its
+ * 2-grams, keeping intact full-word matches ahead of fallback matches (T-1256).
+ * There is no index and nothing is stored for searching: no column, no word
+ * list, no backfill.
  *
  * The best match is ranked (T-247) by BM25 over the same substrings: a word's
  * term frequency is the times it occurs, case-insensitively, and its document
@@ -61,6 +69,117 @@ const TITLE_WEIGHT = 2;
 /** The words to match and score by: each once, whatever its case, as `ILIKE` finds them alike. */
 const distinct = (words: readonly string[]): string[] => [...new Map(words.map((word) => [word.toLowerCase(), word])).values()];
 
+const PURE_HAN_LONG_WORD = /^[\p{Script=Han}]{4,}$/u;
+const MAX_HAN_BIGRAMS = 12;
+const FALLBACK_MIN_EXACT_RESULTS = 3;
+
+/** Sliding 2-gram fallback for a pure-Han query word of 4 or more characters (T-1256). */
+export interface HanWordFallback {
+  readonly word: string;
+  readonly first: string;
+  readonly last: string;
+  readonly bigrams: readonly string[];
+  readonly minWithEnds: number;
+  readonly minOverall: number;
+}
+
+/** Splits a `>= 4`-character pure-Han word into up to `MAX_HAN_BIGRAMS` distinct sliding 2-grams (keeping both ends). */
+export function expandHanWord(word: string): HanWordFallback | undefined {
+  if (!PURE_HAN_LONG_WORD.test(word)) return undefined;
+  const chars = [...word];
+  const sliding: string[] = [];
+  for (let i = 0; i < chars.length - 1; i += 1) {
+    sliding.push(`${chars[i]}${chars[i + 1]}`);
+  }
+  const first = `${chars[0]}${chars[1]}`;
+  const last = `${chars[chars.length - 2]}${chars[chars.length - 1]}`;
+  const unique = [...new Set(sliding)];
+  if (unique.length < 2) return undefined;
+  let bigrams: readonly string[] = unique;
+  if (unique.length > MAX_HAN_BIGRAMS) {
+    const sampled = new Set<string>([first, last]);
+    for (let i = 1; sampled.size < MAX_HAN_BIGRAMS && i < unique.length; i += 1) {
+      const candidate = unique[Math.round((i * (unique.length - 1)) / (MAX_HAN_BIGRAMS - 1))];
+      if (candidate !== undefined) sampled.add(candidate);
+    }
+    for (const bigram of unique) {
+      if (sampled.size >= MAX_HAN_BIGRAMS) break;
+      sampled.add(bigram);
+    }
+    bigrams = [...sampled];
+  }
+  return {
+    word,
+    first,
+    last,
+    bigrams,
+    minWithEnds: Math.max(2, Math.ceil(bigrams.length * 0.5)),
+    minOverall: Math.max(2, Math.ceil(bigrams.length * 0.75)),
+  };
+}
+
+/** One pass of `search`: the distinct substrings scored by BM25, how they filter a text, and any intact-word priority tier. */
+interface SearchPlan {
+  readonly terms: readonly string[];
+  readonly exact: boolean;
+  readonly matches: (holdsTerm: (term: string) => SQL) => SQL;
+  readonly exactTier?: (holdsTerm: (term: string) => SQL) => SQL;
+}
+
+function exactSearchPlan(words: readonly string[]): SearchPlan {
+  const terms = distinct(words);
+  return {
+    terms,
+    exact: true,
+    matches: (holdsTerm) => sql.join(terms.map((term) => holdsTerm(term)), sql` AND `),
+  };
+}
+
+function fallbackSearchPlan(words: readonly string[]): SearchPlan | undefined {
+  const uniqueWords = distinct(words);
+  const entries = uniqueWords.map((word) => ({ word, fallback: expandHanWord(word) }));
+  const expanded = entries.flatMap((entry) => (entry.fallback === undefined ? [] : [entry.fallback]));
+  if (expanded.length === 0) return undefined;
+  const terms = distinct([...uniqueWords, ...expanded.flatMap((entry) => entry.bigrams)]);
+  return {
+    terms,
+    exact: false,
+    matches: (holdsTerm) =>
+      sql.join(
+        entries.map(({ word, fallback }) => {
+          if (fallback === undefined) return holdsTerm(word);
+          const hitCount = sql`(${sql.join(
+            fallback.bigrams.map((bigram) => sql`(${holdsTerm(bigram)})::int`),
+            sql` + `,
+          )})`;
+          return sql`(${holdsTerm(fallback.word)} OR (${holdsTerm(fallback.first)} AND ${holdsTerm(fallback.last)} AND ${hitCount} >= ${fallback.minWithEnds}) OR ${hitCount} >= ${fallback.minOverall})`;
+        }),
+        sql` AND `,
+      ),
+    exactTier: (holdsTerm) =>
+      sql`(${sql.join(
+        expanded.map((entry) => sql`(${holdsTerm(entry.word)})::int`),
+        sql` + `,
+      )})`,
+  };
+}
+
+function mergeRanked<Item>(
+  exact: readonly Item[],
+  exactTruncated: boolean,
+  fallback: readonly Item[],
+  fallbackTruncated: boolean,
+  limit: number,
+  keyOf: (item: Item) => string,
+): { readonly items: Item[]; readonly truncated: boolean } {
+  const seen = new Set(exact.map(keyOf));
+  const combined = [...exact, ...fallback.filter((item) => !seen.has(keyOf(item)))];
+  return {
+    items: combined.slice(0, limit),
+    truncated: exactTruncated || fallbackTruncated || combined.length > limit,
+  };
+}
+
 /** How many times `word` occurs in `lowered`, a text already in lower case, as `ILIKE` would find it. */
 const occurrences = (lowered: SQL, word: string): SQL =>
   sql`((length(${lowered}) - length(replace(${lowered}, lower(${word}::text), ''))) / length(lower(${word}::text))::float8)`;
@@ -85,17 +204,25 @@ const holds = (index: number): SQL => sql.raw(`"holds_${index}"`);
  */
 async function rank(
   db: DbPool,
-  words: readonly string[],
+  plan: SearchPlan,
   scope: SQL,
   join: SQL,
   lowered: SQL,
   tf: (word: string) => SQL,
   limit: number,
 ): Promise<string[]> {
+  const words = plan.terms;
+  const indexByTerm = new Map(words.map((word, index) => [word.toLowerCase(), index]));
+  const holdsTerm = (term: string): SQL => {
+    const index = indexByTerm.get(term.toLowerCase());
+    if (index === undefined) throw new Error(`Missing search term in scope: ${term}`);
+    return sql`"scope".${holds(index)}`;
+  };
   const terms = words.map((_, index) => {
     const frequency = sql.raw(`"frequencies"."tf_${index}"`);
     return sql`${idf(index)} * ${frequency} * ${K1 + 1}::float8 / (${frequency} + ${K1}::float8 * (${1 - B}::float8 + ${B}::float8 * "scope"."length" / "weights"."average_length"))`;
   });
+  const tierOrder = plan.exactTier === undefined ? sql`` : sql`${plan.exactTier(holdsTerm)} DESC, `;
   const result = (await db.execute(sql`
     WITH "scope" AS MATERIALIZED (${scope}),
     "corpus" AS (
@@ -115,8 +242,8 @@ async function rank(
       SELECT ${sql.join(words.map((word, index) => sql`${tf(word)} AS ${sql.raw(`"tf_${index}"`)}`), sql`, `)}
       FROM (SELECT ${lowered}) AS "lowered"
     ) AS "frequencies"
-    WHERE ${sql.join(words.map((_, index) => sql`"scope".${holds(index)}`), sql` AND `)}
-    ORDER BY floor(100 * (${sql.join(terms, sql` + `)}) / (${K1 + 1}::float8 * (${sql.join(words.map((_, index) => idf(index)), sql` + `)}))) DESC,
+    WHERE ${plan.matches(holdsTerm)}
+    ORDER BY ${tierOrder}floor(100 * (${sql.join(terms, sql` + `)}) / (${K1 + 1}::float8 * (${sql.join(words.map((_, index) => idf(index)), sql` + `)}))) DESC,
       "scope"."newer" DESC, "scope"."key" DESC
     LIMIT ${limit}`)) as { readonly rows: readonly { readonly key: string }[] };
   return result.rows.map((row) => row.key);
@@ -150,25 +277,58 @@ export async function search(db: DbPool, actor: Actor, query: SearchQuery): Prom
   }
   const words = query.q.split(/\s+/).filter((word) => word !== "");
   const byRelevance = query.sort === "relevance";
+  const exact = exactSearchPlan(words);
   const [found, foundDocs] = await Promise.all([
-    findMessages(db, actor, words, within, query.limit, byRelevance),
-    searchDocs(db, actor, words, docsWithin, query.limit, byRelevance),
+    findMessages(db, actor, exact, within, query.limit, byRelevance),
+    searchDocs(db, actor, exact, docsWithin, query.limit, byRelevance),
   ]);
-  return { ...found, ...foundDocs };
+  const fallback = fallbackSearchPlan(words);
+  if (fallback === undefined || found.results.length + foundDocs.docs.length >= FALLBACK_MIN_EXACT_RESULTS) {
+    return { ...found, ...foundDocs };
+  }
+  const [fallbackMessages, fallbackDocs] = await Promise.all([
+    findMessages(db, actor, fallback, within, query.limit, byRelevance),
+    searchDocs(db, actor, fallback, docsWithin, query.limit, byRelevance),
+  ]);
+  if (!byRelevance) {
+    return { ...fallbackMessages, ...fallbackDocs };
+  }
+  const mergedMessages = mergeRanked(
+    found.results,
+    found.truncated,
+    fallbackMessages.results,
+    fallbackMessages.truncated,
+    query.limit,
+    (item) => item.message.id,
+  );
+  const mergedDocs = mergeRanked(
+    foundDocs.docs,
+    foundDocs.docs_truncated,
+    fallbackDocs.docs,
+    fallbackDocs.docs_truncated,
+    query.limit,
+    (item) => item.doc.id,
+  );
+  return {
+    results: mergedMessages.items,
+    truncated: mergedMessages.truncated,
+    docs: mergedDocs.items,
+    docs_truncated: mergedDocs.truncated,
+  };
 }
 
 /** The columns `holds_<i>` of a `scope` for `rank`: whether `matches(word)` for each word. */
 const holdsColumns = (words: readonly string[], matches: (word: string) => SQL) =>
   Object.fromEntries(words.map((word, index) => [`holds_${index}`, sql<boolean>`${matches(word)}`.as(`holds_${index}`)]));
 
-/** The ids of the messages within `where` that hold every word, the best first. */
-function rankMessages(db: DbPool, words: readonly string[], where: SQL | undefined, limit: number): Promise<string[]> {
+/** The ids of the messages within `where` that match `plan`, the best first. */
+function rankMessages(db: DbPool, plan: SearchPlan, where: SQL | undefined, limit: number): Promise<string[]> {
   const scope = db
     .select({
       key: sql<string>`${messages.id}`.as("key"),
       length: sql<number>`length(${messages.content})`.as("length"),
       newer: sql<Date>`${messages.createdAt}`.as("newer"),
-      ...holdsColumns(words, (word) => sql`${messages.content} ILIKE ${containing(word)}`),
+      ...holdsColumns(plan.terms, (word) => sql`${messages.content} ILIKE ${containing(word)}`),
     })
     .from(messages)
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
@@ -176,7 +336,7 @@ function rankMessages(db: DbPool, words: readonly string[], where: SQL | undefin
     .where(where);
   return rank(
     db,
-    words,
+    plan,
     sql`${scope}`,
     sql`JOIN ${messages} ON ${messages.id} = "scope"."key"`,
     sql`lower(${messages.content}) AS "text"`,
@@ -211,18 +371,21 @@ export async function conversationsById(db: DbPool, actorId: string, ids: readon
   );
 }
 
-async function findMessages(db: DbPool, actor: Actor, words: readonly string[], within: SQL | undefined, limit: number, byRelevance: boolean) {
+async function findMessages(db: DbPool, actor: Actor, plan: SearchPlan, within: SQL | undefined, limit: number, byRelevance: boolean) {
   const scope = and(visibleTo(actor.id), within);
   // One more than asked for says whether there are more.
   let rows;
   if (byRelevance) {
-    const keys = await rankMessages(db, distinct(words), scope, limit + 1);
+    const keys = await rankMessages(db, plan, scope, limit + 1);
     rows = keys.length === 0 ? [] : inOrder(keys, await selectMessages(db).where(inArray(messages.id, keys)), (row) => row.id);
   } else {
+    const matchesContent = plan.exact
+      ? and(...plan.terms.map((word) => sql`${messages.content} ILIKE ${containing(word)}`))
+      : plan.matches((term) => sql`${messages.content} ILIKE ${containing(term)}`);
     rows = await selectMessages(db)
       .innerJoin(conversations, eq(conversations.id, messages.conversationId))
       .innerJoin(root, isRootOfConversation)
-      .where(and(scope, ...words.map((word) => sql`${messages.content} ILIKE ${containing(word)}`)))
+      .where(and(scope, matchesContent))
       .orderBy(desc(messages.createdAt), desc(messages.convSeq))
       .limit(limit + 1);
   }
@@ -242,8 +405,8 @@ async function findMessages(db: DbPool, actor: Actor, words: readonly string[], 
 const latestText = (pattern: string): SQL => sql`EXISTS (SELECT 1 FROM ${docVersions}
   WHERE ${docVersions.docId} = ${docs.id} AND ${docVersions.version} = ${docs.currentVersion} AND ${docVersions.content} ILIKE ${pattern})`;
 
-/** The ids of the Docs within `where` that hold every word in their title or latest text, the best first; a word in the title counts `TITLE_WEIGHT` times. */
-function rankDocs(db: DbPool, actor: Actor, words: readonly string[], where: SQL | undefined, limit: number): Promise<string[]> {
+/** The ids of the Docs within `where` that match `plan` in their title or latest text, the best first; a word in the title counts `TITLE_WEIGHT` times. */
+function rankDocs(db: DbPool, actor: Actor, plan: SearchPlan, where: SQL | undefined, limit: number): Promise<string[]> {
   const latest = and(eq(docVersions.docId, docs.id), eq(docVersions.version, docs.currentVersion));
   const scope = db
     .select({
@@ -251,7 +414,7 @@ function rankDocs(db: DbPool, actor: Actor, words: readonly string[], where: SQL
       length: sql<number>`length(${docs.title}) + length(${docVersions.content})`.as("length"),
       newer: sql<Date>`${docs.updatedAt}`.as("newer"),
       // Either place counts once: a Doc with a word in its title and its text is one Doc that holds it.
-      ...holdsColumns(words, (word) => sql`(${docs.title} ILIKE ${containing(word)} OR ${docVersions.content} ILIKE ${containing(word)})`),
+      ...holdsColumns(plan.terms, (word) => sql`(${docs.title} ILIKE ${containing(word)} OR ${docVersions.content} ILIKE ${containing(word)})`),
     })
     .from(docs)
     .innerJoin(docVersions, latest)
@@ -260,7 +423,7 @@ function rankDocs(db: DbPool, actor: Actor, words: readonly string[], where: SQL
     .where(and(where, visibleTo(actor.id)));
   return rank(
     db,
-    words,
+    plan,
     sql`${scope}`,
     sql`JOIN ${docs} ON ${docs.id} = "scope"."key" JOIN ${docVersions} ON ${latest}`,
     sql`lower(${docs.title}) AS "title", lower(${docVersions.content}) AS "text"`,
@@ -269,18 +432,18 @@ function rankDocs(db: DbPool, actor: Actor, words: readonly string[], where: SQL
   );
 }
 
-async function searchDocs(db: DbPool, actor: Actor, words: readonly string[], within: SQL | undefined, limit: number, byRelevance: boolean) {
+async function searchDocs(db: DbPool, actor: Actor, plan: SearchPlan, within: SQL | undefined, limit: number, byRelevance: boolean) {
   let matched;
   if (byRelevance) {
-    const keys = await rankDocs(db, actor, distinct(words), within, limit + 1);
+    const keys = await rankDocs(db, actor, plan, within, limit + 1);
     matched = keys.length === 0 ? [] : inOrder(keys, await findDocs(db, actor.id, inArray(docs.id, keys), keys.length), (doc) => doc.id);
   } else {
-    matched = await findDocs(
-      db,
-      actor.id,
-      and(within, ...words.map((word) => sql`(${docs.title} ILIKE ${containing(word)} OR ${latestText(containing(word))})`)),
-      limit + 1,
-    );
+    const matchesDoc = plan.exact
+      ? and(...plan.terms.map((word) => sql`(${docs.title} ILIKE ${containing(word)} OR ${latestText(containing(word))})`))
+      : sql`EXISTS (SELECT 1 FROM ${docVersions}
+          WHERE ${docVersions.docId} = ${docs.id} AND ${docVersions.version} = ${docs.currentVersion}
+          AND ${plan.matches((term) => sql`(${docs.title} ILIKE ${containing(term)} OR ${docVersions.content} ILIKE ${containing(term)})`)})`;
+    matched = await findDocs(db, actor.id, and(within, matchesDoc), limit + 1);
   }
   const page = matched.slice(0, limit);
   const texts =
@@ -292,7 +455,7 @@ async function searchDocs(db: DbPool, actor: Actor, words: readonly string[], wi
           // The versions that matched: a Doc changed meanwhile still shows the text its version number names.
           .where(or(...page.map((doc) => and(eq(docVersions.docId, doc.id), eq(docVersions.version, doc.version)))));
   const textOf = new Map(texts.map((text) => [text.docId, text.content]));
-  const lowered = words.map((word) => word.toLowerCase());
+  const lowered = plan.terms.map((word) => word.toLowerCase());
   const docResults: SearchDocResult[] = page.map((doc) => ({
     doc,
     lines: (textOf.get(doc.id) ?? "")

@@ -54,7 +54,8 @@ function Place({ place }: { readonly place: ThreadsPageRow["place"] }) {
  * One thread on the Threads page (T-1213): what the message it is under says, where it is, whether it mentions the
  * reader, the Tasks it led to and who is at work in it, and the newest reply with who wrote it. It opens the thread
  * beside the list (on a phone, as a page), at the message that mentions the reader when one does. A thread read
- * during the visit stays, as read. `root` is the message the thread is under, once asked (`useThreadRoots`).
+ * during the visit stays, as read; one All lists with nothing new in it looks the same without saying so (T-1241).
+ * `root` is the message the thread is under, once asked (`useThreadRoots`).
  */
 export function ThreadRow({
   row,
@@ -77,6 +78,8 @@ export function ThreadRow({
   const { effective: timeZone } = useDisplayTimeZone();
   const ref = useCallback((element: HTMLAnchorElement | null) => onRegister(row.target, element), [onRegister, row.target]);
   const read = row.readHere === true;
+  // Nothing new in it: read during this visit, or listed by All though read before (T-1241).
+  const quiet = read || (row.unread === 0 && !row.capped);
   const title = oneLineTopic(root ? summarizeThreadTopic(root.content, TITLE_CHARS) : undefined) ?? row.topic ?? row.latest?.text ?? row.target;
   // Whoever spoke last, a Task's report included (`latest` leaves those out).
   const last = row.entry.last_message;
@@ -89,7 +92,7 @@ export function ThreadRow({
         title={row.topic}
         data-pane-link="thread"
         data-thread-row={row.target}
-        data-read={read || undefined}
+        data-read={quiet || undefined}
         aria-current={selected ? "true" : undefined}
         className={`grid min-h-11 grid-cols-[auto_minmax(0,1fr)_auto] gap-x-3 gap-y-1 px-4 py-3 no-underline transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:outline-none focus-visible:ring-inset ${
           selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-900"
@@ -98,7 +101,7 @@ export function ThreadRow({
         <span className="row-span-3 pt-0.5">{face ? <WhoFace handle={face} size="small" /> : <span className="block size-7" />}</span>
         <span
           className={`line-clamp-2 min-w-0 text-[15px] leading-5 break-words md:line-clamp-1 ${
-            read ? "font-medium text-ink-600 dark:text-ink-300" : "font-semibold text-ink-950 dark:text-ink-50"
+            quiet ? "font-medium text-ink-600 dark:text-ink-300" : "font-semibold text-ink-950 dark:text-ink-50"
           }`}
         >
           {title}
@@ -107,13 +110,13 @@ export function ThreadRow({
           {row.lastChatAt && <time dateTime={row.lastChatAt}>{formatCompactSidebarTime(row.lastChatAt, new Date(), timeZone)}</time>}
           {read ? (
             <span className="inline-flex items-center gap-1"><Icon name="check" className="size-3.5" />Read</span>
-          ) : (
+          ) : quiet ? null : (
             <UnreadBadge unread={{ count: row.unread, capped: row.capped, mentioned: row.mentioned }} />
           )}
         </span>
         <span className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
           <Place place={row.place} />
-          {row.mentioned && !read && <span className={`${CHIP} ${TONE.signal}`}>Mentions you</span>}
+          {row.mentioned && !quiet && <span className={`${CHIP} ${TONE.signal}`}>Mentions you</span>}
           <TaskChips tasks={tasks} />
           {row.working.length > 0 && (
             <span className="inline-flex min-w-0 items-center gap-1 font-medium text-working">
@@ -124,7 +127,7 @@ export function ThreadRow({
         </span>
         <span className="col-span-2 min-w-0 text-[13px] leading-5 text-ink-600 dark:text-ink-300">
           {row.reports !== undefined ? (
-            <TaskReportLines reports={row.reports} onSeen={read || row.unread === 0 ? undefined : (seq) => onReportSeen(row.entry, seq)} />
+            <TaskReportLines reports={row.reports} onSeen={quiet ? undefined : (seq) => onReportSeen(row.entry, seq)} />
           ) : row.latest !== undefined ? (
             <span className="line-clamp-2 break-words">
               <strong className="font-medium text-ink-800 dark:text-ink-100">

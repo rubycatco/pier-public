@@ -156,6 +156,82 @@ describeWeb("a card of several questions (T-473)", () => {
     }
   });
 
+  it("shows an html block in a question's detail as a page in the page's light or dark, and as code in the event that asks (T-1268)", { timeout: 60_000 }, async ({ web }) => {
+    const { api, browser, server, signIn, workspace: { owner, agent } } = web;
+    const { task: { ref } } = await api<TaskResponse>("POST", "/api/tasks", { title: "Pick a layout", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    // No color of its own but one of Pier's roles: the rest is the frame's defaults. A picture says its own height.
+    const dot = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+    const mockup = '<p id="plain">Plain text</p><table><tr><th id="head">Head</th></tr></table><p id="accent" style="color: var(--pier-accent)">Accent</p>'
+      + `<img id="dot" alt="dot" height="24" src="${dot}"><input id="field" placeholder="Note"><textarea id="area"></textarea>`;
+    await api("PATCH", `/api/tasks/${ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Pick a layout.",
+      waiting_questions: [{ text: "Which layout?", detail: `Two layouts:\n\n\`\`\`html\n${mockup}\n\`\`\``, options: [{ text: "A" }, { text: "B" }] }],
+    }, agent.token);
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, colorScheme: "light", serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+      const card = page.locator(`[data-question-card="${ref}"]`).first();
+      const frame = card.frameLocator("[data-html-block] iframe");
+      await frame.locator("#plain").waitFor();
+      /** A color as the page's root has it now. */
+      const pageColor = (value: string): Promise<string> => page.evaluate(`(() => {
+        const probe = document.createElement("i");
+        probe.style.color = ${JSON.stringify(value)};
+        document.body.append(probe);
+        const color = getComputedStyle(probe).color;
+        probe.remove();
+        return color;
+      })()`);
+      const frameStyle = (selector: string, property: "color" | "backgroundColor"): Promise<string> =>
+        frame.locator(selector).evaluate((element, name) => element.ownerDocument.defaultView!.getComputedStyle(element)[name], property).catch(() => "");
+      const looks = async () => [await frameStyle("#plain", "color"), await frameStyle("#head", "backgroundColor"), await frameStyle("#accent", "color")];
+
+      expect(await looks()).toEqual([await pageColor("var(--color-ink-900)"), await pageColor("var(--color-ink-50)"), await pageColor("var(--color-signal-600)")]);
+      // The 1×1 picture keeps the height its HTML gives it; a field in a wide frame is as small as the page's.
+      const box = await frame.locator("#dot").boundingBox();
+      expect([box?.width, box?.height]).toEqual([24, 24]);
+      const fieldSizes = async () => [await frame.locator("#field").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).fontSize).catch(() => ""),
+        await frame.locator("#area").evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).fontSize).catch(() => "")];
+      expect(await fieldSizes()).toEqual(["14px", "14px"]);
+      // The reader's scheme turns while the card is open: the frame is written anew in it.
+      await page.emulateMedia({ colorScheme: "dark" });
+      const dark = [await pageColor("var(--color-ink-100)"), await pageColor("var(--color-ink-900)"), await pageColor("var(--color-signal-400)")];
+      expect(dark[0]).not.toBe(await pageColor("var(--color-ink-900)"));
+      await expect.poll(looks).toEqual(dark);
+
+      // Its source is a click away, as in a Doc.
+      await card.getByRole("button", { name: "Source", exact: true }).click();
+      await card.locator("pre code").getByText('id="plain"').waitFor();
+
+      // The event that asked it, among the Task's messages, shows the same block as code.
+      await page.getByRole("button", { name: `@${agent.handle} asked @${owner.handle} 1 question` }).click();
+      const asked = page.locator("li[data-conv-seq]").filter({ hasText: "Which layout?" });
+      await asked.locator("pre code").getByText('id="plain"').waitFor();
+      expect(await asked.locator("[data-html-block]").count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+
+    // On a phone a field in the frame is 16px, as FIELD is there, so focusing it does not zoom the page in.
+    const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await phone.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/t/${ref}`, { waitUntil: "networkidle" });
+      await page.getByRole("button", { name: "Answer the question…" }).tap();
+      const frame = page.locator(`[data-question-card="${ref}"]`).first().frameLocator("[data-html-block] iframe");
+      const fontSize = (selector: string): Promise<string> =>
+        frame.locator(selector).evaluate((element) => element.ownerDocument.defaultView!.getComputedStyle(element).fontSize);
+      expect([await fontSize("#field"), await fontSize("#area")]).toEqual(["16px", "16px"]);
+    } finally {
+      await phone.close();
+    }
+  });
+
   it("answers one question with one tap, and opens the card from the Board", { timeout: 60_000 }, async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
     const { owner, agent } = workspace;
@@ -207,6 +283,8 @@ describeWeb("a card of several questions (T-473)", () => {
 
       // Selecting the request opens the card directly on the Board.
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      // Signed in with decisions waiting, the Board opened on them (T-1186): the overview lists the cards.
+      await page.getByRole("group", { name: "Board view" }).getByRole("button", { name: "Overview", exact: true }).click();
       await page.locator(`[data-task-card="${two}"]`).click();
       const questions = page.locator(`[data-question-card="${two}"]`).first();
       await questions.waitFor();

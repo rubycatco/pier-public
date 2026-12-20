@@ -64,7 +64,7 @@
  * the daemons, tasks/prWatch.ts). They belong to the `triggers` of Phase 2.
  */
 
-import { and, asc, eq, gt, inArray, lte, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, ne, or, sql, type SQL } from "drizzle-orm";
 
 import {
   describeEvery,
@@ -87,7 +87,7 @@ import type { Actor } from "../auth/tokens.ts";
 import { assertNotArchived, findConversation, isNotArchived, isRootOfConversation, parseTarget, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { actors, conversations, messages, readStates, runs, tasks, wakes } from "../db/schema.ts";
+import { actors, conversations, messages, obligations, runs, tasks, wakes } from "../db/schema.ts";
 import {
   ConversationArchivedError,
   ConversationNotFoundError,
@@ -99,7 +99,7 @@ import {
 import { appendMessage } from "../messages/appendMessage.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
-import { DEFAULT_WAKE_DEPTH_LIMIT, handledSeq, SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT, SELF_WAKE, taskWakeDepthLimit, WAKES_ASSIGNEE } from "../runs/wake.ts";
 
 export interface WakeLimits {
   /** How many hops agents may wake agents by what they say; a wake, like a change to a Task, may go four times as far. */
@@ -561,19 +561,15 @@ export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<str
   return wake.conversationId;
 }
 
-/** True when an earlier return of this wake is posted and not yet given to the agent, nor read by it. */
+/** True when an earlier return of this wake is posted and the agent still owes it a turn (obligations/owed.ts). */
 async function notYetGiven(tx: DbTx, wake: typeof wakes.$inferSelect): Promise<boolean> {
   const [waiting] = await tx
     .select({ id: messages.id })
     .from(messages)
-    .leftJoin(
-      readStates,
-      and(eq(readStates.actorId, wake.agentId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, wake.conversationId)),
-    )
+    .innerJoin(obligations, and(eq(obligations.causeId, messages.id), eq(obligations.debtorId, wake.agentId), isNull(obligations.settledAt)))
     .where(
       and(
         eq(messages.conversationId, wake.conversationId),
-        gt(messages.convSeq, handledSeq),
         sql`${messages.metadata} @> ${JSON.stringify({ ...about(wake.wakeNumber), ...SELF_WAKE })}::jsonb`,
       ),
     )

@@ -132,8 +132,6 @@ async function runServer(): Promise<void> {
   const freshAfterMinutes = positiveInteger("PIER_FRESH_SESSION_AFTER_MINUTES");
   const freshMinContextTokens = positiveInteger("PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS");
   const orchestrator: Partial<OrchestratorConfig> = {
-    // Only this server, not tests, compares who owes a response with the wake rules (T-1136): log lines, nothing else.
-    compareObligations: true,
     ...(leaseSeconds === undefined ? {} : { leaseMs: leaseSeconds * 1_000 }),
     ...(wakeDepthLimit === undefined ? {} : { wakeDepthLimit }),
     freshSession: {

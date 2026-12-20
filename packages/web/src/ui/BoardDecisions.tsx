@@ -14,6 +14,7 @@ import { waitAge } from "../tasks/liveLabels.ts";
 import { linkNamedPullRequests, requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { ICON_BUTTON_SM, LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { BoardDecisionSources } from "./BoardDecisionSources.tsx";
+import { DecisionDiscuss } from "./DiscussRequest.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
@@ -81,7 +82,7 @@ function TaskDecision({ task, children }: { readonly task: TaskDto; readonly chi
   const { me } = useSession();
   const direct = useMemo(() => requestSources(task, me.handle), [task, me.handle]);
   const hasMaterial = direct.some(({ kind }) => kind !== "pr");
-  const request = <div className="request-prose decision-note"><Markdown text={linkNamedPullRequests(task.waiting_note ?? "")} deferMedia tldr /></div>;
+  const request = <div className="request-prose decision-note"><Markdown chat text={linkNamedPullRequests(task.waiting_note ?? "")} tldr /></div>;
   const kind = task.waiting_action?.kind;
   const review = reviewedOnTaskPage(task) || kind === "pause_runner" || kind === "resume_runner";
   return (
@@ -103,6 +104,7 @@ function TaskDecision({ task, children }: { readonly task: TaskDto; readonly chi
           ) : (
             <Reply task={task} />
           )}
+          <DecisionDiscuss task={task} />
         </div>
         {children}
       </div>

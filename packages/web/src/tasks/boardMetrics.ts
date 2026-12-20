@@ -1,10 +1,10 @@
 /**
- * The few numbers the Board shows the owner above its work (T-1192), each one a reason to act: what waits on them and
- * for how long, what they were asked today and how long it waited, what got done, and what it cost. Every figure is
- * read from what the page already asks the server for: the Board's own Tasks and requests, the seven days of
- * `GET /api/tasks/day/trends`, and the seven days of `GET /api/usage`. Days are calendar days in the
- * page's display time zone; "before" averages the six whole days before today, so a morning is not held against a
- * day's full count.
+ * The few numbers the Board shows the owner beside its work (T-1192, T-1336), each one a reason to act: what waits on
+ * them and for how long (by the list of it), what they were asked today and how long it waited, what got done, and what
+ * it cost. Every figure is read from what the page already asks the server for: the Board's own Tasks and requests, the
+ * seven days of `GET /api/tasks/day/trends`, and the seven days of `GET /api/usage`. Days are calendar days in the page's
+ * display time zone; "before" averages the six whole days before today, so a morning is not held against a day's full
+ * count.
  */
 import type { InboxRequest, TaskDto, TaskTrendsResponse, UsageSummaryDto, WorkspaceUsageResponse } from "@pier/shared/protocol";
 
