@@ -9,7 +9,7 @@
  * `?origin_message_id=` finds nothing (listTasks.ts), and its session's `<pier-task>` block leaves the message out.
  * Any other Home is refused, since what the Task projects into a private conversation would reach whoever joins it.
  */
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { OUTCOME_LABEL, TASK_REVIEW_LABEL, taskRef, type CreateTaskBody } from "@pier/shared/protocol";
 
@@ -44,11 +44,33 @@ import type { TaskChange } from "./updateTask.ts";
  * that decides who sees the conversation the Run is in. With none of them, or
  * with `home: null`, every actor sees the Task.
  *
+ * Lock order: the caller's Run, then the creation key (if given), before any Doc, dependency or conversation
+ * locks. The message key index is unique only within a conversation. Two creates would make separate workrooms,
+ * so they must agree on the first event for this creator and key before either starts making a workroom.
+ *
  * A Task made from a message says so where that message is, with its number
  * (projection.ts): whoever made it need not announce it there.
  */
-export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody): Promise<TaskChange> {
+export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody): Promise<TaskChange & { readonly replayed?: true }> {
   const run = creator.run === undefined ? undefined : await holdRunLive(tx, creator.run.id);
+
+  const key = body.idempotency_key;
+  if (key !== undefined) {
+    await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${`task-key:${creator.id}:${key}`}, 0))`);
+    const [earlier] = await tx
+      .select({ id: tasks.id })
+      .from(tasks)
+      .innerJoin(messages, and(eq(messages.conversationId, tasks.workroomConversationId), eq(messages.convSeq, 1)))
+      .where(and(
+        eq(tasks.createdBy, creator.id),
+        eq(messages.senderId, creator.id),
+        eq(messages.kind, "event"),
+        sql`${messages.metadata} ->> 'task_creation_key' = ${key}`,
+      ));
+    if (earlier !== undefined) {
+      return { task: await getTask(tx, creator.id, earlier.id), replayed: true, unblockedWorkroomIds: [] };
+    }
+  }
 
   const origin = body.from_message === undefined ? undefined : await originOf(tx, creator.id, body.from_message);
   const source = body.from_doc === undefined ? undefined : await docSourceOf(tx, creator.id, body.from_doc.doc);
@@ -152,7 +174,8 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
       inherited === undefined ? "" : `\n${OUTCOME_LABEL}=${inherited.value} comes from ${inherited.from}, the Task of the session that made it.`
     }${source === undefined ? "" : `\n${fromDocLine(source.ref, labels[OUTCOME_LABEL] === source.ref, appended?.doc.version)}`}`,
     // Being given a Task is what its assignee has to hear of first.
-    metadata: WAKES_ASSIGNEE,
+    // Keep create keys out of the workroom's send keys. A later chat message may use the same key there.
+    metadata: key === undefined ? WAKES_ASSIGNEE : { ...WAKES_ASSIGNEE, task_creation_key: key },
     wakeDepth,
     // The workroom's record of what happened to the Task. Nobody has to have read it.
     countsUnread: false,

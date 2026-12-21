@@ -5,7 +5,6 @@ const STORAGE_KEY = "pier.sidebarWidth";
 /** Constrain only the displayed width so the preferred width survives a narrow window. */
 export function sidebarSize(workspace: number, preferred?: number) {
   const max = Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, Math.floor(workspace / 3)));
-  // At 1024px the default leaves room for the kept chat beside the floating Task panel.
   const automatic = Math.max(240, Math.min(288, Math.round(workspace / 4)));
   const width = Math.max(MIN_SIDEBAR_WIDTH, Math.min(max, Math.round(preferred ?? automatic)));
   return { width, max };

@@ -8,6 +8,7 @@ import {
   useState,
   type ChangeEvent,
   type KeyboardEvent,
+  type MouseEvent,
   type ReactNode,
   type RefObject,
   type SyntheticEvent,
@@ -23,13 +24,14 @@ import {
   insertCompletion,
   matchActors,
   matchChannels,
+  offlineAgents,
   type CompletionKind,
   type CompletionQuery,
 } from "../messages/mention.ts";
 import { computeMentionListMaxHeightPx } from "../pwa/viewport.ts";
 import { AgentTag, Avatar, ChannelIcon, CHIP, TONE } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { useActorsIn, useChannels, useKeyboardViewport, useSession } from "./session.ts";
+import { useActorsIn, useChannels, useKeyboardViewport, useRunners, useSession } from "./session.ts";
 
 type Field = HTMLTextAreaElement | HTMLInputElement;
 
@@ -71,7 +73,7 @@ export function useMentions(
   setText: (text: string) => void,
   readOnly: boolean,
 ): Mentions {
-  const { me } = useSession();
+  const { me, canSend } = useSession();
   const keyboardViewport = useKeyboardViewport();
   const listId = useId();
   const [caret, setCaret] = useState<{ start: number; end: number }>();
@@ -103,20 +105,20 @@ export function useMentions(
   const everyone = isMention ? everyoneOption(completion.query, others, me) : undefined;
   const actorOffset = everyone?.first === true ? 1 : 0;
   const everyoneIndex = everyone === undefined ? undefined : everyone.first ? 0 : actorMatches.length;
-  const channelMatches = useMemo(
-    () => (completion?.kind === "channel" ? matchChannels(channels ?? [], completion.query) : []),
-    [channels, completion],
-  );
+  const channelMatches = isChannel ? matchChannels(channels ?? [], completion.query) : [];
   const matchCount = isChannel ? channelMatches.length : actorMatches.length + (everyone === undefined ? 0 : 1);
   const isDismissed =
     completion !== undefined && dismissed?.kind === completion.kind && dismissed.start === completion.start;
   const open = !readOnly && completion !== undefined && !isDismissed && matchCount > 0;
+  // As in the agent details pane, one computer list covers all the agents. Never show a stale result on reopening.
+  const canList = me.kind === "human" ? me.role === "owner" : me.role === "admin";
+  const showComputers = open && canSend && canList && actorMatches.some((actor) => actor.kind === "agent");
+  const computers = useRunners({ enabled: showComputers, poll: false });
+  const runners = showComputers && computers.isSuccess && !computers.isFetching ? computers.data.runners : undefined;
+  const offline = useMemo(() => offlineAgents(runners), [runners]);
   const queryKey = completion === undefined ? "" : `${completion.kind}:${completion.start}:${completion.query}`;
   const chosen = active?.query === queryKey ? Math.min(active.index, matchCount - 1) : 0;
-  const sections = useMemo(
-    () => (open && isMention ? buildMentionSections(actorMatches, channel, actorOffset) : []),
-    [open, isMention, actorMatches, channel, actorOffset],
-  );
+  const sections = open && isMention ? buildMentionSections(actorMatches, channel, actorOffset) : [];
 
   const outside = completion === undefined;
   useEffect(() => {
@@ -191,21 +193,24 @@ export function useMentions(
 
   const optionId = (index: number): string => `${listId}-${index}`;
 
+  function optionProps(index: number, value: string) {
+    return {
+      id: optionId(index),
+      role: "option",
+      "aria-selected": index === chosen,
+      // Keep the focus, and with it the caret, in the field.
+      onMouseDown: (event: MouseEvent<HTMLLIElement>) => event.preventDefault(),
+      onClick: () => pick(value),
+      onMouseEnter: () => setActive({ query: queryKey, index }),
+    };
+  }
+
   const everyoneRow =
     everyone === undefined || everyoneIndex === undefined ? null : (
       <li
         key={MENTION_ALL}
-        id={optionId(everyoneIndex)}
-        role="option"
-        aria-selected={everyoneIndex === chosen}
+        {...optionProps(everyoneIndex, MENTION_ALL)}
         data-mention-all={everyone.count}
-        // Keep the focus, and with it the caret, in the field.
-        onMouseDown={(event) => event.preventDefault()}
-        onClick={() => pick(MENTION_ALL)}
-        onMouseEnter={() => setActive({ query: queryKey, index: everyoneIndex })}
-        className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm ${
-          everyoneIndex === chosen ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/50"
-        } ${everyone.first ? "" : "mt-1 border-t border-ink-100 pt-2 dark:border-ink-800"}`}
       >
         <span className="min-w-0 flex-1 truncate">
           <span className="font-medium">@{MENTION_ALL}</span>
@@ -277,7 +282,7 @@ export function useMentions(
         aria-label={isChannel ? "Channel" : "Mention"}
         data-completion-kind={open ? completion.kind : undefined}
         hidden={!open}
-        className="absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900"
+        className="@container absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900"
       >
         {open &&
           isChannel &&
@@ -285,22 +290,8 @@ export function useMentions(
             const name = channelCompletionName(entry);
             if (name === undefined) return null;
             const kind = entry.kind === "private" ? "private" : "channel";
-            const selected = index === chosen;
             return (
-              <li
-                key={entry.id}
-                id={optionId(index)}
-                role="option"
-                aria-selected={selected}
-                data-channel-option={name}
-                // Keep the focus, and with it the caret, in the field.
-                onMouseDown={(event) => event.preventDefault()}
-                onClick={() => pick(name)}
-                onMouseEnter={() => setActive({ query: queryKey, index })}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm ${
-                  selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-800/50"
-                }`}
-              >
+              <li key={entry.id} {...optionProps(index, name)} data-channel-option={name}>
                 <ChannelIcon kind={kind} className="size-4 shrink-0 text-ink-400 dark:text-ink-500" />
                 <span className="min-w-0 flex-1 truncate font-medium">{name}</span>
                 {kind === "private" && <span className="sr-only"> (private channel)</span>}
@@ -332,45 +323,45 @@ export function useMentions(
               )}
               {section.options.map((item) => {
                 const { actor, index, outside: outsideChannel, badge } = item;
-                const selected = index === chosen;
-                const rowStyle = outsideChannel
-                  ? selected
-                    ? "mt-0.5 bg-amber-100/85 ring-1 ring-amber-500/35 ring-inset dark:bg-amber-900/45 dark:ring-amber-400/35"
-                    : "mt-0.5 bg-amber-50/55 ring-1 ring-amber-500/15 ring-inset hover:bg-amber-100/50 dark:bg-amber-950/25 dark:ring-amber-400/15 dark:hover:bg-amber-950/40"
-                  : selected
-                    ? "bg-ink-100 dark:bg-ink-800"
-                    : "hover:bg-ink-50 dark:hover:bg-ink-800/50";
+                const agent = actor.kind === "agent";
+                const description = agent ? actor.description?.trim() : undefined;
                 return (
                   <li
                     key={actor.id}
-                    id={optionId(index)}
-                    role="option"
-                    aria-selected={selected}
+                    {...optionProps(index, actor.handle)}
                     data-mention-outside={outsideChannel ? "true" : undefined}
-                    // Keep the focus, and with it the caret, in the field.
-                    onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => pick(actor.handle)}
-                    onMouseEnter={() => setActive({ query: queryKey, index })}
-                    className={`flex cursor-pointer items-center gap-2 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm ${rowStyle}`}
                   >
                     <span className={outsideChannel ? "shrink-0 opacity-80" : "shrink-0"}>
-                      <Avatar handle={actor.handle} agent={actor.kind === "agent"} size="small" seed={actor.avatar_seed} />
+                      <Avatar handle={actor.handle} agent={agent} size="small" seed={actor.avatar_seed} />
                     </span>
-                    <span className="min-w-0 flex-1 truncate">
-                      <span className="font-medium">@{actor.handle}</span>
-                      {actor.display_name !== actor.handle && (
-                        <span className="ml-1.5 text-ink-500 dark:text-ink-400">{actor.display_name}</span>
-                      )}
-                    </span>
-                    {badge !== undefined && (
-                      <span
-                        data-mention-side-effect={badge.tone}
-                        className={`${CHIP} shrink-0 ${badge.tone === "amber" ? TONE.amber : TONE.neutral}`}
-                      >
-                        {badge.text}
+                    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-0.5">
+                      <span className="max-w-full truncate @xl:max-w-2/5 @xl:min-w-32">
+                        <span className="font-medium">@{actor.handle}</span>
+                        {actor.display_name !== actor.handle && (
+                          <span className="text-ink-500 dark:text-ink-400"> {actor.display_name}</span>
+                        )}
                       </span>
-                    )}
-                    {actor.kind === "agent" && <AgentTag />}
+                      {description && (
+                        <span
+                          title={description}
+                          className="order-last basis-full truncate text-[13px] text-ink-600 @xl:order-none @xl:flex-1 dark:text-ink-300"
+                        >
+                          {description}
+                        </span>
+                      )}
+                      {agent && offline.has(actor.handle) && (
+                        <span className={`${CHIP} ${TONE.neutral}`}>Computer offline</span>
+                      )}
+                      {badge !== undefined && (
+                        <span
+                          data-mention-side-effect={badge.tone}
+                          className={`${CHIP} ml-auto ${badge.tone === "amber" ? TONE.amber : TONE.neutral}`}
+                        >
+                          {badge.text}
+                        </span>
+                      )}
+                      {agent && (description ? <span className="sr-only">agent</span> : <AgentTag />)}
+                    </span>
                   </li>
                 );
               })}

@@ -1,4 +1,4 @@
-import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pier/shared/protocol";
 
@@ -6,17 +6,18 @@ import { enterKeyAction } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { answerButtonLabel, answersOnTap } from "../tasks/questionCard.ts";
-import { foldsOnPhone, offeredOptions, reviewedOnTaskPage } from "../tasks/waitingOptions.ts";
+import { approvesImmediately, createRequestClickGuard } from "../tasks/approval.ts";
+import { foldsOnPhone, offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import { DANGER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { QuestionCardForm } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
-import { useDiscussElsewhere } from "./DiscussRequest.tsx";
+import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
 import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
+import { SetPinnedRequest } from "./TaskUpdates.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
-import { PublishDocsReview } from "./PublishDocsReview.tsx";
 import { WhoText } from "./Who.tsx";
 
 const BOX = "rounded-lg px-3.5 py-3 ring-1 ring-inset";
@@ -29,11 +30,11 @@ const REPLY_PLACEHOLDER: Record<TaskReplyChoice, string> = {
   answer: "Your answer resumes the Task.",
   approve: "A note for the agent, such as a condition (optional)",
   decline: "Why not, or what to do instead (optional)",
-  discuss: "What to ask or change first. Nothing is approved; the agent replies and can ask again.",
+  discuss: "What should the agent check or change?",
 };
 /** Written after "Other…" next to ready options to approve or decline: the decision is chosen with the note. */
 const EITHER_DECISION_PLACEHOLDER = "Add a note, then approve or decline.";
-const REPLY_SUBMIT: Record<TaskReplyChoice, string> = { answer: "Answer", approve: "Approve", decline: "Decline", discuss: "Send, not approved" };
+const REPLY_SUBMIT: Record<TaskReplyChoice, string> = { answer: "Answer", approve: "Approve", decline: "Decline", discuss: "Send back" };
 const REPLY_LABEL: Record<TaskReplyChoice, string> = {
   answer: "Answer",
   approve: "Note with the approval",
@@ -99,25 +100,31 @@ function TaskDecisionForm({
         aria-label={either ? "Note with the decision" : REPLY_LABEL[deciding]}
         className={`${FIELD} w-full resize-y`}
       />
-      <div className="mt-2 flex gap-1.5">
+      {deciding === "discuss" && (
+        <p className="mt-1 text-xs text-ink-600 dark:text-ink-300">
+          Sending this closes the request without approval. The agent can ask again.
+        </p>
+      )}
+      <div className="mt-2 flex flex-wrap gap-1.5">
         {either ? (
           <>
-            <button type="button" className={PRIMARY_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("approve")}>
+            <button type="button" data-send-decision className={PRIMARY_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("approve")}>
               <Icon name="check" />
               Approve
             </button>
-            <button type="button" className={DANGER_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
+            <button type="button" data-send-decision className={DANGER_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
               <Icon name="close" />
               Decline
             </button>
-            <button type="button" className={OUTLINE_BUTTON} disabled={!canSubmit || note.trim() === ""} onClick={() => onSubmit("discuss")}>
+            <button type="button" data-send-decision className={OUTLINE_BUTTON} disabled={!canSubmit || note.trim() === ""} onClick={() => onSubmit("discuss")}>
               <Icon name="thread" />
-              Discuss first
+              Send back for discussion
             </button>
           </>
         ) : (
           <button
             type="button"
+            data-send-decision
             className={deciding === "decline" ? DANGER_BUTTON : PRIMARY_BUTTON}
             disabled={!canSubmit}
             onClick={() => onSubmit(deciding)}
@@ -131,6 +138,25 @@ function TaskDecisionForm({
       </div>
     </div>
   );
+}
+
+/** Capture before any reply button, including a preset or the next card's button under the pointer. */
+export function useRequestGuard(key: string) {
+  const [allow] = useState(createRequestClickGuard);
+  return {
+    onClickCapture(event: MouseEvent) {
+      // A fast tap on Continue reply or a navigation button cannot send anything.
+      const sends = event.target instanceof Element &&
+        !!event.target.closest("[data-send-decision], [data-waiting-option], [data-question-option], [data-request-option]");
+      if (!allow(key, event, sends)) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+    },
+    onKeyDownCapture(event: KeyboardEvent) {
+      if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault();
+    },
+  };
 }
 
 export function TaskWaitingBox({
@@ -170,8 +196,7 @@ export function TaskWaitingBox({
   const hasDecisionControls = mayDecide || answerable;
   const toggled = toggledFor !== null && toggledFor === request;
   const options = offeredOptions(task, { answerable, mayDecide });
-  // A request to publish Docs: its own review takes the place of every other way to decide.
-  const reviewHere = mayDecide && reviewedOnTaskPage(task);
+  const immediate = mayDecide && approvesImmediately(task, note);
   // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
   const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
   const asksQuestions = questions.length > 0;
@@ -181,7 +206,7 @@ export function TaskWaitingBox({
   // On a phone a long request opens folded, so the Task's own conversation stays in view (T-711).
   // Long as written, even where ready answers have it shown whole.
   const long = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole: false }).hasMore, [task.waiting_note]);
-  const folds = phone && hasDecisionControls && !reviewHere && foldsOnPhone({ long, questions: questions.length, options });
+  const folds = phone && hasDecisionControls && foldsOnPhone({ long, questions: questions.length, options });
   // Choosing a reply opens a folded card; "Show less" folds it again, the reply kept, until it is opened again.
   if (deciding !== seenDeciding) {
     setSeenDeciding(deciding);
@@ -189,16 +214,30 @@ export function TaskWaitingBox({
   }
   const expanded = folds ? toggled : hasDecisionControls ? !toggled : toggled;
   const folded = folds && !expanded;
+  const guard = useRequestGuard(JSON.stringify([task.ref, request, folded, deciding]));
   const heading = waitingHeading(task);
   const shownText = expanded ? prompt.full : prompt.headline;
   const board = variant === "board";
   const controlsOnly = board || variant === "dock";
   const isBanner = variant === "banner" || phone;
+  const setPinned = useContext(SetPinnedRequest);
+  useLayoutEffect(() => {
+    if (!setPinned || controlsOnly || !hasDecisionControls || folded || !task.waiting_event_id ||
+        !shownText || shownText !== prompt.full) return;
+    setPinned({ id: task.waiting_event_id, text: shownText });
+    return () => setPinned(undefined);
+  }, [setPinned, controlsOnly, hasDecisionControls, folded, task.waiting_event_id, shownText, prompt.full]);
   // On the Task's page the message box below already asks a follow-up; taking the request to its Home is one tap here.
   const elsewhere = useDiscussElsewhere(task);
   const discussHere = (variant === "card" || isBanner) && hasDecisionControls && elsewhere !== undefined;
   const discussButton = discussHere && (
-    <button type="button" className={`${QUIET_BUTTON} ml-auto`} disabled={busy} onClick={elsewhere.open}>
+    <button
+      type="button"
+      className={`${QUIET_BUTTON} ml-auto`}
+      disabled={busy}
+      onClick={elsewhere.open}
+      title="Open a draft in the conversation and keep this request open."
+    >
       <Icon name={elsewhere.icon} className="size-3.5" />
       {elsewhere.label}
     </button>
@@ -291,7 +330,7 @@ export function TaskWaitingBox({
           <Markdown chat text={shownText} tldr />
         </div>
       )}
-      {board && deciding === undefined && (options.length > 0 || answersOnTap(questions)) && (
+      {board && deciding === undefined && !(mayDecide && note !== "") && (options.length > 0 || answersOnTap(questions)) && (
         <p className="mb-1.5 text-xs text-ink-500 dark:text-ink-400">
           {mayDecide ? "Preset decisions take effect immediately." : "Preset replies send immediately."}
         </p>
@@ -299,9 +338,7 @@ export function TaskWaitingBox({
       {asksQuestions && deciding === undefined && (
         <QuestionCardForm stacked={board} task={task} questions={questions} answerable={answerable} disabled={busy} onAnswerInWords={() => setDeciding("answer")} />
       )}
-      {reviewHere && deciding !== "discuss" ? (
-        <PublishDocsReview task={task} mayDecide onDiscuss={() => setDeciding("discuss")} />
-      ) : deciding !== undefined ? (
+      {deciding !== undefined ? (
         <div className="mt-2.5">
           <TaskDecisionForm
             deciding={deciding}
@@ -347,23 +384,36 @@ export function TaskWaitingBox({
             )}
             {mayDecide && options.length === 0 && (
               <>
+                {immediate && (
+                  <button
+                    key="approve-now"
+                    data-send-decision
+                    type="button"
+                    className={PRIMARY_BUTTON}
+                    disabled={busy}
+                    onClick={() => onSubmitDecision("approve")}
+                  >
+                    Approve
+                  </button>
+                )}
                 <button
+                  key="review-approval"
                   ref={(node) => {
                     decisionButtonRefs.current.approve = node;
                   }}
                   type="button"
-                  className={isBanner ? `${PRIMARY_BUTTON} px-2.5 py-1 text-xs` : PRIMARY_BUTTON}
+                  className={immediate ? QUIET_BUTTON : PRIMARY_BUTTON}
                   disabled={busy}
                   onClick={() => setDeciding("approve")}
                 >
-                  Approve…
+                  {immediate ? "With note…" : "Approve…"}
                 </button>
                 <button
                   ref={(node) => {
                     decisionButtonRefs.current.decline = node;
                   }}
                   type="button"
-                  className={isBanner ? `${OUTLINE_BUTTON} px-2.5 py-1 text-xs` : OUTLINE_BUTTON}
+                  className={OUTLINE_BUTTON}
                   disabled={busy}
                   onClick={() => setDeciding("decline")}
                 >
@@ -374,11 +424,12 @@ export function TaskWaitingBox({
                     decisionButtonRefs.current.discuss = node;
                   }}
                   type="button"
-                  className={isBanner ? `${QUIET_BUTTON} px-2.5 py-1 text-xs` : QUIET_BUTTON}
+                  className={QUIET_BUTTON}
                   disabled={busy}
+                  title="Send the request back to the agent without approving it."
                   onClick={() => setDeciding("discuss")}
                 >
-                  Discuss first…
+                  Send back for discussion…
                 </button>
               </>
             )}
@@ -401,6 +452,8 @@ export function TaskWaitingBox({
 
   return (
     <div
+      key={request}
+      {...guard}
       data-task-waiting={task.ref}
       data-folded={folds ? String(folded) : undefined}
       className={
@@ -426,6 +479,7 @@ export function TaskWaitingBox({
         <>
           {head}
           {body}
+          {variant === "dock" && <DecisionDiscuss key={request} task={task} />}
         </>
       )}
     </div>

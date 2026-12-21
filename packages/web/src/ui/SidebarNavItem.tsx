@@ -1,3 +1,4 @@
+import type { MouseEventHandler } from "react";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { ActionBadge, Icon, UnreadBadge, type Unread } from "./bits.tsx";
 
@@ -20,12 +21,13 @@ interface NavItemProps {
   readonly sigil: "thread" | "board" | "docs" | "saved" | "search";
   readonly label: string;
   readonly action?: SidebarActionIndicator | undefined;
+  readonly onClick?: MouseEventHandler<HTMLAnchorElement>;
   /** Instead of `action`: an unread count, red when it mentions the reader (Threads). */
   readonly unread?: Unread | undefined;
 }
 
 /** A place at the top of the sidebar: Threads, Board, Docs, Saved, Search. */
-export function NavItem({ href, open, sigil, label, action, unread }: NavItemProps) {
+export function NavItem({ href, open, sigil, label, action, onClick, unread }: NavItemProps) {
   const hasAttention = action?.kind === "count" || (unread?.count ?? 0) > 0;
   const compact = sigil !== "board" && sigil !== "thread";
   const style = compact
@@ -34,7 +36,7 @@ export function NavItem({ href, open, sigil, label, action, unread }: NavItemPro
   return (
     <li>
       <a
-        href={href} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
+        href={href} onClick={onClick} data-sidebar-row="" data-sidebar-open={open || undefined} data-sidebar-unread={hasAttention || undefined}
         aria-current={open ? "page" : undefined}
         className={`group flex min-h-8 items-center rounded-[7px] transition-colors ${style} ${rowTone(open, hasAttention)}`}
       >
@@ -43,7 +45,7 @@ export function NavItem({ href, open, sigil, label, action, unread }: NavItemPro
           {compact && <ActionBadge indicator={action} />}
         </span>
         <span>{label}</span>
-        {!compact && <ActionBadge indicator={action} suffix="for you" />}
+        {!compact && <ActionBadge indicator={action} label="Decisions" />}
         {unread !== undefined && <UnreadBadge unread={unread} className="ml-auto" sidebar />}
       </a>
     </li>

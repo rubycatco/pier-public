@@ -287,13 +287,14 @@ export function codexReviewsOf(head: string, comments: readonly ReviewNode[], re
 interface DetailNode {
   readonly number?: number;
   readonly headRefOid?: string;
+  readonly isDraft?: boolean;
   readonly commits?: { readonly nodes?: readonly { readonly commit?: { readonly oid?: string; readonly statusCheckRollup?: Rollup | null } }[] };
   readonly comments?: { readonly nodes?: readonly (ReviewNode & FeedbackNode)[] };
   readonly reviews?: { readonly nodes?: readonly ReviewNode[] };
   readonly people?: { readonly nodes?: readonly FeedbackNode[] };
 }
 
-const DETAIL_FIELDS = `number headRefOid
+const DETAIL_FIELDS = `number headRefOid isDraft
   commits(last: 1) { nodes { commit { oid statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage }
     nodes { kind: __typename ... on CheckRun { databaseId name status conclusion checkSuite { app { slug } workflowRun { workflow { databaseId } } } } ... on StatusContext { context state } } } } } } }
   reviews(last: 100) { nodes { author { login } body } }
@@ -301,7 +302,9 @@ const DETAIL_FIELDS = `number headRefOid
 
 /**
  * What is read of an open pull request's head: the commit it was at when read, its checks and Codex's reviews; and
- * the owner's comments and reviews on it since `since` (prFeedback.ts).
+ * the owner's comments and reviews on it since `since` (prFeedback.ts). A draft's checks are left out: a repository
+ * may skip its jobs on drafts, as Pier's own does to spare CI (T-1391), and skipped jobs would read as passed. Its
+ * checks are said once it is marked ready and they have run.
  */
 type Details = Pick<PrStatusDto, "checks" | "reviews" | "feedback"> & { readonly head: string };
 
@@ -324,8 +327,8 @@ async function detailsOf(exec: Exec, cwd: string, repo: string, numbers: readonl
       const head = node?.headRefOid?.toLowerCase();
       if (node === undefined || node === null || head === undefined) return;
       const last = node.commits?.nodes?.[0]?.commit;
-      // The checks of another commit than the head say nothing of it.
-      const checks = last?.oid?.toLowerCase() === head ? checksOf(last.statusCheckRollup) : undefined;
+      // The checks of another commit than the head say nothing of it, nor do a draft's.
+      const checks = node.isDraft !== true && last?.oid?.toLowerCase() === head ? checksOf(last.statusCheckRollup) : undefined;
       const reviews = codexReviewsOf(head, node.comments?.nodes ?? [], node.reviews?.nodes ?? []);
       const feedback = feedbackOf(node.comments?.nodes ?? [], node.people?.nodes ?? [], since);
       details.set(number, {

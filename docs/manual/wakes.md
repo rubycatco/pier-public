@@ -32,7 +32,7 @@ pier wake --at 2027-01-12T06:30Z "start on the brief (T-42:2): pier read T-42 fi
 
 Pier watches the pull requests of a Task you have: the daemon holding its worktree reads them with `gh` every 2 minutes, or within seconds when the owner set up a GitHub App that tells Pier something changed. Once the Task's workroom says "Pier server watches owner/repo#n", you are woken there, once each, when:
 
-- the checks on its latest commit have all finished: passed, or which failed. Run again on the same commit, they come again each time they turn, passing after a failure or failing after a pass. A pass counts only the checks GitHub listed at the time, and comes again when more are listed later and pass too: before merging, make sure the required ones are among them;
+- the checks on its latest commit have all finished, unless it is a draft: passed, or which failed. Run again on the same commit, they come again each time they turn, passing after a failure or failing after a pass. A pass counts only the checks GitHub listed at the time, and comes again when more are listed later and pass too: before merging, make sure the required ones are among them;
 - Codex's code review or security review of that commit has ended, and whether it found something;
 - the owner comments on it or submits a review there, with the same GitHub account the daemon's `gh` uses: their words come quoted, with a link, once each (an edit does not bring them again);
 - it is merged (then close the Task with `pier task done`) or closed. If it is reopened, the workroom says it is watched again.

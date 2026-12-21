@@ -73,31 +73,6 @@ const page = (conversation: ReadMessagesResponse["conversation"], messages: Mess
 });
 const DEV = { id: "11111111-1111-4111-8111-111111111111", kind: "channel", name: "dev", target: "#dev" } as const;
 
-describe("what blocked a request to publish Docs (T-684)", () => {
-  it("lists each blocked Doc's findings under the record, the draft's text in the quote gutter", () => {
-    const record = message(7, {
-      kind: "event",
-      content: "declined: Publish 2 Docs",
-      publish_blocks: [
-        {
-          ref: "D-12",
-          position: 2,
-          draft_revision: 3,
-          findings: [{ severity: "block", rule: "private_excerpt", field: "content", line: 108, excerpt: "pnpm build", message: "Rewrite as a public summary." }],
-        },
-      ],
-    });
-    expect(formatMessages(page(DEV, [record])).split("\n").slice(2)).toEqual([
-      "[7] @luo (event)  2026-12-06 13:42 UTC",
-      "  │ declined: Publish 2 Docs",
-      "  └ What preflight blocked as the owner saw it, shown only to you, the agent that asked:",
-      "  D-12 (Doc 2 of the request, draft revision 3)",
-      "    private_excerpt, content line 108: Rewrite as a public summary.",
-      "      │ pnpm build",
-    ]);
-  });
-});
-
 describe("threads in what pier prints", () => {
   it("says under a channel's message how many replies its thread has, and how to read them", () => {
     expect(formatMessages(page(DEV, [message(1, { thread_replies: 3 }), message(2, { thread_replies: 1 }), message(3)]))).toBe(

@@ -6,10 +6,10 @@ import {
   byPanel,
   discussingSentence,
   discussionsBySeq,
-  discussStartedNote,
-  discussTarget,
   joinNames,
+  livePanelHeading,
   livePanelRunsIn,
+  panelRunName,
   panelRuntimeName,
   stopNote,
 } from "./livePanels.ts";
@@ -48,19 +48,6 @@ describe("joinNames", () => {
   });
 });
 
-describe("discussTarget", () => {
-  it("is the message under a channel for a chat message", () => {
-    expect(discussTarget("#general", { kind: "chat", conv_seq: 12 })).toBe("#general:12");
-  });
-
-  it("offers nothing for events, threads, direct conversations or an unknown channel", () => {
-    expect(discussTarget("#general", { kind: "event", conv_seq: 12 })).toBeUndefined();
-    expect(discussTarget("#general:12", { kind: "chat", conv_seq: 3 })).toBeUndefined();
-    expect(discussTarget("@ada", { kind: "chat", conv_seq: 3 })).toBeUndefined();
-    expect(discussTarget(undefined, { kind: "chat", conv_seq: 3 })).toBeUndefined();
-  });
-});
-
 describe("livePanelRunsIn", () => {
   it("keeps the runs of one conversation and kind, oldest first", () => {
     const runs = [
@@ -88,6 +75,16 @@ describe("byPanel", () => {
 });
 
 describe("stopNote", () => {
+  it("calls a consult a consult in the list, live row and both stop confirmations", () => {
+    const one = live("a", "codex", "T-4", { kind: "consult" });
+    const two = live("b", "claude", "T-4", { kind: "consult" });
+    expect(livePanelHeading([one, two])).toBe("Consults");
+    expect(livePanelHeading([{ kind: "review" }, two, one])).toBe("Consults and reviews");
+    expect(panelRunName(one)).toBe("Consult");
+    expect(stopNote(one, [one])).toContain("ends the consult");
+    expect(stopNote(one, [one, two])).toContain("Claude goes on with the consult");
+  });
+
   it("says the review or discussion ends when no other model of it is at work", () => {
     const review = live("codex-r", "codex", "T-4", { panel_id: "r", kind: "review" });
     const other = live("claude-d", "claude", "#general:12", { panel_id: "d" });
@@ -132,25 +129,5 @@ describe("discussionsBySeq", () => {
   it("is empty outside a channel", () => {
     expect(discussionsBySeq(undefined, [live("a", "claude", "#general:12")]).size).toBe(0);
     expect(discussionsBySeq("@ada", [live("a", "claude", "@ada:12")]).size).toBe(0);
-  });
-});
-
-describe("discussStartedNote", () => {
-  it("says both models answer blind", () => {
-    expect(
-      discussStartedNote([
-        { runtime: "claude", status: "running" },
-        { runtime: "codex", status: "running" },
-      ]),
-    ).toBe("Claude and Codex answer without seeing each other; one card with their answers lands in the thread.");
-  });
-
-  it("says which model cannot answer and why", () => {
-    expect(
-      discussStartedNote([
-        { runtime: "claude", status: "running" },
-        { runtime: "codex", status: "unavailable", reason: "Codex is at its usage limit until 14:00." },
-      ]),
-    ).toBe("Claude answers alone; its card lands in the thread. Codex is unavailable: Codex is at its usage limit until 14:00.");
   });
 });

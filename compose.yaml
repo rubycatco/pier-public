@@ -6,7 +6,7 @@
 #   docker compose run --rm pier bootstrap --owner <your-handle> --no-agent   # once
 #   docker compose run --rm pier password <your-handle>                       # to sign in to the web page
 #
-# Then add this computer, and agents on it, under Manage in the web page.
+# Add this computer under Computers, then its agents under Manage in the web page.
 #
 # For an HTTPS address of its own, on a host you can reach from a phone, add compose.https.yaml.
 # For development, deploy/docker-compose.yml starts Postgres alone.
@@ -41,7 +41,7 @@ services:
         condition: service_healthy
 
   pier:
-    # The server, and the runner package Manage offers under Add a computer, built from the commit checked out
+    # The server, and the runner package Computers offers under Add a computer, built from the commit checked out
     # here: the build reads that commit from .git, and refuses when the files differ from it.
     build:
       context: .

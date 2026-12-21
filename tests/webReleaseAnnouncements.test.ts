@@ -2,7 +2,12 @@ import { expect } from "vitest";
 
 import { insertTask } from "../packages/server/src/db/testing.ts";
 import { announceRelease } from "../packages/server/src/tasks/announceRelease.ts";
+import { tellDeployment } from "../packages/server/src/tasks/releaseWatch.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+/** A merged pull request of a Task, and a deployment of another repository that went live with some (T-1305). */
+const merged = (repo: string, number: number) => ({ number, repo, merge_commit: "a".repeat(40), url: `https://github.com/${repo}/pull/${number}` });
+const deployment = (id: number, commit: string, tasks: { task_id: string; prs: number[] }[]) => ({ id, commit, liveAt: new Date(), prs: new Map<string, boolean>(), tasks });
 
 describeWeb("Channel release announcements", () => {
   it("keeps builds and the unread divider visible and reveals the last build’s Tasks on a phone", { timeout: 60_000 }, async ({ web }) => {
@@ -107,6 +112,39 @@ describeWeb("Channel release announcements", () => {
       expect(await toggle.getAttribute("aria-expanded")).toBe("false");
     } finally {
       await context.close();
+    }
+  });
+
+  it("names each repository with its deployment, in a run of rows and on a phone, and counts a shared PR once (T-1305)", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, database, server, signIn, workspace } = web;
+    const { channelId, ownerId, channelName } = workspace;
+    const done = (title: string, mergedPrs: ReturnType<typeof merged>[]) =>
+      database.db.transaction((tx) => insertTask(tx, ownerId, { homeId: channelId, title, status: "done", mergedPrs }));
+    const checkout = await done("Shorter checkout", [merged("acme/shop", 12)]);
+    const coupon = await done("Coupon field on phones", [merged("acme/shop", 12)]);
+    const sitemap = await done("Sitemap for the blog", [merged("acme/blog", 3)]);
+    await tellDeployment(database.db, "acme/shop", deployment(8, "b".repeat(40), [{ task_id: checkout.id, prs: [12] }, { task_id: coupon.id, prs: [12] }]), () => {});
+    await tellDeployment(database.db, "acme/blog", deployment(3, "c".repeat(40), [{ task_id: sitemap.id, prs: [3] }]), () => {});
+
+    for (const [width, height, phone] of [[1280, 800, false], [375, 812, true]] as const) {
+      const context = await browser.newContext({ viewport: { width, height }, isMobile: phone, hasTouch: phone });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/c/${channelName}`, { waitUntil: "networkidle" });
+        // The newest two rows, after any the first case left in the channel.
+        const releases = page.locator("ol > li[data-release]");
+        await releases.getByText("acme/blog", { exact: false }).waitFor();
+        const [shop, blog] = (await releases.allInnerTexts()).slice(-2);
+        // A phone leaves out the environment, always the same one, to keep each row on one line.
+        const env = phone ? "" : " (production)";
+        expect(shop).toContain(`acme/shop bbbbbbb${env}`);
+        expect(blog).toContain(`acme/blog ccccccc${env}`);
+        if (!phone) expect(shop).toContain("1 PR here");
+        if (phone) for (const row of (await releases.all()).slice(-2)) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(28);
+      } finally {
+        await context.close();
+      }
     }
   });
 });

@@ -70,8 +70,8 @@ export function LazyAgentDetailsPane(props: AgentDetailsProps) {
       pane={{
         ariaLabel: `Details of @${props.handle}`,
         title: "Details",
-        backHref: props.manageHref ?? hashForTarget(`@${props.handle}`),
-        backLabel: props.manageHref ? "Back to Manage" : `Back to @${props.handle}`,
+        backHref: props.origin?.href ?? hashForTarget(`@${props.handle}`),
+        backLabel: props.origin?.label ?? `Back to @${props.handle}`,
         maximized: props.maximized,
         maximizeLabel: "Maximize agent details",
         restoreLabel: "Restore agent details width",

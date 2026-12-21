@@ -180,6 +180,35 @@ describeWeb("Command palette and global keys in WebKit", () => {
       await page.keyboard.press("g");
       await page.keyboard.press("b");
       await expect.poll(() => hashOf(page)).toBe("#/board");
+
+      // The palette and the keys open the same places, including the whole queue from a filtered Board.
+      const jump = async (letter: string, hash: string) => {
+        await blur(page);
+        await page.keyboard.press("g");
+        await page.keyboard.press(letter);
+        await expect.poll(() => hashOf(page)).toBe(hash);
+      };
+      await page.getByRole("combobox", { name: "Filter Tasks by assignee" }).click();
+      await page.getByRole("option", { name: "Nobody's" }).click();
+      await page.getByRole("button", { name: "Reset" }).waitFor();
+      await jump("q", "#/board?view=decisions");
+      await page.locator('[data-board-view="decisions"]').waitFor();
+      expect(await page.getByRole("button", { name: "Reset" }).count()).toBe(0);
+      await jump("t", "#/threads");
+      await page.getByRole("heading", { name: "Threads", exact: true }).waitFor();
+      await page.keyboard.press("ControlOrMeta+k");
+      const input = page.locator("[data-command-palette-input]");
+      await input.waitFor();
+      expect(await page.locator('[data-palette-item="page:activity"]').count()).toBe(0);
+      await input.fill("for me");
+      await expect.poll(() => selectedItem(page)).toBe("page:decisions");
+      await page.keyboard.press("Enter");
+      await page.locator('[data-board-view="decisions"]').waitFor();
+      await page.keyboard.press("ControlOrMeta+k");
+      await page.locator('[data-palette-item="page:threads"]').click();
+      await page.getByRole("heading", { name: "Threads", exact: true }).waitFor();
+      await jump("a", "#/activity");
+      await jump("d", "#/docs");
     } finally {
       await context.close();
     }

@@ -12,11 +12,10 @@ import {
 import { exactCount, runtimeName } from "../agents/agentDetails.ts";
 import { costParts, estimateNote, exactCost, formatCacheHitRate, tokensInFull } from "../agents/agentUsage.ts";
 import {
-  hashForManageUsage,
+  hashForUsage,
   hashForTarget,
-  MANAGE_HASH,
   navigateHash,
-  type ManageUsageFilters,
+  type UsageFilters,
 } from "../routes.ts";
 import {
   agentUsageRows,
@@ -67,11 +66,11 @@ const BREAKDOWN_SHORT_LABEL: Readonly<Record<ChartBreakdown, string>> = {
 };
 
 export interface ManageUsageProps {
-  readonly filters: ManageUsageFilters;
+  readonly filters: UsageFilters;
 }
 
 /**
- * Workspace daily token consumption page (`#/manage/usage`), entered from `#/manage`.
+ * Workspace daily token consumption page (`#/usage`).
  * Plots daily stacked token bars across 7/14/30/90 calendar days and ranks spending by model,
  * agent, runtime, computer, or token kind.
  */
@@ -92,9 +91,9 @@ export function ManageUsage({ filters }: ManageUsageProps) {
   const reading = reloading || (usageQuery.isFetching && (usageQuery.isPending || usageQuery.isPlaceholderData));
   const periodSettled = data !== undefined && data.period === period;
 
-  const updateRouteFilters = (next: Partial<ManageUsageFilters>): void => {
+  const updateRouteFilters = (next: Partial<UsageFilters>): void => {
     navigateHash(
-      hashForManageUsage({
+      hashForUsage({
         period: next.period ?? period,
         by: next.by ?? breakdown,
         metric: next.metric ?? metric,
@@ -170,19 +169,8 @@ export function ManageUsage({ filters }: ManageUsageProps) {
   return (
     <>
       <header className={HEADER}>
-        <BackLink href={MANAGE_HASH} label="Back to Manage" always />
-        <nav aria-label="Breadcrumb" className="flex min-w-0 items-center gap-1.5">
-          <a
-            href={MANAGE_HASH}
-            className="inline-flex items-center text-sm max-sm:hidden text-ink-500 transition-colors hover:text-ink-900 dark:text-ink-400 dark:hover:text-ink-100"
-          >
-            Manage
-          </a>
-          <span aria-hidden="true" className="text-sm text-ink-300 max-sm:hidden dark:text-ink-600">
-            /
-          </span>
-          <h1 className={`truncate ${PAGE_TITLE}`}>Token usage</h1>
-        </nav>
+        <BackLink />
+        <h1 className={PAGE_TITLE}>Token usage</h1>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <Segmented

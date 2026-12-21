@@ -121,6 +121,19 @@ describe("a new Task", () => {
     expect((await api.createTask(outsider, { title: "x", home: `#${secret.name}` })).error?.code).toBe("CONVERSATION_NOT_FOUND");
   });
 
+  it("checks visibility again on a retry and never recreates a hidden Task in a wider Home", async () => {
+    const { owner, agent } = await seed();
+    const secret = await inTx((tx) => createConversation(tx, { kind: "private" }, [owner.id, agent.id]));
+    const key = "a-private-task";
+    const task = await make(agent, { home: secret.id, idempotency_key: key });
+    await database.db.delete(conversationMembers).where(and(eq(conversationMembers.conversationId, secret.id), eq(conversationMembers.actorId, agent.id)));
+    changed.length = 0;
+    const retry = await api.createTask(agent, { title: "Retry", home: null, idempotency_key: key });
+    expect(retry.error?.code).toBe("TASK_NOT_FOUND");
+    expect(changed).toEqual([]);
+    expect((await api.task(owner, task.ref)).body.task.home?.id).toBe(secret.id);
+  });
+
   it("made from a message has that message's conversation as its Home, a thread's being its channel", async () => {
     const { owner, channelId, channelName } = await seed();
     const sent = (await api.send(owner, `#${channelName}`, "the build is red again")).body.message;

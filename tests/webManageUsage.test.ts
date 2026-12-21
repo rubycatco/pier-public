@@ -1,6 +1,6 @@
 /**
- * End-to-end WebKit verification for the workspace daily Token usage page (`#/manage/usage`)
- * entered from `#/manage` (T-135), across desktop (`1280x800`) and mobile (`375x812`, `pointer: coarse`).
+ * End-to-end WebKit verification for the workspace daily Token usage page (`#/usage`)
+ * entered from the sidebar or More (T-135), across desktop (`1280x800`) and mobile (`375x812`, `pointer: coarse`).
  */
 
 import { expect } from "vitest";
@@ -40,7 +40,7 @@ const INSPECT_HORIZONTAL_OVERFLOW = `(() => {
   };
 })()`;
 
-describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () => {
+describeWeb("Token usage daily bar chart & breakdowns in WebKit", () => {
   let codexAgent: TestActor;
   let agyAgent: TestActor;
 
@@ -177,7 +177,7 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
     agyAgent = seeded.agy;
   }, 60_000);
 
-  it("navigates from Manage to Token usage on desktop (1280x800), switches dimensions/metrics/days/series, and returns cleanly", async ({ web }) => {
+  it("opens Token usage from the sidebar on desktop (1280x800), switches dimensions/metrics/days/series, and returns cleanly", async ({ web }) => {
     const { browser, server, signIn, workspace } = web;
     const context = await browser.newContext({
       timezoneId: "UTC",
@@ -196,11 +196,10 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       await openUsageLink.click();
 
       await page.waitForSelector('h1:has-text("Token usage")');
-      expect(new URL(page.url()).hash).toBe("#/manage/usage");
+      expect(new URL(page.url()).hash).toBe("#/usage");
 
-      // Sidebar account trigger reflects "Manage" while on its child Token usage page.
-      const sidebarText = (await page.locator('nav[aria-label="Conversations"]').textContent()) ?? "";
-      expect(sidebarText).toContain("Manage");
+      expect(await openUsageLink.getAttribute("aria-current")).toBe("page");
+      expect(await page.getByRole("navigation", { name: "Breadcrumb" }).count()).toBe(0);
 
       // Default 14-day view renders 14 daily bar buttons and ranked models.
       await expect.poll(async () => page.locator("button[data-usage-day]").count(), { timeout: 5_000 }).toBe(14);
@@ -215,7 +214,7 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       // Switch dimension to Agent, Runtime, Computer, and Token kind.
       const breakdownGroup = page.getByRole("group", { name: "Group daily bars by" });
       await breakdownGroup.getByRole("button", { name: "Agent" }).click();
-      expect(new URL(page.url()).hash).toBe("#/manage/usage?by=agent");
+      expect(new URL(page.url()).hash).toBe("#/usage?by=agent");
       const agentsSection = page.locator('section[aria-label="Agents breakdown"]');
       await agentsSection.waitFor();
       const agentsText = (await agentsSection.textContent()) ?? "";
@@ -282,7 +281,7 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       // Switch back to Model, switch metric to Excl. cache read, and pin today's bar.
       await breakdownGroup.getByRole("button", { name: "Model" }).click();
       await page.getByRole("group", { name: "Token metric" }).getByRole("button", { name: "Excl. cache read" }).click();
-      expect(new URL(page.url()).hash).toBe("#/manage/usage?metric=uncached");
+      expect(new URL(page.url()).hash).toBe("#/usage?metric=uncached");
 
       const lastDayBar = page.locator("button[data-usage-day]").last();
       await lastDayBar.click();
@@ -296,8 +295,8 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
       expect(overflow.docScrollWidth).toBeLessThanOrEqual(overflow.clientWidth);
       expect(overflow.overflowing).toEqual([]);
 
-      // Back to Manage returns cleanly in one click.
-      await page.getByRole("link", { name: "Back to Manage" }).click();
+      // Filter changes replace the current entry so Back returns to the preceding page.
+      await page.goBack();
       await page.waitForSelector('h1:has-text("Manage")');
       expect(new URL(page.url()).hash).toBe("#/manage");
     } finally {
@@ -334,18 +333,19 @@ describeWeb("Manage -> Token usage daily bar chart & breakdowns in WebKit", () =
     try {
       await signIn(page);
       await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
-      const openUsage = page.getByRole("link", { name: /^Token usage/ });
-      await openUsage.waitFor();
-      const openUsageBox = await openUsage.boundingBox();
-      expect(openUsageBox?.height).toBeGreaterThanOrEqual(44);
-      await assertMobileFit("Manage with Token usage entry");
+      await page.locator("[data-mobile-nav=more]").click();
+      const openUsage = page.getByRole("menuitem", { name: "Token usage" });
+      // Measure the touch target in layout pixels, independent of the popup's scale transition.
+      expect(await openUsage.evaluate((item) => item.clientHeight)).toBeGreaterThanOrEqual(44);
+      await assertMobileFit("More with Token usage entry");
 
       await openUsage.click();
       await page.waitForSelector('h1:has-text("Token usage")');
       await expect.poll(async () => page.locator("button[data-usage-day]").count(), { timeout: 5_000 }).toBe(14);
 
       // Verify compact header/segmented controls alongside >= 44px full-row series items.
-      const backBox = await page.getByRole("link", { name: "Back to Manage" }).boundingBox();
+      expect(await page.locator("[data-mobile-nav=more]").getAttribute("aria-label")).toContain("Token usage");
+      const backBox = await page.getByRole("link", { name: "Back to all conversations" }).boundingBox();
       expect(backBox?.width).toBeGreaterThanOrEqual(24);
       expect(backBox?.width).toBeLessThanOrEqual(32);
       expect(backBox?.height).toBeGreaterThanOrEqual(24);

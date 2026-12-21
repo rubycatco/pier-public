@@ -73,3 +73,11 @@ export function withDiscussion(existing: string, draft: string): string {
   const citation = draft.split("\n", 1)[0]!;
   return before.split(/\r?\n/).some((line) => line.trim() === citation) ? existing : `${before}\n\n${draft}`;
 }
+
+/** Until this exact asking event is located, even the last message may belong to an earlier request. */
+export function discussionAfter<T extends { readonly kind: string; readonly conv_seq: number }>(
+  messages: readonly T[], seq: number | undefined,
+): T[] {
+  if (seq === undefined) return [];
+  return messages.filter((message) => message.conv_seq > seq && message.kind === "chat");
+}

@@ -7,10 +7,29 @@ import type { Actor } from "../auth/tokens.ts";
 import { findListedHome, messageVisibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { conversations, tasks } from "../db/schema.ts";
-import { releasePrLookupOf } from "../release.ts";
+import type { LiveReleases, RepoLive } from "../release.ts";
 import { heldUpByNothing } from "./dependencies.ts";
 import { actorByHandle } from "./taskActors.ts";
 import { findTasks, type TaskLiveState } from "./taskView.ts";
+
+const notLiveJson = new WeakMap<RepoLive, string>();
+
+/**
+ * A Task with a merged pull request that is not live, as `live` knows (`isLive` in release.ts, in SQL): of a repository
+ * whose every live pull request is listed, one not listed; of another, one listed as not live.
+ */
+function notLiveSql(live: LiveReleases): SQL {
+  const byRepo = [...live].map(([repo, known]) => {
+    let keys = notLiveJson.get(known);
+    if (keys === undefined) {
+      keys = JSON.stringify(Object.fromEntries([...known.prs].filter(([, isLive]) => isLive === known.complete).map(([key]) => [key, 1])));
+      notLiveJson.set(known, keys);
+    }
+    const listed = sql`(${keys}::jsonb -> ((pr->>'number') || ':' || (pr->>'merge_commit')))`;
+    return sql`(lower(pr->>'repo') = ${repo} AND ${listed} ${known.complete ? sql`IS NULL` : sql`IS NOT NULL`})`;
+  });
+  return sql`EXISTS (SELECT 1 FROM jsonb_array_elements(${tasks.mergedPrs}) AS pr WHERE ${sql.join(byRepo, sql` OR `)})`;
+}
 
 /** The Tasks the actor may see, newest first: open ones unless the query says otherwise. */
 export async function listTasks(
@@ -19,8 +38,7 @@ export async function listTasks(
   query: ListTasksQuery,
   live: TaskLiveState = {},
 ): Promise<TasksResponse> {
-  const releaseLookup = releasePrLookupOf(live.release);
-  const releaseTracked = releaseLookup !== undefined;
+  const releaseTracked = live.releases !== undefined && live.releases.size > 0;
   const conditions: (SQL | undefined)[] = [];
 
   if (query.ready === "true") {
@@ -40,15 +58,10 @@ export async function listTasks(
     conditions.push(eq(tasks.waitingForId, personId));
   }
   if (query.undeployed === "true") {
-    if (releaseLookup === undefined) {
+    if (live.releases === undefined || !releaseTracked) {
       return { tasks: [], truncated: false, release_tracked: false };
     }
-    conditions.push(sql`EXISTS (
-      SELECT 1
-      FROM jsonb_array_elements(${tasks.mergedPrs}) AS pr
-      WHERE lower(pr->>'repo') = ${releaseLookup.repoLower}
-        AND (${releaseLookup.keysJson}::jsonb -> ((pr->>'number') || ':' || (pr->>'merge_commit'))) IS NULL
-    )`);
+    conditions.push(notLiveSql(live.releases));
   }
   if (query.label !== undefined) {
     const at = query.label.indexOf("=");

@@ -10,8 +10,6 @@ import type {
   DocSettledDetails,
   MessageDto,
   OverwritesOthersDetails,
-  PublicationDraftChangedDetails,
-  PublicationPreflightRefusalDetails,
   TaskLinkDto,
   TaskPullRequestDto,
   UnreadDocCommentsDetails,
@@ -268,51 +266,6 @@ export class UnreadDocCommentsError extends ApiError {
   constructor(reference: string, details: UnreadDocCommentsDetails) {
     super(
       `Nothing was written to ${reference}: there are comments on the text you are changing that you have not seen. Read them (pier doc show ${reference}), then make the change again.`,
-    );
-    this.details = details;
-  }
-}
-
-/** The public preview draft changed since it was reviewed; review the current draft before approving. */
-export class PublicationDraftChangedError extends ApiError {
-  override readonly name = "PublicationDraftChangedError";
-  readonly code = "PUBLICATION_DRAFT_CHANGED";
-  readonly status = 409;
-  override readonly details: PublicationDraftChangedDetails;
-
-  constructor(reference: string, details: PublicationDraftChangedDetails) {
-    super(
-      `Nothing was published for ${reference}: the public preview draft changed while you were reviewing it. Review the latest draft and confirm again.`,
-    );
-    this.details = details;
-  }
-}
-
-/** Server preflight found hard-blocking items (credentials, attachments, unsafe URLs, or private excerpts). */
-export class PublicationBlockedError extends ApiError {
-  override readonly name = "PublicationBlockedError";
-  readonly code = "PUBLICATION_BLOCKED";
-  readonly status = 409;
-  override readonly details: PublicationPreflightRefusalDetails;
-
-  constructor(reference: string, details: PublicationPreflightRefusalDetails) {
-    super(
-      `Cannot publish ${reference}: remove all blocking preflight items (credentials, attachment links, unsafe URLs, or private conversation excerpts) first.`,
-    );
-    this.details = details;
-  }
-}
-
-/** Server preflight found warnings that the owner has not explicitly acknowledged. */
-export class PublicationWarningsUnconfirmedError extends ApiError {
-  override readonly name = "PublicationWarningsUnconfirmedError";
-  readonly code = "PUBLICATION_WARNINGS_UNCONFIRMED";
-  readonly status = 409;
-  override readonly details: PublicationPreflightRefusalDetails;
-
-  constructor(reference: string, details: PublicationPreflightRefusalDetails) {
-    super(
-      `Cannot publish ${reference} yet: review the preflight warnings and explicitly confirm they are safe to publish.`,
     );
     this.details = details;
   }

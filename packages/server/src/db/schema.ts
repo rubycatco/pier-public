@@ -63,6 +63,8 @@ import {
   PANEL_TRIGGERS,
   PANEL_VERDICTS,
   WAKE_TRACE_STEPS,
+  type ChannelAdvisorDto,
+  type ConsultSessionDto,
   type MachineDiskDto,
   type MachineMemoryDto,
   type NotWoken,
@@ -272,6 +274,13 @@ export const conversations = pgTable(
       .array()
       .notNull()
       .default(sql`'{}'::text[]`),
+    /**
+     * Channels only: the GitHub repositories it follows (T-1344, tasks/repoPulls.ts), each with the time its pull
+     * requests are written from. The server moves `since` on once all closed before it are written.
+     */
+    githubRepos: jsonb("github_repos").$type<ChannelRepo[]>().notNull().default([]),
+    /** Channels only: the advisors `pier consult` asks there, the first by default (T-1386, conversations/channelAdvisors.ts). */
+    advisors: jsonb("advisors").$type<ChannelAdvisorDto[]>().notNull().default([]),
     createdAt: createdAt(),
   },
   (table) => [
@@ -283,6 +292,8 @@ export const conversations = pgTable(
     ),
     check("conversations_guide_check", sql`${table.guideDocId} IS NULL OR ${table.kind} IN ('channel', 'private')`),
     check("conversations_former_names_check", sql`cardinality(${table.formerNames}) = 0 OR ${table.kind} IN ('channel', 'private')`),
+    check("conversations_github_repos_check", sql`${table.githubRepos} = '[]'::jsonb OR ${table.kind} IN ('channel', 'private')`),
+    check("conversations_advisors_check", sql`${table.advisors} = '[]'::jsonb OR ${table.kind} IN ('channel', 'private')`),
     uniqueIndex("uq_thread_per_message")
       .on(table.parentMessageId)
       .where(sql`${table.kind} = 'thread'`),
@@ -675,7 +686,7 @@ export const tasks = pgTable(
      * Its pull requests that were merged, as read from its daemons when it became done (T-108). Not cleared on
      * reopen: they stay its work. A list on the Task rather than a table: it is read with the Task.
      */
-    mergedPrs: jsonb("merged_prs").$type<TaskMergedPrDto[]>().notNull().default([]),
+    mergedPrs: jsonb("merged_prs").$type<(TaskMergedPrDto & { readonly recorded_at?: string | undefined })[]>().notNull().default([]),
     createdBy: uuid("created_by")
       .notNull()
       .references(() => actors.id),
@@ -698,29 +709,35 @@ export const tasks = pgTable(
 );
 
 /**
- * A build of the server that has said in Pier which Tasks' pull requests went live with it (T-110), one row per
- * build: its commit and the time it was built, so a restart of the same image is the same build, while the same
- * commit built again after a rollback is a new one. `tasks` is the batch it found the first time it started, kept
- * so that a start that finds nothing is remembered, a Task done later is not reported as going live then, and a
- * retry after a failure tells the workrooms and the Homes about the same Tasks.
+ * What went live, and the Tasks said of (T-110, T-1305): a server build per `commit` + `built_at` (`repo` null), or another
+ * repository's deployment per `repo` + `deployment_id`, whose `built_at` and `live_at` are when GitHub was told it succeeded
+ * (a repository's newest is what is live there). `tasks` is the batch found when first seen, so a Task done later is not told.
+ * `prs`, by `${number}:${merge_commit}`: whether each is in the deployment (null: not placed, still followed), kept on a
+ * repository's newest two, and null on its newest when GitHub has no deployment live there now.
  */
 export const releaseAnnouncements = pgTable(
   "release_announcements",
   {
+    id: id(),
     commit: text("commit").notNull(),
-    /** As the manifest writes it. */
     builtAt: text("built_at").notNull(),
     tasks: jsonb("tasks").$type<ReleaseAnnouncementTask[]>().notNull(),
+    repo: text("repo"),
+    deploymentId: bigint("deployment_id", { mode: "number" }),
+    liveAt: timestamp("live_at", { withTimezone: true }),
+    prs: jsonb("prs").$type<Record<string, boolean | null>>(),
     createdAt: createdAt(),
   },
-  (table) => [primaryKey({ columns: [table.commit, table.builtAt] })],
+  (table) => [
+    uniqueIndex("release_announcements_build").on(table.commit, table.builtAt).where(sql`${table.repo} IS NULL`),
+    uniqueIndex("release_announcements_deployment").on(table.repo, table.deploymentId),
+  ],
 );
 
 /** A Task some of whose merged pull requests went live with a build. */
-export interface ReleaseAnnouncementTask {
-  readonly task_id: string;
-  readonly prs: readonly number[];
-}
+export interface ReleaseAnnouncementTask { readonly task_id: string; readonly prs: readonly number[] }
+/** `conversations.github_repos`: a repository a channel follows (`owner/name`, lower case), and its pull requests' time from (ISO 8601). */
+export interface ChannelRepo { readonly repo: string; readonly since: string }
 
 /** "This Task needs that one done first." Kept free of cycles by `tasks/dependencies.ts`. */
 export const taskDependencies = pgTable(
@@ -1107,124 +1124,6 @@ export const docComments = pgTable(
 );
 
 /**
- * Working draft of a Doc's external public edition (T-68). At most one per Doc.
- * Every save increments `revision` and updates `content_sha256`; approval is
- * bound to both in the same transaction so edits during review cannot slip in.
- */
-export const docPublicationDrafts = pgTable(
-  "doc_publication_drafts",
-  {
-    docId: uuid("doc_id")
-      .primaryKey()
-      .references(() => docs.id, { onDelete: "cascade" }),
-    revision: integer("revision").notNull().default(1),
-    sourceVersion: integer("source_version").notNull(),
-    title: text("title").notNull(),
-    content: text("content").notNull(),
-    byline: text("byline"),
-    contentSha256: text("content_sha256").notNull(),
-    /** One-time confirmation token rotated on every save, publish, and revoke so delayed retries cannot re-publish. */
-    approvalNonce: uuid("approval_nonce").notNull().defaultRandom(),
-    /** Non-null after discard so `revision` remains strictly monotonic across discard/recreate while clearing draft content. */
-    discardedAt: timestamp("discarded_at", { withTimezone: true }),
-    /**
-     * Actor IDs whose save-time preflight detected a verbatim excerpt from a private conversation
-     * visible to them; every flagged author stays recorded independently so an approving owner
-     * (or another collaborator saving their own excerpt and later clearing only theirs) cannot
-     * silently drop an earlier author's outstanding private-excerpt block. Each author clears only
-     * their own ID by saving a clean revision, or an owner clears all by discarding the draft.
-     */
-    authorPrivateExcerptBlockedBy: uuid("author_private_excerpt_blocked_by")
-      .array()
-      .notNull()
-      .default(sql`'{}'::uuid[]`),
-    updatedBy: uuid("updated_by")
-      .notNull()
-      .references(() => actors.id),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    check("doc_publication_drafts_revision_check", sql`${table.revision} >= 1`),
-    check("doc_publication_drafts_source_version_check", sql`${table.sourceVersion} >= 1`),
-    check("doc_publication_drafts_sha256_check", sql`${table.contentSha256} ~ '^[0-9a-f]{64}$'`),
-  ],
-);
-
-/**
- * Immutable approved publication artifact of a Doc (T-68 & D-7 Stage 1).
- * Holds only the reviewed external title, Markdown body and optional public
- * byline: never comments, blame, Home, or attachments. Access grants (public
- * links in T-68, per-observer case grants later in D-7) reference this row
- * independently.
- */
-export const docPublications = pgTable(
-  "doc_publications",
-  {
-    id: id(),
-    docId: uuid("doc_id")
-      .notNull()
-      .references(() => docs.id, { onDelete: "cascade" }),
-    publicationNumber: integer("publication_number").notNull(),
-    sourceVersion: integer("source_version").notNull(),
-    draftRevision: integer("draft_revision").notNull(),
-    title: text("title").notNull(),
-    content: text("content").notNull(),
-    byline: text("byline"),
-    contentSha256: text("content_sha256").notNull(),
-    approvedBy: uuid("approved_by")
-      .notNull()
-      .references(() => actors.id),
-    approvedAt: timestamp("approved_at", { withTimezone: true }).notNull().defaultNow(),
-  },
-  (table) => [
-    unique("doc_publications_doc_number_key").on(table.docId, table.publicationNumber),
-    check("doc_publications_number_check", sql`${table.publicationNumber} >= 1`),
-    check("doc_publications_source_version_check", sql`${table.sourceVersion} >= 1`),
-    check("doc_publications_draft_revision_check", sql`${table.draftRevision} >= 1`),
-    check("doc_publications_sha256_check", sql`${table.contentSha256} ~ '^[0-9a-f]{64}$'`),
-  ],
-);
-
-/**
- * Unauthenticated public preview link for a Doc (T-68). A Doc has at most one
- * active link at a time (`revoked_at IS NULL`). Updating while live repoints
- * `publication_id` to a new immutable `doc_publications` row; revoking clears
- * `share_token` and turns the old token into 404 forever.
- */
-export const docPublicLinks = pgTable(
-  "doc_public_links",
-  {
-    id: id(),
-    docId: uuid("doc_id")
-      .notNull()
-      .references(() => docs.id, { onDelete: "cascade" }),
-    publicationId: uuid("publication_id")
-      .notNull()
-      .references(() => docPublications.id, { onDelete: "cascade" }),
-    /** SHA-256 hex of the random URL token; public GET/HEAD requests look up only this hash. */
-    tokenHash: text("token_hash").notNull().unique(),
-    /** Active URL token, returned only to human owners so they can copy the live link; cleared on revoke. */
-    shareToken: text("share_token"),
-    createdBy: uuid("created_by")
-      .notNull()
-      .references(() => actors.id),
-    createdAt: createdAt(),
-    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    revokedBy: uuid("revoked_by").references(() => actors.id),
-  },
-  (table) => [
-    uniqueIndex("uq_doc_public_links_active_doc")
-      .on(table.docId)
-      .where(sql`${table.revokedAt} IS NULL`),
-    index("idx_doc_public_links_publication").on(table.publicationId),
-    check("doc_public_links_token_hash_check", sql`${table.tokenHash} ~ '^[0-9a-f]{64}$'`),
-    check("doc_public_links_revoked_check", sql`(${table.revokedAt} IS NULL) = (${table.revokedBy} IS NULL)`),
-    check("doc_public_links_share_token_check", sql`(${table.revokedAt} IS NULL) = (${table.shareToken} IS NOT NULL)`),
-  ],
-);
-
-/**
  * Files uploaded to the server (docs/DESIGN.md §3). The bytes are on
  * disk under the data directory, named by their SHA-256; a row never changes.
  * An attachment is seen by whoever sees the conversation it was uploaded to,
@@ -1520,6 +1419,10 @@ export const panels = pgTable(
     uniqueIndex("uq_running_discuss_panel")
       .on(table.conversationId)
       .where(sql`${table.kind} = 'discuss' AND ${table.status} = 'running'`),
+    // One consult at a time per asking agent and conversation (T-1386).
+    uniqueIndex("uq_running_consult_panel")
+      .on(table.requestedBy, table.conversationId)
+      .where(sql`${table.kind} = 'consult' AND ${table.status} = 'running'`),
     uniqueIndex("uq_panels_idempotency")
       .on(table.requestedBy, table.conversationId, table.idempotencyKey)
       .where(sql`${table.idempotencyKey} IS NOT NULL`),
@@ -1566,6 +1469,8 @@ export const panelRuns = pgTable(
     endedAt: timestamp("ended_at", { withTimezone: true }),
     activitySummary: text("activity_summary"),
     lastActivityAt: timestamp("last_activity_at", { withTimezone: true }),
+    /** `consult` answers only: which turn of the advisor's session it was, and why a session was not continued. */
+    session: jsonb("session").$type<ConsultSessionDto>(),
   },
   (table) => [
     check("panel_runs_status_check", isOneOf(table.status, PANEL_RUN_STATUSES)),

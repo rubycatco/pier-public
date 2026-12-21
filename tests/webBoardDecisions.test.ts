@@ -26,7 +26,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await signIn(page);
       await page.goto(`${server.url}/#/board`);
       await page.locator(`[data-task-card="${approval}"]`).click();
-      await page.getByRole("button", { name: "Approve…", exact: true }).click();
+      await page.getByRole("button", { name: "With note…", exact: true }).click();
       await page.getByRole("textbox", { name: "Note with the approval" }).fill("Keep this draft.");
       await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").click();
       const current = page.locator(`[data-decision="${question}"]`);
@@ -49,7 +49,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await page.locator(`[data-decision="${approval}"]`).getByText("Asked again").waitFor();
       expect(await draft.count()).toBe(0);
       expect(await resume.count()).toBe(0);
-      await page.getByRole("button", { name: "Approve…", exact: true }).click();
+      await page.getByRole("button", { name: "With note…", exact: true }).click();
       expect(await draft.inputValue()).toBe("");
       await api("PATCH", `/api/tasks/${approval}`, { status: "in_progress" }, agent.token);
     } finally {
@@ -118,7 +118,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await material.getByText("Deploy with the release job.").waitFor();
       expect(await material.textContent()).not.toContain("Unrelated text.");
       expect(reads.map((url) => [url.pathname, url.searchParams.get("peek")])).toEqual([[`/api/conversations/${a.ref}/messages`, "true"]]);
-      expect(page.url()).toBe(`${server.url}/#/board`);
+      expect(page.url()).toBe(`${server.url}/#/board?view=decisions`);
 
       const sending = page.waitForRequest(`**/api/tasks/${a.ref}/answer`);
       await page.route(`**/api/tasks/${a.ref}/answer`, async (route) => {
@@ -204,7 +204,7 @@ describeWeb("Board decisions (T-1100)", () => {
       expect(await handle.getAttribute("aria-valuemax")).toBe(String(row - 336));
 
       // A drag takes the focus from the approval's note, so Enter afterwards resets the line instead of approving.
-      await page.getByRole("button", { name: "Approve…", exact: true }).click();
+      await page.getByRole("button", { name: "With note…", exact: true }).click();
       await page.getByRole("textbox", { name: "Note with the approval" }).focus();
       await drag(-200);
       await width(initial + 200);
@@ -245,7 +245,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await page.locator(`[data-decision="${next}"]`).waitFor();
       await width(initial + 120);
       await page.reload();
-      await page.locator(`[data-task-card="${first}"]`).click();
+      await page.getByRole("button", { name: /^Decisions/, pressed: true }).waitFor();
       await handle.waitFor();
       await width(initial + 120);
 
@@ -265,6 +265,79 @@ describeWeb("Board decisions (T-1100)", () => {
       await expect.poll(() => handle.isVisible()).toBe(false);
       await expect.poll(async () => (await request()) - (await reply())).toBe(0);
       expect(decided).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps the answers in view when an option or the question cites a long Doc (T-1376)", { timeout: 45_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { owner, agent } },
+  }) => {
+    const title = "Preparing the release";
+    const { doc } = await api<DocResponse>("POST", "/api/docs", {
+      title, content: `# ${title}\n\nFirst steps. ${"Check every page. ".repeat(300)}\n\nFinal step.`,
+    });
+    const ask = async (inNote: boolean) => {
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: inNote ? "Read the plan" : "Choose the guides", assignee: agent.handle });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, {
+        status: "waiting", waiting_on: "answer", waiting_for: owner.handle,
+        waiting_note: inNote ? `See ${doc.ref} before deciding.` : "Please choose.",
+        waiting_questions: [
+          { text: "Ready?", detail: "Keep this **evidence**.", options: [{ text: "Yes" }, { text: "No" }] },
+          { text: "Which docs should change?", multi: true, options: [{ text: "pier manual" }, { text: doc.ref }, { text: "README" }] },
+        ],
+      }, agent.token);
+      return task.ref;
+    };
+    const option = await ask(false);
+    const note = await ask(true);
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    try {
+      await signIn(await context.newPage());
+      const page = await context.newPage();
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === `/api/docs/${doc.ref}`) reads.push(request.url());
+      });
+      await page.goto(`${server.url}/#/board`);
+      await page.locator(`[data-task-card="${option}"]`).click();
+      const decision = page.locator("[data-decision]");
+      const cited = decision.locator(`[data-cited="${doc.ref}"]`);
+      const show = cited.getByRole("button", { name: "Show full Doc" });
+      const choice = decision.getByRole("checkbox", { name: doc.ref });
+      const checkReply = async () => {
+        await decision.getByText("evidence", { exact: true }).waitFor();
+        await choice.waitFor();
+        const desk = (await page.locator("[data-board-desk]").boundingBox())!;
+        const send = (await decision.locator("[data-question-send]").boundingBox())!;
+        expect(send.y + send.height).toBeLessThanOrEqual(desk.y + desk.height);
+      };
+      await checkReply();
+      expect(await cited.count()).toBe(0);
+      expect(reads).toEqual([]);
+      const preview = decision.getByRole("group", { name: "Sources" }).getByRole("button", { name: doc.ref });
+      await preview.tap();
+      await cited.getByRole("link", { name: doc.ref }).waitFor();
+      await show.tap();
+      await cited.getByText("Final step.").waitFor();
+      expect(await cited.getByText(title, { exact: true }).count()).toBe(1);
+      expect(await choice.getAttribute("aria-checked")).toBe("false");
+
+      // The next request cites the same Doc directly. It starts folded even after opening the first copy.
+      await page.getByRole("navigation", { name: "Other requests" }).getByRole("button").filter({ hasText: note }).click();
+      await page.locator(`[data-decision="${note}"]`).waitFor();
+      await show.waitFor();
+      expect(await cited.textContent()).toContain("First steps.");
+      expect(await cited.textContent()).not.toContain("Final step.");
+      await checkReply();
+      await show.tap();
+      await cited.getByRole("button", { name: "Show less" }).tap();
+      await show.waitFor();
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await cited.getByText("Final step.").waitFor();
+      expect(await cited.getByText(title, { exact: true }).count()).toBe(1);
+      expect(await show.count()).toBe(0);
     } finally {
       await context.close();
     }
@@ -297,6 +370,7 @@ describeWeb("Board decisions (T-1100)", () => {
       await page.locator(`[data-waiting-request="${one.message.id}"] .overview-subject a`).click();
       const active = page.locator(`[data-decision="${one.message.id}"]`);
       const request = active.locator("[data-waiting-request]");
+      await active.getByRole("heading", { name: "Decisions in messages" }).waitFor();
       await request.waitFor();
       expect(await request.innerText()).toContain("Review the release.");
       expect(await request.getByRole("link").getAttribute("href")).toBe(`#/c/${encodeURIComponent(thread.slice(1))}`);

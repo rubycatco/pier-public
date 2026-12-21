@@ -3,6 +3,8 @@ import { alias } from "drizzle-orm/pg-core";
 
 import type { MessageDto, MessageKind } from "@pier/shared/protocol";
 
+import type { Actor } from "../auth/tokens.ts";
+import { reviewForWeb } from "../docs/review.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages } from "../db/schema.ts";
 import { isByServer } from "./byServer.ts";
@@ -60,6 +62,14 @@ export function selectMessages(db: DbPool) {
 export function wakeReturnOf(row: Pick<MessageRow, "kind" | "metadata">): number | undefined {
   const { wake, self_wake: selfWake } = row.metadata;
   return row.kind === "event" && selfWake === true && typeof wake === "number" && Number.isSafeInteger(wake) && wake > 0 ? wake : undefined;
+}
+
+/** The web page can link a review and omit its generated instructions without changing the message itself. */
+export function messageForReader(row: MessageRow, reader: Actor, comments?: readonly number[]): MessageDto {
+  const message = toMessageDto(row);
+  if (!reader.webSession || row.kind !== "chat") return message;
+  const review = reviewForWeb(row.content, row.metadata.doc_review);
+  return review === undefined ? message : { ...message, doc_review: { ...review, comments } };
 }
 
 export function toMessageDto(row: MessageRow): MessageDto {

@@ -1,14 +1,15 @@
 import type { Locator, Page } from "playwright";
 import { expect } from "vitest";
 
+import { ensureThreadForMessage } from "../packages/server/src/conversations/access.ts";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { insertTask } from "../packages/server/src/db/testing.ts";
 import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
 import { BY_SERVER } from "../packages/server/src/messages/byServer.ts";
+import { renderConsultMarkdown } from "../packages/server/src/panels/consultSettle.ts";
 import { PANEL_CONCLUSION_KEY, renderPanelCardMarkdown } from "../packages/server/src/panels/materials.ts";
 import type {
   PanelConclusionDto,
-  PanelDto,
   PanelSubjectDto,
   ReadMessagesResponse,
   SendMessageResponse,
@@ -50,10 +51,15 @@ async function settleCard(web: WebStack, conversationId: string, conclusion: Pan
   );
 }
 
-/** A panel whose models are still at work on the workspace's runner, as `pier discuss` or `pier task review` leaves it. */
+/** A panel whose models are still at work on the workspace's runner. */
 async function runningPanel(
   web: WebStack,
-  values: { readonly kind: "discuss" | "review"; readonly conversationId: string; readonly taskId?: string; readonly subject: PanelSubjectDto },
+  values: {
+    readonly kind: "discuss" | "review" | "consult";
+    readonly conversationId: string;
+    readonly taskId?: string;
+    readonly subject: PanelSubjectDto;
+  },
   runtimes: readonly string[],
 ): Promise<string[]> {
   const db = web.database.db;
@@ -86,10 +92,12 @@ async function runningPanel(
   return runs.map((run) => run.id);
 }
 
-async function openMenu(page: Page, seq: number): Promise<void> {
-  const row = page.locator(`li[data-conv-seq="${seq}"]`).first();
-  await row.hover();
-  await row.getByRole("button", { name: `More actions for message ${seq}` }).click();
+async function checkMessageMenu(page: Page): Promise<void> {
+  const copy = page.getByRole("menuitem", { name: "Copy text" });
+  await copy.waitFor();
+  expect(await page.getByRole("menuitem", { name: "Discuss with models" }).count()).toBe(0);
+  await page.keyboard.press("Escape");
+  await copy.waitFor({ state: "hidden" });
 }
 
 async function noSidewaysScroll(page: Page): Promise<void> {
@@ -124,7 +132,7 @@ async function watchPrs(page: Page, ref: string, watched: { prs: readonly string
 }
 
 describeWeb("Multi-model discussions and Task reviews", () => {
-  it("starts a discussion from a channel message, shows it at work, and draws its card", { timeout: 90_000 }, async ({ web }) => {
+  it("shows an existing discussion at work and its saved card without offering to start another", { timeout: 90_000 }, async ({ web }) => {
     const { api, browser, server, signIn, workspace } = web;
     const channel = `#${workspace.channelName}`;
     const asked = await say(api, channel, "Should the release wait for the migration review, or ship without it?");
@@ -146,49 +154,13 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       // The discussion shows on the row of the message it is under, before the thread has its card.
       await page.locator(`li[data-conv-seq="${asked}"] [data-thread-working="${asked}"]`).getByText("Claude, Codex discussing").waitFor();
 
-      // A message being discussed offers no second discussion.
-      await openMenu(page, asked);
-      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
-      expect(await page.getByRole("menuitem", { name: "Discuss with models" }).count()).toBe(0);
-      await page.keyboard.press("Escape");
-
-      // Only a channel's own chat messages offer it; a failure to start says why.
-      await openMenu(page, plain);
-      await page.getByRole("menuitem", { name: "Discuss with models" }).click();
-      const toasts = page.getByRole("region", { name: "Notifications" });
-      await toasts.getByText("Could not start the discussion").waitFor();
-      await toasts.getByText(/No isolated panel runtime is available now/).waitFor();
-
-      const started: unknown[] = [];
-      await page.route("**/api/conversations/*/discuss", async (route) => {
-        started.push(route.request().postDataJSON());
-        const panel: Partial<PanelDto> = {
-          id: "panel-2",
-          kind: "discuss",
-          status: "running",
-          models: [
-            { id: "r1", runtime: "claude", model: null, runner_name: "laptop", status: "running", started_at: new Date().toISOString(), ended_at: null },
-            {
-              id: "r2",
-              runtime: "codex",
-              model: null,
-              runner_name: null,
-              status: "unavailable",
-              reason: "Codex is at its usage limit.",
-              started_at: new Date().toISOString(),
-              ended_at: null,
-            },
-          ],
-        };
-        await route.fulfill({ status: 202, json: { panel } });
-      });
-      await openMenu(page, plain);
-      await page.getByRole("menuitem", { name: "Discuss with models" }).click();
-      await toasts.getByText(`Discussing ${channel}:${plain}`).waitFor();
-      await toasts.getByText("Claude answers alone; its card lands in the thread. Codex is unavailable: Codex is at its usage limit.").waitFor();
-      expect(started).toEqual([{ idempotency_key: expect.stringMatching(/^[0-9a-f-]{36}$/) }]);
-      // It opens the message's thread beside the channel.
-      await expect.poll(() => decodeURIComponent(new URL(page.url()).hash), { timeout: 10_000 }).toContain(`:${plain}`);
+      // Check a plain message too. A running discussion already hid the action on its own message.
+      for (const seq of [plain, asked]) {
+        const row = page.locator(`li[data-conv-seq="${seq}"]`);
+        await row.hover();
+        await row.getByRole("button", { name: `More actions for message ${seq}` }).click();
+        await checkMessageMenu(page);
+      }
 
       // In the discussed thread: who is still at it, until the card lands.
       await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${asked}`)}`);
@@ -202,9 +174,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       const reply = page.locator(`[aria-label="Thread under message ${asked} of ${channel}"] li[data-conv-seq="1"]`);
       await reply.hover();
       await reply.getByRole("button", { name: "More actions for message 1" }).click();
-      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
-      expect(await page.getByRole("menuitem", { name: "Discuss with models" }).count()).toBe(0);
-      await page.keyboard.press("Escape");
+      await checkMessageMenu(page);
 
       await web.database.db.update(schema.panelRuns).set({ status: "completed", endedAt: new Date() });
       await web.database.db.update(schema.panels).set({ status: "completed", settledAt: new Date() });
@@ -266,8 +236,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       const cardRow = page.locator("li[data-panel-row]").last();
       await cardRow.hover();
       await cardRow.getByRole("button", { name: /More actions for message/ }).click();
-      await page.getByRole("menuitem", { name: "Copy text" }).waitFor();
-      await page.keyboard.press("Escape");
+      await checkMessageMenu(page);
     } finally {
       await context.close();
     }
@@ -276,6 +245,9 @@ describeWeb("Multi-model discussions and Task reviews", () => {
     try {
       const page = await phone.newPage();
       await signIn(page);
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+      await page.getByRole("button", { name: `More actions for message ${plain}`, exact: true }).tap();
+      await checkMessageMenu(page);
       await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${asked}`)}`);
       const card = page.locator('[data-panel-card="discuss"]').last();
       await card.waitFor();
@@ -491,7 +463,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
 
       // Runs lists the model at work, with its transcript and a way to stop it.
       await page.goto(`${server.url}/#/runs`);
-      const section = page.getByRole("region", { name: "Discussions and reviews" });
+      const section = page.getByRole("region", { name: "Reviews" });
       const row = section.locator(`li[data-panel-run="${reviewRun}"]`);
       await row.waitFor();
       expect(await row.innerText()).toContain("Codex");
@@ -530,6 +502,122 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       await noSidewaysScroll(page);
     } finally {
       await phone.close();
+    }
+  });
+
+  it("draws a consult's card with the whole question and each advisor's answer on request (T-1386)", { timeout: 60_000 }, async ({ web }) => {
+    const { browser, server, signIn, workspace } = web;
+    const question = "Is a partial index enough here?\n\nThe table has **40M rows** and the predicate matches 2% of them. TAIL-OF-THE-QUESTION";
+    const now = new Date().toISOString();
+    const conclusion: PanelConclusionDto = {
+      panel_id: "panel-c1",
+      kind: "consult",
+      trigger: "manual",
+      status: "completed",
+      subject: {
+        kind: "question",
+        channel: `#${workspace.channelName}`,
+        question,
+        files: [{ name: "plan.md", length: 120 }],
+        advisors: [
+          { id: "a1", name: "codex-astra", runtime: "codex", model: "gpt-6.3-astra", effort: "high" },
+          { id: "a2", name: "opus", runtime: "claude", model: null, effort: null },
+        ],
+      },
+      summary: "",
+      models: [
+        {
+          id: "consult-codex",
+          runtime: "codex",
+          model: "gpt-6.3-astra",
+          runner_name: "laptop",
+          status: "completed",
+          body: "Yes, if every query **uses the predicate**.",
+          started_at: now,
+          ended_at: now,
+          advisor: "codex-astra",
+          effort: "high",
+          session: { turn: 2 },
+          tokens: { input: 41_200, cache_read: 39_800, output: 1_300 },
+        },
+        { id: "consult-claude", runtime: "claude", model: null, runner_name: "laptop", status: "timed_out", reason: "Out of time.", started_at: now, ended_at: now, advisor: "opus", effort: null, session: null, tokens: null },
+      ],
+    };
+    const content = renderConsultMarkdown(workspace.agent.handle, conclusion.subject as Extract<PanelSubjectDto, { kind: "question" }>, conclusion.models);
+    await web.database.db.transaction((tx) =>
+      appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content,
+        metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: { ...conclusion, summary: content.split("\n")[0]! } },
+        countsUnread: false,
+        breaksFreshness: false,
+      }),
+    );
+
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+      const card = page.locator('[data-panel-card="consult"]');
+      await card.waitFor();
+      expect(await card.locator("[data-panel-summary]").innerText()).toBe(`${workspace.agent.handle} consulted codex-astra, opus with 1 file: "Is a partial index enough here?"`);
+      expect(await card.locator("[data-panel-consult-line]").allInnerTexts()).toEqual([
+        "codex-astra (codex · gpt-6.3-astra · high), same session, answer 2: 41.2k in (39.8k from cache), 1.3k out, 0 s",
+        "opus (claude · default model): timed out (Out of time.)",
+      ]);
+      expect(await card.locator("[data-panel-question]").count()).toBe(0);
+      expect(await card.getByText("uses the predicate").count()).toBe(0);
+      await card.getByRole("button", { name: "Show the question" }).click();
+      await card.locator("[data-panel-question]").getByText("TAIL-OF-THE-QUESTION", { exact: false }).waitFor();
+      await card.getByText("plan.md", { exact: true }).waitFor();
+      await card.getByRole("button", { name: "Show codex-astra's answer" }).click();
+      await card.getByText("uses the predicate").waitFor();
+      expect(await card.getByRole("button", { name: "Show opus's answer" }).count()).toBe(0);
+      await card.getByRole("button", { name: "Hide the question" }).click();
+      await card.getByText("uses the predicate").waitFor();
+      await card.getByRole("button", { name: "Hide codex-astra's answer" }).click();
+      expect(await card.getByText("uses the predicate").count()).toBe(0);
+
+      // In the thread of the channel message the asking Run answers (T-1403), made for it: the card opens there too.
+      const root = (await web.api<SendMessageResponse>("POST", messagesPath(`#${workspace.channelName}`), { content: "Should the column be split?" })).message;
+      const asked = root.conv_seq;
+      const thread = await web.database.db.transaction(async (tx) => {
+        const made = await ensureThreadForMessage(tx, workspace.channelId, { id: root.id, senderId: workspace.ownerId });
+        await appendMessage(tx, {
+          conversationId: made.id,
+          senderId: workspace.ownerId,
+          kind: "event",
+          content,
+          metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: { ...conclusion, panel_id: "panel-c2", summary: content.split("\n")[0]! } },
+          countsUnread: false,
+          breaksFreshness: false,
+        });
+        return made;
+      });
+      expect(thread.created).toBe(true);
+      await page.goto(`${server.url}/#/c/${encodeURIComponent(`${workspace.channelName}:${asked}`)}`);
+      const inThread = page.locator(`[aria-label="Thread under message ${asked} of #${workspace.channelName}"] [data-panel-card="consult"]`);
+      await inThread.waitFor();
+      await inThread.getByRole("button", { name: "Show the question" }).click();
+      await inThread.locator("[data-panel-question]").getByText("TAIL-OF-THE-QUESTION", { exact: false }).waitFor();
+      await inThread.getByRole("button", { name: "Show codex-astra's answer" }).click();
+      await inThread.getByText("uses the predicate").waitFor();
+
+      const [run] = await runningPanel(web, {
+        kind: "consult", conversationId: workspace.channelId, subject: conclusion.subject,
+      }, ["codex"]);
+      await page.goto(`${server.url}/#/runs`);
+      await page.reload();
+      const section = page.getByRole("region", { name: "Consults" });
+      const row = section.locator(`li[data-panel-run="${run}"]`);
+      await row.getByRole("status", { name: "Codex is answering a consult" }).waitFor();
+      await row.getByRole("button", { name: "Stop Codex in this consult" }).click();
+      await row.getByText(/This ends the consult/).waitFor();
+    } finally {
+      await context.close();
     }
   });
 });

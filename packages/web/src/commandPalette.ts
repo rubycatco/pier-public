@@ -15,6 +15,10 @@ import { channelKey, dmKey, docKey, taskKey } from "./recentPlaces.ts";
 import {
   ACTIVITY_HASH,
   BOARD_HASH,
+  COMPUTERS_HASH,
+  USAGE_HASH,
+  DECISIONS_HASH,
+  THREADS_HASH,
   DOCS_HASH,
   hashForDoc,
   hashForSearch,
@@ -73,13 +77,17 @@ export const PALETTE_RESULT_LIMIT = 50;
 export const PALETTE_RECENT_SHOWN = 8;
 
 const PAGES: readonly PaletteItem[] = [
-  page("activity", "Activity", ACTIVITY_HASH, ["G", "A"], ["inbox", "unread"]),
+  page("threads", "Threads", THREADS_HASH, ["G", "T"], ["unread", "replies"]),
+  page("decisions", "Decisions", DECISIONS_HASH, ["G", "Q"], ["queue", "pending", "waiting on you", "for me", "for you", "approvals"]),
   page("board", "Board", BOARD_HASH, ["G", "B"], ["tasks"]),
   page("docs", "Docs", DOCS_HASH, ["G", "D"], ["documents"]),
   page("saved", "Saved", SAVED_HASH, ["G", "S"], ["bookmarks"]),
   page("search", "Search", SEARCH_HASH, ["/"], ["find"]),
   page("runs", "Runs", RUNS_HASH, ["G", "R"], ["agents at work"]),
-  page("manage", "Manage", MANAGE_HASH, undefined, ["computers", "agents", "channels"]),
+  page("activity", "Activity", ACTIVITY_HASH, ["G", "A"], ["inbox"]),
+  page("computers", "Computers", COMPUTERS_HASH, undefined, ["pair", "runners", "account limits"]),
+  page("usage", "Token usage", USAGE_HASH, undefined, ["tokens", "cost"]),
+  page("manage", "Manage", MANAGE_HASH, undefined, ["agents", "channels", "wakes", "github"]),
   page("settings", "Settings", SETTINGS_HASH, undefined, ["preferences", "time zone", "avatar", "notifications", "chime", "idle"]),
 ];
 
@@ -283,7 +291,8 @@ export function paletteSections(
     }
     return [
       ...(recentItems.length > 0 ? [{ title: "Recent", items: recentItems }] : []),
-      { title: "Go to", items: items.filter((item) => item.kind === "page") },
+      // Keep Activity searchable for old inbox workflows, out of the default destinations (T-1203).
+      { title: "Go to", items: items.filter((item) => item.kind === "page" && item.id !== "page:activity") },
       { title: "Actions", items: items.filter((item) => item.kind === "action") },
     ];
   }

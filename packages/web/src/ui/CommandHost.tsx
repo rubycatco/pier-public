@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
+import { paneRoute } from "../paneRoute.ts";
 import { recentKeyForPlace, rememberRecentPlace } from "../recentPlaces.ts";
-import { streamOf, type Place } from "../routes.ts";
-import { toasts } from "./kit.tsx";
+import type { Place } from "../routes.ts";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
-import { runPageIntent } from "./pageIntents.ts";
-import { useActors, useChannels, useSession } from "./session.ts";
+import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
+import { type TaskDialogRequest, useActors, useChannels, useSession } from "./session.ts";
 
 const LazyCommandPalette = createLazyComponent(async () => (await import("./CommandPalette.tsx")).CommandPalette);
 const LazyNewTaskDialog = createLazyComponent(async () => (await import("./NewTaskDialog.tsx")).NewTaskDialog);
@@ -16,8 +16,9 @@ const SLOT_FRAME = "fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-whi
 export interface CommandSurfaces {
   readonly paletteOpen: boolean;
   setPaletteOpen(open: boolean): void;
-  /** `c` and the palette's New Task: the page's own dialog where it has one (the Board), else one over the page. */
+  /** The Board and Doc page supply their current context for the shortcut and palette. */
   startNewTask(): void;
+  openTaskDialog(request: TaskDialogRequest): void;
   /** The palette and the New Task dialog, loaded the first time they are wanted. */
   readonly view: ReactNode;
 }
@@ -32,7 +33,10 @@ export function useCommandSurfaces(place: Place | undefined, openShortcuts: () =
   const actors = useActors().data?.actors;
   const [paletteOpen, setPaletteOpenState] = useState(false);
   const [paletteWanted, setPaletteWanted] = useState(false);
-  const [newTask, setNewTask] = useState<{ readonly serial: number; readonly home: string | null; readonly open: boolean }>();
+  const [newTask, setNewTask] = useState<TaskDialogRequest & { serial: number; open: boolean }>();
+  const openTaskDialog = useCallback((request: TaskDialogRequest) => {
+    setNewTask((previous) => ({ ...request, serial: (previous?.serial ?? 0) + 1, open: true }));
+  }, []);
 
   const recentKey = recentKeyForPlace(place, {
     channelId: (target) => channels?.find((channel) => channel.target === target)?.id,
@@ -52,12 +56,15 @@ export function useCommandSurfaces(place: Place | undefined, openShortcuts: () =
     setPaletteOpenState(open);
   }, []);
 
-  // A channel on screen (or a thread or Task beside it) is the new Task's Home to start with.
-  const homeOnScreen = place?.kind === "conversation" && place.target.startsWith("#") ? streamOf(place.target) : null;
   const startNewTask = useCallback(() => {
-    if (runPageIntent("new-task")) return;
-    setNewTask((previous) => ({ serial: (previous?.serial ?? 0) + 1, home: homeOnScreen, open: true }));
-  }, [homeOnScreen]);
+    const docPane = paneRoute(location.hash).detail?.kind === "doc";
+    if (docPane || place?.kind === "board" || place?.kind === "doc") {
+      const intent = docPane ? "new-task-in-pane" : "new-task";
+      if (!runPageIntent(intent)) leavePageIntent(intent);
+      return;
+    }
+    openTaskDialog({ start: { kind: "global", place } });
+  }, [place, openTaskDialog]);
 
   const view = (
     <>
@@ -80,10 +87,8 @@ export function useCommandSurfaces(place: Place | undefined, openShortcuts: () =
           <LazySlot resetKey="new-task" label="the New Task form" compact>
             <LazyNewTaskDialog
               key={newTask.serial}
-              open={newTask.open}
-              initialHome={newTask.home}
+              {...newTask}
               onClose={() => setNewTask((current) => current && { ...current, open: false })}
-              onCreated={(ref, title) => toasts.add({ title: `Added ${ref}`, description: title, timeout: 4000 })}
             />
           </LazySlot>
         </div>
@@ -91,5 +96,5 @@ export function useCommandSurfaces(place: Place | undefined, openShortcuts: () =
     </>
   );
 
-  return { paletteOpen, setPaletteOpen, startNewTask, view };
+  return { paletteOpen, setPaletteOpen, startNewTask, openTaskDialog, view };
 }

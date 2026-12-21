@@ -30,6 +30,10 @@ import {
   type ApprovePairingResponse,
   type ArchiveChannelResponse,
   type ChannelGuideResponse,
+  type ChannelAdvisorsBody,
+  type ChannelAdvisorsResponse,
+  type ChannelReposBody,
+  type ChannelReposResponse,
   type RenameChannelResponse,
   type UnarchiveChannelBody,
   type UnarchiveChannelResponse,
@@ -72,7 +76,6 @@ import {
   type DocCommentResponse,
   type DocCommentsResponse,
   type DocContentResponse,
-  type DocPublicationStateResponse,
   type DocResponse,
   type DocListStatus,
   type DocsResponse,
@@ -81,15 +84,12 @@ import {
   type MarkDocReadResponse,
   SEEN_DOC_STATUS_HEADER,
   SEEN_DOC_VERSION_HEADER,
-  type PublishDocBody,
   type PublishDocReviewResponse,
-  type SaveDocPublicationDraftBody,
   type SubmitDocBody,
   type TaskAnswerBody,
   type TaskDecisionBody,
   type RequestDecisionBody,
   type RequestDecisionResponse,
-  type TaskWaitingActionReviewResponse,
   type SubmitDocResponse,
   type InboxReadKind,
   type InboxResponse,
@@ -115,7 +115,6 @@ import {
   type TaskTrendsResponse,
   type TaskResponse,
   type TaskReviewRequestBody,
-  type DiscussRequestBody,
   type PanelResponse,
   type TasksResponse,
   type ThreadsResponse,
@@ -138,6 +137,7 @@ import { clearPushResume, forgetPushBinding, loadPushResume, withPushTransition 
 import { updateBadge } from "../pwa/pushBinding.ts";
 import { serverClock } from "../serverClock.ts";
 import { clearSessionKey, loadSessionKey, saveSessionActor, saveSessionKey } from "../session.ts";
+import { causeHeader } from "./fetchCause.ts";
 import { holdingSignIn, signedInAgainSince } from "./signInLock.ts";
 import { uploadFile, type UploadOptions } from "./upload.ts";
 
@@ -258,6 +258,8 @@ export interface Api {
   createChannel(body: CreateChannelBody): Promise<unknown>;
   /** Renames a channel. Owners only. Its old name still names it while it is open. */
   renameChannel(name: string, to: string): Promise<RenameChannelResponse>;
+  setChannelAdvisors(name: string, body: ChannelAdvisorsBody): Promise<ChannelAdvisorsResponse>;
+  setChannelRepos(name: string, body: ChannelReposBody): Promise<ChannelReposResponse>;
   /** Archives a channel by immutable id. Owners only. */
   archiveChannel(id: string): Promise<ArchiveChannelResponse>;
   /** Restores an archived channel by immutable id, optionally under a new name. Owners only. */
@@ -344,7 +346,7 @@ export interface Api {
   tasksWaitingOnMe(): Promise<TasksResponse>;
   /** Every Task the caller may see labelled `outcome=<doc>` (T-593), open or closed or only `done`, read page by page. */
   tasksOfOutcome(doc: string, status?: "all" | "done"): Promise<TasksResponse>;
-  /** Visible `done` Tasks with at least one merged pull request not listed in this server build, however old. */
+  /** Visible `done` Tasks with at least one merged pull request not live yet, however old. */
   tasksUndeployed(): Promise<TasksResponse>;
   /** The Tasks a Doc's `pier-view` block selects: `query` is the block's (`parseTaskView`), one page of them. */
   taskView(query: string): Promise<TasksResponse>;
@@ -356,8 +358,6 @@ export interface Api {
   taskTrends(day: string, tz: string): Promise<TaskTrendsResponse>;
   createTask(body: CreateTaskBody): Promise<TaskResponse>;
   updateTask(ref: string, body: UpdateTaskBody): Promise<TaskResponse>;
-  /** Starts a blind discussion of a channel message (`#general:12`) by isolated models; one card lands in its thread. */
-  discuss(target: string, body: DiscussRequestBody): Promise<PanelResponse>;
   /** Starts a static, advisory review of a Task's code or plan by a model of another family than its assignee's. */
   reviewTask(ref: string, body: TaskReviewRequestBody): Promise<PanelResponse>;
   /** Answers what the Task asks the caller; it goes back to work. */
@@ -366,8 +366,6 @@ export interface Api {
   decideTask(ref: string, verb: "approve" | "decline", body: TaskDecisionBody): Promise<TaskResponse>;
   /** For the owner: approves, or declines, a request asked in a message (T-1027); the decision is said under it. */
   decideRequest(messageId: string, verb: "approve" | "decline", body: RequestDecisionBody): Promise<RequestDecisionResponse>;
-  /** For the owner: what the request a Task waits for holds, such as the Docs a request to publish names. */
-  taskWaitingAction(ref: string): Promise<TaskWaitingActionReviewResponse>;
   /**
    * Visible Docs, newest 200 plus older pinned or unread ones; narrowed first, when given, to a folder and
    * those under it, a Home (by conversation id) and `active` or `archived`.
@@ -394,12 +392,6 @@ export interface Api {
   comment(ref: string, body: CreateDocCommentBody): Promise<DocCommentResponse>;
   publishReview(ref: string): Promise<PublishDocReviewResponse>;
   resolveComment(ref: string, number: number, resolved: boolean): Promise<DocCommentResponse>;
-  /** Public preview draft, preflight findings, exact visitor HTML preview, and active link status. */
-  docPublication(ref: string): Promise<DocPublicationStateResponse>;
-  saveDocPublicationDraft(ref: string, body: SaveDocPublicationDraftBody): Promise<DocPublicationStateResponse>;
-  discardDocPublicationDraft(ref: string): Promise<DocPublicationStateResponse>;
-  publishDocPreview(ref: string, body: PublishDocBody): Promise<DocPublicationStateResponse>;
-  revokeDocPublicLink(ref: string): Promise<DocPublicationStateResponse>;
   /** What a message led to: waits and why, Runs started and given it, and the turns that followed. Owners only. */
   messageTrace(messageId: string): Promise<MessageTraceResponse>;
   /** The latest wake trace records, newest first, filtered and paged by `next_before`. Owners only. */
@@ -454,7 +446,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     let response: Response;
     const sentAt = Date.now();
     try {
-      const headers = { ...credential(sentKey), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
+      const headers = { ...credential(sentKey), ...causeHeader(method), ...(body === undefined ? {} : { "content-type": body.type }), ...extraHeaders };
       response = body?.upload !== undefined && body.content instanceof File
         ? await uploadFile(path, headers, body.content, body.upload)
         : await request(path, { method, headers, ...(body === undefined ? {} : { body: body.content }) });
@@ -592,6 +584,8 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     unarchiveAgent: (handle) => call("POST", `/api/agents/${encodeURIComponent(handle)}/unarchive`, {}),
     createChannel: (body) => call("POST", "/api/channels", body),
     renameChannel: (name, to) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, { name: to }),
+    setChannelAdvisors: (name, body) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, body),
+    setChannelRepos: (name, body) => call("PATCH", `/api/channels/${encodeURIComponent(name)}`, body),
     archiveChannel: (id) => call("POST", `/api/channels/${encodeURIComponent(id)}/archive`, {}),
     unarchiveChannel: (id, body) => call("POST", `/api/channels/${encodeURIComponent(id)}/unarchive`, body ?? {}),
     channelMembers: (name) => call("GET", membersPath(name)),
@@ -691,12 +685,10 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     taskTrends: (day, tz) => call("GET", `/api/tasks/day/trends?${new URLSearchParams({ day, tz })}`),
     createTask: (body) => call("POST", "/api/tasks", body),
     updateTask: (ref, body) => call("PATCH", `/api/tasks/${encodeURIComponent(ref)}`, body),
-    discuss: (target, body) => call("POST", `/api/conversations/${encodeURIComponent(target)}/discuss`, body),
     reviewTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/review`, body),
     answerTask: (ref, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/answer`, body),
     decideTask: (ref, verb, body) => call("POST", `/api/tasks/${encodeURIComponent(ref)}/${verb}`, body),
     decideRequest: (messageId, verb, body) => call("POST", `/api/messages/${encodeURIComponent(messageId)}/${verb}`, body),
-    taskWaitingAction: (ref) => call("GET", `/api/tasks/${encodeURIComponent(ref)}/waiting-action`),
     docs(query) {
       const params = new URLSearchParams();
       if (query?.folder !== undefined) params.set("folder", query.folder);
@@ -727,11 +719,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     comment: (ref, body) => call("POST", `${docPath(ref)}/comments`, body),
     publishReview: (ref) => call("POST", `${docPath(ref)}/review`, {}),
     resolveComment: (ref, number, resolved) => call("PATCH", `${docPath(ref)}/comments/${number}`, { resolved }),
-    docPublication: (ref) => call("GET", `${docPath(ref)}/publication`),
-    saveDocPublicationDraft: (ref, body) => call("PUT", `${docPath(ref)}/publication/draft`, body),
-    discardDocPublicationDraft: (ref) => call("DELETE", `${docPath(ref)}/publication/draft`),
-    publishDocPreview: (ref, body) => call("POST", `${docPath(ref)}/publication/publish`, body),
-    revokeDocPublicLink: (ref) => call("POST", `${docPath(ref)}/publication/revoke`, {}),
     messageTrace: (messageId) => call("GET", `/api/debug/messages/${encodeURIComponent(messageId)}/trace`),
     debugTraces({ conversationId, before, limit }) {
       const query = new URLSearchParams({ conversation_id: conversationId });

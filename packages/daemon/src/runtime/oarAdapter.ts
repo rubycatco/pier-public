@@ -39,7 +39,8 @@ import { inputParts } from "../runs/contextParts.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent } from "./oarEvents.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
-import { executeIsolatedPanel, isolatedPanelCapability } from "./oarIsolatedPanel.ts";
+import { ISOLATED_RUNTIME_IDS, isolatedPanelCapability } from "./oarIsolatedPanel.ts";
+import { isolatedDriver } from "./oarIsolatedSession.ts";
 import { sandboxedCommand, whyNotSandboxed } from "./signalSandbox.ts";
 import {
   ResumeTargetMissingError,
@@ -47,7 +48,6 @@ import {
   RuntimeUnavailableError,
   type ContextReading,
   type InputResult,
-  type IsolatedPanelOptions,
   type LimitResetAnswer,
   type LimitResetOptions,
   type LiveActivity,
@@ -425,7 +425,7 @@ async function listModelsOf(runtime: Runtime, cwd: string): Promise<RuntimeCatal
         ...(model.default === true ? { default: true } : {}),
       })),
     ...(canAskSideQuestions(runtime, installation) ? { side_question: true } : {}),
-    ...((runtime.id === "claude" || runtime.id === "codex") && installation.via === "executable" ? panelCapability : {}),
+    ...(ISOLATED_RUNTIME_IDS.has(runtime.id) && installation.via === "executable" ? panelCapability : {}),
   };
 }
 
@@ -658,7 +658,7 @@ async function spendLimitReset(runtime: Runtime, options: LimitResetOptions): Pr
 export function oarDriver(runtime: Runtime): RuntimeDriver {
   return {
     listModels: (cwd) => listModelsOf(runtime, cwd),
-    runIsolatedPanel: (options: IsolatedPanelOptions) => executeIsolatedPanel(runtime, options),
+    ...isolatedDriver(runtime),
     ...(runtime.sideQuestion === undefined ? {} : { sideQuestion: (options: SideQuestionOptions) => askSideQuestion(runtime, options) }),
     ...(runtime.accountUsage === undefined ? {} : { accountUsage: ({ timeoutMs }: { readonly timeoutMs: number }) => readAccountUsage(runtime, timeoutMs) }),
     // Only where Pier spends resets: Claude's opens Claude Code's interactive UI, which costs a request and on

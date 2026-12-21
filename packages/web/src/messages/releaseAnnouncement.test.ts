@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { parseReleaseAnnouncement } from "./releaseAnnouncement.ts";
+import { parseReleaseAnnouncement, releaseCount } from "./releaseAnnouncement.ts";
 
 const announcement = {
   kind: "event",
@@ -24,6 +24,25 @@ describe("Home release announcements", () => {
       total: "1",
       tasks: [{ ref: "T-1", prs: "PR #2" }],
     });
+  });
+
+  it("reads another repository's deployment, which counts only the pull requests of Tasks here (T-1305)", () => {
+    const content = "sees acme/shop live at 3b90c62 (production). From Tasks here: T-900 (PR #4800), T-901 (PRs #4801, #4802).";
+    expect(parseReleaseAnnouncement({ ...announcement, content })).toEqual({
+      version: "3b90c62 (production)",
+      repo: "acme/shop",
+      tasks: [{ ref: "T-900", prs: "PR #4800" }, { ref: "T-901", prs: "PRs #4801, #4802" }],
+    });
+    expect(parseReleaseAnnouncement({ ...announcement, content: "sees acme/shop live at 3b90c62 (production), with PR #4800 of this Task." })).toBeUndefined();
+    expect(parseReleaseAnnouncement({ ...announcement, content: content + " And more." })).toBeUndefined();
+  });
+
+  it("counts all a build added, or the pull requests of Tasks here once each though two Tasks share one", () => {
+    expect(releaseCount({ total: "1", tasks: [] })).toBe("1 PR");
+    expect(releaseCount({ total: "4", tasks: [{ ref: "T-1", prs: "PR #2", title: undefined }] })).toBe("4 PRs");
+    const shared = [{ ref: "T-900", prs: "PRs #4800, #4801", title: undefined }, { ref: "T-901", prs: "PR #4800", title: undefined }];
+    expect(releaseCount({ tasks: shared })).toBe("2 PRs here");
+    expect(releaseCount({ tasks: shared.slice(1) })).toBe("1 PR here");
   });
 
   it("leaves other messages and unrecognized details in full", () => {

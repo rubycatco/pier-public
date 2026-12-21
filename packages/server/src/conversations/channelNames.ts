@@ -13,8 +13,7 @@
  * channel has or had cannot be taken by another channel through creation or rename; the error names the current name
  * only to those who can see that channel, and everyone else is only told the name is taken. A channel may rename back
  * to one of its own old names. Old names of a private channel resolve only for its members; others get the same
- * answer as for a channel that does not exist. The public-publication preflight treats a private channel's old names
- * as its names.
+ * answer as for a channel that does not exist.
  *
  * Locks: name checks and writes happen under the transaction-level advisory lock `channel-names`, which channel
  * creation also takes; a rename then takes the conversation lock before updating the channel row and appending the

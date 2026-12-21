@@ -38,6 +38,8 @@ import {
   taskReviewMaterialRequestSchema,
 } from "./panels.ts";
 import { prFeedbackId, prFeedbackSchema } from "./prFeedback.ts";
+import { releaseWatchFrameSchema, releaseWatchRequestSchema } from "./releaseWatch.ts";
+import { repoPullsFrameSchema, repoPullsRequestSchema } from "./repoPulls.ts";
 
 // --- Daemon protocol (docs/SUBSTRATE_AND_STACK.md §2.1) ---
 // Unknown fields are dropped, not refused, so that either side can be upgraded first.
@@ -155,6 +157,8 @@ const runtimeName = z.string().min(1).max(40);
 
 /** What a daemon may send to the server. */
 export const daemonFrameSchema = z.discriminatedUnion("type", [
+  releaseWatchFrameSchema,
+  repoPullsFrameSchema,
   z.object({
     type: z.literal("runner:ready"),
     default_idle_stop_minutes: z.number().min(0).max(MAX_IDLE_STOP_MINUTES).optional(),
@@ -378,6 +382,8 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
 
 /** What the server may send to a daemon. */
 export const serverFrameSchema = z.discriminatedUnion("type", [
+  releaseWatchRequestSchema,
+  repoPullsRequestSchema,
   z.object({ type: z.literal("run:logs_request"), request_id: z.string().min(1).max(100), run_id: runId, after: z.number().int().min(0).optional() }),
   runContextRequestSchema,
   runMcpRequestSchema,

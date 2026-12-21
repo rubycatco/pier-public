@@ -15,7 +15,6 @@ import {
   UUID_PATTERN,
   type TaskDecisionBody,
 } from "../protocol/index.ts";
-import { publishAck } from "./docs.ts";
 
 const waitingOption = z.strictObject({
   text: z.string().trim().min(1).max(MAX_TASK_WAITING_OPTION_LENGTH),
@@ -56,5 +55,4 @@ export const waitingUrgent = z
 export const taskDecisionBodySchema: z.ZodType<TaskDecisionBody> = z.strictObject({
   note: z.string().trim().min(1).max(MAX_TASK_NOTE_LENGTH).optional(),
   waiting_event_id: z.string().regex(UUID_PATTERN, "waiting_event_id is a message id").optional(),
-  publish_ack: publishAck.optional(),
 });

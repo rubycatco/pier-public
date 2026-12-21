@@ -52,7 +52,7 @@ import type { DbPool } from "../db/client.ts";
 import { conversations, docs, docVersions, messages } from "../db/schema.ts";
 import { findDocs, inFolder } from "../docs/docView.ts";
 import { ConversationNotFoundError } from "../errors.ts";
-import { selectMessages, toMessageDto } from "../messages/queries.ts";
+import { messageForReader, selectMessages } from "../messages/queries.ts";
 
 /** `word` as an `ILIKE` pattern that matches it anywhere, its `%`, `_` and `\` taken literally. */
 const containing = (word: string): string => `%${word.replace(/[\\%_]/g, (special) => `\\${special}`)}%`;
@@ -395,7 +395,7 @@ async function findMessages(db: DbPool, actor: Actor, plan: SearchPlan, within: 
   return {
     results: page.flatMap((row) => {
       const conversation = found.get(row.conversationId);
-      return conversation === undefined ? [] : [{ conversation, message: toMessageDto(row) }];
+      return conversation === undefined ? [] : [{ conversation, message: messageForReader(row, actor) }];
     }),
     truncated: rows.length > limit,
   };

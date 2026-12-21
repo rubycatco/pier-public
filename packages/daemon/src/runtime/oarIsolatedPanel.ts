@@ -4,30 +4,32 @@
  * Only runtimes and versions verified to run without host tools, without user MCP servers or skills, without
  * persistent sessions, and with formal `SessionOptions.outputSchema` support are enabled:
  * - Claude Code >= 2.1.326 (`userConfiguration: "exclude"`, `mcpServers: []`, `--no-session-persistence`, `--tools=`,
- *   `--disable-slash-commands`), verified via `system/init` readback (`tools: []`, `mcp_servers: []`, no session file).
+ *   `--disable-slash-commands`), verified via `system/init` readback (`tools: []`, or exactly `["StructuredOutput"]` with
+ *   `--json-schema`; `mcp_servers: []`; no session file).
  * - Codex CLI >= 0.177.0 (isolated `HOME` and `CODEX_HOME` with `sandbox_mode = "read-only"`, `web_search = "disabled"`,
  *   `[agents].enabled = false`, `[features]` disabling shell, unified_exec, code_mode_host, apps, plugins, browser,
  *   computer_use, hooks, goals, and `--strict-config` + `ephemeral: true`), verified via `--strict-config` startup check
  *   and `thread/start` `ephemeral === true` readback.
  *
- * On macOS (`sandbox-exec`), both runtimes additionally run inside an OS sandbox denying `file-write*` outside the
+ * - agy (Antigravity CLI) >= 1.6.1, for consult only (no output schema channel): a zero-tool agent of the session's own
+ *   in a private gemini directory, confirmed from that directory's conversation store (`oarIsolatedAntigravity.ts`).
+ *
+ * On macOS (`sandbox-exec`), all of them additionally run inside an OS sandbox denying `file-write*` outside the
  * per-invocation scratch directory and denying `signal` outside the sandbox. Any unexpected tool or subagent event
  * aborts the session and fails closed.
  */
 
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
-import { homedir, tmpdir } from "node:os";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 
-import type { AvailableInstallation, Event, RawEvent, Runtime } from "@botiverse/oar/browser";
+import type { AvailableInstallation, RawEvent, Runtime } from "@botiverse/oar/browser";
 import { RUNTIME_CATALOG_LIMITS } from "@pier/shared/protocol";
 
-import { clip, logEntry, usageByModelOf, usageFromTotals, type ToolCall } from "./oarAdapter.ts";
+import { ANTIGRAVITY_ISOLATED_PANEL_SINCE, antigravityLoginProblem } from "./oarIsolatedAntigravity.ts";
 import { signalSandboxAvailable } from "./signalSandbox.ts";
-import type { IsolatedPanelAnswer, IsolatedPanelOptions, ModelUsage, RunUsage } from "./runtimeSession.ts";
 
 export const CLAUDE_ISOLATED_PANEL_SINCE = "2.1.326";
 export const CODEX_ISOLATED_PANEL_SINCE = "0.177.0";
@@ -134,6 +136,9 @@ async function verifyCodexStrictConfig(command: string, version: string): Promis
   return pending;
 }
 
+/** Runtimes whose catalog says whether they run isolated sessions (`isolated_panel`); others are simply not asked. */
+export const ISOLATED_RUNTIME_IDS: ReadonlySet<string> = new Set(["claude", "codex", "antigravity"]);
+
 export interface IsolatedPanelCapability {
   readonly isolated_panel?: true;
   readonly isolated_panel_reason?: string;
@@ -190,6 +195,19 @@ export async function isolatedPanelCapability(
     if (configProblem !== undefined) return failCapability(configProblem);
     return { isolated_panel: true };
   }
+  if (runtime.id === "antigravity") {
+    if (!versionAtLeast(installation.version, ANTIGRAVITY_ISOLATED_PANEL_SINCE)) {
+      return failCapability(
+        `agy ${ANTIGRAVITY_ISOLATED_PANEL_SINCE} or later is required for isolated advisor sessions (${installation.version ?? "unknown"} installed).`,
+      );
+    }
+    if (refused.mcpServers !== undefined || refused.launchArgs !== undefined) {
+      return failCapability("This Antigravity adapter version refuses mcpServers or launchArgs.");
+    }
+    const loginProblem = antigravityLoginProblem();
+    if (loginProblem !== undefined) return failCapability(loginProblem);
+    return { isolated_panel: true };
+  }
   return failCapability(`The ${runtime.id} runtime has no verified zero-tool ephemeral session channel.`);
 }
 
@@ -205,7 +223,8 @@ async function claudeManagedSandboxEnabled(): Promise<boolean> {
 
 const shQuoted = (text: string): string => `'${text.replaceAll("'", `'\\''`)}'`;
 
-async function wrapPanelWriteSandbox(
+/** On macOS, a wrapper that runs the runtime under `sandbox-exec`, writing nowhere but `panelDirectory`. */
+export async function wrapPanelWriteSandbox(
   runtimeId: string,
   installation: AvailableInstallation,
   panelDirectory: string,
@@ -219,10 +238,20 @@ async function wrapPanelWriteSandbox(
   return { ...installation, command: wrapperPath };
 }
 
-/** Verifies Claude's `system/init` readback (`tools: []`, `mcp_servers: []`) and absence of a persisted session file. */
+/**
+ * The one tool Claude Code registers for `--json-schema` (`outputSchema`): the model calls it to hand in the schema-checked
+ * result. Claude Code 2.1.347 lists it in `system/init` even with `--tools=` (T-1371); it reads, writes, and runs nothing.
+ */
+export const CLAUDE_STRUCTURED_OUTPUT_TOOL = "StructuredOutput";
+
+/**
+ * Verifies Claude's `system/init` readback and absence of a persisted session file: `mcp_servers: []`, and `tools: []`,
+ * or exactly `["StructuredOutput"]` when the session was started with an output schema.
+ */
 export function verifyClaudeIsolationReadback(
   records: readonly RawEvent[],
   nativeSessionFile: string | null | undefined,
+  withOutputSchema: boolean,
 ): string | undefined {
   if (nativeSessionFile !== undefined && nativeSessionFile !== null) {
     return `Claude reported a persisted session file (${nativeSessionFile}) despite --no-session-persistence.`;
@@ -237,11 +266,14 @@ export function verifyClaudeIsolationReadback(
     return "Claude did not report a system/init frame to confirm zero tools and zero MCP servers.";
   }
   const native = plainRecord(initRecord.body.native);
-  if (!Array.isArray(native?.tools) || native.tools.length > 0) {
-    return `Claude system/init reported non-empty tools (${JSON.stringify(native?.tools)}).`;
+  const tools: unknown = native?.tools;
+  const onlySchemaTool =
+    withOutputSchema && Array.isArray(tools) && tools.length === 1 && tools[0] === CLAUDE_STRUCTURED_OUTPUT_TOOL;
+  if (!Array.isArray(tools) || (tools.length > 0 && !onlySchemaTool)) {
+    return `Claude system/init reported tools other than the output schema's (${JSON.stringify(tools)}).`;
   }
-  if (!Array.isArray(native.mcp_servers) || native.mcp_servers.length > 0) {
-    return `Claude system/init reported non-empty mcp_servers (${JSON.stringify(native.mcp_servers)}).`;
+  if (!Array.isArray(native?.mcp_servers) || native.mcp_servers.length > 0) {
+    return `Claude system/init reported non-empty mcp_servers (${JSON.stringify(native?.mcp_servers)}).`;
   }
   return undefined;
 }
@@ -277,7 +309,8 @@ export function verifyCodexIsolationReadback(
   return undefined;
 }
 
-interface TrackedMessage {
+/** The text of one message of a turn, as its deltas arrived. */
+export interface TrackedMessage {
   text: string;
   phase?: string | undefined;
 }
@@ -306,406 +339,12 @@ export function extractStructuredPanelOutput(
   return unkeyedText.trim() || undefined;
 }
 
-export async function executeIsolatedPanel(runtime: Runtime, options: IsolatedPanelOptions): Promise<IsolatedPanelAnswer> {
-  const baseEnv: Record<string, string | null> =
-    runtime.id === "claude" ? { ...options.env, CLAUDE_CODE_ENTRYPOINT: "pier" } : { ...options.env };
-
-  let installation: Installation | undefined;
-  try {
-    installation = await runtime.installation?.({ env: baseEnv });
-  } catch (error) {
-    return {
-      ok: false,
-      outcome: "failed",
-      reason: clip(error instanceof Error ? error.message : String(error)),
-      usage: null,
-      usageByModel: [],
-    };
-  }
-  if (installation?.kind !== "available") {
-    return {
-      ok: false,
-      outcome: "unsupported",
-      reason:
-        installation === undefined
-          ? `The ${runtime.id} runtime cannot report whether it is installed.`
-          : installation.kind === "not_found"
-            ? `The ${runtime.id} runtime is not installed on this machine.`
-            : clip(installation.reason),
-      usage: null,
-      usageByModel: [],
-    };
-  }
-
-  const capability = await isolatedPanelCapability(runtime, installation);
-  if (capability.isolated_panel !== true) {
-    return {
-      ok: false,
-      outcome: "unsupported",
-      reason: capability.isolated_panel_reason ?? `The ${runtime.id} runtime does not support isolated panels.`,
-      usage: null,
-      usageByModel: [],
-    };
-  }
-
-  const cwd = join(options.directory, "cwd");
-  await mkdir(cwd, { recursive: true, mode: 0o700 });
-
-  const sessionEnv: Record<string, string | null> = { ...baseEnv };
-  let fakeCodexAuth: { readonly sourceAuth: string; readonly codexHome: string } | undefined;
-  if (runtime.id === "codex") {
-    const fakeHome = join(options.directory, "home");
-    const codexHome = join(fakeHome, ".codex");
-    await mkdir(codexHome, { recursive: true, mode: 0o700 });
-    const sourceCodexHome = process.env.CODEX_HOME && process.env.CODEX_HOME !== "" ? process.env.CODEX_HOME : join(homedir(), ".codex");
-    fakeCodexAuth = { sourceAuth: join(sourceCodexHome, "auth.json"), codexHome };
-    await writeFile(join(codexHome, "config.toml"), CODEX_ISOLATED_CONFIG_TOML, { mode: 0o600 });
-    sessionEnv.HOME = fakeHome;
-    sessionEnv.CODEX_HOME = codexHome;
-  }
-
-  if (options.signal?.aborted) {
-    return { ok: false, outcome: "aborted", reason: "Stopped before starting.", usage: null, usageByModel: [] };
-  }
-
-  const sandboxedInstallation = await wrapPanelWriteSandbox(runtime.id, installation, options.directory);
-  const isolationGuardAppend =
-    "You are running in an isolated zero-tool panel. Do not call any tools, functions, subagents, or external resources. Base your response strictly on the provided material and respond only with a JSON object matching the output schema.";
-
-  let reportedModel: string | undefined = options.model;
-  let lastUsage: RunUsage | null = null;
-  const readFinalUsage = (
-    activeSession: Awaited<ReturnType<Runtime["session"]>>,
-  ): {
-    usage: RunUsage | null;
-    usageByModel: readonly ModelUsage[];
-  } => {
-    const value = activeSession.usage().value;
-    const totals = value.total === null ? lastUsage : usageFromTotals(value.withChildren ?? value.total);
-    const activeModel = activeSession.model().value;
-    if (activeModel !== null && activeModel !== "") reportedModel = activeModel;
-    const modelName = reportedModel ?? null;
-    const byModel =
-      value.total !== null
-        ? usageByModelOf(value, modelName)
-        : totals !== null && modelName !== null
-          ? [{ model: modelName, usage: totals }]
-          : [];
-    return { usage: totals, usageByModel: byModel };
-  };
-
-  let session: Awaited<ReturnType<Runtime["session"]>> | undefined;
-  let timedOut = false;
-  let aborted = false;
-  let isolationViolation: string | undefined;
-
-  const timer = setTimeout(() => {
-    timedOut = true;
-    if (session !== undefined) void session.dispose().catch(() => {});
-  }, options.timeoutMs);
-  timer.unref();
-
-  const onAbort = (): void => {
-    aborted = true;
-    if (session !== undefined) void session.dispose().catch(() => {});
-  };
-  options.signal?.addEventListener("abort", onAbort, { once: true });
-
-  try {
-    const openSession = async (): Promise<Awaited<ReturnType<Runtime["session"]>>> => {
-      if (fakeCodexAuth !== undefined && existsSync(fakeCodexAuth.sourceAuth)) {
-        const destAuth = join(fakeCodexAuth.codexHome, "auth.json");
-        await copyFile(fakeCodexAuth.sourceAuth, destAuth);
-        await chmod(destAuth, 0o600);
-      }
-      return runtime.session(
-        sandboxedInstallation,
-        runtime.id === "claude"
-          ? {
-              cwd,
-              env: sessionEnv,
-              systemPrompt: `${options.systemPrompt}\n\n${isolationGuardAppend}`,
-              userConfiguration: "exclude",
-              mcpServers: [],
-              outputSchema: options.outputSchema,
-              launchArgs: ["--no-session-persistence", "--tools=", "--disable-slash-commands"],
-              ...(options.model === undefined ? {} : { model: options.model }),
-            }
-          : {
-              cwd,
-              env: sessionEnv,
-              systemPrompt: options.systemPrompt,
-              appendSystemPrompt: isolationGuardAppend,
-              ephemeral: true,
-              nativePermissions: "inherit",
-              mcpServers: [],
-              outputSchema: options.outputSchema,
-              launchArgs: ["--strict-config"],
-              ...(options.model === undefined ? {} : { model: options.model }),
-            },
-      );
-    };
-    session = options.openInLogin === undefined ? await openSession() : await options.openInLogin(openSession);
-
-    if (aborted || timedOut) {
-      return {
-        ok: false,
-        outcome: aborted ? "aborted" : "timed_out",
-        reason: aborted ? "Stopped as requested." : "The isolated panel model did not answer before its deadline.",
-        usage: null,
-        usageByModel: [],
-      };
-    }
-
-    if (runtime.id === "codex") {
-      const nativeFile = await session.nativeSessionFile?.().catch(() => null);
-      const codexReadbackError = verifyCodexIsolationReadback(session.records(), nativeFile);
-      if (codexReadbackError !== undefined) {
-        return {
-          ok: false,
-          outcome: "failed",
-          failure: "isolation_check_failed",
-          reason: codexReadbackError,
-          usage: null,
-          usageByModel: [],
-        };
-      }
-    }
-
-    const calls = new Map<string, ToolCall>();
-    const messages = new Map<string, TrackedMessage>();
-    let unkeyedText = "";
-    const turnSettled = Promise.withResolvers<Event & { readonly kind: "turn_ended" }>();
-    const exitedEarly = Promise.withResolvers<number | null>();
-
-    session.events((event) => {
-      const entry = logEntry(event, calls);
-      if (entry !== undefined) options.onLog?.(entry);
-      if (event.kind === "model" && event.agentPath.length === 0 && typeof event.model === "string" && event.model !== "") {
-        reportedModel = event.model;
-      }
-      if (event.kind === "usage" && event.usage.total !== undefined && event.usage.total !== null) {
-        lastUsage = usageFromTotals(event.usage.total);
-      }
-      if (event.kind === "reasoning" && event.agentPath.length === 0) {
-        options.onActivity?.("Thinking", event.receivedAt);
-      }
-      if (event.kind === "text_delta" && event.agentPath.length === 0) {
-        options.onActivity?.("Writing response", event.receivedAt);
-        const msgId = "messageId" in event && typeof event.messageId === "string" ? event.messageId : undefined;
-        const phase = "phase" in event && typeof event.phase === "string" ? event.phase : undefined;
-        if (msgId !== undefined) {
-          const existing = messages.get(msgId) ?? { text: "" };
-          existing.text += event.text;
-          if (phase !== undefined) existing.phase = phase;
-          messages.set(msgId, existing);
-        } else {
-          unkeyedText += event.text;
-        }
-      }
-      if (event.kind === "tool_call_started") {
-        const toolName = event.toolName ?? event.tool;
-        // Claude's `--json-schema` (`outputSchema`) emits one synthetic `StructuredOutput` tool call internally.
-        if (!(runtime.id === "claude" && toolName === "StructuredOutput" && event.agentPath.length === 0)) {
-          isolationViolation ??= `Isolated ${runtime.id} panel attempted forbidden tool call "${toolName}".`;
-          void session?.dispose().catch(() => {});
-        }
-      }
-      if (event.kind === "task_started" && event.ambient !== true) {
-        isolationViolation ??= `Isolated ${runtime.id} panel attempted to start a background or sub-agent task.`;
-        void session?.dispose().catch(() => {});
-      }
-      if (event.kind === "turn_ended" && event.agentPath.length === 0) {
-        turnSettled.resolve(event);
-      }
-      if (event.kind === "exited" && event.agentPath.length === 0) {
-        exitedEarly.resolve(event.code);
-      }
-    });
-
-    const accepted = await session.prompt(options.prompt);
-    if (accepted.kind === "rejected") {
-      const { usage, usageByModel } = readFinalUsage(session);
-      return {
-        ok: false,
-        outcome: "failed",
-        failure: accepted.code,
-        reason: clip(accepted.reason),
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-
-    const finished = await Promise.race([
-      turnSettled.promise.then((turn) => ({ kind: "turn" as const, turn })),
-      exitedEarly.promise.then((code) => ({ kind: "exited" as const, code })),
-    ]);
-
-    const { usage, usageByModel } = readFinalUsage(session);
-
-    if (isolationViolation !== undefined) {
-      return {
-        ok: false,
-        outcome: "failed",
-        failure: "isolation_violation",
-        reason: isolationViolation,
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-    if (aborted) {
-      return {
-        ok: false,
-        outcome: "aborted",
-        reason: "Stopped as requested.",
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-    if (timedOut) {
-      return {
-        ok: false,
-        outcome: "timed_out",
-        reason: "The isolated panel model did not answer before its deadline.",
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-
-    const nativeFile = await session.nativeSessionFile?.().catch(() => null);
-    if (runtime.id === "claude") {
-      const claudeReadbackError = verifyClaudeIsolationReadback(session.records(), nativeFile);
-      if (claudeReadbackError !== undefined) {
-        return {
-          ok: false,
-          outcome: "failed",
-          failure: "isolation_check_failed",
-          reason: claudeReadbackError,
-          ...(reportedModel === undefined ? {} : { model: reportedModel }),
-          usage,
-          usageByModel,
-        };
-      }
-    } else if (runtime.id === "codex") {
-      const codexReadbackError = verifyCodexIsolationReadback(session.records(), nativeFile);
-      if (codexReadbackError !== undefined) {
-        return {
-          ok: false,
-          outcome: "failed",
-          failure: "isolation_check_failed",
-          reason: codexReadbackError,
-          ...(reportedModel === undefined ? {} : { model: reportedModel }),
-          usage,
-          usageByModel,
-        };
-      }
-    }
-
-    if (finished.kind === "exited") {
-      return {
-        ok: false,
-        outcome: "failed",
-        failure: "runtime_exited",
-        reason: `The ${runtime.id} runtime exited before completing the turn (code ${String(finished.code)}).`,
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-
-    const { outcome } = finished.turn;
-    if (outcome.kind === "aborted") {
-      return {
-        ok: false,
-        outcome: "aborted",
-        reason: "Stopped as requested.",
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-    if (outcome.kind === "failed") {
-      const resetsAt = "resetsAt" in outcome && typeof outcome.resetsAt === "string" ? outcome.resetsAt : undefined;
-      const limitType = "limitType" in outcome && typeof outcome.limitType === "string" ? outcome.limitType : undefined;
-      return {
-        ok: false,
-        outcome: "failed",
-        failure: outcome.failure,
-        reason: clip(outcome.reason),
-        ...(resetsAt === undefined ? {} : { resetsAt }),
-        ...(limitType === undefined ? {} : { limitType }),
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-
-    const output = extractStructuredPanelOutput(
-      runtime.id,
-      outcome as unknown as Record<string, unknown>,
-      messages,
-      unkeyedText,
-    );
-    if (output === undefined || output === "") {
-      return {
-        ok: false,
-        outcome: "failed",
-        failure: "output_schema",
-        reason: `The ${runtime.id} runtime completed without returning structured output matching the schema.`,
-        ...(reportedModel === undefined ? {} : { model: reportedModel }),
-        usage,
-        usageByModel,
-      };
-    }
-
-    return {
-      ok: true,
-      output,
-      ...(reportedModel === undefined ? {} : { model: reportedModel }),
-      usage,
-      usageByModel,
-    };
-  } catch (error) {
-    if (aborted) {
-      return { ok: false, outcome: "aborted", reason: "Stopped as requested.", usage: lastUsage, usageByModel: [] };
-    }
-    if (timedOut || (error instanceof Error && error.name === "TimeoutError")) {
-      return {
-        ok: false,
-        outcome: "timed_out",
-        reason: "The isolated panel model did not answer before its deadline.",
-        usage: lastUsage,
-        usageByModel: [],
-      };
-    }
-    if (error instanceof Error && error.name === "RuntimeFailureError" && "failure" in error && typeof error.failure === "string") {
-      const resetsAt = "resetsAt" in error && typeof error.resetsAt === "string" ? error.resetsAt : undefined;
-      const limitType = "limitType" in error && typeof error.limitType === "string" ? error.limitType : undefined;
-      return {
-        ok: false,
-        outcome: "failed",
-        failure: error.failure,
-        reason: clip(error.message),
-        ...(resetsAt === undefined ? {} : { resetsAt }),
-        ...(limitType === undefined ? {} : { limitType }),
-        usage: lastUsage,
-        usageByModel: [],
-      };
-    }
-    return {
-      ok: false,
-      outcome: "failed",
-      reason: clip(error instanceof Error ? error.message : String(error)),
-      usage: lastUsage,
-      usageByModel: [],
-    };
-  } finally {
-    clearTimeout(timer);
-    options.signal?.removeEventListener("abort", onAbort);
-    if (session !== undefined) await session.dispose().catch(() => {});
-  }
+/**
+ * The plain answer of a completed turn without an output schema (consult, T-1386): Codex's `final_answer`, else the last
+ * message that is not commentary, else text that came without a message id.
+ */
+export function extractAnswerText(messages: ReadonlyMap<string, TrackedMessage>, unkeyedText: string): string | undefined {
+  const entries = [...messages.values()].filter((entry) => entry.text.trim() !== "");
+  const answer = entries.findLast((entry) => entry.phase === "final_answer") ?? entries.findLast((entry) => entry.phase !== "commentary");
+  return answer?.text.trim() ?? (unkeyedText.trim() || undefined);
 }

@@ -1,11 +1,9 @@
 /**
- * How the page arranges Tasks: which column of the board a Task is in, what
- * its card says, and where a person may move it from where it is. Nothing here
- * touches the page; the board and a Task's header render what this returns.
+ * How the page arranges Tasks, which column of the board a Task is in and what its card says.
+ * The board and a Task's header render what this returns.
  */
 
 import {
-  TASK_TRANSITIONS,
   ballPlace,
   heldUpBy as heldUpByOf,
   type BallPlace,
@@ -29,7 +27,7 @@ import { comesBackLater } from "./backLater.ts";
 
 /** The Board's groups of live work, in display order. A group is never written back to the Task. */
 export const LIVE_GROUPS = [
-  { id: "requests", title: "Waiting on you" },
+  { id: "requests", title: "Decisions" },
   { id: "running", title: "Running" },
   { id: "waiting", title: "Waiting" },
   { id: "nobody", title: "Nobody on it" },
@@ -97,7 +95,7 @@ export interface BoardColumn {
   readonly title: string;
   readonly cards: readonly TaskCard[];
   /**
-   * Waiting on you only: the questions the person put off (T-687), the soonest back first. Folded under the column,
+   * Decisions only: the questions the person put off (T-687), the soonest back first. Folded under the column,
    * out of its count, its cards and keyboard stepping, and never stuck.
    */
   readonly later?: readonly TaskCard[] | undefined;
@@ -145,9 +143,7 @@ export interface BoardFilters {
 
 export const DEFAULT_BOARD_FILTERS: BoardFilters = { assignee: "all", home: "all" };
 
-export type BoardDirection = "up" | "down" | "left" | "right";
-
-const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
+export const isClosed = (status: TaskStatus): boolean => status === "done" || status === "canceled";
 
 /** Agent questions use a quieter prompt and have no answer buttons for the viewer. */
 export const asksAnAgent = (task: Pick<TaskDto, "status" | "waiting_for_kind">): boolean =>
@@ -411,7 +407,7 @@ export function arrangeBoard({
     byColumn.get(columnOf(card))?.push(card);
   }
   byColumn.set("closed", lastChangedFirst.filter((task) => !seen.has(task.id)).map(toCard));
-  // What its agent asked as urgent goes first in Waiting on you, the rest keeping their order (T-699); what the
+  // What its agent asked as urgent goes first in Decisions, the rest keeping their order (T-699); what the
   // person put off (T-687) leaves the column for its Later fold.
   const requests = urgentFirst(byColumn.get("requests") ?? []);
   const later = soonestBackFirst(requests.filter((card) => card.later !== undefined), (card) => card.later);
@@ -450,94 +446,6 @@ export function visibleBoardColumns(
   return columns.filter((column) => (column.id !== "backlog" || showBacklog) && (holdsTasks(column) || column.id === "closed" || column.id === "todo"));
 }
 
-type CardColumn = Pick<BoardColumn, "cards">;
-
-/** The first Task card visible on the board across left-to-right columns, or `undefined` when empty. */
-export function firstVisibleBoardCard(columns: readonly CardColumn[]): string | undefined {
-  for (const column of columns) {
-    const first = column.cards[0]?.task.ref;
-    if (first !== undefined) return first;
-  }
-  return undefined;
-}
-
-/** True when `ref` appears in any of the given `columns`. */
-export function hasBoardCard(columns: readonly CardColumn[], ref: string): boolean {
-  const wanted = ref.toUpperCase();
-  return columns.some((column) => column.cards.some((card) => card.task.ref === wanted));
-}
-
-/**
- * The next card to move focus to from `currentRef` on the 2D board:
- * `up` / `down` move within the same column; `left` / `right` move to the
- * nearest non-empty column in that direction, clamping the row index.
- */
-export function stepBoardCard(
-  columns: readonly CardColumn[],
-  currentRef: string,
-  direction: BoardDirection,
-): string | undefined {
-  const wanted = currentRef.toUpperCase();
-  const colIndex = columns.findIndex((column) => column.cards.some((card) => card.task.ref === wanted));
-  if (colIndex === -1) return undefined;
-  const column = columns[colIndex];
-  if (column === undefined) return undefined;
-  const rowIndex = column.cards.findIndex((card) => card.task.ref === wanted);
-  if (rowIndex === -1) return undefined;
-
-  if (direction === "up") return column.cards[rowIndex - 1]?.task.ref;
-  if (direction === "down") return column.cards[rowIndex + 1]?.task.ref;
-
-  const delta = direction === "right" ? 1 : -1;
-  for (let nextCol = colIndex + delta; nextCol >= 0 && nextCol < columns.length; nextCol += delta) {
-    const cards = columns[nextCol]?.cards;
-    if (cards !== undefined && cards.length > 0) {
-      return cards[Math.min(rowIndex, cards.length - 1)]?.task.ref;
-    }
-  }
-  return undefined;
-}
-
-/**
- * Resolves a window-level board navigation keypress (`h` / `j` / `k` / `l` or arrows):
- * focuses the first visible card when no visible card is focused yet, and otherwise steps
- * from `currentRef` across cards and columns.
- */
-export function resolveBoardKeyTarget(
-  columns: readonly CardColumn[],
-  currentRef: string | undefined,
-  direction: BoardDirection,
-): string | undefined {
-  if (currentRef === undefined || !hasBoardCard(columns, currentRef)) {
-    return firstVisibleBoardCard(columns);
-  }
-  return stepBoardCard(columns, currentRef, direction);
-}
-
-/** Maps a key pressed on the board to a 2D board move (case-insensitive), or undefined. */
-export function directionForBoardKey(key: string): BoardDirection | undefined {
-  switch (key) {
-    case "j":
-    case "J":
-    case "ArrowDown":
-      return "down";
-    case "k":
-    case "K":
-    case "ArrowUp":
-      return "up";
-    case "h":
-    case "H":
-    case "ArrowLeft":
-      return "left";
-    case "l":
-    case "L":
-    case "ArrowRight":
-      return "right";
-    default:
-      return undefined;
-  }
-}
-
 const WAITING_FOR = { answer: "Waiting for an answer", approval: "Waiting for approval", external: "Waiting on something outside Pier" } as const;
 const STATUS_LABEL: Readonly<Record<TaskStatus, string>> = {
   backlog: "Backlog",
@@ -560,46 +468,13 @@ export const statusLabel = (task: Pick<TaskDto, "status" | "waiting_on" | "waiti
 export const mayAnswer = (task: Pick<TaskDto, "status" | "waiting_on" | "waiting_for" | "waiting_for_kind">, me: string): boolean =>
   task.status === "waiting" && task.waiting_on === "answer" && task.waiting_for_kind === "human" && task.waiting_for === me;
 
-/** Somewhere a person may move a Task from the page. */
-export interface TaskMove {
-  readonly status: TaskStatus;
-  /** What the button says. */
-  readonly label: string;
-  /** The Task is closed by it, and may be given a conclusion. */
-  readonly closes: boolean;
-  /** It goes back or gives up: offered, but out of the way. */
-  readonly secondary: boolean;
-}
-
-function moveLabel(from: TaskStatus, to: TaskStatus): string {
-  if (to === "todo") return isClosed(from) ? "Reopen" : from === "backlog" ? "Move to To do" : "Put back to To do";
-  if (to === "in_progress") return from === "waiting" ? "Resume" : "Start";
-  if (to === "backlog") return "Move to Backlog";
-  if (to === "done") return "Mark done";
-  return "Cancel Task";
-}
-
-/**
- * Where the page offers to move a Task that has this status: everywhere the server allows,
- * except to `waiting`, which is for whoever works on a Task to say, with what it waits for.
- */
-export function movesFrom(status: TaskStatus): TaskMove[] {
-  return TASK_TRANSITIONS[status]
-    .filter((next) => next !== "waiting")
-    .map((next) => ({
-      status: next,
-      label: moveLabel(status, next),
-      closes: isClosed(next),
-      secondary: next === "canceled" || next === "backlog" || (next === "todo" && !isClosed(status) && status !== "backlog"),
-    }));
-}
-
 export interface NewTaskChoice {
   readonly value: string | null;
   readonly label: string;
 }
 
 export interface NewTaskDraft {
+  readonly brief?: string;
   readonly title: string;
   readonly assignee: string | null;
   readonly home: string | null;
@@ -621,11 +496,11 @@ export function newTaskAssigneeOptions(
 
 /** Home channel picker choices for creating a new Task on the Board, starting with visible to everyone. */
 export function newTaskHomeOptions(
-  channels: readonly Pick<ChannelsResponse["channels"][number], "target">[],
+  channels: readonly Pick<ChannelsResponse["channels"][number], "id" | "target">[],
 ): NewTaskChoice[] {
   return [
     { value: null, label: "For everyone" },
-    ...channels.map((channel) => ({ value: channel.target, label: `In ${channel.target}` })),
+    ...channels.map((channel) => ({ value: channel.id, label: `In ${channel.target}` })),
   ];
 }
 
@@ -649,21 +524,22 @@ export interface NewTaskHome {
 }
 
 /** The Home channel of a new Task: the one asked for (such as the channel the dialog was opened in) or everyone. */
-export function resolveNewTaskHome(home: string | null, options: readonly NewTaskChoice[], channelsLoaded: boolean): NewTaskHome {
+export function resolveNewTaskHome(home: string | null, options: readonly NewTaskChoice[], channelsLoaded: boolean, label = home): NewTaskHome {
   if (home === null || options.some((option) => option.value === home)) return { value: home, options };
   return {
     value: home,
-    options: [...options, { value: home, label: `In ${home}` }],
+    options: [...options, { value: home, label: `In ${label}` }],
     unavailable: channelsLoaded ? "missing" : "loading",
   };
 }
 
 /** Builds the request body for creating a Task from the Board dialog, or `undefined` while the title is blank. */
-export function buildCreateTaskBody({ title, assignee, home }: NewTaskDraft): CreateTaskBody | undefined {
+export function buildCreateTaskBody({ title, assignee, home, brief }: NewTaskDraft): CreateTaskBody | undefined {
   const wanted = title.trim();
   if (wanted === "") return undefined;
   return {
     title: wanted,
+    ...(brief?.trim() ? { brief: brief.trim() } : {}),
     ...(assignee === null ? {} : { assignee }),
     ...(home === null ? {} : { home }),
   };

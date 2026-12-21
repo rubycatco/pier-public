@@ -199,6 +199,8 @@ describeWeb("a card of several questions (T-473)", () => {
       expect(await fieldSizes()).toEqual(["14px", "14px"]);
       // The reader's scheme turns while the card is open: the frame is written anew in it.
       await page.emulateMedia({ colorScheme: "dark" });
+      // Wait for the page's media change listener before sampling its dark palette.
+      await expect.poll(() => page.evaluate("getComputedStyle(document.body).colorScheme")).toBe("dark");
       const dark = [await pageColor("var(--color-ink-100)"), await pageColor("var(--color-ink-900)"), await pageColor("var(--color-signal-400)")];
       expect(dark[0]).not.toBe(await pageColor("var(--color-ink-900)"));
       await expect.poll(looks).toEqual(dark);

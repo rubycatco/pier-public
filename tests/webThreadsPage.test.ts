@@ -222,6 +222,8 @@ describeWeb("The Threads page (T-1213)", () => {
       await page.waitForURL(/#\/threads\?view=all/);
       await page.waitForTimeout(300);
       expect([await paneParam(), await shown()]).toEqual([open, "floating"]);
+      await page.reload({ waitUntil: "networkidle" });
+      expect([await paneParam(), await shown()]).toEqual([open, "floating"]);
       await page.getByRole("button", { name: "Show side by side" }).click();
       await expect.poll(shown).toBe("docked");
       await expect.poll(() => listed(page)).toContain(read.target);

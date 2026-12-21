@@ -29,7 +29,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, readStates, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
 import { TaskNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { annotateMergedPrs, mergedPrsOf, type RuntimeRelease } from "../release.ts";
+import { annotateMergedPrs, mergedPrsOf, type LiveReleases } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
 import { activePanelsOfTasks } from "../panels/panelView.ts";
@@ -38,17 +38,17 @@ import { quietSinceOf } from "./quietSince.ts";
 import { waitingActionDto } from "./waitingAction.ts";
 import { waitingOptionsOf, waitingQuestionsOf, waitingUrgentOf } from "./waitingOptions.ts";
 
-/** What the server keeps in memory about Runs and its own release build, shown on a Task beside what is stored. */
+/** What the server keeps in memory about Runs and what is live (release.ts), shown on a Task beside what is stored. */
 export interface TaskLiveState {
   readonly runActivity?: RunActivityReader | undefined;
   readonly waitingWakes?: WaitingWakesReader | undefined;
-  readonly release?: RuntimeRelease | undefined;
+  readonly releases?: LiveReleases | undefined;
 }
 
-/** Annotates a `TaskDto`'s `merged_prs` against `release` without mutating stored rows. */
-export function withTaskRelease(task: TaskDto, release: RuntimeRelease | undefined): TaskDto {
+/** Annotates a `TaskDto`'s `merged_prs` against what is live without mutating stored rows. */
+export function withTaskRelease(task: TaskDto, releases: LiveReleases | undefined): TaskDto {
   if (task.merged_prs === undefined || task.merged_prs.length === 0) return task;
-  return { ...task, merged_prs: annotateMergedPrs(task.merged_prs, release) };
+  return { ...task, merged_prs: annotateMergedPrs(task.merged_prs, releases) };
 }
 
 const assignee = alias(actors, "assignee");
@@ -167,7 +167,7 @@ export async function findTasks(
       depends_on: dependsOn,
       blocked: heldUpBy({ status: row.status, depends_on: dependsOn }).length > 0,
       workspaces: workspaces.get(row.id) ?? [],
-      merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.release),
+      merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.releases),
       watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
       active_panel: activePanels.get(row.id) ?? null,

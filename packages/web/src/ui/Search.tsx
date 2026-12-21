@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { UUID_PATTERN, type SearchDocResult, type SearchResult } from "@pier/shared/protocol";
 
+import { messageText } from "../messages/docReview.ts";
 import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
@@ -99,7 +100,7 @@ function MessageRow({ found, words }: { readonly found: SearchResult; readonly w
           </time>
         </span>
         <span className="mt-1.5 block text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">
-          <Highlighted text={searchExcerpt(message.content, words)} words={words} />
+          <Highlighted text={searchExcerpt(messageText(message), words)} words={words} />
         </span>
       </a>
     </li>

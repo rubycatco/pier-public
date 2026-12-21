@@ -70,7 +70,7 @@ const USAGE = `Usage: pier-server <command>
                --agent <handle>  (default "agent")
                --runtime <name>  (default "claude")
                --no-agent        only the owner and #general, with no runner: add computers, and agents
-                                 on them, in the web page (Manage)
+                                 on them, in the web page (Computers and Manage)
   password <handle>
                Set a person's password for the web page; it signs them out everywhere.
                Asks for it twice at a terminal, otherwise reads it from standard input. Two-factor sign-in stays as it was.
@@ -330,7 +330,7 @@ the web page signs in with a password.
   Owner API token   ${result.owner.token}
 
 Next: set a password (password ${result.owner.handle}), sign in to the web page, add this computer
-under Manage, Add a computer, and then an agent on it.`);
+under Computers, Add a computer, and then an agent on it under Manage.`);
       return;
     }
     const agentHandle = values.agent ?? "agent";

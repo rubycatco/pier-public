@@ -13,17 +13,18 @@ import {
 
 import type { SignOutReason } from "../App.tsx";
 import { ApiError, createApi, type Api } from "../api/client.ts";
+import { withFetchCause } from "../api/fetchCause.ts";
 import { createDocCommentDraftStore, type DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
 import {
   createDocEditDraftStore,
   type DocEditDraftStore,
 } from "../docs/docEditDrafts.ts";
 import { createDraftStore, draftStorageKey, type DraftStore } from "../messages/drafts.ts";
-import { saveKeptChat } from "../messages/keptChat.ts";
 import { PierRefsContext } from "../messages/Markdown.tsx";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { refreshEverything, timelineKey } from "../messages/timelineStore.ts";
+import { CausedQueryCache } from "../sync/queryRefresh.ts";
 import {
   applyBeaconFavicon,
   deriveBeaconFaviconState,
@@ -38,8 +39,9 @@ import { createHarbourChimeTracker, harbourChimePlayer } from "../pwa/harbourChi
 import { serverClock } from "../serverClock.ts";
 import { renamedHash, renamedTarget } from "../channels/renamed.ts";
 import { useFollowRenamedAgents } from "./followRenamedAgents.ts";
-import { BOARD_HASH, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
-import { BOARD_VIEW_FOR_DECISIONS, firstScreen } from "../firstScreen.ts";
+import { DECISIONS_HASH, hashForTarget, isImplicitRootHash, landAt, navigateHash, streamOf } from "../routes.ts";
+import { boardNavigation } from "../tasks/boardNavigation.ts";
+import { firstScreen } from "../firstScreen.ts";
 import { loadSessionKey, saveSessionActor } from "../session.ts";
 import {
   createChannelPinController,
@@ -53,6 +55,7 @@ import { withPinnedAt } from "../sidebarOrder.ts";
 import { useLiveSync } from "../sync/useLiveSync.ts";
 import {
   createBoardViewStore,
+  INITIAL_BOARD_VIEW,
   createTaskFormDraftStore,
   taskFormDraftStorageKey,
   type BoardViewStore,
@@ -75,6 +78,7 @@ import { followSignInElsewhere, type SignedInPage } from "./signInElsewhere.ts";
 import { ReleaseDialog, StaleReleaseBanner } from "./ReleaseInfo.tsx";
 import {
   messageOf,
+  NewTaskContext,
   SessionContext,
   useChannels,
   useDesktopSidebarLayout,
@@ -104,7 +108,7 @@ const retryUnlessRefused = (failures: number, error: unknown): boolean =>
   failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
 
 const newQueryClient = (actor: MeResponse["actor"], ends: string | undefined): QueryClient => {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: retryUnlessRefused, staleTime: 5_000 } } });
+  const client = new QueryClient({ queryCache: new CausedQueryCache(), defaultOptions: { queries: { retry: retryUnlessRefused, staleTime: 5_000 } } });
   client.setQueryData<MeResponse>(["me"], { actor, session_expires_at: ends });
   return client;
 };
@@ -247,7 +251,6 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
     channelPins.dispose();
   });
   const [switched] = useState(() => (who: MeResponse["actor"]): void => {
-    saveKeptChat(initialActor.id);
     detachStores(true);
     saveSessionActor(who);
     onActorChanged(who);
@@ -257,12 +260,11 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
       if (leftRef.current) return;
       leftRef.current = true;
       connectivityRef.current?.dispose();
-      saveKeptChat(initialActor.id);
       detachStores(true);
       restoreStaticFavicon(document);
       onSignOut(reason);
     },
-    [detachStores, onSignOut, initialActor.id],
+    [detachStores, onSignOut],
   );
   const refused = useCallback(() => leave("refused"), [leave]);
   // The same person: the page stays, drafts and their uploads with it. Another person's token: as `onActorChanged`.
@@ -292,7 +294,7 @@ export function Workspace({ initialActor, sessionKey, sessionExpiresAt, onActorC
         if (liveRefreshRef.current !== undefined) {
           liveRefreshRef.current();
         } else {
-          void refreshEverything(api, queries).catch(() => undefined);
+          void withFetchCause("verified", () => refreshEverything(api, queries)).catch(() => undefined);
         }
       },
       onActorChanged: switched,
@@ -421,7 +423,6 @@ function SignedIn({
   useEffect(() => {
     if (actor === undefined) return;
     if (actor.id !== initialActor.id) {
-      saveKeptChat(initialActor.id);
       drafts.dispose({ clearPersisted: true });
       taskDrafts.dispose({ clearPersisted: true });
       docDrafts.dispose({ clearPersisted: true });
@@ -534,6 +535,7 @@ function Shell({
   const runsList = runsQuery.data?.runs;
   const waitingOnMeQuery = useTasksWaitingOnMe();
   const waitingOnMeTasks = waitingOnMeQuery.data?.tasks;
+  const boardLink = boardNavigation(boardView, waitingOnMeTasks, inbox, place?.kind === "board" && place.home === undefined);
   const pageVisible = usePageVisible();
   const attention = inboxAttention(inbox);
   const deviceNotifications = useDeviceNotifications();
@@ -592,8 +594,8 @@ function Shell({
   );
   useEffect(() => {
     if (opening !== "decisions" || location.hash !== rawHash) return;
-    boardView.update(BOARD_VIEW_FOR_DECISIONS);
-    navigateHash(BOARD_HASH, "replace");
+    boardView.update(INITIAL_BOARD_VIEW);
+    navigateHash(DECISIONS_HASH, "replace");
   }, [boardView, opening, rawHash]);
 
   // A wide window has room for a conversation next to the list: open one instead of an empty half.
@@ -670,6 +672,7 @@ function Shell({
   ]);
 
   return (
+    <NewTaskContext value={commands.openTaskDialog}>
     <PierRefsContext value={pierRefsContext}>
       <KeyboardShortcutsProvider
         shortcutsOpen={shortcutsOpen}
@@ -684,6 +687,7 @@ function Shell({
       <div className="flex h-full flex-col md:flex-row">
         <div className="flex min-h-0 min-w-0 flex-1">
           <Sidebar
+            boardLink={boardLink}
             onJump={() => commands.setPaletteOpen(true)}
             place={place}
             resolvingMobileLanding={resolvingMobileLanding}
@@ -742,6 +746,7 @@ function Shell({
           </main>
         </div>
         <MobileBottomNav
+          boardLink={boardLink}
           place={place}
           liveness={offline ? "offline" : liveness}
           moreTriggerRef={mobileMoreTriggerRef}
@@ -770,5 +775,6 @@ function Shell({
       </div>
     </KeyboardShortcutsProvider>
     </PierRefsContext>
+    </NewTaskContext>
   );
 }

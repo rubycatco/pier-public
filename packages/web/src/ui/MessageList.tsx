@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 
-import type { ActorDto, InboxEntry, MessageDto, ReceiptDto, TaskDto } from "@pier/shared/protocol";
+import type { ActorDto, ConversationDto, InboxEntry, MessageDto, ReceiptDto, TaskDto } from "@pier/shared/protocol";
 
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import { isUnauthenticatedError } from "../api/client.ts";
@@ -39,6 +39,7 @@ import {
   type RowBox,
   type ScrollAnchorSnapshot,
 } from "../messages/listEnd.ts";
+import { messageText } from "../messages/docReview.ts";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { PaintGroupsContext } from "../messages/paintGroups.ts";
@@ -50,6 +51,7 @@ import {
   thinkingInThread,
   unansweredBroadcast,
 } from "../messages/receipts.ts";
+import { repoPullLine } from "../messages/repoPullLine.ts";
 import { withoutReopened } from "../messages/threadPreviews.ts";
 import {
   describeThreadLink,
@@ -80,12 +82,15 @@ import {
   CHIP,
   formatTime,
   Icon,
+  LINK,
   OUTLINE_BUTTON,
+  PierMark,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   TONE,
   Working,
 } from "./bits.tsx";
+import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import { type MenuAction, ModalDialog, MoreMenu, reportFailure, Tip, toasts } from "./kit.tsx";
 import { MemberFingerPopover } from "./MemberFingerCard.tsx";
@@ -114,10 +119,9 @@ import { ReceiptAvatars, useUnwokenMessage } from "./ReceiptAvatars.tsx";
 import { ReplyBar, type ThreadSummary } from "./ReplyBar.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
-import { offeredOptions, reviewedOnTaskPage } from "../tasks/waitingOptions.ts";
+import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { AllContextButton } from "./decisionContextOpen.tsx";
-import { useDiscussActions } from "./discussActions.ts";
 import { PanelRow } from "./PanelRow.tsx";
 
 function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): boolean {
@@ -188,8 +192,7 @@ export function MessageMoreMenu({
   readonly variant?: MoreMenuVariant;
 }) {
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const referenceActions = useReferenceActions(message.conv_seq, refTarget, triggerRef, copyMessageClipboard);
-  const discussActions = useDiscussActions(message);
+  const referenceActions = useReferenceActions(message, refTarget, triggerRef, copyMessageClipboard);
   const actions: MenuAction[] = [...useSaveActions(message)];
   if (copyText !== undefined) {
     actions.push({
@@ -208,7 +211,7 @@ export function MessageMoreMenu({
         ),
     });
   }
-  actions.push(...referenceActions, ...discussActions);
+  actions.push(...referenceActions);
   if (onReceipts !== undefined) {
     actions.push({
       label: "Receipts",
@@ -328,6 +331,7 @@ function ThreadLink({
       href={href}
       data-thread-trigger={seq}
       data-thread-tone={presentation.tone}
+      aria-label={presentation.tone === "starter" ? undefined : `${presentation.ariaLabel ?? presentation.label}. View thread #${seq}`}
       data-pane-link="thread"
       aria-current={open ? "true" : undefined}
       className={
@@ -366,11 +370,28 @@ function ThreadWorkingIndicator({
   );
 }
 
+/** Events can be the roots of existing threads, including those with updates but no chat replies. */
+function EventThreadLink({ message, threads }: { readonly message: MessageDto; readonly threads: ThreadControls }) {
+  const counts = threads.counts(message);
+  if (counts.totalEntries === 0) return null;
+  const seq = message.conv_seq;
+  const presentation = describeThreadLink({
+    counts,
+    inbox: threads.inbox?.(seq),
+    open: threads.open === seq,
+    hasOriginTasks: false,
+    hasWorkingRun: threads.working?.(seq) !== undefined,
+  });
+  return <ThreadLink seq={seq} presentation={presentation} threads={threads} />;
+}
+
 function EventRow({
   entry,
   phoneChannel,
   locate,
   onUserBodyResize,
+  threads,
+  inThread,
   coarsePointer,
   touchSelected,
   onTouchSelect,
@@ -379,6 +400,8 @@ function EventRow({
   readonly phoneChannel?: boolean | undefined;
   readonly locate?: LocateMessageRequest | undefined;
   readonly onUserBodyResize: () => void;
+  readonly threads: ThreadControls | undefined;
+  readonly inThread: boolean;
   readonly coarsePointer: boolean;
   readonly touchSelected: boolean;
   readonly onTouchSelect: ((seq: number) => void) | undefined;
@@ -417,6 +440,8 @@ function EventRow({
     );
   }
   const join = parseJoinEvent(message.content);
+  const serverLine = inThread && message.by_server === true;
+  const pull = serverLine ? repoPullLine(message.content) : undefined;
   return (
     <li
       ref={anchor}
@@ -442,7 +467,9 @@ function EventRow({
       ) : (
         <>
           <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
-            {failure === "stopped" ? (
+            {serverLine ? (
+              <PierMark className="size-3.5 opacity-70" />
+            ) : failure === "stopped" ? (
               <Icon name="alert" className="size-5 text-red-700 dark:text-red-300" />
             ) : failure === "retrying" ? (
               <Icon name="clock" className="size-4 text-ink-500 dark:text-ink-300" />
@@ -452,10 +479,17 @@ function EventRow({
           </span>
           <p className="min-w-0 flex-1 break-words whitespace-pre-line">
             {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
-            <span className="font-medium text-ink-500 dark:text-ink-400">
+            <span className={serverLine ? "sr-only" : "font-medium text-ink-500 dark:text-ink-400"}>
               {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
             </span>{" "}
-            {failure !== undefined ? (
+            {pull ? (
+              <>
+                {pull.action} <a className={LINK} href={pull.url} target="_blank" rel="noreferrer">#{pull.number}</a>{pull.rest}
+              </>
+            ) : serverLine ? (
+              // GitHub titles and logins are plain text. A handle in one names nobody in Pier.
+              message.content
+            ) : failure !== undefined ? (
               <>
                 <strong className={failure === "stopped" ? "text-red-700 dark:text-red-300" : ""}>Run failed</strong>
                 {message.content.slice("Run failed".length)}
@@ -475,6 +509,7 @@ function EventRow({
               </>
             )}{" "}
             · <MessageTime at={message.created_at} />
+            {threads && <EventThreadLink message={message} threads={threads} />}
           </p>
         </>
       )}
@@ -593,12 +628,7 @@ function ProjectionRow({
                   {answerButtonLabel(asked)}
                 </button>
               )}
-              {mayDecide && reviewedOnTaskPage(liveTask) && (
-                <button type="button" className={`${PRIMARY_BUTTON} px-2.5 py-1 text-xs`} onClick={() => openReply(undefined)}>
-                  Review Docs…
-                </button>
-              )}
-              {mayDecide && options.length === 0 && !reviewedOnTaskPage(liveTask) && (
+              {mayDecide && options.length === 0 && (
                 <>
                   <button
                     type="button"
@@ -680,6 +710,8 @@ function ActivityRow({
   entry,
   phoneChannel,
   locate,
+  threads,
+  inThread,
   coarsePointer,
   touchActiveSeq,
   onTouchSelect,
@@ -688,6 +720,8 @@ function ActivityRow({
   readonly entry: ActivityEntry;
   readonly phoneChannel?: boolean;
   readonly locate?: LocateMessageRequest | undefined;
+  readonly threads: ThreadControls | undefined;
+  readonly inThread: boolean;
   readonly coarsePointer: boolean;
   readonly touchActiveSeq: number | undefined;
   readonly onUserBodyResize: () => void;
@@ -705,6 +739,8 @@ function ActivityRow({
     />
   ) : (
     <EventRow
+      threads={threads}
+      inThread={inThread}
       entry={entry}
       phoneChannel={phoneChannel}
       locate={locate}
@@ -721,6 +757,8 @@ function ActivityGroupRows({
   summary,
   prs,
   latestAt,
+  threads,
+  inThread,
   coarsePointer,
   touchActiveSeq,
   onTouchSelect,
@@ -733,6 +771,8 @@ function ActivityGroupRows({
   readonly latestAt: string;
   /** The message a link asks to be shown: when it is one of these, they are unfolded for it once, so it can be. */
   readonly locate: LocateMessageRequest | undefined;
+  readonly threads: ThreadControls | undefined;
+  readonly inThread: boolean;
   readonly coarsePointer: boolean;
   readonly touchActiveSeq: number | undefined;
   readonly onUserBodyResize: () => void;
@@ -755,6 +795,8 @@ function ActivityGroupRows({
       {expanded && entries.map((entry) => (
         <ActivityRow
           key={entry.message.id}
+          threads={threads}
+          inThread={inThread}
           entry={entry}
           onUserBodyResize={onUserBodyResize}
           coarsePointer={coarsePointer}
@@ -817,6 +859,8 @@ function ChatRow({
 }: ChatRowProps) {
   const rowRef = useRef<HTMLLIElement>(null);
   const agent = sender?.kind === "agent";
+  const text = messageText(message);
+  const review = message.doc_review;
   const mentionedActors = useMemo(
     () => mentionedActorsForMessage(message.mentions, actors, me),
     [message.mentions, actors, me],
@@ -980,7 +1024,7 @@ function ChatRow({
                   message={message}
                   selected={receiptsOpen}
                   onReceipts={rowOnReceipts}
-                  copyText={message.content}
+                  copyText={text}
                   copyLink={copyLink}
                   variant="quietTouch"
                 />
@@ -989,13 +1033,18 @@ function ChatRow({
           </p>
         )}
         <CollapsibleMessageBody
-          text={message.content}
+          text={text}
           mentions={markdownMentions}
           collapsible={threads !== undefined}
           located={located}
           rowRef={rowRef}
           onUserResize={onUserBodyResize}
         />
+        {review?.comments && (
+          <div className="mt-1.5 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+            {review.comments.map((number) => <DiscussionDocLink key={number} docRef={review.ref} comment={number} />)}
+          </div>
+        )}
         {message.request !== undefined && <RequestFooter message={message} />}
         {showHint && (
           <p role="status" className="mt-1 text-xs leading-4 text-ink-600 dark:text-ink-400">
@@ -1018,7 +1067,7 @@ function ChatRow({
                   message={message}
                   selected={receiptsOpen}
                   onReceipts={rowOnReceipts}
-                  copyText={message.content}
+                  copyText={text}
                   copyLink={copyLink}
                   variant="touchBar"
                 />
@@ -1050,7 +1099,7 @@ function ChatRow({
                 message={message}
                 selected={receiptsOpen}
                 onReceipts={rowOnReceipts}
-                copyText={message.content}
+                copyText={text}
                 copyLink={copyLink}
                 variant="touchBar"
               />
@@ -1095,7 +1144,7 @@ function ChatRow({
             message={message}
             selected={receiptsOpen}
             onReceipts={rowOnReceipts}
-            copyText={message.content}
+            copyText={text}
             copyLink={copyLink}
             variant="toolbar"
           />
@@ -1226,6 +1275,8 @@ export interface LocateMessageRequest {
 }
 
 export interface MessageListProps {
+  /** Only a writable channel or its thread supplies a Home for Tasks made from these messages. */
+  readonly taskHome?: ConversationDto | undefined;
   readonly fullWidth?: boolean;
   readonly timeline: Timeline;
   readonly title: string;
@@ -1252,6 +1303,7 @@ export interface MessageListProps {
 }
 
 export function MessageList({
+  taskHome,
   fullWidth = false,
   timeline,
   title,
@@ -1687,7 +1739,7 @@ export function MessageList({
   const busyLoadingEarlier = loadingEarlier || seekingUnread;
 
   return (
-    <MessageRefsProvider target={timeline.conversation?.target}>
+    <MessageRefsProvider target={timeline.conversation?.target} taskHome={taskHome}>
     <RevealSeqContext.Provider value={revealSeq}>
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
       {earlierUnread && (
@@ -1790,6 +1842,8 @@ export function MessageList({
                 ) : item.kind === "activity" ? (
                   <ActivityRow
                     key={item.entry.message.id}
+                    threads={threads}
+                    inThread={kind === "thread"}
                     entry={item.entry}
                     phoneChannel={phoneChannel}
                     locate={locateRequest}
@@ -1803,6 +1857,8 @@ export function MessageList({
                     key={item.id}
                     locate={locateRequest}
                     onUserBodyResize={onUserBodyResize}
+                    threads={threads}
+                    inThread={kind === "thread"}
                     entries={item.entries}
                     summary={item.summary}
                     prs={item.prs}

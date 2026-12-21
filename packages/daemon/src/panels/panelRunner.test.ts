@@ -214,4 +214,88 @@ describe("createPanelRunner", () => {
       await rm(pierHome, { recursive: true, force: true });
     }
   });
+
+  it("puts a consult question to the advisor's open session when the server names its last answer, else opens a new one", async () => {
+    const pierHome = await mkdtemp(join(tmpdir(), "pier-panel-consult-"));
+    const prompts: string[][] = [];
+    let opens = 0;
+    const driver: RuntimeDriver = {
+      open: async () => {
+        throw new Error("unused");
+      },
+      openIsolatedSession: async (opts) => {
+        opens += 1;
+        expect(opts.outputSchema).toBeUndefined();
+        expect(opts.effort).toBe("high");
+        expect(opts.env.PIER_RUN_ID).toBe(opts.directory.split("/").at(-1));
+        const heard: string[] = [];
+        prompts.push(heard);
+        return {
+          ok: true,
+          session: {
+            turn: async ({ prompt }) => {
+              heard.push(prompt);
+              return { ok: true, output: `answer to ${prompt}`, model: "gpt-6.3-astra", usage: { input: 100, cacheRead: 80, cacheWrite: 0, output: 5 }, usageByModel: [] };
+            },
+            contextTokens: () => 1_000,
+            usable: () => true,
+            dispose: async () => {},
+          },
+        };
+      },
+    };
+    const sent: PanelAnswerFrame[] = [];
+    const runner = createPanelRunner({
+      pierHome,
+      loadDriver: async () => driver,
+      wireUsage: (usage) => ({ input_new: usage.input - (usage.cacheRead ?? 0), cache_read: usage.cacheRead ?? 0, cache_write: 0, output: usage.output }),
+      send: (frame) => {
+        if (frame.type === "panel:answer") sent.push(frame);
+      },
+      connected: () => true,
+      killGraceMs: 10,
+    });
+    const ask = async (panelRunId: string, prompt: string, continueFrom: string | null, newReason?: string): Promise<PanelAnswerFrame> => {
+      runner.start({
+        type: "panel:start",
+        panel_run_id: panelRunId,
+        panel_id: "00000000-0000-4000-8000-000000000070",
+        kind: "consult",
+        runtime: "codex",
+        model: "gpt-6.3-astra",
+        effort: "high",
+        system_prompt: "Advise.",
+        prompt,
+        timeout_ms: 60_000,
+        consult: { session_key: "agent:conversation:advisor", continue_from: continueFrom, ...(newReason === undefined ? {} : { new_reason: newReason }) },
+      });
+      await expect.poll(() => sent.some((frame) => frame.panel_run_id === panelRunId)).toBe(true);
+      await expect.poll(() => runner.count()).toBe(0);
+      return sent.find((frame) => frame.panel_run_id === panelRunId)!;
+    };
+    try {
+      const first = await ask("00000000-0000-4000-8000-000000000071", "one", null);
+      expect(panelAnswerFrameSchema.safeParse(first).success).toBe(true);
+      expect(first).toMatchObject({ outcome: "completed", output: "answer to one", session_turn: 1, model: "gpt-6.3-astra" });
+      expect(first).not.toHaveProperty("session_note");
+
+      const second = await ask("00000000-0000-4000-8000-000000000072", "two", first.panel_run_id);
+      expect(second).toMatchObject({ outcome: "completed", output: "answer to two", session_turn: 2 });
+      expect(prompts).toEqual([["one", "two"]]);
+
+      // An answer this session did not give: a new session, and why.
+      const third = await ask("00000000-0000-4000-8000-000000000073", "three", first.panel_run_id);
+      expect(third).toMatchObject({ outcome: "completed", session_turn: 1, session_note: expect.stringContaining("not the one to continue from") });
+      expect(opens).toBe(2);
+      expect(panelAnswerFrameSchema.safeParse(third).success).toBe(true);
+
+      // None to continue, as the server says why: its reason is the note.
+      const fourth = await ask("00000000-0000-4000-8000-000000000074", "four", null, "a new session was asked for");
+      expect(fourth).toMatchObject({ outcome: "completed", session_turn: 1, session_note: "a new session was asked for" });
+      expect(opens).toBe(3);
+    } finally {
+      await runner.close();
+      await rm(pierHome, { recursive: true, force: true });
+    }
+  });
 });

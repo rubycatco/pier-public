@@ -36,7 +36,7 @@ export interface RequestLine {
  * Refusals that are the system working as designed: the caller is told what to read or do, and the next try succeeds.
  * Every other 4xx is the caller hitting a wall. Kept here, not in the log line, so it changes without a deploy.
  */
-export const EXPECTED_GATES: readonly string[] = ["UNSEEN_MESSAGES", "UNREAD_COMMENTS", "PR_NOT_MERGED", "PUBLICATION_WARNINGS_UNCONFIRMED"];
+export const EXPECTED_GATES: readonly string[] = ["UNSEEN_MESSAGES", "UNREAD_COMMENTS", "PR_NOT_MERGED"];
 
 /** `fly logs --json` prints one indented JSON object after another; the logs API gives `{ data: [{ attributes }] }` pages. */
 export function parseEntries(text: string): Entry[] {

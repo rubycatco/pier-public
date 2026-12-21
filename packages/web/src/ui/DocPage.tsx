@@ -20,6 +20,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { ApiError } from "../api/client.ts";
+import { discussionOf, openDiscussion } from "../docs/discussion.ts";
 import { knownDocFolders } from "../docs/docsIndex.ts";
 import type { DocEditDraft } from "../docs/docEditDrafts.ts";
 import {
@@ -79,6 +80,7 @@ import {
   QUIET_BUTTON,
   REF,
   TONE,
+  UnreadBadge,
   PAGE_NOTICE,
 } from "./bits.tsx";
 import { DocChanges } from "./DocChanges.tsx";
@@ -89,7 +91,6 @@ import { useDocNewTask } from "./DocNewTask.tsx";
 import { useDocCommentDraft, type DocCommentDraftState } from "./useDocCommentDraft.ts";
 import { MoveDocDialog } from "./DocFolder.tsx";
 import { DocMastheadMeta, type DocMastheadMetaProps } from "./DocMastheadMeta.tsx";
-import { DocPublicPreview } from "./DocPublicPreview.tsx";
 import { DocSideToc, DocTopToc } from "./DocToc.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, type MenuAction } from "./kit.tsx";
@@ -102,6 +103,7 @@ import {
   useActors,
   useDoc,
   useDocComments,
+  useDocInbox,
   useDocPins,
   useDocSideCommentsLayout,
   useDesktopSidebarLayout,
@@ -145,10 +147,12 @@ interface ActiveEditingSession {
 /** A Doc: its text or the editor, its Table of Contents, and its comments beside it. Mount it with the reference as its key. */
 export function DocPage({
   docRef,
+  comment: requestedComment,
   section,
   heading: sectionHeading,
 }: {
   readonly docRef: string;
+  readonly comment?: number | undefined;
   readonly section?: string | undefined;
   /** The heading the link named with `section` (`D-46 §7「4. 提议」`): it wins over the number (T-556). */
   readonly heading?: string | undefined;
@@ -168,7 +172,6 @@ export function DocPage({
   const [changesFrom, setChangesFrom] = useState<number>();
   /** The Doc as of the changes drawn last: what the reader has seen while they show. */
   const [changesShown, setChangesShown] = useState<DocDto>();
-  const [previewOpen, setPreviewOpen] = useState(false);
   const inside = useContext(InsidePane);
   const covered = usePaneCovered();
   const pageVisible = usePageVisible() && !covered;
@@ -187,7 +190,7 @@ export function DocPage({
   // Take the default once per visit. Resolving the last thread or receiving a new one must not reflow the page.
   const [wideOpen, setWideOpen] = useState<boolean>();
   const [splitCollapsed, setSplitCollapsed] = useState(true);
-  const [showForVisit, setShowForVisit] = useState(fromActivity);
+  const [showForVisit, setShowForVisit] = useState(fromActivity || requestedComment !== undefined);
   const commentsCollapsed = !showForVisit && (sideBySide ? savedCollapsed || !wideOpen : splitCollapsed);
   const commentsVisible = !commentsCollapsed;
   const articleRef = useRef<HTMLElement>(null);
@@ -229,7 +232,8 @@ export function DocPage({
   }, [commentsCollapsed]);
 
   const doc = useDoc(docRef);
-  const readingShownOnScreen = pageVisible && !previewOpen && editing === undefined && doc.data !== undefined;
+  const docInbox = useDocInbox();
+  const readingShownOnScreen = pageVisible && editing === undefined && doc.data !== undefined;
   // While Changes show, a new version counts as seen once its changes are drawn, not while they load or fail.
   const shownDoc = readingShownOnScreen ? (changesFrom === undefined ? doc.data.doc : changesShown) : undefined;
   const commentsShownOnScreen = readingShownOnScreen && commentsVisible;
@@ -291,13 +295,17 @@ export function DocPage({
   const commentsButtonRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const commentBoxRef = useRef<HTMLTextAreaElement>(null);
-  const pendingFocusPreviewRef = useRef(false);
   const pendingFocusCommentsRef = useRef(false);
   const pendingFocusNewCommentRef = useRef(false);
-  // A tapped notification about a comment (NotificationTarget.tsx) opens the comments at it.
-  const landingState: unknown = fromActivity ? history.state?.comment : undefined;
+  // A notification or discussion link opens the thread even if it has since been resolved.
+  const landingState: unknown = fromActivity ? history.state?.comment : requestedComment;
   const landingComment = typeof landingState === "number" && Number.isSafeInteger(landingState) ? landingState : undefined;
-  const pendingCommentScrollRef = useRef<number | undefined>(landingComment);
+  const pendingCommentScrollRef = useRef<number | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (landingComment === undefined) return;
+    pendingCommentScrollRef.current = landingComment;
+    setShowForVisit(true);
+  }, [landingComment]);
   const readerRef = useRef<HTMLDivElement>(null);
   const scrollWrapRef = useRef<HTMLDivElement>(null);
   const proseRef = useRef<HTMLDivElement>(null);
@@ -306,11 +314,6 @@ export function DocPage({
   const programmaticScrollUntilRef = useRef(0);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-
-  const closePublicPreview = useCallback(() => {
-    pendingFocusPreviewRef.current = true;
-    setPreviewOpen(false);
-  }, []);
 
   const closeTopToc = useCallback(() => setTopTocOpen(false), []);
 
@@ -325,9 +328,8 @@ export function DocPage({
     setCommentsCollapsed(true);
   }, [setCommentsCollapsed]);
 
-  useEscapeLayer(!covered && !sideBySide && commentsVisible && !previewOpen && !topTocOpen && !moving && editing === undefined, collapseCommentsFromPane, "pane");
-  useEscapeLayer(!covered && doc.data !== undefined && topTocOpen && !previewOpen && editing === undefined, closeTopToc, "overlay");
-  useEscapeLayer(!covered && doc.data !== undefined && previewOpen && editing === undefined, closePublicPreview, "pane");
+  useEscapeLayer(!covered && !sideBySide && commentsVisible && !topTocOpen && !moving && editing === undefined, collapseCommentsFromPane, "pane");
+  useEscapeLayer(!covered && doc.data !== undefined && topTocOpen && editing === undefined, closeTopToc, "overlay");
 
   useEffect(
     () => () => {
@@ -336,12 +338,6 @@ export function DocPage({
     },
     [],
   );
-
-  useLayoutEffect(() => {
-    if (previewOpen || !pendingFocusPreviewRef.current) return;
-    pendingFocusPreviewRef.current = false;
-    moreButtonRef.current?.focus({ preventScroll: true });
-  }, [previewOpen, doc.data]);
 
   useLayoutEffect(() => {
     if (!commentsCollapsed || !pendingFocusCommentsRef.current) return;
@@ -366,8 +362,9 @@ export function DocPage({
     const card = readerRef.current?.querySelector<HTMLElement>(`#doc-comment-${targetNumber}`) ?? null;
     if (card === null) return;
     pendingCommentScrollRef.current = undefined;
+    setActiveComment(targetNumber);
     card.scrollIntoView({ block: "nearest" });
-  }, [commentsCollapsed, comments.data]);
+  }, [commentsCollapsed, comments.data, doc.data, landingComment]);
 
   const content = doc.data?.content ?? "";
   const all = comments.data?.comments ?? NO_COMMENTS;
@@ -393,7 +390,7 @@ export function DocPage({
     [outline, openAnchoredComments],
   );
 
-  const inText = editing === undefined && !previewOpen && changesFrom === undefined;
+  const inText = editing === undefined && changesFrom === undefined;
   useCommentPassageMarks(articleRef, openAnchoredComments, readingScope, content, activeComment, inText);
 
   const syncProseSelection = useCallback(() => {
@@ -481,7 +478,7 @@ export function DocPage({
 
   // Scroll to `?section=` on initial Doc load, reload, or incoming thread navigation without re-yanking on background refetches.
   useLayoutEffect(() => {
-    if (doc.data === undefined || editing !== undefined || previewOpen) return;
+    if (doc.data === undefined || editing !== undefined) return;
     const key = `${doc.data.doc.ref}:${section ?? ""}:${sectionHeading ?? ""}`;
     if (appliedRouteSectionRef.current === key) return;
     if (section === undefined) {
@@ -513,7 +510,7 @@ export function DocPage({
       return () => cancelAnimationFrame(raf);
     }
     return undefined;
-  }, [doc.data, editing, previewOpen, scrollTargetIntoReadingView, section, sectionHeading, landing, changesFrom, showChanges]);
+  }, [doc.data, editing, scrollTargetIntoReadingView, section, sectionHeading, landing, changesFrom, showChanges]);
 
   // Let section links work before comments arrive. A fresh response can open a review after the jump.
   useLayoutEffect(() => {
@@ -526,7 +523,7 @@ export function DocPage({
   // Passive scroll-spy: updates ToC highlight without touching browser history or location.hash.
   useEffect(() => {
     const wrap = scrollWrapRef.current;
-    if (wrap === null || editing !== undefined || previewOpen || !outline.showToc) return;
+    if (wrap === null || editing !== undefined || !outline.showToc) return;
 
     let rafId = 0;
     const measure = (): void => {
@@ -574,7 +571,7 @@ export function DocPage({
       window.removeEventListener("resize", onScroll);
       if (rafId !== 0) cancelAnimationFrame(rafId);
     };
-  }, [commentsCollapsed, doc.data?.doc.id, editing, previewOpen, outline]);
+  }, [commentsCollapsed, doc.data?.doc.id, editing, outline]);
 
   const onCopySectionLink = useCallback(
     (heading: DocHeading) => {
@@ -703,7 +700,6 @@ export function DocPage({
 
   const enterEditing = (): void => {
     showChanges(undefined);
-    setPreviewOpen(false);
     setTopTocOpen(false);
     if (phone) setCommentsCollapsed(true);
     const saved = docDrafts.get(info.ref);
@@ -754,16 +750,13 @@ export function DocPage({
     togglePin({ id: info.conversation_id, target: info.ref, kind: "doc" });
   };
 
+  const discussion = discussionOf(info.conversation_id, doc.data.has_discussion, docInbox.data);
   const actions: MenuAction[] = [
     ...(phone && canPin ? [{ label: pinned ? "Unpin" : "Pin", onSelect: handleTogglePin }] : []),
-    ...(phone ? [{ label: "Discussion", onSelect: () => navigateHash(hashForTarget(info.ref)) }] : []),
+    ...(discussion.visible ? [] : [{ label: "Start discussion", onSelect: () => openDiscussion(info.ref) }]),
     ...(editing === undefined
       ? [
-          ...(!previewOpen ? [{ label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) }] : []),
-          {
-            label: previewOpen ? "Close public preview" : "Public preview",
-            onSelect: previewOpen ? closePublicPreview : () => setPreviewOpen(true),
-          },
+          { label: "Move", handsOffFocus: true, onSelect: () => setMoving(true) },
           ...(info.status === "settled"
             ? [{ label: "Reopen", onSelect: () => setStatus("working") }]
             : info.status === "working"
@@ -804,11 +797,10 @@ export function DocPage({
   );
 
   const activeTocItem = outline.toc.find((item) => item.slug === activeSlug);
-  const liveQuoteCheck = editing === undefined && !previewOpen ? selection : undefined;
+  const liveQuoteCheck = editing === undefined ? selection : undefined;
 
   return (
     <>
-      {newTask.view}
       <header data-doc-toolbar className={HEADER}>
         <div className="flex min-w-0 flex-1 items-center gap-2">
           {(!inside || fromActivity) && <BackLink
@@ -839,8 +831,17 @@ export function DocPage({
           )}
         </div>
         <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
-          {!phone && <a href={hashForTarget(info.ref)} className={QUIET_BUTTON}>Discussion</a>}
-          {!inToc && !previewOpen && commentsButton}
+          {discussion.visible && (
+            <a href={hashForTarget(info.ref)} className={QUIET_BUTTON} title="Open the chat about this Doc" onClick={(event) => {
+              if (!isPlainLeftClick(event)) return;
+              event.preventDefault();
+              openDiscussion(info.ref);
+            }}>
+              {phone ? "Chat" : "Discussion"}
+              <UnreadBadge unread={discussion.unread} />
+            </a>
+          )}
+          {!inToc && commentsButton}
           {phone && moreMenu}
           {editing === undefined && (
             <button type="button" className={PRIMARY_BUTTON} onClick={enterEditing}>
@@ -862,7 +863,7 @@ export function DocPage({
           onMove={(folder) => api.updateDoc(info.ref, { folder }).then(refresh)}
         />
       )}
-      {landingNote !== undefined && landingNoteHidden !== landingNote && editing === undefined && !previewOpen && (
+      {landingNote !== undefined && landingNoteHidden !== landingNote && editing === undefined && (
         // Outside the scrolling text, so it stays in view where the link landed (T-556).
         <p role="status" data-doc-section-note="" className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
           <span className="min-w-0 flex-1">{landingNote}</span>
@@ -871,138 +872,134 @@ export function DocPage({
           </button>
         </p>
       )}
-      {previewOpen && editing === undefined ? (
-        <DocPublicPreview doc={info} sourceContent={content} onClose={closePublicPreview} />
-      ) : (
+      <div
+        ref={readerRef}
+        data-doc-scroll-wrap
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white min-[72rem]:flex-row min-[72rem]:justify-center dark:bg-ink-900"
+      >
         <div
-          ref={readerRef}
-          data-doc-scroll-wrap
-          className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white min-[72rem]:flex-row min-[72rem]:justify-center dark:bg-ink-900"
+          ref={scrollWrapRef}
+          data-review={(sideBySide && commentsVisible && editing === undefined) || undefined}
+          className="doc-reader relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden"
         >
-          <div
-            ref={scrollWrapRef}
-            data-review={(sideBySide && commentsVisible && editing === undefined) || undefined}
-            className="doc-reader relative flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto md:overflow-hidden"
-          >
-            {editing === undefined ? (
-              <>
+          {editing === undefined ? (
+            <>
+              {outline.showToc && (
+                <DocTopToc
+                  toc={outline.toc}
+                  activeItem={activeTocItem}
+                  comments={inToc ? commentsButton : null}
+                  open={topTocOpen}
+                  onToggle={() => {
+                    if (phone && commentsVisible) setCommentsCollapsed(true);
+                    setTopTocOpen((now) => !now);
+                  }}
+                  onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
+                />
+              )}
+              <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
                 {outline.showToc && (
-                  <DocTopToc
+                  <DocSideToc
                     toc={outline.toc}
-                    activeItem={activeTocItem}
-                    comments={inToc ? commentsButton : null}
-                    open={topTocOpen}
-                    onToggle={() => {
-                      if (phone && commentsVisible) setCommentsCollapsed(true);
-                      setTopTocOpen((now) => !now);
-                    }}
+                    activeSlug={activeSlug}
                     onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
                   />
                 )}
-                <div className="doc-reader-body mx-auto flex w-full min-w-0 max-w-[76.5rem] flex-col md:min-h-0 md:flex-1">
-                  {outline.showToc && (
-                    <DocSideToc
-                      toc={outline.toc}
-                      activeSlug={activeSlug}
-                      onSelect={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true }))}
+                <article
+                  ref={articleRef}
+                  data-doc-article
+                  aria-label={`Text of ${info.ref}`}
+                  className="min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8"
+                  onMouseUp={syncProseSelection}
+                  onKeyUp={syncProseSelection}
+                >
+                  <DocMasthead
+                    info={info}
+                    blocks={blocks}
+                    actorsByHandle={actorsByHandle}
+                    // Earlier versions are for the owner's comparison on the page, as a quoted passage's change is.
+                    view={info.version > 1 && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
+                    onView={(view) => showChanges(view === "changes" ? info.version - 1 : undefined)}
+                    showTitle={shouldShowMastheadTitle(content, outline)}
+                    unsavedDraft={unsavedDraft}
+                    onResumeDraft={enterEditing}
+                    onDiscardDraft={() => {
+                      if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
+                    }}
+                  />
+                  {!inside && <OutcomeProgress docRef={info.ref} />}
+                  {changesFrom !== undefined ? (
+                    <DocChanges
+                      current={doc.data}
+                      base={changesFrom}
+                      onBase={showChanges}
+                      outline={outline}
+                      onShown={setChangesShown}
+                      onShowInText={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
                     />
+                  ) : content === "" ? (
+                    <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
+                  ) : (
+                    <div ref={proseRef} className="doc-prose">
+                      <Markdown text={content} breaks={false} docReading={docReading} />
+                    </div>
                   )}
-                  <article
-                    ref={articleRef}
-                    data-doc-article
-                    aria-label={`Text of ${info.ref}`}
-                    className="min-w-0 px-4 py-3 md:min-h-0 md:flex-1 md:overflow-y-auto md:px-6 md:py-[18px] min-[72rem]:px-8"
-                    onMouseUp={syncProseSelection}
-                    onKeyUp={syncProseSelection}
-                  >
-                    <DocMasthead
-                      info={info}
-                      blocks={blocks}
-                      actorsByHandle={actorsByHandle}
-                      // Earlier versions are for the owner's comparison on the page, as a quoted passage's change is.
-                      view={info.version > 1 && me.kind === "human" && me.role === "owner" ? (changesFrom === undefined ? "text" : "changes") : undefined}
-                      onView={(view) => showChanges(view === "changes" ? info.version - 1 : undefined)}
-                      showTitle={shouldShowMastheadTitle(content, outline)}
-                      unsavedDraft={unsavedDraft}
-                      onResumeDraft={enterEditing}
-                      onDiscardDraft={() => {
-                        if (unsavedDraft !== undefined) docDrafts.clear(info.ref, unsavedDraft);
-                      }}
-                    />
-                    {!inside && <OutcomeProgress docRef={info.ref} />}
-                    {changesFrom !== undefined ? (
-                      <DocChanges
-                        current={doc.data}
-                        base={changesFrom}
-                        onBase={showChanges}
-                        outline={outline}
-                        onShown={setChangesShown}
-                        onShowInText={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
-                      />
-                    ) : content === "" ? (
-                      <p className="text-sm text-ink-500">The Doc is empty. Edit it to write the first version.</p>
-                    ) : (
-                      <div ref={proseRef} className="doc-prose">
-                        <Markdown text={content} breaks={false} docReading={docReading} />
-                      </div>
-                    )}
-                    <footer data-doc-colophon className="doc-print-colophon">
-                      {formatDocPrintColophon(info)}
-                    </footer>
-                    <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
-                  </article>
-                </div>
-                <DocSelectionComments
-                  docRef={info.ref}
-                  content={content}
-                  outline={outline}
-                  state={newComment}
-                  selection={liveQuoteCheck}
-                  phone={phone}
-                  paneVisible={commentsVisible}
-                  articleRef={articleRef}
-                  blockOf={readingScope.findBlockId}
-                  revealBlock={revealBlock}
-                  openPane={openNewComment}
-                  onTask={newTask.start}
-                />
-              </>
-            ) : (
-              <Editing
-                key={editing.base}
-                doc={doc.data}
-                base={editing.base}
-                initial={editing.initial}
-                baseline={editing.baseline}
-                restoredDraft={editing.restoredDraft}
-                drafts={drafts.length}
-                onClose={closeEditor}
-                onRefresh={refresh}
+                  <footer data-doc-colophon className="doc-print-colophon">
+                    {formatDocPrintColophon(info)}
+                  </footer>
+                  <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
+                </article>
+              </div>
+              <DocSelectionComments
+                docRef={info.ref}
+                content={content}
+                outline={outline}
+                state={newComment}
+                selection={liveQuoteCheck}
+                phone={phone}
+                paneVisible={commentsVisible}
+                articleRef={articleRef}
+                blockOf={readingScope.findBlockId}
+                revealBlock={revealBlock}
+                openPane={openNewComment}
+                onTask={newTask}
               />
-            )}
-          </div>
-          <Comments
-            docRef={info.ref}
-            outline={outline}
-            comments={all}
-            actorsByHandle={actorsByHandle}
-            fallbackOpenCount={info.open_comments}
-            loading={comments.isPending}
-            loadError={comments.data === undefined ? comments.error : null}
-            visible={commentsVisible}
-            onCollapse={collapseCommentsFromPane}
-            commentBoxRef={commentBoxRef}
-            liveQuote={liveQuoteCheck}
-            newComment={newComment}
-            editing={editing !== undefined}
-            highlightedCommentNumber={highlight?.commentNumber}
-            activeCommentNumber={activeComment}
-            landingComment={landingComment}
-            onJumpToQuote={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
-            onJumpToSection={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true }))}
-          />
+            </>
+          ) : (
+            <Editing
+              key={editing.base}
+              doc={doc.data}
+              base={editing.base}
+              initial={editing.initial}
+              baseline={editing.baseline}
+              restoredDraft={editing.restoredDraft}
+              drafts={drafts.length}
+              onClose={closeEditor}
+              onRefresh={refresh}
+            />
+          )}
         </div>
-      )}
+        <Comments
+          docRef={info.ref}
+          outline={outline}
+          comments={all}
+          actorsByHandle={actorsByHandle}
+          fallbackOpenCount={info.open_comments}
+          loading={comments.isPending}
+          loadError={comments.data === undefined ? comments.error : null}
+          visible={commentsVisible}
+          onCollapse={collapseCommentsFromPane}
+          commentBoxRef={commentBoxRef}
+          liveQuote={liveQuoteCheck}
+          newComment={newComment}
+          editing={editing !== undefined}
+          highlightedCommentNumber={highlight?.commentNumber}
+          activeCommentNumber={activeComment}
+          landingComment={landingComment}
+          onJumpToQuote={(start, end) => inTextThen(() => onJumpToQuote(start, end))}
+          onJumpToSection={(slug) => inTextThen(() => jumpToHeadingSlug(slug, { updateUrl: true, highlight: true }))}
+        />
+      </div>
     </>
   );
 }
@@ -1443,7 +1440,7 @@ function Comments({
             busy={busy}
             editing={editing}
             highlighted={highlightedCommentNumber === thread.root.number}
-            active={activeCommentNumber === thread.root.number}
+            active={activeCommentNumber !== undefined && holdsComment(thread, activeCommentNumber)}
             onJumpToQuote={onJumpToQuote}
             onJumpToSection={onJumpToSection}
             act={act}
@@ -1474,7 +1471,7 @@ function Comments({
               busy={busy}
               editing={editing}
               highlighted={highlightedCommentNumber === thread.root.number}
-              active={activeCommentNumber === thread.root.number}
+              active={activeCommentNumber !== undefined && holdsComment(thread, activeCommentNumber)}
               onJumpToQuote={onJumpToQuote}
               onJumpToSection={onJumpToSection}
               act={act}

@@ -10,6 +10,8 @@ import {
   type PaletteItem,
   type PaletteSources,
 } from "./commandPalette.ts";
+import { GO_TO_KEYS } from "./keyboard.ts";
+import { SHORTCUT_SECTIONS } from "./shortcutHelp.ts";
 import { hashForTarget } from "./routes.ts";
 
 const DEV = "11111111-1111-4111-8111-111111111111";
@@ -73,6 +75,11 @@ describe("matching", () => {
 });
 
 describe("palette entries", () => {
+  it("opens the two workspace pages directly", () => {
+    expect(ranked("computers")[0]?.run).toEqual({ go: "#/computers" });
+    expect(ranked("token usage")[0]?.run).toEqual({ go: "#/usage" });
+  });
+
   it("lists open channels, others' direct messages, each Task once, and Docs", () => {
     expect(items.filter((item) => item.kind === "channel").map((item) => item.label)).toEqual(["#dev", "#devops", "#secret"]);
     expect(items.filter((item) => item.kind === "dm").map((item) => item.label)).toEqual(["@keel", "@alice"]);
@@ -88,14 +95,30 @@ describe("palette entries", () => {
     expect(paletteSections(touch, "help", [])[0]?.items.map((item) => item.id)).not.toContain("action:shortcuts");
   });
 
+  it("keeps each Go to sequence, its palette entry and keyboard help in step", () => {
+    const help = SHORTCUT_SECTIONS.find((section) => section.title === "Go to");
+    for (const [key, hash] of Object.entries(GO_TO_KEYS)) {
+      const item = items.find(({ run }) => "go" in run && run.go === hash);
+      const keys = ["G", key.toUpperCase()];
+      expect(item?.keys).toEqual(keys);
+      expect(help?.items.find((entry) => entry.keys[0]?.[1] === keys[1])?.description).toContain(item!.label);
+    }
+  });
+
   it("shows Recent, then Go to and Actions, with nothing typed", () => {
     const sections = paletteSections(items, "", [`channel:${DEV}`, "task:T-425", "task:T-999", `channel:${OLD}`, `dm:${KEEL}`], `channel:${DEV}`);
     expect(sections.map((section) => section.title)).toEqual(["Recent", "Go to", "Actions"]);
     // The place on screen is left out; a Task the lists no longer hold still opens by ref; an archived channel does not.
     expect(sections[0]?.items.map((item) => item.id)).toEqual(["task:T-425", "task:T-999", `dm:${KEEL}`]);
     expect(sections[0]?.items[1]).toMatchObject({ label: "T-999", run: { go: "#/t/T-999" } });
-    expect(labels(sections[1]?.items ?? [])).toEqual(["Activity", "Board", "Docs", "Saved", "Search", "Runs", "Manage", "Settings"]);
-    expect(sections[1]?.items[1]?.keys).toEqual(["G", "B"]);
+    expect(labels(sections[1]?.items ?? [])).toEqual(["Threads", "Decisions", "Board", "Docs", "Saved", "Search", "Runs", "Computers", "Token usage", "Manage", "Settings"]);
+    expect(sections[1]?.items[0]).toMatchObject({ keys: ["G", "T"], run: { go: "#/threads" } });
+    expect(sections[1]?.items[1]).toMatchObject({ keys: ["G", "Q"], run: { go: "#/board?view=decisions" } });
+    expect(sections[1]?.items[2]?.keys).toEqual(["G", "B"]);
+    for (const alias of ["for me", "queue", "pending", "waiting on you", "for you"]) {
+      expect(ranked(alias)[0]?.id).toBe("page:decisions");
+    }
+    expect(ranked("inbox")[0]).toMatchObject({ keys: ["G", "A"], run: { go: "#/activity" } });
     expect(labels(sections[2]?.items ?? [])).toEqual([
       "New Task",
       "New Doc",
@@ -160,7 +183,7 @@ describe("ranking a query", () => {
   it("puts places opened lately first within a tier, then pages, actions, channels, people, Tasks, Docs", () => {
     expect(labels(ranked("#de")).slice(0, 2)).toEqual(["#dev", "#devops"]);
     expect(labels(ranked("#de", [`channel:${DEVOPS}`])).slice(0, 2)).toEqual(["#devops", "#dev"]);
-    expect(labels(ranked("de")).slice(0, 2)).toEqual(["#dev", "#devops"]);
+    expect(labels(ranked("de")).slice(0, 3)).toEqual(["Decisions", "#dev", "#devops"]);
     expect(ranked("doc").map((item) => item.kind).slice(0, 3)).toEqual(["page", "action", "action"]);
   });
 

@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useCallback, useState, useSyncExternalStore } from "react";
 
 import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/protocol";
 
@@ -27,6 +27,10 @@ export function WaitingOptionButtons({
   const { api, taskDrafts } = useSession();
   const queries = useQueryClient();
   const [sending, setSending] = useState<string | undefined>(undefined);
+  const subscribe = useCallback((notify: () => void) => taskDrafts.subscribe(task.ref, notify), [taskDrafts, task.ref]);
+  const draft = useSyncExternalStore(subscribe, () => taskDrafts.get(task.ref));
+  // A preset would replace the note, including a condition collapsed with Escape on another view.
+  const hasNote = task.waiting_on === "approval" && draft.noteRequest === requestKeyForTask(task) && draft.note !== "";
   if (options.length === 0) return null;
 
   const choose = async (option: TaskWaitingOption): Promise<void> => {
@@ -56,14 +60,14 @@ export function WaitingOptionButtons({
         const style = approves ? PRIMARY_BUTTON : declines ? OUTLINE_BUTTON : OPTION_BUTTON;
         return (
           <button
-            key={option.text}
+            key={JSON.stringify([task.waiting_event_id, option.text])}
             type="button"
             data-waiting-option={option.decision ?? "answer"}
             title={optionLabel(option)}
             aria-label={optionLabel(option)}
             aria-busy={sending === option.text}
             className={`${style} max-w-full`}
-            disabled={disabled || sending !== undefined}
+            disabled={disabled || hasNote || sending !== undefined}
             onClick={(event) => {
               event.stopPropagation();
               void choose(option);
@@ -80,6 +84,7 @@ export function WaitingOptionButtons({
           </button>
         );
       })}
+      {hasNote && <span className="text-xs">Open Other… to review or clear your saved note.</span>}
     </>
   );
 }

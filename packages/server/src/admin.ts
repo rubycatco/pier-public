@@ -475,7 +475,7 @@ export async function pickRunner(tx: DbTx, name: string | undefined): Promise<{ 
     return named;
   }
   const [only, ...more] = all;
-  if (only === undefined) throw new InvalidRequestError("There is no computer yet. Add one in the web page under Manage, Add a computer, or with pier-server runner create.");
+  if (only === undefined) throw new InvalidRequestError("There is no computer yet. Add one in the web page under Computers, Add a computer, or with pier-server runner create.");
   if (more.length > 0) throw new InvalidRequestError(`There is more than one runner; name one with --runner: ${all.map((r) => r.name).join(", ")}.`);
   return only;
 }

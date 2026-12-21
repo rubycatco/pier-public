@@ -16,7 +16,7 @@ export const SAVED_LIST_KEY = ["saved", "list"] as const;
 
 /** Saved in a phone's "More" menu; a wide screen's sidebar lists it beside Search. */
 export function savedFooterPlace(place: Place | undefined): SidebarFooterPlaceItem {
-  return { kind: "saved", href: SAVED_HASH, sigil: "saved", label: "Saved", open: place?.kind === "saved" };
+  return { kind: "saved", href: SAVED_HASH, label: "Saved", open: place?.kind === "saved" };
 }
 
 /** Where a saved message is shown: its thread when it has replies, otherwise the message in its conversation. */

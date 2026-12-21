@@ -128,14 +128,14 @@ export function outcomeSummary(tasks: readonly TaskDto[], me: string, truncated 
 
 const plural = (count: number, one: string, many = `${one}s`): string => `${count} ${count === 1 ? one : many}`;
 
-/** The summary as one line: `5 Tasks: 3 done, 2 in progress · 1 waits on you · PRs: 4 merged (3 on this server), 1 open`. */
+/** The summary as one line: `5 Tasks: 3 done, 2 in progress · 1 waits on you · PRs: 4 merged (3 live), 1 open`. */
 export function outcomeLine(summary: OutcomeSummary): string {
   if (summary.total === 0) return "No Tasks yet";
   const statuses = summary.statuses.map(({ status, count }) => `${count} ${status.replace("_", " ")}`).join(", ");
   const parts = [`${plural(summary.total, "Task")}${summary.truncated ? " or more" : ""}: ${statuses}`];
   if (summary.onYou > 0) parts.push(`${summary.onYou} ${summary.onYou === 1 ? "waits" : "wait"} on you`);
   const { merged, listed, unlisted, open } = summary.prs;
-  const release = [listed > 0 ? `${listed} on this server` : "", unlisted > 0 ? `${unlisted} not in this build` : ""].filter((each) => each !== "");
+  const release = [listed > 0 ? `${listed} live` : "", unlisted > 0 ? `${unlisted} not live yet` : ""].filter((each) => each !== "");
   const prs = [merged > 0 ? `${merged} merged${release.length > 0 ? ` (${release.join(", ")})` : ""}` : "", open > 0 ? `${open} open` : ""].filter((each) => each !== "");
   if (prs.length > 0) parts.push(`PRs: ${prs.join(", ")}`);
   return parts.join(" · ");

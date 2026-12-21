@@ -1,7 +1,7 @@
 import { and, asc, desc, eq, gt, lt } from "drizzle-orm";
 
 import type { ReadMessagesQuery } from "@pier/shared/core";
-import type { MessageDto, PublishBlockDto, ReadMessagesResponse } from "@pier/shared/protocol";
+import type { ReadMessagesResponse } from "@pier/shared/protocol";
 
 import { isOwnerWebSession } from "../auth/permissions.ts";
 import type { Actor } from "../auth/tokens.ts";
@@ -12,12 +12,12 @@ import { advanceReadCursor, lastReadSeq } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { messages } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
-import { publishBlocksFor } from "../docs/publishBlocks.ts";
 import { refsWithRead } from "../refs/withRead.ts";
 import { markRead } from "../obligations/settle.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT } from "../runs/wake.ts";
-import { selectMessages, toMessageDto, type MessageRow } from "./queries.ts";
+import { reviewComments } from "../docs/review.ts";
+import { messageForReader, selectMessages, type MessageRow } from "./queries.ts";
 import { firstToWake, isServedBy } from "./readElsewhere.ts";
 import { markReadMessages, withReceipts, type ReceiptChanges } from "./receipts.ts";
 
@@ -113,6 +113,7 @@ export async function readMessages(
       : isThreadParent(conversation.kind)
         ? await threadSummaries(tx, conversation, page.filter((row) => (row.threadReplies ?? 0) > 0).map((row) => row.convSeq))
         : [];
+  const comments = reader.webSession && conversation.kind === "doc" ? await reviewComments(tx, conversation.id, page) : undefined;
   const imageSizes = query.include_previews === "true" ? await linkedPictureSizes(tx, reader, page.map((row) => row.content)) : undefined;
 
   return {
@@ -124,7 +125,7 @@ export async function readMessages(
       ...(conversation.archivedAt === null ? {} : { archived_at: conversation.archivedAt.toISOString() }),
       ...(conversation.between === undefined ? {} : { between: conversation.between }),
     },
-    messages: await withReceipts(tx, withPublishBlocks(page, await publishBlocksFor(tx, reader, page))),
+    messages: await withReceipts(tx, page.map((row) => messageForReader(row, reader, comments?.get(row.convSeq)))),
     // A message may have committed after the conversation row was read.
     last_seq: Math.max(conversation.lastSeq, last?.convSeq ?? 0),
     // Whoever only looks on has nothing unread there: nothing in it was meant for them.
@@ -193,12 +194,4 @@ async function notFound(tx: DbTx, reader: Actor, target: Target, targetText: str
     targetText,
     `Message ${target.seq} of ${parentLabel} has no replies yet, so ${targetText} has nothing to read. Send to ${targetText} to start its thread.`,
   );
-}
-
-/** The page's messages, with what blocked a request to publish Docs where the reader is the agent that asked it. */
-function withPublishBlocks(page: readonly MessageRow[], blocks: ReadonlyMap<string, readonly PublishBlockDto[]>): MessageDto[] {
-  return page.map((row) => {
-    const shown = blocks.get(row.id);
-    return shown === undefined ? toMessageDto(row) : { ...toMessageDto(row), publish_blocks: shown };
-  });
 }

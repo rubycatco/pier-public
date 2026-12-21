@@ -1,4 +1,4 @@
-import { summarizeThreadTopic, type InboxRequest, type InboxResponse, type WakeWaitReason } from "@pier/shared/protocol";
+import { outcomeOf, summarizeThreadTopic, type InboxRequest, type InboxResponse, type WakeWaitReason } from "@pier/shared/protocol";
 import { requestHeadline } from "../messages/ownerRequests.ts";
 import { hashForTarget, withMessage } from "../routeHash.ts";
 import type { ShownTaskActivity } from "../runs/activity.ts";
@@ -184,6 +184,8 @@ function upcoming({ card, ball }: DeskRow, now: number, zone: string): Omit<Over
 }
 
 export interface OverviewOptions {
+  /** With work grouped by Doc, keep the queue, reminders and ungrouped To do above those groups. */
+  readonly byWork?: boolean;
   readonly now: number;
   readonly zone: string;
   /** What the Run at work on a Task is doing, for how long, and whether it has gone quiet. */
@@ -191,23 +193,27 @@ export interface OverviewOptions {
 }
 
 /** Group by the next step, without changing the place the Board gave any Task. */
-export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: InboxResponse | undefined, ballFor: (card: TaskCard) => Ball, { now, zone, runOf }: OverviewOptions): OverviewSection[] {
+export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: InboxResponse | undefined, ballFor: (card: TaskCard) => Ball, { now, zone, runOf, byWork }: OverviewOptions): OverviewSection[] {
   const groups: OverviewSection[] = [];
   const add = (id: OverviewSection["id"], title: string, messages: readonly OverviewMessage[] = []): OverviewRow[] => {
     const rows: OverviewRow[] = [];
     groups.push({ id, title, rows, messages });
     return rows;
   };
-  const requests = add("requests", "Waiting on you", desk.messages.map(approval));
+  const requests = add("requests", "Decisions", desk.messages.map(approval));
   const nobody = add("nobody", "Nobody on it");
   const running = add("running", "Working");
   const waits = add("waiting", "Waiting");
   const later = add("upcoming", "Upcoming", messageReminders(inbox));
   const pending = add("todo", "To do");
   const describe = (card: TaskCard) => ({ card, ball: ballFor(card) });
-  const lines = [...desk.requests.map(describe), ...desk.nobody, ...desk.work, ...desk.backLater, ...desk.later.map(describe), ...todo.map(describe)];
-  // Say each line's Home only when they come from more than one.
-  const homes = new Set(lines.flatMap(({ card }) => card.task.home?.id ?? []));
+  const work = [...desk.nobody, ...desk.work, ...desk.backLater];
+  const live = byWork ? [] : work;
+  const unstarted = byWork ? todo.filter((card) => !outcomeOf(card.task.labels)) : todo;
+  const lines = [...desk.requests.map(describe), ...live, ...desk.later.map(describe), ...unstarted.map(describe)];
+  // Keep the same Home hints when work moves into groups below the queue.
+  const cards = [...desk.requests, ...desk.later, ...todo, ...work.map(({ card }) => card)];
+  const homes = new Set(cards.flatMap(({ task }) => task.home?.id ?? []));
   for (const row of lines) {
     const { card, ball } = row;
     const { task } = card;

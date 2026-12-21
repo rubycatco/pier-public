@@ -29,6 +29,7 @@ import { createTask } from "../tasks/createTask.ts";
 import { decideTask } from "../tasks/decideTask.ts";
 import { listTasks } from "../tasks/listTasks.ts";
 import { checkPrsBeforeDone } from "../tasks/taskPrs.ts";
+import type { LiveReleases } from "../release.ts";
 import { getTask, withTaskRelease } from "../tasks/taskView.ts";
 import { updateTask } from "../tasks/updateTask.ts";
 import { asksToChangePause } from "../tasks/waitingAction.ts";
@@ -43,13 +44,12 @@ export function serveTasks(
   {
     db,
     now,
-    release,
+    liveReleases,
     runActivity,
     waitingWakes,
     taskPrs,
     runnerPauses,
     mcp,
-    publicPreviewOptions,
     onTaskChanged,
     onMessageSent,
     onDocChanged,
@@ -59,13 +59,12 @@ export function serveTasks(
   }: {
     readonly db: DbPool;
     readonly now: () => Date;
-    readonly release: AppDependencies["release"];
+    readonly liveReleases: () => LiveReleases;
     readonly runActivity: AppDependencies["runActivity"];
     readonly waitingWakes: AppDependencies["waitingWakes"];
     readonly taskPrs: AppDependencies["taskPrs"];
     readonly runnerPauses: AppDependencies["runnerPauses"];
     readonly mcp: McpConnections;
-    readonly publicPreviewOptions: AppDependencies["publicPreviewOptions"];
     readonly onTaskChanged: AppDependencies["onTaskChanged"];
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onDocChanged: AppDependencies["onDocChanged"];
@@ -77,7 +76,7 @@ export function serveTasks(
 ): void {
   app.get("/api/tasks", async (c) => {
     const query = valid(parseWith(listTasksQuerySchema, c.req.query()));
-    return c.json(await listTasks(db, c.var.actor, query, { runActivity, waitingWakes, release }));
+    return c.json(await listTasks(db, c.var.actor, query, { runActivity, waitingWakes, releases: liveReleases() }));
   });
 
   app.post("/api/tasks", async (c) => {
@@ -86,6 +85,9 @@ export function serveTasks(
       const made = await createTask(tx, c.var.actor, body);
       return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
     });
+    if (change.replayed) {
+      return c.json({ task: withTaskRelease(change.task, liveReleases()), replayed: true } satisfies TaskResponse, 200);
+    }
     onTaskChanged?.(change);
     // Its brief is a message like any other: those it names hear of it.
     if (change.said !== undefined) onMessageSent?.(change.said);
@@ -98,7 +100,7 @@ export function serveTasks(
       onDocChanged?.(undefined, { ref: doc.ref, conversationId: doc.conversation_id });
     }
     const response: TaskResponse = {
-      task: withTaskRelease(change.task, release),
+      task: withTaskRelease(change.task, liveReleases()),
       ...(doc === undefined ? {} : { appended_to: { doc: doc.ref, version: doc.version } }),
       ...notWoken,
     };
@@ -107,7 +109,7 @@ export function serveTasks(
 
   serveTaskTrends(app, { db, now }); // Before `/:ref`, which would take `day`.
   app.get("/api/tasks/:ref", async (c) => {
-    const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, release }) };
+    const response: TaskResponse = { task: await getTask(db, c.var.actor.id, c.req.param("ref"), { runActivity, waitingWakes, releases: liveReleases() }) };
     return c.json(response);
   });
 
@@ -117,7 +119,7 @@ export function serveTasks(
     const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
     const { change, notWoken } = await db
       .transaction(async (tx) => {
-        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp, publicPreview: publicPreviewOptions });
+        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp });
         return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
       })
       .catch(async (error: unknown) => {
@@ -131,7 +133,7 @@ export function serveTasks(
     onTaskChanged?.(change);
     // What the Task reported where it came from is a message like any other.
     if (change.projection !== undefined) onMessageSent?.(change.projection);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    const response: TaskResponse = { task: withTaskRelease(change.task, liveReleases()), ...notWoken };
     return c.json(response);
   });
 
@@ -143,7 +145,7 @@ export function serveTasks(
     });
     onTaskChanged?.(change);
     if (change.said !== undefined) onMessageSent?.(change.said);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    const response: TaskResponse = { task: withTaskRelease(change.task, liveReleases()), ...notWoken };
     return c.json(response);
   });
 
@@ -151,7 +153,7 @@ export function serveTasks(
     app.post(`/api/tasks/:ref/${path}`, async (c) => {
       const body = valid(parseWith(taskDecisionBodySchema, await jsonBody(c.req)));
       const decide = () =>
-        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now(), publicPreview: publicPreviewOptions }));
+        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now() }));
       // A runner's pause changes in the orchestrator's queue, in the decision's transaction (tasks/waitingAction.ts).
       const changesPause = decision === "approved" && runnerPauses !== undefined && (await asksToChangePause(db, body.waiting_event_id));
       const change = changesPause
@@ -161,10 +163,9 @@ export function serveTasks(
           })
         : await decide();
       for (const run of change.carriedOut?.done === true ? change.carriedOut.endedRuns : []) onRunEnded?.(run);
-      for (const event of change.carriedOut?.done === true ? (change.carriedOut.events ?? []) : []) void [onMessageSent?.(event), onDocChanged?.()];
       if (change.carriedOut?.done === true && change.carriedOut.actorsChanged === true) onActorsChanged?.();
       onTaskChanged?.(change);
-      const response: TaskResponse = { task: withTaskRelease(change.task, release) };
+      const response: TaskResponse = { task: withTaskRelease(change.task, liveReleases()) };
       return c.json(response);
     });
   }
@@ -177,7 +178,7 @@ export function serveTasks(
       return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
     });
     onTaskChanged?.(change);
-    const response: TaskResponse = { task: withTaskRelease(change.task, release), ...notWoken };
+    const response: TaskResponse = { task: withTaskRelease(change.task, liveReleases()), ...notWoken };
     return c.json(response);
   });
 
@@ -185,7 +186,7 @@ export function serveTasks(
     const body = valid(parseWith(recordTaskWorkspaceBodySchema, await jsonBody(c.req)));
     const task = await db.transaction((tx) => recordWorkspace(tx, c.var.actor, c.req.param("ref"), body));
     onTaskChanged?.({ task, unblockedWorkroomIds: [] });
-    const response: TaskResponse = { task: withTaskRelease(task, release) };
+    const response: TaskResponse = { task: withTaskRelease(task, liveReleases()) };
     return c.json(response);
   });
 }

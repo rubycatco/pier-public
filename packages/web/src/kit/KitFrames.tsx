@@ -18,8 +18,8 @@ function choice<T extends string>(key: string, options: readonly T[], fallback: 
 }
 
 /**
- * The samples in a frame per color scheme, at the chosen width: a frame's `color-scheme` is what `prefers-color-scheme`
- * answers inside it, and its width is what the breakpoints see, so both modes and a phone show side by side. Its outline
+ * Pass the chosen scheme to each frame explicitly so the samples can show both at once, independently of
+ * the browser preference. Each frame's width is what the breakpoints see. Its outline
  * is a ring, which takes none of that width. Filling a narrow window, each frame keeps the window's width and the row
  * scrolls sideways. The choice stays in the address, and `#NAME` opens the frames at that sample.
  */
@@ -52,7 +52,7 @@ export function KitFrames() {
               <figcaption className="text-xs font-medium text-ink-600 dark:text-ink-300">{what}</figcaption>
               <iframe
                 title={`UI Kit samples: ${what}`}
-                src={`/kit.html?frame${hash}`}
+                src={`/kit.html?frame=${mode}${hash}`}
                 data-kit-frame={mode}
                 className="min-h-0 flex-1 rounded-xl ring-1 ring-ink-200 dark:ring-ink-700/70"
                 style={{ colorScheme: mode, width: width === "fill" ? "100%" : `${width}px` }}

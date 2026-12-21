@@ -19,6 +19,8 @@ import { splitHashQuery } from "./routeHash.ts";
 import {
   ACTIVITY_HASH,
   BOARD_HASH,
+  DECISIONS_HASH,
+  THREADS_HASH,
   DOCS_HASH,
   hashForTarget,
   placeFromHash,
@@ -173,10 +175,8 @@ export function enterKeyAction(event: KeyEventLike, options: EnterKeyOptions): E
 
 /**
  * Visual layering for `Escape` dismissal:
- * - `"overlay"` (tier 2): transient inner forms (`TaskDecisionForm`, Task closing note, `AskPanel`,
- *   link-revoke confirmation).
- * - `"pane"` (tier 1): right-hand sidebars (`Thread`, `TaskPane`, `ChannelDetailsPane`, DM `AgentDetails`)
- *   and full-area Doc public preview.
+ * - `"overlay"` (tier 2): transient inner forms (`TaskDecisionForm`, Task closing note, `AskPanel`).
+ * - `"pane"` (tier 1): right-hand sidebars (`Thread`, `TaskPane`, `ChannelDetailsPane`, DM `AgentDetails`).
  *
  * Higher tier always dismisses before lower tier (even when a child form mounts in the same React
  * commit before its parent `SidePane`); within the same tier, the most recently opened layer wins.
@@ -358,11 +358,13 @@ export function shouldStartNewTaskOnKey(event: KeyEventLike, options: UpNavigati
 
 /** The pages `g` then a letter opens. */
 export const GO_TO_KEYS: Readonly<Record<string, string>> = {
-  a: ACTIVITY_HASH,
+  t: THREADS_HASH,
+  q: DECISIONS_HASH,
   b: BOARD_HASH,
   d: DOCS_HASH,
   s: SAVED_HASH,
   r: RUNS_HASH,
+  a: ACTIVITY_HASH,
 };
 
 /** How long after `g` the second letter still counts. */
@@ -492,181 +494,3 @@ export function parentListHashForHash(hash: string): string | undefined {
 
   return undefined;
 }
-
-export interface ShortcutItem {
-  /** Keycap groups; alternatives are separated by `"/"`, chords by `"+"` in display rendering. */
-  readonly keys: readonly (readonly string[])[];
-  readonly description: string;
-}
-
-export interface ShortcutSection {
-  readonly title: string;
-  readonly items: readonly ShortcutItem[];
-}
-
-export const SHORTCUT_SECTIONS: readonly ShortcutSection[] = [
-  {
-    title: "Everywhere",
-    items: [
-      {
-        keys: [["Esc"]],
-        description:
-          "Close the topmost menu, preview, Task form, or right sidebar, one layer at a time, without losing unsent drafts.",
-      },
-      {
-        keys: [["⌘", "K"], ["Ctrl", "K"]],
-        description:
-          "Open the command palette: jump to a channel, person, Task, Doc, or page, or run an action. Works in text fields too.",
-      },
-      {
-        keys: [["C"]],
-        description: "Start a new Task without leaving the page; on a channel, the Task is homed there.",
-      },
-      {
-        keys: [["U"]],
-        description: "Return to the parent list or channel from a Doc, thread, or standalone Task.",
-      },
-      {
-        keys: [["/"]],
-        description: "Search messages and Docs.",
-      },
-      {
-        keys: [["?"]],
-        description: "Show or hide this keyboard shortcuts reference when focus is outside a text field.",
-      },
-    ],
-  },
-  {
-    title: "Go to",
-    items: [
-      { keys: [["G", "A"]], description: "Activity (press G, then A)." },
-      { keys: [["G", "B"]], description: "Board." },
-      { keys: [["G", "D"]], description: "Docs." },
-      { keys: [["G", "S"]], description: "Saved." },
-      { keys: [["G", "R"]], description: "Runs." },
-    ],
-  },
-  {
-    title: "Command palette",
-    items: [
-      { keys: [["↑", "↓"]], description: "Move through the results." },
-      { keys: [["Enter"]], description: "Open the chosen result or run the chosen action." },
-    ],
-  },
-  {
-    title: "Messages & Task replies",
-    items: [
-      {
-        keys: [["Enter"]],
-        description:
-          "Send a message, or submit a Task answer, approval, or decline (on touch screens, Return starts a new line).",
-      },
-      {
-        keys: [["Shift", "Enter"]],
-        description: "Start a new line without sending.",
-      },
-      {
-        keys: [["⌘", "Enter"], ["Ctrl", "Enter"]],
-        description: "Send from an external keyboard, or send a side question to a live Run.",
-      },
-      {
-        keys: [["@"]],
-        description: "Open mention suggestions, then use ↑ ↓ and Enter or Tab to pick (Esc dismisses).",
-      },
-    ],
-  },
-  {
-    title: "Sidebar",
-    items: [
-      {
-        keys: [["⌥", "↑"], ["⌥", "↓"]],
-        description:
-          "Open the previous or next row of the sidebar, in the order it shows them (Alt+↑ / Alt+↓ outside macOS), when focus is outside a text field.",
-      },
-      {
-        keys: [["⌥", "Shift", "↑"], ["⌥", "Shift", "↓"]],
-        description: "Open the previous or next sidebar row with something unread.",
-      },
-      {
-        keys: [
-          ["⌘", "Shift", "↑"],
-          ["Ctrl", "Shift", "↑"],
-        ],
-        description: "Move the focused row up within Pinned, Channels, or Direct messages (or drag it).",
-      },
-      {
-        keys: [
-          ["⌘", "Shift", "↓"],
-          ["Ctrl", "Shift", "↓"],
-        ],
-        description: "Move the focused row down within its section.",
-      },
-    ],
-  },
-  {
-    title: "Activity",
-    items: [
-      {
-        keys: [["↑", "↓"], ["J", "K"]],
-        description: "Move focus up and down across visible activity rows.",
-      },
-      {
-        keys: [["Enter"]],
-        description: "Open the focused thread, Doc, or right-hand Task sidebar.",
-      },
-    ],
-  },
-  {
-    title: "Board",
-    items: [
-      {
-        keys: [["↑", "↓", "←", "→"], ["H", "J", "K", "L"]],
-        description:
-          "Focus the first visible Task card and move across cards and columns (updates the open Task sidebar as you move).",
-      },
-      {
-        keys: [["Enter"]],
-        description: "Open the focused Task card in the right sidebar.",
-      },
-    ],
-  },
-  {
-    title: "Docs",
-    items: [
-      {
-        keys: [["↑", "↓"], ["J", "K"]],
-        description: "Move focus up and down across visible Doc rows.",
-      },
-      {
-        keys: [["Enter"]],
-        description: "Open the focused Doc.",
-      },
-      {
-        keys: [["⌘", "Enter"], ["Ctrl", "Enter"]],
-        description: "Post or save a draft Doc comment or reply.",
-      },
-    ],
-  },
-  {
-    title: "Runs",
-    items: [
-      {
-        keys: [["↑", "↓"], ["J", "K"]],
-        description: "Move focus up and down across visible Run rows.",
-      },
-      {
-        keys: [["Enter"]],
-        description: "Show or hide details for the focused Run row.",
-      },
-    ],
-  },
-  {
-    title: "Image preview",
-    items: [
-      {
-        keys: [["←", "→"]],
-        description: "View the previous or next image in the same message or Doc.",
-      },
-    ],
-  },
-];

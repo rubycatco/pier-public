@@ -122,7 +122,7 @@ describe("taskStage", () => {
     expect(line({ ...waiting, depends_on: [{ ref: "T-910", title: "Release", status: "done" }] })).toBe(
       "Claimed ✓ → Merged #502 #505 ✓ → Waiting outside Pier (now): 等待 T-910 发布，再确认头像上线。, 3h → Done",
     );
-    // Listed in this build: live, while still not done.
+    // Live, while still not done.
     expect(line({ ...waiting, status: "in_progress", waiting_on: null, depends_on: [], merged_prs: [merged(502, { while_open: true, deployed: true })] })).toBe(
       "Claimed ✓ → Merged #502 ✓ → Live ✓ → Working (now) → Done",
     );
@@ -130,9 +130,9 @@ describe("taskStage", () => {
 
   it("says Done only once done, with the release as the server's build judges it", () => {
     expect(line(task({ status: "done", merged_prs: [merged(502, { deployed: true })] }))).toBe("Claimed ✓ → Merged #502 ✓ → Live ✓ → Done ✓");
-    expect(line(task({ status: "done", merged_prs: [merged(502, { deployed: false })] }))).toBe("Claimed ✓ → Merged #502 ✓ → Not listed in this build → Done ✓");
+    expect(line(task({ status: "done", merged_prs: [merged(502, { deployed: false })] }))).toBe("Claimed ✓ → Merged #502 ✓ → Not live yet → Done ✓");
     expect(line(task({ status: "done", merged_prs: [merged(502, { deployed: false }), merged(505, { deployed: true })] }))).toBe(
-      "Claimed ✓ → Merged #502 #505 ✓ → #502 not listed in this build → Done ✓",
+      "Claimed ✓ → Merged #502 #505 ✓ → #502 not live yet → Done ✓",
     );
     // Another repository: nothing is known of its release, so nothing is said.
     expect(line(task({ status: "done", merged_prs: [merged(12, { repo: "farainc/money" })] }))).toBe("Claimed ✓ → Merged #12 ✓ → Done ✓");

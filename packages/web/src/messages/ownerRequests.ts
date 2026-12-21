@@ -4,7 +4,7 @@
  * the same conversation changes that at once, without reading it again.
  */
 
-import type { ActorRole, ActorKind, InboxGroupSummary, InboxRequest, InboxResponse, MessageDto, MessageRequestDto } from "@pier/shared/protocol";
+import type { ActorRole, ActorKind, InboxRequest, MessageDto, MessageRequestDto, TaskDto } from "@pier/shared/protocol";
 
 /** Each request among `messages` (ascending by `conv_seq`, one conversation), by id, as it stands now. */
 export function liveRequests(messages: readonly MessageDto[]): ReadonlyMap<string, MessageRequestDto> {
@@ -58,9 +58,17 @@ export function requestStandingText(request: MessageRequestDto): string {
 /** The request's first line, as a card names it: `Create agent @keel`. */
 export const requestHeadline = (message: Pick<MessageDto, "content">): string => (message.content.split("\n", 1)[0] ?? "").replace(/:$/, "");
 
-/** Requests that wait for the reader and are not put off, oldest first. */
-export const requestsWaitingNow = (requests: readonly InboxRequest[] | undefined): readonly InboxRequest[] =>
-  (requests ?? []).filter((request) => request.later_until === undefined);
+/** What the Board can open now, from the waiting-for-me list and requests in messages (T-1372).
+ * Activity's Task count also includes unread mentions, even in the folded Backlog.
+ */
+export function decisionsWaitingNow<T extends Pick<TaskDto, "status" | "waiting_later_until">>(
+  waitingOnMe: readonly T[] | undefined,
+  requests: readonly InboxRequest[] | undefined,
+) {
+  const tasks = (waitingOnMe ?? []).filter((task) => task.status === "waiting" && task.waiting_later_until == null);
+  const messages = (requests ?? []).filter((request) => request.later_until === undefined);
+  return { tasks, messages, count: tasks.length + messages.length };
+}
 
 /** The value lines of a request, as plain text for a card: `runtime: codex`, without the list's marks. */
 export const requestValueLines = (message: Pick<MessageDto, "content">): readonly string[] =>
@@ -69,15 +77,3 @@ export const requestValueLines = (message: Pick<MessageDto, "content">): readonl
     .slice(1)
     .filter((line) => line.trim() !== "")
     .map((line) => line.replace(/^- /, "").replaceAll("`", ""));
-
-/** The Board's summary with the requests in messages that wait on the reader, for the badge beside Board. */
-export function boardWithRequests(inbox: InboxResponse | undefined): InboxGroupSummary | undefined {
-  const board = inbox?.board;
-  const waiting = requestsWaitingNow(inbox?.requests).length;
-  if (board === undefined || waiting === 0) return board;
-  const needs = board.needs_me + waiting;
-  return { ...board, needs_me: Math.min(needs, BADGE_CAP), needs_me_capped: board.needs_me_capped || needs > BADGE_CAP };
-}
-
-/** The most a summary counts (the server's `UNREAD_DISPLAY_CAP`). */
-const BADGE_CAP = 99;

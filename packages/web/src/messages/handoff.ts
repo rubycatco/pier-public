@@ -140,3 +140,15 @@ export function roughSpan(from: string, to: string): string {
   const hours = Math.round(minutes / 60);
   return hours < 48 ? `${hours} h` : `${Math.round(hours / 24)} d`;
 }
+
+/** Only fold text the open request above this workroom is actually showing. An event may add an urgency
+ * reason or another change after the note, and older requests can have exactly the same words. */
+export function repeatsPinnedRequest(
+  pinned: { id: string; text: string } | undefined,
+  eventId: string,
+  wait: TaskWait,
+  handoff: Handoff | undefined,
+): boolean {
+  return pinned?.id === eventId && handoff?.open === true && (wait.kind === "answer" || wait.kind === "approval") &&
+    wait.text.trim() !== "" && wait.text.trim() === pinned.text;
+}

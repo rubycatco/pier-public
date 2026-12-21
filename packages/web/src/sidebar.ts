@@ -12,7 +12,7 @@
  *    server and never require disabling focused buttons.
  * 4. Collapsed section attention summaries (`UnreadBadge` + `Working`) that follow
  *    row-level unread and `@mention` rules without double-counting any conversation.
- * 5. Workspace destinations (`Runs`, `Manage`, `Settings`): a row above the account on a
+ * 5. Workspace destinations: a row above the account on a
  *    wide window, the `More` menu on a phone.
  */
 
@@ -28,6 +28,8 @@ import {
 import { hasUnreadThreads } from "./messages/inboxSummary.ts";
 import {
   CHANNELS_HASH,
+  COMPUTERS_HASH,
+  USAGE_HASH,
   dmParentOfThread,
   hashForTarget,
   isDmThreadConversation,
@@ -556,13 +558,12 @@ export function channelBareName(
 
 // --- Workspace destinations: the desktop row above the account and the phone's More menu ---
 
-export type SidebarFooterPlaceKind = "saved" | "runs" | "manage" | "settings";
+export type SidebarFooterPlaceKind = "saved" | "runs" | "computers" | "usage" | "manage" | "settings";
 
 export interface SidebarFooterPlaceItem {
   readonly kind: SidebarFooterPlaceKind;
   readonly href: string;
-  readonly sigil: SidebarFooterPlaceKind;
-  readonly label: "Saved" | "Runs" | "Manage" | "Settings";
+  readonly label: "Saved" | "Runs" | "Computers" | "Token usage" | "Manage" | "Settings";
   readonly open: boolean;
   readonly working?: string | undefined;
   readonly workingCount?: number | undefined;
@@ -579,20 +580,15 @@ export function sidebarFooterPlaces(options: {
     {
       kind: "runs",
       href: RUNS_HASH,
-      sigil: "runs",
       label: "Runs",
       open: place?.kind === "runs",
       working: count === 0 ? undefined : `${count} at work`,
       workingCount: count === 0 ? undefined : count,
     },
-    {
-      kind: "manage",
-      href: MANAGE_HASH,
-      sigil: "manage",
-      label: "Manage",
-      open: place?.kind === "manage" || place?.kind === "manage_usage",
-    },
-    { kind: "settings", href: SETTINGS_HASH, sigil: "settings", label: "Settings", open: place?.kind === "settings" },
+    { kind: "computers", href: COMPUTERS_HASH, label: "Computers", open: place?.kind === "computers" },
+    { kind: "usage", href: USAGE_HASH, label: "Token usage", open: place?.kind === "usage" },
+    { kind: "manage", href: MANAGE_HASH, label: "Manage", open: place?.kind === "manage" },
+    { kind: "settings", href: SETTINGS_HASH, label: "Settings", open: place?.kind === "settings" },
   ];
 }
 
@@ -684,7 +680,8 @@ export function mobileNavActiveTab(place: Place | undefined): MobileNavTabId | u
     case "runs":
     case "settings":
     case "manage":
-    case "manage_usage":
+    case "computers":
+    case "usage":
       return "more";
     case "conversation":
     // Phones reach search from the Channels list's filter.

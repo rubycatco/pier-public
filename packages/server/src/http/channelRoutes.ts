@@ -1,6 +1,7 @@
 /**
  * Channels: creating and renaming one, who is in it, archiving it (conversations/channelArchive.ts), listing them,
- * and setting a channel's guide (conversations/guides.ts).
+ * setting a channel's guide (conversations/guides.ts), the repositories it follows (conversations/channelRepos.ts) and its
+ * advisors (conversations/channelAdvisors.ts).
  *
  * These routes come after the `/api/*` sign-in, so each has an actor.
  */
@@ -9,6 +10,8 @@ import type { Hono } from "hono";
 
 import {
   addChannelMembersBodySchema,
+  channelAdvisorsBodySchema,
+  channelReposBodySchema,
   channelsQuerySchema,
   createChannelBodySchema,
   parseWith,
@@ -18,8 +21,10 @@ import {
 } from "@pier/shared/core";
 import type {
   ArchiveChannelResponse,
+  ChannelAdvisorsResponse,
   ChannelGuideResponse,
   ChannelMembershipResponse,
+  ChannelReposResponse,
   CreateChannelResponse,
   RenameChannelResponse,
   UnarchiveChannelResponse,
@@ -27,8 +32,10 @@ import type {
 
 import { addToChannel, channelMembers, createChannel, removeFromChannel } from "../admin.ts";
 import { requireOwner, requireOwnerOrAdminAgent } from "../auth/permissions.ts";
+import { setChannelAdvisors } from "../conversations/channelAdvisors.ts";
 import { archiveChannel, unarchiveChannel } from "../conversations/channelArchive.ts";
 import { renameChannel } from "../conversations/channelNames.ts";
+import { setChannelRepos } from "../conversations/channelRepos.ts";
 import { setChannelGuide } from "../conversations/guides.ts";
 import { listChannels } from "../conversations/listChannels.ts";
 import type { DbPool } from "../db/client.ts";
@@ -58,7 +65,29 @@ export function serveChannels(
     return c.json({ channel } satisfies CreateChannelResponse, 201);
   });
   app.patch("/api/channels/:name", beforeParsing(requireOwnerOrAdminAgent), async (c) => {
-    const { name } = valid(parseWith(renameChannelBodySchema, await jsonBody(c.req)));
+    const body = await jsonBody(c.req);
+    // The same route sets the repositories the channel follows, the owner only (T-1344).
+    if (typeof body === "object" && body !== null && "github_repos" in body) {
+      const { github_repos: repos } = valid(parseWith(channelReposBodySchema, body));
+      const { response, event } = await db.transaction((tx) => setChannelRepos(tx, c.var.actor, { channel: c.req.param("name"), repos, now: now() }));
+      if (event !== undefined) {
+        onMessageSent?.(event);
+        // The channel list carries what each channel follows.
+        onChannelsChanged?.();
+      }
+      return c.json(response satisfies ChannelReposResponse);
+    }
+    // And the channel's advisors for `pier consult`, the owner only (T-1386).
+    if (typeof body === "object" && body !== null && "advisors" in body) {
+      const { advisors } = valid(parseWith(channelAdvisorsBodySchema, body));
+      const { response, event } = await db.transaction((tx) => setChannelAdvisors(tx, c.var.actor, { channel: c.req.param("name"), advisors }));
+      if (event !== undefined) {
+        onMessageSent?.(event);
+        onChannelsChanged?.();
+      }
+      return c.json(response satisfies ChannelAdvisorsResponse);
+    }
+    const { name } = valid(parseWith(renameChannelBodySchema, body));
     const { event, ...channel } = await db.transaction((tx) => renameChannel(tx, c.var.actor, { channel: c.req.param("name"), name }));
     onMessageSent?.(event);
     onChannelRenamed?.(event.conversation_id);

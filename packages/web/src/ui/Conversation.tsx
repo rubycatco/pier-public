@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { taskNumberOf } from "@pier/shared/protocol";
 
@@ -13,7 +13,6 @@ import {
   resolveThreadCounts,
   summarizeChannelHeaderThreadWork,
 } from "../messages/threadSignals.ts";
-import { detailParent, streamAddress } from "../messages/keptChat.ts";
 import { threadInboxBySeq as threadInboxBySeqOf } from "../messages/threadInbox.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { unreadThreadQueue } from "../messages/unreadThreadQueue.ts";
@@ -44,6 +43,7 @@ import {
   CHIP,
   HEADER,
   Icon,
+  ICON_TOGGLE_BUTTON,
   OUTLINE_BUTTON,
   PinIcon,
   PRESSED_BUTTON,
@@ -57,11 +57,10 @@ import {
 } from "./bits.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
+import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { ConversationUsageBadge } from "./ConversationUsage.tsx";
-import { DiscussContext } from "./discussActions.ts";
-import { KeepOpenButton, KeepOpenContext, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { UnreadThreadsMenu } from "./UnreadThreads.tsx";
-import { toasts } from "./kit.tsx";
+import { Tip, toasts } from "./kit.tsx";
 import { useFocusMessage } from "./focusMessage.ts";
 import { LazyAgentDetailsPane, LazyChannelDetailsPaneSlot, LazyTaskOverviewSlot, LazyTaskPanelSlot } from "./LazyPanels.tsx";
 import { AGENT_DETAILS_ID, CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
@@ -70,6 +69,7 @@ import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useCompactViewport, useDmPins, useLookOnRefresh, useRuns, useSession, useTask, useThreadInbox } from "./session.ts";
 import { SaveAllowedContext } from "./savedActions.ts";
 import { sidePaneMainClass } from "./SidePane.tsx";
+import { TaskRequestScope } from "./TaskUpdates.tsx";
 import { TaskSidebarContext, ThreadSidebarContext, type ThreadSidebarHandle } from "./TaskLink.tsx";
 import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
 import { Thread } from "./Thread.tsx";
@@ -98,7 +98,7 @@ export function Conversation({
 }) {
   const thread = threadOf(target);
   const openThread = openDetails ? undefined : thread?.seq;
-  return (
+  const stream = (
     <Stream
       target={thread?.channel ?? target}
       openThread={openThread}
@@ -108,11 +108,12 @@ export function Conversation({
       focusReply={openThread === undefined ? undefined : focusMessage}
     />
   );
+  return taskNumberOf(target) === undefined ? stream : <TaskRequestScope>{stream}</TaskRequestScope>;
 }
 
 /** A channel (optionally with a thread, Task, or channel details open beside it), a direct conversation, a Task's or a Doc's conversation. */
 function Stream({
-  target: routeTarget,
+  target,
   openThread,
   asDetail,
   openDetails,
@@ -136,8 +137,6 @@ function Stream({
   const liveWork = useRuns().data;
   const runs = liveWork?.runs ?? [];
   const openChannels = useChannels().data?.channels;
-  const kept = useContext(KeepOpenContext)?.chat;
-  const target = asDetail && openThread !== undefined ? detailParent(routeTarget, kept, openChannels) : routeTarget;
   // Fetched once, then kept up to date by the event socket; dropped when the conversation is closed,
   // so that opening it again shows afresh what is new.
   const timeline = useQuery({
@@ -180,7 +179,6 @@ function Stream({
 
   // Nothing of another two's direct conversation is pushed to the owner's page: it asks while one is open (T-235).
   useLookOnRefresh(between !== undefined);
-  useKeepChatIdentity(channelLabel, conversationId);
 
   // If someone opened an active (non-archived) thread directly by its standalone UUID (`#/t/<thread-uuid>`),
   // move to its parent-plus-thread view (`#/c/...:<seq>` or `#/dm/...:<seq>`) so the root message and parent stream are visible.
@@ -202,6 +200,7 @@ function Stream({
     : isDm || isChannel ? channelLabel : target;
   // A new DM has no conversation kind until its first message.
   const fullWidth = kind !== "task" && kind !== "doc";
+  const discussionRef = kind === "doc" ? timeline.data?.conversation?.target : undefined;
   const composer = isTask
     ? taskComposer(standaloneTask, me.handle, target.toUpperCase())
     : isChannel
@@ -359,13 +358,6 @@ function Stream({
       openThread,
     ],
   );
-  const discussScope = useMemo(
-    () =>
-      threads !== undefined && isChannel && !readOnly && threadParent?.startsWith("#") === true
-        ? { channel: threadParent, threadHref: threads.href, discussing: (seq: number) => discussions.has(seq) }
-        : undefined,
-    [threads, isChannel, readOnly, threadParent, discussions],
-  );
   const working = runs.filter((run) => run.status !== "idle" && run.conversation?.id === conversationId);
   const channelWorkingText =
     working.length > 0
@@ -498,7 +490,7 @@ function Stream({
                   {channelKind === "private" && <span className="sr-only"> (private channel)</span>}
                 </>
               ) : (
-                displayName
+                discussionRef ? `${discussionRef} discussion` : displayName
               )}
             </h1>
             {channelViews !== undefined && <ChannelViewSwitch channel={channelViews} current="chat" className="max-sm:hidden" />}
@@ -518,6 +510,7 @@ function Stream({
               </a>
             )}
             <div className="ml-auto flex min-w-0 shrink-0 items-center gap-1.5 sm:shrink sm:gap-3">
+              {discussionRef && <DiscussionDocLink docRef={discussionRef} />}
               {headerThreadWork !== null && mobileThreadWorkLabel !== undefined && (
                 <a
                   href={headerThreadWork.href}
@@ -574,16 +567,19 @@ function Stream({
                 />
               )}
               {canOpenChannelDetails && openChannel !== undefined && (
-                <button
-                  type="button"
-                  className={`${activeChannelDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-[360px]:px-1.5`}
-                  aria-pressed={activeChannelDetails}
-                  aria-controls={CHANNEL_DETAILS_ID}
-                  title={channelAttention}
-                  onClick={(event) => activeChannelDetails ? close() : show(hashForChannelDetails(openChannel), event.currentTarget)}
-                >
-                  Details
-                </button>
+                <Tip label={channelAttention ? `Channel details. ${channelAttention}` : "Channel details"}>
+                  <button
+                    type="button"
+                    className={ICON_TOGGLE_BUTTON}
+                    aria-pressed={activeChannelDetails}
+                    aria-controls={CHANNEL_DETAILS_ID}
+                    aria-description={channelAttention}
+                    onClick={(event) => activeChannelDetails ? close() : show(hashForChannelDetails(openChannel), event.currentTarget)}
+                  >
+                    <Icon name="info" />
+                    <span className="sr-only">Details</span>
+                  </button>
+                </Tip>
               )}
               {canPinDirect && (
                 <button
@@ -601,9 +597,6 @@ function Stream({
                   />
                   <span className="max-sm:sr-only">{directPinned ? "Pinned" : "Pin"}</span>
                 </button>
-              )}
-              {(isChannel || isDm || kind === "thread" || (direct && timeline.data && !conversationId)) && (
-                <KeepOpenButton address={timeline.data?.conversation ? streamAddress(timeline.data.conversation) : { parent: target }} />
               )}
               {agent !== undefined && (
                 <button
@@ -626,9 +619,10 @@ function Stream({
             ) : timeline.data !== undefined ? (
               <ThreadSidebarContext value={threadSidebar}><SaveAllowedContext value={between === undefined}>
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
-                  <DiscussContext value={discussScope}><MessageList
+                  <MessageList
                     fullWidth={fullWidth}
                     timeline={timeline.data}
+                    taskHome={isChannel && !readOnly ? channelInfo : undefined}
                     title={listTitle}
                     myId={me.id}
                     actors={actors}
@@ -639,7 +633,7 @@ function Stream({
                     welcome={channelWelcome}
                     top={isTask && compactViewport ? <LazyTaskOverviewSlot taskRef={target} /> : undefined}
                     locateRequest={locateRequest}
-                  /></DiscussContext>
+                  />
                   <AboveComposer conversationId={timeline.data.conversation?.id} target={addressTarget} readOnly={readOnly} />
                   {between !== undefined ? (
                     <LookOnNotice between={between} />

@@ -31,7 +31,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { messages, savedMessages } from "../db/schema.ts";
 import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { selectMessages, toMessageDto } from "../messages/queries.ts";
+import { messageForReader, selectMessages } from "../messages/queries.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { conversationsById } from "../search/search.ts";
 
@@ -131,7 +131,7 @@ export async function listSaved(db: DbPool, actor: Actor, query: unknown): Promi
     const message = row.visible && row.messageId !== null ? messageById.get(row.messageId) : undefined;
     const conversation = message === undefined ? undefined : conversationById.get(message.conversationId);
     const base = { id: row.id, saved_at: row.savedAt.toISOString() };
-    return message === undefined || conversation === undefined ? base : { ...base, conversation, message: toMessageDto(message) };
+    return message === undefined || conversation === undefined ? base : { ...base, conversation, message: messageForReader(message, actor) };
   });
   const last = page.at(-1);
   return rows.length > SAVED_PAGE_SIZE && last !== undefined ? { items, next_cursor: `${last.micros}_${last.id}` } : { items };

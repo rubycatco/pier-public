@@ -115,6 +115,12 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
       await page.locator(`[data-task-card="${next.ref}"]`).waitFor();
       await page.goBack();
       await row.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await row.getByRole("link").click();
+      await page.waitForURL(`**/#/board?outcome=${doc.ref}`);
+      await page.getByRole("link", { name: "Back to Overview" }).click();
+      await row.waitFor();
+      await page.waitForURL("**/#/board?by=work");
     } finally {
       await context.close();
     }
@@ -183,6 +189,110 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
       expect(await page.locator("[data-dependency]").count()).toBe(1);
       expect(await table.innerText()).toContain("Other prerequisites");
       expect(await table.innerText()).toContain(first.title);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("opens the chosen decision in either overview and returns to the same grouping and filters", { timeout: 75_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { agent, owner, channelName } },
+  }) => {
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Shipping plan", content: "# Shipping plan" });
+    const make = async (title: string) => (await api<TaskResponse>("POST", "/api/tasks", {
+      title, home: `#${channelName}`, assignee: agent.handle, labels: { outcome: doc.ref },
+    })).task.ref;
+    const ref = await make("Pick a delivery day");
+    await api("PATCH", `/api/tasks/${ref}`, { status: "in_progress" }, agent.token);
+    await api("PATCH", `/api/tasks/${ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Which weekday?",
+      waiting_options: [{ text: "Tuesday" }, { text: "Thursday" }],
+    }, agent.token);
+    const backlog = await make("Plan the follow-up");
+    await api("PATCH", `/api/tasks/${backlog}`, { status: "backlog" });
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
+      const card = page.locator(`[data-task-card="${ref}"]`);
+      const decision = page.locator(`[data-decision="${ref}"]`);
+      const overview = page.getByRole("button", { name: "Overview", exact: true });
+      const metrics = page.locator("[data-board-metrics]");
+      await card.click();
+      await decision.waitFor();
+      await overview.click();
+      await page.getByRole("combobox", { name: "Show one Doc's work" }).click();
+      await page.getByRole("option", { name: "By work" }).click();
+      await page.waitForURL("**/#/board?by=work");
+      await metrics.waitFor();
+      const tabs = page.getByRole("navigation", { name: "Folded columns" });
+      await tabs.getByRole("button", { name: /^Closed / }).waitFor();
+      await tabs.getByRole("button", { name: /^Backlog / }).click();
+      await page.locator(`[data-desk-section="backlog"] [data-task-card="${backlog}"]`).waitFor();
+      const refs = await page.locator("[data-task-card]").evaluateAll((cards) => cards.map((c) => c.getAttribute("data-task-card")));
+      expect(new Set(refs).size).toBe(refs.length);
+      await page.getByRole("button", { name: "Fold Backlog" }).click();
+      await page.getByRole("combobox", { name: "Filter Tasks by Home channel" }).click();
+      await page.getByRole("option", { name: `#${channelName}`, exact: true }).click();
+      await metrics.waitFor({ state: "detached" });
+      await card.focus();
+      await page.keyboard.press("Enter");
+      await decision.waitFor();
+      await page.goBack();
+      await page.waitForURL("**/#/board?by=work");
+      await page.getByRole("button", { name: "Reset" }).waitFor();
+      await card.click();
+      await decision.waitFor();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await page.getByRole("link", { name: "Back to Overview" }).click();
+      await page.waitForURL("**/#/board?by=work");
+      await card.click();
+      await decision.getByRole("button", { name: "Answer: Tuesday" }).click();
+      await decision.waitFor({ state: "detached" });
+      await overview.click();
+      await page.waitForURL("**/#/board?by=work");
+      await page.getByRole("button", { name: "Reset" }).click();
+      await metrics.waitFor();
+      expect((await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps the selected Doc when the list shrinks and lets you type to choose another view", { timeout: 60_000 }, async ({
+    web: { api, browser, server, signIn },
+  }) => {
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Local work", content: "# Local work" });
+    const { doc: other } = await api<DocResponse>("POST", "/api/docs", { title: "Other work", content: "# Other work" });
+    const home = `local-${doc.ref.toLowerCase()}`;
+    await api("POST", "/api/channels", { name: home, private: false, members: [] });
+    await api("POST", "/api/tasks", { title: "In this channel", home: `#${home}`, labels: { outcome: doc.ref } });
+    await api("POST", "/api/tasks", { title: "Elsewhere", labels: { outcome: other.ref } });
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/board`);
+      const work = page.getByRole("combobox", { name: "Show one Doc's work" });
+      await work.click();
+      const local = page.getByRole("option", { name: `${doc.ref} Local work` });
+      await local.click();
+      await page.waitForURL(`**/#/board?outcome=${doc.ref}`);
+
+      // Keep the list mounted as the newer Doc drops out and the selected Doc moves up (T-1407).
+      await work.click();
+      const outside = page.getByRole("option", { name: `${other.ref} Other work` });
+      await outside.waitFor();
+      const channel = `#/board?home=${home}`;
+      await page.goto(`${server.url}/${channel}&outcome=${doc.ref}`);
+      await outside.waitFor({ state: "detached" });
+      expect(new URL(page.url()).hash).toBe(`${channel}&outcome=${doc.ref}`);
+
+      await local.press("Escape");
+      await expect.poll(() => work.getAttribute("aria-expanded")).toBe("false");
+      await work.press("b");
+      await expect.poll(() => new URL(page.url()).hash).toBe(`${channel}&by=work`);
     } finally {
       await context.close();
     }

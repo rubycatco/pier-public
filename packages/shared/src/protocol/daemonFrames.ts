@@ -8,23 +8,11 @@
  * not send (docs/SUBSTRATE_AND_STACK.md §2.1).
  */
 
-import type {
-  BackgroundEndedDto,
-  BackgroundOutputFrame,
-  BackgroundOutputRequestFrame,
-  BackgroundProcessDto,
-  BackgroundSnapshotFrame,
-  BackgroundStopFrame,
-} from "./background.ts";
+import type { BackgroundEndedDto, BackgroundOutputFrame, BackgroundOutputRequestFrame, BackgroundProcessDto, BackgroundSnapshotFrame, BackgroundStopFrame } from "./background.ts";
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
-import type {
-  PanelAnswerFrame,
-  PanelEventFrame,
-  PanelStartFrame,
-  PanelStopFrame,
-  TaskReviewMaterialFrame,
-  TaskReviewMaterialRequestFrame,
-} from "./panels.ts";
+import type { PanelAnswerFrame, PanelEventFrame, PanelStartFrame, PanelStopFrame, TaskReviewMaterialFrame, TaskReviewMaterialRequestFrame } from "./panels.ts";
+import type { ReleaseWatchFrame, ReleaseWatchRequestFrame } from "./releaseWatch.ts";
+import type { RepoPullsFrame, RepoPullsRequestFrame } from "./repoPulls.ts";
 import type { PrFeedbackDto } from "./prFeedback.ts";
 import type { RuntimeAccountRequestFrame, RuntimeAccountResultFrame } from "./runtimeAccounts.ts";
 import type { RuntimeLimitResetFrame, RuntimeLimitResetResultFrame, RuntimeUsageFrame, RuntimeUsageRequestFrame } from "./runtimeUsage.ts";
@@ -389,6 +377,8 @@ export type ServerFrame =
   | RunMcpRequestFrame
   | TaskPrsRequestFrame
   | TaskPrWatchRequestFrame
+  | ReleaseWatchRequestFrame
+  | RepoPullsRequestFrame
   | TaskReviewMaterialRequestFrame
   | PanelStartFrame
   | PanelStopFrame
@@ -815,6 +805,8 @@ export type DaemonFrame =
   | WorkspaceSettledFrame
   | TaskPrsFrame
   | TaskPrWatchFrame
+  | ReleaseWatchFrame
+  | RepoPullsFrame
   | TaskReviewMaterialFrame
   | PanelEventFrame
   | PanelAnswerFrame

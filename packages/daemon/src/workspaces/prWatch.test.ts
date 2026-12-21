@@ -288,6 +288,24 @@ describe("how a Task's pull requests stand", () => {
     ]);
   });
 
+  it("says a draft's Codex reviews but not its checks, which a repository may skip on drafts (T-1391)", async () => {
+    const details = (isDraft: boolean) => ({
+      number: 210,
+      headRefOid: HEAD,
+      isDraft,
+      commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: rollup([run(1, "check", "SKIPPED"), run(2, "runner-package / verify", "SKIPPED")]) } }] },
+      comments: { nodes: [receipt(HEAD.slice(0, 10), CODE_CLEAN)] },
+      reviews: { nodes: [] },
+    });
+    const stands = async (isDraft: boolean) => {
+      const { exec } = machine({ changedByRepo: { "rubycatco/pier": [changed(210, { headRefName: "pier/T-209" })] }, details: { 210: details(isDraft) } });
+      return (await watchPullRequests({ tasks: [task("T-209")] }, exec))[0]?.prs[0];
+    };
+    const reviews = [{ kind: "code", status: "completed", findings: false }];
+    expect(await stands(true)).toEqual({ repo: "rubycatco/pier", number: 210, url: "https://github.com/rubycatco/pier/pull/210", state: "open", head: HEAD, base_ref: "main", reviews });
+    expect(await stands(false)).toMatchObject({ checks: { signature: "pass", total: 2, failed: [] }, reviews });
+  });
+
   it("keeps another repository's pull request of the same number apart", async () => {
     const { exec } = machine({
       remotes: { "/Users/alice/space/oar": "https://github.com/alice/oar.git" },

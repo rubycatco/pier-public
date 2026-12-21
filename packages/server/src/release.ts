@@ -89,59 +89,74 @@ export function hasTrackedRelease(
   return Boolean(release?.build.commit && release.repo);
 }
 
-/**
- * Precomputed lookup over `release.pull_requests` matching `isReleasedPr` in O(1) per pull request and providing a
- * JSON key map (`"${number}:${commit}" -> 1`) so SQL queries can filter Tasks before pagination.
- */
-export interface ReleasePrLookup {
-  readonly repoLower: string;
-  readonly keys: ReadonlySet<string>;
-  readonly keysJson: string;
+/** A merged pull request's key among what is live: its number and merge commit. */
+export const prKey = (number: number, mergeCommit: string): string => `${number}:${mergeCommit}`;
+
+/** What Pier knows is live of one repository (T-1305). */
+export interface RepoLive {
+  /**
+   * `true` for the server's own build, whose manifest lists every pull request merged into it: one not listed is not
+   * live. Otherwise only what was placed is known (tasks/releaseWatch.ts): `false` is not live, one not listed is not known.
+   */
+  readonly complete: boolean;
+  /** By `prKey`. */
+  readonly prs: ReadonlyMap<string, boolean>;
 }
 
-const cachedLookups = new WeakMap<RuntimeRelease, ReleasePrLookup | null>();
+/** What Pier knows is live, by repository in lower case. */
+export type LiveReleases = ReadonlyMap<string, RepoLive>;
 
-export function releasePrLookupOf(release: RuntimeRelease | undefined): ReleasePrLookup | undefined {
-  if (release === undefined) return undefined;
-  const cached = cachedLookups.get(release);
-  if (cached !== undefined) return cached ?? undefined;
-  if (!hasTrackedRelease(release)) {
-    cachedLookups.set(release, null);
-    return undefined;
-  }
-  const keys = new Set<string>();
-  const entries: [string, 1][] = [];
-  for (const pr of release.pull_requests) {
-    const key = `${pr.number}:${pr.commit}`;
-    if (!keys.has(key)) {
-      keys.add(key);
-      entries.push([key, 1]);
-    }
-  }
-  const lookup: ReleasePrLookup = {
-    repoLower: release.repo.toLowerCase(),
-    keys,
-    keysJson: JSON.stringify(Object.fromEntries(entries)),
+const NOTHING_LIVE: LiveReleases = new Map();
+const ownLives = new WeakMap<RuntimeRelease, LiveReleases>();
+
+/** The server's own build, when it says its commit and repository: every pull request its manifest lists is live. */
+export function liveReleasesOf(release: RuntimeRelease | undefined): LiveReleases {
+  if (!hasTrackedRelease(release)) return NOTHING_LIVE;
+  const cached = ownLives.get(release);
+  if (cached !== undefined) return cached;
+  const live: LiveReleases = new Map([[release.repo.toLowerCase(), { complete: true, prs: new Map(release.pull_requests.map((pr) => [prKey(pr.number, pr.commit), true])) }]]);
+  ownLives.set(release, live);
+  return live;
+}
+
+/** What is live: the server's own build, and what was read of other repositories, which never stands for its own. */
+export interface LiveReleaseState {
+  current(): LiveReleases;
+  /** What is now known of other repositories, by repository in lower case. */
+  setOthers(others: ReadonlyMap<string, ReadonlyMap<string, boolean>>): void;
+}
+
+export function createLiveReleases(release: RuntimeRelease | undefined): LiveReleaseState {
+  const own = liveReleasesOf(release);
+  let current = own;
+  return {
+    current: () => current,
+    setOthers(others) {
+      const all = new Map(own);
+      for (const [repo, prs] of others) if (!own.has(repo)) all.set(repo, { complete: false, prs });
+      current = all;
+    },
   };
-  cachedLookups.set(release, lookup);
-  return lookup;
+}
+
+/** Whether a merged pull request is live, as `live` knows: undefined when it cannot tell. */
+export function isLive(live: LiveReleases | undefined, pr: Pick<TaskMergedPrDto, "repo" | "number" | "merge_commit">): boolean | undefined {
+  const repo = live?.get(pr.repo.toLowerCase());
+  if (repo === undefined) return undefined;
+  const known = repo.prs.get(prKey(pr.number, pr.merge_commit));
+  return repo.complete ? known === true : known;
 }
 
 /**
- * Annotates a Task's merged pull requests with `deployed` against `release` without mutating stored rows.
- * Omits `deployed` when `release` cannot judge (`!hasTrackedRelease(release)`) or for pull requests of other repositories,
- * and for one seen merged `while_open` that is not listed: its commit may be a head, not the merge.
+ * Annotates a Task's merged pull requests with `deployed` against what is live, without mutating stored rows. Omits
+ * `deployed` where that cannot tell (`isLive`), and for one seen merged `while_open` that is not live: its commit may
+ * be a head, not the merge.
  */
-export function annotateMergedPrs(
-  mergedPrs: readonly TaskMergedPrDto[],
-  release: RuntimeRelease | undefined,
-): TaskMergedPrDto[] {
-  const lookup = releasePrLookupOf(release);
+export function annotateMergedPrs(mergedPrs: readonly TaskMergedPrDto[], live: LiveReleases | undefined): TaskMergedPrDto[] {
   return mergedPrs.map(({ repo, number, url, merge_commit, while_open }) => {
     const pr = { repo, number, url, merge_commit, ...(while_open ? { while_open } : {}) };
-    if (lookup === undefined || repo.toLowerCase() !== lookup.repoLower) return pr;
-    const deployed = lookup.keys.has(`${number}:${merge_commit}`);
-    return while_open && !deployed ? pr : { ...pr, deployed };
+    const deployed = isLive(live, pr);
+    return deployed === undefined || (while_open && !deployed) ? pr : { ...pr, deployed };
   });
 }
 
@@ -152,7 +167,7 @@ export function annotateMergedPrs(
 export function mergedPrsOf(
   recorded: readonly TaskMergedPrDto[],
   seen: ReadonlyMap<string, string> | undefined,
-  release: RuntimeRelease | undefined,
+  live: LiveReleases | undefined,
 ): TaskMergedPrDto[] {
   const have = new Set(recorded.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`));
   const more: TaskMergedPrDto[] = [];
@@ -163,5 +178,5 @@ export function mergedPrsOf(
     have.add(name.toLowerCase());
     more.push({ repo, number: Number(number), url: `https://github.com/${repo}/pull/${number}`, merge_commit: commit, while_open: true });
   }
-  return annotateMergedPrs([...recorded, ...more], release);
+  return annotateMergedPrs([...recorded, ...more], live);
 }

@@ -5,6 +5,8 @@ import { ballOf } from "./ball.ts";
 import { arrangeBoard, cardFor, type TaskCard } from "./board.ts";
 import { boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, sourcesInOrder } from "./boardDecisions.ts";
 import { describeTaskActivity } from "../runs/activity.ts";
+import { boardNavigation } from "./boardNavigation.ts";
+import { createBoardViewStore, INITIAL_BOARD_VIEW } from "./taskFormDrafts.ts";
 import { boardOverview } from "./boardOverview.ts";
 import { arrangeDesk } from "./desk.ts";
 
@@ -16,6 +18,37 @@ const task = (n: number, overrides: Partial<TaskDto> = {}): TaskDto => ({
   waiting_since: at, decisions: [], assignee: "sam", created_by: "tao", home: null,
   workroom_conversation_id: `room-${n}`, origin_message_id: null, labels: {}, result: null, depends_on: [],
   blocked: false, workspaces: [], watched_prs: [], created_at: at, updated_at: at, ...overrides,
+});
+
+describe("Board navigation", () => {
+  const click = { button: 0, ctrlKey: false, shiftKey: false, altKey: false, metaKey: false, defaultPrevented: false };
+
+  it("counts the decisions it can show even when Activity has more Task mentions", () => {
+    const view = createBoardViewStore();
+    const inbox = { entries: [], board: { needs_me: 99, needs_me_capped: true, has_unread: true } };
+    expect(boardNavigation(view, [], inbox, false).action).toEqual({ kind: "none" });
+    expect(boardNavigation(view, [task(1)], inbox, true).action).toEqual({ kind: "count", count: 1, capped: false });
+    const many = Array.from({ length: 100 }, (_, i) => task(i + 1));
+    expect(boardNavigation(view, many, undefined, false).action).toEqual({ kind: "count", count: 99, capped: true });
+  });
+
+  it("keeps compatible filters and clears a view that would hide a decision only on a plain click", () => {
+    const view = createBoardViewStore();
+    const link = boardNavigation(view, [task(1), task(2, { assignee: "other", waiting_later_until: at })], undefined, false);
+    view.update({ assignee: "@sam" });
+    link.onClick(click);
+    expect(view.get().assignee).toBe("@sam");
+    view.update({ home: "#elsewhere" });
+    link.onClick({ ...click, metaKey: true });
+    expect(view.get().home).toBe("#elsewhere");
+    link.onClick(click);
+    expect(view.get()).toEqual(INITIAL_BOARD_VIEW);
+    view.update({ focus: "review" });
+    boardNavigation(view, [], undefined, false).onClick(click);
+    expect(view.get().focus).toBe("review");
+    link.onClick(click);
+    expect(view.get()).toEqual(INITIAL_BOARD_VIEW);
+  });
 });
 
 describe("Board decisions", () => {
@@ -38,6 +71,50 @@ describe("Board decisions", () => {
     expect(decisionCursor(updated, cursor, "T-1")?.askedAgain).toBe(false);
   });
 
+  it("keeps a single question's option labels and details available without opening them", () => {
+    const options = [{ text: "D-2", detail: "See T-1:7." }, { text: "README" }];
+    const request = requestSources(task(1, { waiting_options: options }), "tao");
+    expect(request.direct).toEqual([]);
+    expect(request.hasPrimary).toBe(false);
+    expect(request.all.map(({ key }) => key)).toEqual(["D-2", "T-1:7"]);
+  });
+
+  it("shows quoted passages ahead of other sources without promoting incidental references or hiding terms", () => {
+    const request = requestSources(task(1, {
+      waiting_note: "Release?\n\n> T-3:1\n> Read D-7 first.\n\n> T-3:1\n> Keep the dates.\n\nOnly with T-4:2.",
+      waiting_options: [{ text: "Check D-8" }, { text: "Continue" }],
+    }), "tao");
+    expect(request.note).toContain("Only with T-4:2.");
+    expect(request.note).not.toContain("Read D-7 first.");
+    expect(request.excerpts).toHaveLength(2);
+    expect(request.direct.map(({ key }) => key)).toEqual(["T-4:2"]);
+    expect(request.all.map(({ key }) => key)).toEqual(["T-4:2", "D-8"]);
+    const links = Array.from({ length: 20 }, (_, i) => `D-${i + 10}`).join(" ");
+    const all = nestedSources(request.all, ["T-3:1 " + links], "T-1", "tao", request.excerpts);
+    expect(all).toHaveLength(10);
+    expect(all.map(({ key }) => key)).not.toContain("T-3:1");
+  });
+
+  it("uses only the note, urgency and question texts for the opening source, even with many earlier options", () => {
+    const list = Array.from({ length: 15 }, (_, i) => `D-${i + 10}`).join(" ");
+    const request = requestSources(task(1, {
+      waiting_note: "Read D-5.",
+      waiting_urgent: "The deadline is in #dev:22.",
+      waiting_questions: [
+        {
+          text: "See T-2. Which Doc?", detail: "T-1:8 has the pictures.", multi: true,
+          options: [{ text: "D-2", detail: "D-5 and D-3" }, { text: "README", detail: list }],
+        },
+        { text: "Do you agree with T-1:9?", options: [{ text: "Yes" }, { text: "No" }] },
+      ],
+    }), "tao");
+    expect(request.direct.map(({ key }) => key)).toEqual(["D-5", "#dev:22", "T-2", "T-1:9"]);
+    expect(request.hasPrimary).toBe(true);
+    expect(request.all).toHaveLength(12);
+    expect(sourcesInOrder(request.all, "T-1", "sam", new Map([["T-1:9", "sam"]])).slice(0, 7).map(({ key }) => key))
+      .toEqual(["T-1:9", "D-5", "#dev:22", "T-2", "T-1:8", "D-2", "D-3"]);
+  });
+
   it("reads cited instructions one level deeper, including references in options, without inventing PR status", () => {
     const request = task(1, {
       waiting_note: "See T-1:29 and T-1:29.",
@@ -45,9 +122,9 @@ describe("Board decisions", () => {
       watched_prs: [{ pr: "Example/repo#42", last_event_at: at }],
       merged_prs: [{ repo: "Example/deploy", number: 2, url: "https://github.com/Example/deploy/pull/2", merge_commit: "abc", deployed: false }],
     });
-    const direct = requestSources(request, "tao");
-    expect(direct.map(({ key }) => key)).toEqual(["T-1:29", "D-5 §2"]);
-    const all = nestedSources(direct, ["T-1:29 T-1:22 https://github.com/example/repo/pull/42 https://github.com/example/other/pull/3"], "T-1", "tao");
+    const sources = requestSources(request, "tao");
+    expect(sources.direct.map(({ key }) => key)).toEqual(["T-1:29"]);
+    const all = nestedSources(sources.all, ["T-1:29 T-1:22 https://github.com/example/repo/pull/42 https://github.com/example/other/pull/3"], "T-1", "tao");
     expect(all.map(({ key }) => key)).toEqual(["T-1:29", "D-5 §2", "T-1:22", "example/repo#42", "example/other#3"]);
     expect(decisionPrs(request, all, undefined).map(({ pr, state }) => [pr, state])).toEqual([
       ["Example/repo#42", "open"], ["example/other#3", undefined], ["Example/deploy#2", "merged"],
@@ -60,7 +137,7 @@ describe("Board decisions", () => {
       waiting_by: "sam",
       waiting_note: "Merge PR #5? It changes the runner, so D-2 §1 needs your yes. The plan was reviewed (T-1:7), the code is in T-1:8, the fix in T-1:12. See also #dev:40 and T-9.",
     });
-    const direct = requestSources(request, "tao");
+    const { direct } = requestSources(request, "tao");
     expect(direct.map(({ key }) => key)).toEqual(["D-2 §1", "T-1:7", "T-1:8", "T-1:12", "#dev:40", "T-9"]);
     const all = nestedSources(direct, ["T-1:3 D-8"], "T-1", "tao");
     const order = (senders: [string, string | null | undefined][], asker: string | null = "sam") =>
@@ -72,7 +149,7 @@ describe("Board decisions", () => {
     expect(order(read, null)).toEqual(["T-1:7", "T-1:8", "T-1:12", "D-2 §1", "#dev:40", "T-9", "T-1:3", "D-8"]);
     // A request that names none of its Task's messages keeps the order it names things in, also once a cited message
     // has loaded and names one of them: it joins the end, and the open tab stays (tibo, T-1208:7).
-    const elsewhere = requestSources(task(1, { waiting_note: "Pick a layout: T-16, #dev:593 and T-22 show both." }), "tao");
+    const { direct: elsewhere } = requestSources(task(1, { waiting_note: "Pick a layout: T-16, #dev:593 and T-22 show both." }), "tao");
     expect(sourcesInOrder(elsewhere, "T-1", "sam", new Map()).map(({ key }) => key)).toEqual(["T-16", "#dev:593", "T-22"]);
     const loaded = nestedSources(elsewhere, ["The two drafts are in T-1:7."], "T-1", "tao");
     expect(sourcesInOrder(loaded, "T-1", "sam", new Map([["#dev:593", "sam"]])).map(({ key }) => key)).toEqual(["T-16", "#dev:593", "T-22", "T-1:7"]);
@@ -96,6 +173,10 @@ it("shows each open Task once and distinguishes a handoff, a return, a PR and un
   const groups = boardOverview(desk, columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC" });
   const rows = groups.flatMap((group) => group.rows.map((row) => ({ ...row, group: group.id })));
   expect(rows).toHaveLength(open.length);
+  const grouped = boardOverview(desk, columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC", byWork: true });
+  expect(grouped.map((group) => [group.id, group.rows.map(({ card }) => card.task.ref)])).toEqual([
+    ["requests", ["T-1"]], ["upcoming", ["T-4"]], ["todo", ["T-5"]],
+  ]);
   const row = (ref: string) => rows.find(({ card }) => card.task.ref === ref);
   expect(row("T-1")).toMatchObject({ group: "requests", who: "sam", status: "Answer", note: "Merge example/export_jobs#52? This raises the limit to 500 rows." });
   expect(row("T-2")).toMatchObject({ group: "waiting", who: "linus", status: "Which release?", statusTitle: "sam asked: Which release?" });

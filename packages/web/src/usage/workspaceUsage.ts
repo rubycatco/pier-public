@@ -1,5 +1,5 @@
 /**
- * Pure presentation and chart-building logic for the workspace daily token usage page (`#/manage/usage`).
+ * Pure presentation and chart-building logic for the workspace daily token usage page (`#/usage`).
  *
  * Keeps axis scaling, date tick spacing, stacked bar segmentation (top-N series + `Other`, or token-kind
  * decomposition when viewing `By token kind` or isolating a single series), and day/series scope filtering

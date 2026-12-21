@@ -554,8 +554,18 @@ export async function watchOnce(options: {
  * (`soon`, prWatchSchedule.ts). A round that fails is logged and the next one runs. A round brought forward, and one
  * that said something, logs where it came from and how many workrooms it wrote to: nothing of what it said.
  */
-export function startPrWatch(options: Parameters<typeof watchOnce>[0] & { readonly intervalMs?: number }): PrRoundSchedule {
+export function startPrWatch(
+  options: Parameters<typeof watchOnce>[0] & {
+    readonly intervalMs?: number;
+    /**
+     * Run after each round, on the same schedule: what is live of other repositories (releaseWatch.ts). Given what
+     * resolves when the watch stops, and not started after.
+     */
+    readonly alsoEachRound?: ((halted: Promise<void>) => Promise<void>) | undefined;
+  },
+): PrRoundSchedule {
   const halted = Promise.withResolvers<void>();
+  let stopped = false;
   const schedule = schedulePrRounds({
     intervalMs: options.intervalMs ?? PR_WATCH_INTERVAL_MS,
     run: async (source) => {
@@ -569,12 +579,18 @@ export function startPrWatch(options: Parameters<typeof watchOnce>[0] & { readon
       } catch (error) {
         console.error("Watching the Tasks' pull requests failed:", error);
       }
+      try {
+        if (!stopped) await options.alsoEachRound?.(halted.promise);
+      } catch (error) {
+        console.error("Reading what is live of other repositories failed:", error);
+      }
       if (source === "push" || written > 0) console.log(`pr_watch round (${source}) wrote to ${written} workroom(s)`);
     },
   });
   return {
     soon: () => schedule.soon(),
     async stop() {
+      stopped = true;
       halted.resolve();
       await schedule.stop();
     },

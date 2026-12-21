@@ -15,6 +15,7 @@ import {
   matchChannels,
   mentionedHandles,
   mentionRowBadge,
+  offlineAgents,
 } from "./mention.ts";
 
 const at = (withCaret: string) => {
@@ -116,6 +117,15 @@ describe("completionAt", () => {
     expect(at(`#${"a".repeat(33)}|`)).toBeUndefined();
     expect(completionAt("@ti", 3, 1)).toBeUndefined();
     expect(completionAt("#dev", 4, 1)).toBeUndefined();
+  });
+});
+
+describe("offlineAgents", () => {
+  it("marks only agents assigned to computers known to be disconnected", () => {
+    const paused = { online: true, accepts_work: false, agents: ["ada"] };
+    expect(offlineAgents([paused, { online: false, agents: ["keel", "birch"] }])).toEqual(new Set(["keel", "birch"]));
+    expect(offlineAgents(undefined).size).toBe(0);
+    expect(offlineAgents([]).size).toBe(0);
   });
 });
 

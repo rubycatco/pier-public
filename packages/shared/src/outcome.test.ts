@@ -69,7 +69,7 @@ describe("the progress of one piece of work", () => {
     expect(outcomeLine(summary)).toBe("8 Tasks: 2 waiting, 1 in progress, 1 todo, 1 backlog, 2 done, 1 canceled · 1 waits on you");
   });
 
-  it("names the pull requests, merged or open, and says they are on this server only when the server can tell", () => {
+  it("names the pull requests, merged or open, and says they are live only when the server can tell", () => {
     const summary = outcomeSummary(
       [
         task(1, "done", { merged_prs: [merged(362, true), merged(364, false)] }),
@@ -86,7 +86,7 @@ describe("the progress of one piece of work", () => {
       { name: "#362", url: "https://github.com/rubycatco/pier/pull/362", state: "merged", release: "listed" },
       { name: "#364", url: "https://github.com/rubycatco/pier/pull/364", state: "merged", release: "unlisted" },
     ]);
-    expect(outcomeLine(summary)).toBe("2 Tasks: 1 in progress, 1 done · PRs: 3 merged (1 on this server, 1 not in this build), 1 open");
+    expect(outcomeLine(summary)).toBe("2 Tasks: 1 in progress, 1 done · PRs: 3 merged (1 live, 1 not live yet), 1 open");
 
     // The same pull request of two Tasks is one pull request.
     const shared = outcomeSummary([task(1, "done", { merged_prs: [merged(362, true)] }), task(2, "done", { merged_prs: [merged(362, true)] }), task(3, "in_progress", { watched_prs: [{ pr: "rubycatco/pier#362", last_event_at: "2026-12-13T14:00:00.000Z" }] })], "ada");

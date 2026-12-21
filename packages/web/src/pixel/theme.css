@@ -21,10 +21,8 @@ html[data-theme="pixel-pier"] {
   &:not(:has(main)) {
     --font-sans: system-ui, sans-serif;
   }
-}
 
-@media (prefers-color-scheme: dark) {
-  html[data-theme="pixel-pier"] {
+  &:where([data-scheme="dark"]) {
     --color-ink-50: #f3f8ff;
     --color-ink-100: #dce9f6;
     --color-ink-200: #c6daed;
@@ -262,7 +260,7 @@ html[data-theme="pixel-pier"] {
       url("./harbor-fade.svg") left top / auto var(--fade) repeat-x,
       linear-gradient(transparent calc(var(--fade) - 2px), #000 0);
   }
-  @media (prefers-color-scheme: dark) {
+  :where([data-scheme="dark"]) {
     .sidebar-harbor::after {
       --harbor: url("./harbor-night.webp");
       --lighthouse-haze: #b9b0bd40;
@@ -273,7 +271,7 @@ html[data-theme="pixel-pier"] {
 }
 
 /*
- * Runs, Manage and Settings on the harbor's water (T-1325). The row keeps its 36px in the layout and reaches 6px up into
+ * Workspace destinations on the harbor's water (T-1325). The row keeps its 36px in the layout and reaches 6px up into
  * the harbor, so the harbor's height never depends on which way the row is drawn. A boat floats over the link that has
  * keyboard focus, else the one under the pointer, else the current page, and only ever over one.
  */
@@ -284,18 +282,20 @@ html[data-theme="pixel-pier"] .sidebar-wharf {
   --wharf-deep: #7198ac;
   --wharf-haze: #c3d7e1;
   --wharf-boat: url("./launch-day.svg?no-inline");
+  --boat-opacity: .88;
   position: relative;
-  /* Keep the water below the names but above the sidebar's own background. */
+  /* Keep the water below the icons but above the sidebar's own background. */
   isolation: isolate;
   height: 42px;
   margin-top: -6px;
-  @media (prefers-color-scheme: dark) {
+  &:where([data-scheme="dark"] *) {
     --wharf-water: #22375a;
     --wharf-wave: #5f7592;
     --wharf-foam: #dac49b;
     --wharf-deep: #162746;
     --wharf-haze: #253857;
     --wharf-boat: url("./launch-night.svg?no-inline");
+    --boat-opacity: 1;
   }
 
   /* The water fades the bottom of the harbor into the sidebar. */
@@ -358,7 +358,7 @@ html[data-theme="pixel-pier"] .sidebar-wharf {
     background: var(--wharf-boat) center bottom / contain no-repeat;
     image-rendering: pixelated;
     pointer-events: none;
-    @media (prefers-color-scheme: light) { opacity: .88; }
+    opacity: var(--boat-opacity);
   }
   /* Keyboard focus first, then the pointer, then the current page. The current page's underline gives way to the boat. */
   > a:focus-visible,
@@ -395,20 +395,12 @@ html[data-theme="pixel-pier"] {
         background: linear-gradient(#f7fcff, white);
       }
       > header .page-title { font-weight: var(--font-weight-bold); }
-      > header [aria-controls="channel-details"]:not([aria-pressed="true"]) {
-        background: transparent;
-        box-shadow: none;
-        border-color: transparent;
-        color: var(--color-signal-700);
-        font-size: .875rem;
-      }
       [data-composer-box] { padding: .375rem .5rem; border-radius: 15px; }
       [data-composer-box] > button:disabled { background: transparent; }
       [data-channel-activity] time { font-family: var(--font-sans); font-size: .75rem; }
-      @media (prefers-color-scheme: dark) {
+      &:where([data-scheme="dark"] *) {
         background: var(--sidebar);
         > header, [data-channel-views] { background: var(--color-ink-900); }
-        > header [aria-controls="channel-details"]:not([aria-pressed="true"]) { color: var(--color-signal-300); }
         [data-composer-box]:not(:focus-within) { background: #172d49; border-color: #334e6b; }
         [data-thread-tone="read"] { background-color: #172d49; }
         [data-thread-tone="read"]:active { background-color: #243f5c; }
@@ -424,7 +416,7 @@ html[data-theme="pixel-pier"] {
         border-radius: 12px;
         background: var(--color-signal-50);
       }
-      @media (prefers-color-scheme: dark) {
+      &:where([data-scheme="dark"] *) {
         background: var(--color-ink-900);
         [data-tab-indicator] { background: #1b4262; }
       }
@@ -450,8 +442,8 @@ html[data-theme="pixel-pier"] .mobile-harbor {
     height: min(100%, 50cqw);
     background: url("./harbor-day.webp") left bottom / 100% auto no-repeat;
     mask-image: linear-gradient(transparent, black min(50%, 100% - 16cqw));
-    @media (prefers-color-scheme: dark) {
-      background-image: url("./harbor-night.webp");
-    }
+  }
+  :where([data-scheme="dark"]) .mobile-harbor::after {
+    background-image: url("./harbor-night.webp");
   }
 }

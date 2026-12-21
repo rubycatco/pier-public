@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ChevronRight } from "lucide-react";
 import type { ReactNode } from "react";
 
-import { hashForManageUsage } from "../routes.ts";
+import { hashForUsage } from "../routes.ts";
 import { countText, dayFigures, tokenText, usdText, waitText, type DayFigures } from "../tasks/boardMetrics.ts";
 import { calendarDayKey } from "../time.ts";
 import { LIST_PANEL, QUIET_BUTTON } from "./bits.tsx";
@@ -88,7 +88,7 @@ export function BoardMetrics({ figures, onShowClosed }: {
           value={usdText(usd.today) + (figures.costPartial ? "+" : "")}
           usual={usdText(usd.before, true)}
           note={`${tokenText(tokens.today)} tokens`}
-          href={hashForManageUsage({ by: "agent", period: "7d" })}
+          href={hashForUsage({ by: "agent", period: "7d" })}
           title="Token usage by agent; estimated at API list prices, whatever the account pays"
         />
         <div className="px-2 py-1">

@@ -8,8 +8,10 @@
  * left out (the view is about it), but its messages are not.
  */
 
-import { refsInText, type PierRef } from "@pier/shared/protocol";
+import { messageSize, refsInText, summarizeThreadTopic, type PierRef } from "@pier/shared/protocol";
 
+import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
+import { extractDocOutline } from "../docs/toc.ts";
 import type { PreviewMessage } from "../messages/refPreview.ts";
 
 export type CitedItem =
@@ -116,5 +118,31 @@ interface Heading {
 export function sectionText(content: string, headings: readonly Heading[], heading: Heading): string {
   const next = headings.find((each) => each.startOffset > heading.startOffset && each.depth <= heading.depth);
   return content.slice(heading.startOffset, next?.startOffset ?? content.length).trim();
+}
+
+/** Offer a preview above about three phone lines. Even a short image or embedded page can fill a screen. */
+function docPreview(body: string): string | undefined {
+  const { width, lines } = messageSize(body);
+  const fence = body.search(/^ {0,3}(?:`{3,}|~{3,})/m);
+  if (width <= 120 && lines <= 3 && fence === -1 && !body.includes("![")) return undefined;
+  // Stop before a block so the preview never prints the source of a diagram or a mockup.
+  const opening = fence === -1 ? body : body.slice(0, fence);
+  return summarizeThreadTopic(opening.trimStart().slice(0, 1024), 180) ?? "";
+}
+
+/** Keep the original Markdown intact, including links or images in the heading. Only the card's extra title
+ * and the plain text preview skip a matching opening H1. A lost section never falls back to the whole Doc. */
+export function citedDocBody(content: string, title: string, section?: string, heading?: string) {
+  const { headings } = extractDocOutline(content);
+  const landing = landDocSection(headings, content, section, heading);
+  const note = sectionLandingNote(landing);
+  if (landing?.kind === "lost" || (section !== undefined && !landing)) return { note };
+  const target = landing?.heading;
+  const text = target ? sectionText(content, headings, target) : content;
+  const first = target ?? headings[0];
+  const repeatsTitle = first?.depth === 1 && (first.text === title.trim() || first.rawHeading === title.trim()) &&
+    (target !== undefined || content.slice(0, first.startOffset).trim() === "");
+  const body = repeatsTitle ? text.slice(first.endOffset - (target?.startOffset ?? 0)) : text;
+  return { text, note, repeatsTitle, preview: docPreview(body) };
 }
 

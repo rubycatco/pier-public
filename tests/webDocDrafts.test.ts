@@ -122,7 +122,7 @@ describeWeb("Doc body editing drafts, merge base preservation, and Cancel confir
       await replaceEditorText(page, docRef, draftBody);
 
       await page.locator("#doc-comments").getByRole("link", { name: taskRef }).click();
-      await page.locator(`[data-side-pane="floating"][aria-label="Task ${taskRef}"]`).waitFor();
+      await page.locator(`[data-side-pane="docked"][aria-label="Task ${taskRef}"]`).waitFor();
       expect(decodeURIComponent(page.url())).toContain(`/t/${taskRef}`);
       expect(await readEditorText(page, docRef)).toBe(draftBody);
 

@@ -324,3 +324,102 @@ describeWeb("highlighted and clickable @mentions in WebKit (T-152)", () => {
     }
   }, 60_000);
 });
+
+describeWeb("agent details in mention suggestions (T-1379)", () => {
+  const description = "Checks releases and reviews code. " + "核对部署步骤和回滚说明。".repeat(10);
+  let memberToken: string;
+
+  it.beforeAll(async ({ web: { database, workspace } }) => {
+    memberToken = await database.db.transaction(async (tx) => {
+      const reader = await createActor(tx, "human", { handle: "reviewer", displayName: "Jo" });
+      const idle = await createActor(tx, "agent", { handle: "review", description: "  " });
+      await createActor(tx, "agent", {
+        handle: "review-builds", description, runtime: "codex", defaultRunnerId: workspace.runnerId,
+      });
+      for (const actorId of [reader.id, idle.id]) {
+        await tx.insert(schema.conversationMembers).values({ conversationId: workspace.channelId, actorId });
+      }
+      return reader.token;
+    });
+  });
+
+  it("keeps names and join warnings readable, and loads computer status once without moving the keyboard choice", async ({
+    web: { browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({
+      viewport: { width: 320, height: 700 }, hasTouch: true, isMobile: true, serviceWorkers: "block",
+    });
+    const gate = Promise.withResolvers<void>();
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      let reads = 0;
+      await page.route("**/api/runners", async (route) => {
+        reads++;
+        await gate.promise;
+        await route.continue();
+      });
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+      const field = page.locator("div[data-composer-box] textarea").first();
+      await field.tap();
+      expect(reads).toBe(0);
+      await page.keyboard.type("@");
+      const list = page.getByRole("listbox", { name: "Mention" });
+      const options = list.getByRole("option");
+      await list.getByText(description).waitFor();
+      await page.keyboard.type("review");
+      await expect.poll(() => options.count()).toBe(3);
+      expect(await options.first().innerText()).toContain("agent");
+      expect(await list.getByRole("option", { name: "@reviewer Jo", exact: true }).count()).toBe(1);
+      const builds = options.last();
+      expect(await builds.innerText()).toContain("+ Adds to channel");
+      expect(await list.getByText("Computer offline").count()).toBe(0);
+      await page.keyboard.press("ArrowUp");
+      expect(await builds.getAttribute("aria-selected")).toBe("true");
+      gate.resolve();
+      await builds.getByText("Computer offline").waitFor();
+      expect(await list.getByText("Computer offline").count()).toBe(1);
+      expect(await field.getAttribute("aria-activedescendant")).toBe(await builds.getAttribute("id"));
+      expect(await builds.evaluate((el) => {
+        const bounds = el.parentElement!.getBoundingClientRect();
+        const row = el.getBoundingClientRect();
+        return row.top >= bounds.top - 1 && row.bottom <= bounds.bottom + 1;
+      })).toBe(true);
+      expect(await list.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      expect(await builds.getByText("@review-builds").evaluate((el) => el.parentElement!.scrollWidth <= el.parentElement!.clientWidth)).toBe(true);
+      expect(await builds.getByText(description).evaluate((el) => el.scrollWidth > el.clientWidth && el.clientWidth > 0)).toBe(true);
+      await page.keyboard.press("Enter");
+      expect(await field.inputValue()).toBe("@review-builds ");
+      expect(reads).toBe(1);
+    } finally {
+      gate.resolve();
+      await context.close();
+    }
+  }, 30_000);
+
+  it("lets a member pick an agent by its description without requesting computer access", async ({
+    web: { browser, server, signIn, workspace },
+  }) => {
+    const context = await browser.newContext({ hasTouch: true, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page, memberToken);
+      const reads: string[] = [];
+      page.on("request", (request) => {
+        if (new URL(request.url()).pathname === "/api/runners") reads.push(request.url());
+      });
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+      const field = page.locator("div[data-composer-box] textarea").first();
+      await field.tap();
+      await page.keyboard.type("@review-b");
+      const list = page.getByRole("listbox", { name: "Mention" });
+      await list.getByText(description).waitFor();
+      expect(await list.getByText("Computer offline").count()).toBe(0);
+      await list.getByText(description).tap();
+      expect(await field.inputValue()).toBe("@review-builds ");
+      expect(reads).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+});

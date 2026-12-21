@@ -21,7 +21,7 @@ export interface Desk {
   readonly requests: readonly TaskCard[];
   /**
    * What agents asked the person in messages (T-1027): it waits on them as the Tasks above do, so the desk says
-   * Waiting on you, and never All clear, while one is there.
+   * Decisions, and never All clear, while one is there.
    */
   readonly messages: readonly InboxRequest[];
   /** The questions the person put off (T-687), the soonest back first. */
@@ -73,12 +73,12 @@ export interface WorkGroup {
 
 /**
  * The desk's lines grouped by the Doc of their work (By work, D-166 ③), in the order By work gives its rows, each
- * group whose move first; a work's To do and Backlog are lines of it too. What is of no Doc's work comes last, its To do
- * and Backlog left folded as on the desk. What waits on the person stays above, as cards.
+ * group whose move comes first. Each Doc keeps its To do and Backlog lines. Once Backlog is pulled out, those Tasks
+ * appear there instead, so each Task has only one link for keyboard navigation.
  */
-export function groupByWork(desk: Desk, columns: readonly BoardColumn[], rows: readonly WorkRow[], ballOf: (card: TaskCard) => Ball): WorkGroup[] {
+export function groupByWork(desk: Desk, columns: readonly BoardColumn[], rows: readonly WorkRow[], ballOf: (card: TaskCard) => Ball, backlogOpen = false): WorkGroup[] {
   const live = [...desk.nobody, ...desk.work, ...desk.backLater];
-  const unplanned = columns.filter(({ id }) => id === "todo" || id === "backlog").flatMap(({ cards }) => cards.map((card) => ({ card, ball: ballOf(card) })));
+  const unplanned = columns.filter(({ id }) => id === "todo" || (!backlogOpen && id === "backlog")).flatMap(({ cards }) => cards.map((card) => ({ card, ball: ballOf(card) })));
   const byDoc = new Map<string, DeskRow[]>();
   const loose: DeskRow[] = [];
   for (const line of [...live, ...unplanned]) {

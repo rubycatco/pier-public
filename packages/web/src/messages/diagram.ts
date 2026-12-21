@@ -62,7 +62,7 @@ const NOT_DRAWN = "The diagram could not be drawn.";
  * measured and drawn in the reader's own.
  */
 const FRAME_STYLE = `
-:root { color-scheme: light dark; }
+:root { color-scheme: light; }
 html, body { margin: 0; overflow: hidden; background: transparent; }
 body { font: 16px system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif; }
 #diagram {
@@ -81,7 +81,8 @@ body { font: 16px system-ui, -apple-system, "Segoe UI", "PingFang SC", "Hiragino
 }
 /* A diagram Pele had to narrow gets its buttons to zoom with, in a corner: room for all three. */
 #diagram:has(> .pele-zoom) { min-height: 104px; }
-@media (prefers-color-scheme: dark) {
+:root.dark {
+  color-scheme: dark;
   #diagram {
     --pele-bg: oklch(16.4% 0.016 255);
     --pele-fg: oklch(96.3% 0.006 84);
@@ -107,12 +108,14 @@ export interface FrameGiven {
  * page's policy runs no script written into a document). The source cannot end
  * the block it is in, whatever is written in it.
  */
-export function frameDocument(source: string, scripts: readonly string[]): string {
+export function frameDocument(source: string, scripts: readonly string[], scheme: "light" | "dark" = "light"): string {
   const given: FrameGiven = { source, options: DIAGRAM_OPTIONS };
   // In JSON every `<` may be written \u003c: then no `</script>` and no `<!--` is left for the parser to find.
   const data = JSON.stringify(given).replaceAll("<", "\\u003c");
   const tags = scripts.map((address) => `<script src="${address.replaceAll("&", "&amp;").replaceAll('"', "&quot;")}"></script>`);
-  return `<!doctype html><meta charset="utf-8"><style>${FRAME_STYLE}</style><div id="diagram"></div><script type="application/json" id="given">${data}</script>${tags.join("")}`;
+  // WebKit can keep using the system colors inside a sandboxed frame after the page switches.
+  const root = scheme === "dark" ? '<html class="dark">' : "<html>";
+  return `<!doctype html>${root}<meta charset="utf-8"><style>${FRAME_STYLE}</style><div id="diagram"></div><script type="application/json" id="given">${data}</script>${tags.join("")}`;
 }
 
 /** Taller than any diagram within the limits above; a frame that claims more is not given it. */

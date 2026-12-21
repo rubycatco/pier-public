@@ -92,6 +92,7 @@ const MARKDOWN_PREFIXES = [
  */
 export function shouldPrecacheShellPath(webPath: string): boolean {
   if (!webPath.startsWith("/") || webPath === "/sw.js") return false;
+  if (webPath === "/appearance.js") return true;
   if (webPath.startsWith("/assets/")) {
     return ASSET_CODE_FILE.test(webPath) || LATIN_WOFF2_ASSET.test(webPath);
   }
@@ -133,24 +134,27 @@ export function packageNameFromModuleId(moduleId: string): string | null {
  * routes and board filters before they initialize.
  */
 const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
+  // Keep shared panel constants out of a separate chunk too small for gzip.
+  "packages/shared/src/protocol/panels.ts",
   "packages/shared/src/protocol/tldr.ts",
   "packages/web/src/activityReturn.ts",
+  "packages/web/src/appearance.ts",
   "packages/web/src/channels/channelAddress.ts",
   "packages/web/src/channels/channelDetails.ts",
-  "packages/web/src/channels/renamed.ts",
   "packages/web/src/docs/docCommentDrafts.ts",
   "packages/web/src/docs/docDraftStore.ts",
   "packages/web/src/fileSize.ts",
   "packages/web/src/harbourWatch.ts",
   "packages/web/src/manage/cliInstall.ts",
+  "packages/web/src/messages/docReview.ts",
   "packages/web/src/messages/draftFiles.ts",
   "packages/web/src/messages/drafts.ts",
-  "packages/web/src/messages/keptChat.ts",
   "packages/web/src/messages/listEnd.ts",
   "packages/web/src/messages/messageRef.ts",
   "packages/web/src/messages/ownerRequests.ts",
   "packages/web/src/messages/paintGroups.ts",
   "packages/web/src/messages/refExcerpt.ts",
+  "packages/web/src/messages/repoPullLine.ts",
   "packages/web/src/messages/sendAttempt.ts",
   "packages/web/src/messages/sendPreview.ts",
   "packages/web/src/messages/stayAtEnd.ts",
@@ -173,9 +177,9 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/ChannelViewSwitch.tsx",
   "packages/web/src/ui/Composer.tsx",
   "packages/web/src/ui/ConversationUsage.tsx",
+  "packages/web/src/ui/DiscussionDocLink.tsx",
   "packages/web/src/ui/DraftFiles.tsx",
   "packages/web/src/ui/decisionContextOpen.tsx",
-  "packages/web/src/ui/discussActions.ts",
   "packages/web/src/ui/FollowUpRow.tsx",
   "packages/web/src/ui/LazyLater.tsx",
   "packages/web/src/ui/LazyPanels.tsx",

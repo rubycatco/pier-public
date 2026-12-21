@@ -464,8 +464,8 @@ function summarizePierCommand(args: readonly ShellToken[], context: ActivityCont
   const name = sub.value;
   const tail = rest.slice(1);
 
-  if (name === "send" || name === "read" || name === "discuss") {
-    const target = findFirstPositional(tail, name === "discuss" ? new Set() : PIER_READ_SEND_VALUE_FLAGS);
+  if (name === "send" || name === "read") {
+    const target = findFirstPositional(tail, PIER_READ_SEND_VALUE_FLAGS);
     const shown = target === undefined ? undefined : provenVisibleTarget(target, context);
     return shown === undefined ? `pier ${name}` : `pier ${name} ${shown}`;
   }

@@ -58,7 +58,7 @@ export function shortSha(sha: string): string {
 }
 
 /** What the models read, where it came from, and the honest limits of what they read. */
-export function sourceView(kind: PanelConclusionDto["kind"], subject: PanelSubjectDto): SourceView {
+export function sourceView(kind: PanelConclusionDto["kind"], subject: Exclude<PanelSubjectDto, { kind: "question" }>): SourceView {
   const guide: SourceRef | undefined =
     subject.guide == null ? undefined : { kind: "doc", ref: subject.guide.doc, text: `${subject.guide.doc} v${subject.guide.version}` };
   const unfetched = subject.unfetched_urls ?? [];
@@ -170,6 +170,7 @@ export function absenceReason(run: Pick<PanelModelRunDto, "status" | "reason">):
 /** What the card is called in its header and in screen readers. */
 export function cardTitle(panel: Pick<PanelConclusionDto, "kind" | "trigger" | "subject">): string {
   if (panel.kind === "discuss") return "Multi-model discussion";
+  if (panel.subject.kind === "question") return `Consult with ${panel.subject.channel} advisors`;
   const what = panel.subject.kind === "code" ? "Code review" : "Plan review";
   return panel.trigger === "pr" ? `${what} of a new pull request` : what;
 }

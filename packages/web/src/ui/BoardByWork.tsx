@@ -8,7 +8,8 @@ import { keepPreviousData, useQueries } from "@tanstack/react-query";
 
 import type { DocDto } from "@pier/shared/protocol";
 
-import { hashForBoard } from "../routes.ts";
+import { openFrom } from "../backTo.ts";
+import { hashForBoard, isPlainLeftClick } from "../routes.ts";
 import { doneLabel, workStatus, type WorkBall, type WorkRow } from "../tasks/byWork.ts";
 import { REF } from "./bits.tsx";
 import { useSession } from "./session.ts";
@@ -59,6 +60,7 @@ export function WorkHeading({
   readonly done: number | undefined;
   readonly home: string | undefined;
 }) {
+  const href = hashForBoard(undefined, row.doc, home);
   const ball = BALL[row.ball];
   const held = row.heldUp > 0 ? [`${row.heldUp} held up by earlier Tasks`] : [];
   const phrases = [...row.moves, ...held];
@@ -68,7 +70,12 @@ export function WorkHeading({
   return (
     <div data-work-row={row.doc} data-ball={row.ball}>
       <a
-        href={hashForBoard(undefined, row.doc, home)}
+        href={href}
+        onClick={(event) => {
+          if (!isPlainLeftClick(event)) return;
+          event.preventDefault();
+          openFrom(href, location.hash);
+        }}
         className="flex min-w-0 gap-2.5 rounded-md px-1 py-1 transition-colors outline-none hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-signal-500 dark:hover:bg-ink-800/60"
       >
         <span aria-hidden="true" className={`w-4 shrink-0 text-center text-[15px] leading-5 ${ball.tone}`}>

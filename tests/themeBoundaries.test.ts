@@ -25,7 +25,6 @@ const existing: Record<string, string[]> = {
   "sidePane.ts": ["rgb(51_28_48/0.11)", "rgb(51_28_48/0.06)", "rgb(0_0_0/0.42)", "rgb(0_0_0/0.3)"],
   "ui/DocPage.tsx": ["#24102214"],
   "ui/DocSelectionComments.tsx": ["#24102214"],
-  "ui/KeptChatWindow.tsx": ["rgb(50_28_48/0.16)", "rgb(44_26_42/0.09)"],
   "ui/KeyboardShortcuts.tsx": ["oklch(21.6%_0.017_255/0.12)", "rgb(0_0_0/0.45)"],
   "ui/kit.tsx": ["oklch(21.6%_0.017_255/0.16)", "oklch(21.6%_0.017_255/0.04)", "rgb(0_0_0/0.5)"],
   // The authenticator QR code stays black on white in both modes.

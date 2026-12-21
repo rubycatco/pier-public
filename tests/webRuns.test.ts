@@ -2,7 +2,7 @@
  * End-to-end WebKit verification for the prioritized Runs page (`#/runs`, T-167):
  * - Mixed scenario on 375x812 phone and 1280x800 desktop (12 healthy working Runs + hard-blocked wakes + limits +
  *   slot/busy queue + idle + background): zero clicks to read the first blocked target and reason above all 12 Runs
- * - Limit headline distinguishes runtime-reported reset vs Pier retry estimate; `Details` reveals raw reason and `Manage` link
+ * - Limit headline distinguishes runtime-reported reset vs Pier retry estimate; `Details` reveals raw reason and `Computers` link
  * - Run rows show handle, Task title or conversation, and live activity (with quiet / slow-starting Runs sorted first),
  *   folding machine, process `started_at`, short ID, and 2-step `Stop` confirmation inside `Details`
  * - `Idle` and `Background processes` collapse to name + count only (and `Background processes` is omitted when 0)
@@ -10,9 +10,10 @@
  * - Activity re-sorting over time preserves an open `Ask` draft attached to its original Run
  */
 
+import type { Page } from "playwright";
 import { expect } from "vitest";
 
-import type { BackgroundProcessesResponse, RunsResponse } from "../packages/shared/src/protocol/index.ts";
+import type { BackgroundProcessesResponse, QueuedWakeDto, RunsResponse } from "../packages/shared/src/protocol/index.ts";
 
 import { explainPage } from "./web/explain.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
@@ -40,6 +41,31 @@ const INSPECT_HORIZONTAL_OVERFLOW = `(() => {
     overflowing,
   };
 })()`;
+
+/** Trigger the live refetch as the server would when its queue changes. */
+async function captureRunUpdates(page: Page) {
+  await page.addInitScript(`(() => {
+    const NativeWebSocket = window.WebSocket;
+    const sockets = [];
+    window.__pierRunsTestSockets = sockets;
+    window.WebSocket = class extends NativeWebSocket {
+      constructor(url, protocols) {
+        super(url, protocols);
+        sockets.push(this);
+      }
+    };
+  })()`);
+
+  return async (runId: string) => {
+    await page.evaluate(`(() => {
+      for (const ws of window.__pierRunsTestSockets ?? []) {
+        if (ws.readyState === WebSocket.OPEN) {
+          ws.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run:status", run_id: ${JSON.stringify(runId)}, status: "running" }) }));
+        }
+      }
+    })()`);
+  };
+}
 
 describeWeb("Prioritized Runs first screen, folded details, and edge states in WebKit (T-167)", () => {
   it("surfaces blocked items above 12 healthy Runs with zero clicks on 375x812 phone and 1280x800 desktop, in light and dark", async ({
@@ -308,12 +334,12 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         expect(headerText).toContain("14 at work");
         expect(headerText).not.toContain("alive");
 
-        // Limit banner distinguishes Pier retry estimate and links to `Manage`.
+        // Limit banner distinguishes Pier retry estimate and links to `Computers`.
         const limitBanner = page.locator('main [role="status"]').first();
         const limitText = (await limitBanner.textContent()) ?? "";
         expect(limitText).toContain("Codex on local · Usage limit (five_hour) · Pier tries again after");
-        expect(await limitBanner.getByRole("link", { name: "Manage", exact: true }).getAttribute("href")).toBe(
-          "#/manage",
+        expect(await limitBanner.getByRole("link", { name: "Computers", exact: true }).getAttribute("href")).toBe(
+          "#/computers",
         );
 
         // Zero clicks on 375x812 and 1280x800 to read the blocked target (`T-170` + title) and reason above all 12 Runs!
@@ -393,6 +419,111 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
     }
   }, 45_000);
 
+  it("shows the working Run before 11 waits and follows offline machines through live queue changes (T-1382)", async ({
+    web: { browser, signIn, workspace },
+  }) => {
+    const now = Date.now();
+    const ago = (minutes: number) => new Date(now - minutes * 60_000).toISOString();
+    const activity = "Checking the phone layout in WebKit";
+    const runs: RunsResponse["runs"] = [{
+      id: "30000000-0000-4000-8000-000000000001",
+      agent_handle: "marlow",
+      runner_id: workspace.runnerId,
+      runner_name: "studio-mini",
+      runtime: "codex",
+      for_task: false,
+      status: "running",
+      conversation: { id: workspace.channelId, kind: "channel", name: workspace.channelName, target: `#${workspace.channelName}` },
+      started_at: ago(3),
+      side_question: { available: true },
+      activity,
+      last_activity_at: ago(0),
+    }];
+    const offline: QueuedWakeDto[] = Array.from({ length: 11 }, (_, i) => ({
+      agent_handle: "keel",
+      runner_id: "laptop",
+      runner_name: "laptop-ada",
+      runtime: "claude",
+      for_task: true,
+      conversation: i === 10 ? null : { id: `conv-${i}`, kind: "task", name: null, target: `T-${101 + i}` },
+      reason: "runner_offline",
+      since: ago(12 - i),
+      until: null,
+      held_by: [],
+    }));
+
+    for (const mobile of [true, false]) {
+      const viewport = mobile ? { width: 375, height: 812 } : { width: 1280, height: 800 };
+      const context = await browser.newContext({ serviceWorkers: "block", viewport, isMobile: mobile, hasTouch: mobile });
+      try {
+        const page = await context.newPage();
+        const refresh = await captureRunUpdates(page);
+        let queued = offline;
+        await page.route("**/api/runs", (route) => route.fulfill({ json: { runs, queued } }));
+        await signIn(page);
+        if (mobile) {
+          await page.locator("[data-mobile-bottom-nav]").getByRole("button", { name: "More, 1 Run at work" }).click();
+          await page.getByRole("menuitem", { name: /^Runs\b/ }).click();
+        } else {
+          await page.getByRole("link", { name: "Runs, 1 at work" }).click();
+        }
+
+        const group = page.getByRole("button", { name: /laptop-ada Offline/ });
+        await group.waitFor();
+        const summary = await page.getByText(activity).boundingBox();
+        expect(summary!.y).toBeGreaterThan(0);
+        expect(summary!.y + summary!.height).toBeLessThan(viewport.height - 60);
+        expect(summary!.y + summary!.height).toBeLessThan((await group.boundingBox())!.y);
+        expect(await group.innerText()).toContain("11 wakes waiting");
+        expect(await group.getAttribute("aria-expanded")).toBe("false");
+        const blocked = page.getByRole("region", { name: "Blocked" });
+        expect(await blocked.getByText("11", { exact: true }).count()).toBe(1);
+        expect(await blocked.getByRole("link").count()).toBe(0);
+        await group.press("Enter");
+        const rows = blocked.locator("ul ul > li");
+        expect(await rows.count()).toBe(11);
+        expect(await rows.first().getByRole("link", { name: "T-101" }).getAttribute("href")).toBe("#/t/T-101");
+        expect(await rows.last().innerText()).toContain("in a conversation you cannot see");
+
+        // A new machine moves ahead of the open group. Its waits stay folded, and a pause is visible on its own.
+        const other = offline.slice(3, 5).map((wake) => ({
+          ...wake, runner_id: "other", runner_name: "workstation-" + "x".repeat(60), since: ago(30),
+        }));
+        queued = [...other, ...offline.slice(0, 2), { ...offline[2]!, reason: "runner_paused", paused_by: "owner" }];
+        await refresh(runs[0]!.id);
+        await blocked.getByText(/is paused by an owner/).waitFor();
+        expect(await blocked.getByText("1", { exact: true }).count()).toBe(1);
+        const offlineSection = page.getByRole("region", { name: "Waiting for a machine" });
+        expect(await offlineSection.getByText("4", { exact: true }).count()).toBe(1);
+        expect(await group.getAttribute("aria-expanded")).toBe("true");
+        expect(await group.innerText()).toContain("2 wakes waiting");
+        const second = page.getByRole("button", { name: /workstation-/ });
+        expect(await second.getAttribute("aria-expanded")).toBe("false");
+        expect(await offlineSection.locator("ul ul > li").count()).toBe(2);
+        await second.click();
+        expect(await offlineSection.locator("ul ul > li").count()).toBe(4);
+        await group.press("Space");
+        expect(await offlineSection.locator("ul ul > li").count()).toBe(2);
+        expect(await second.getAttribute("aria-expanded")).toBe("true");
+        expect(await page.evaluate(INSPECT_HORIZONTAL_OVERFLOW)).toMatchObject({ overflowing: [] });
+
+        // The other machine returns. A sole remaining wait needs no click, then the section disappears.
+        queued = [offline[1]!];
+        await refresh(runs[0]!.id);
+        await blocked.getByRole("link", { name: "T-102" }).waitFor();
+        expect(await blocked.getByText("1", { exact: true }).count()).toBe(1);
+        expect(await blocked.getByRole("button").count()).toBe(0);
+        expect(await blocked.innerText()).toContain("the machine laptop-ada is not connected");
+        queued = [];
+        await refresh(runs[0]!.id);
+        await blocked.waitFor({ state: "detached" });
+        expect(await page.getByText(activity).isVisible()).toBe(true);
+      } finally {
+        await context.close();
+      }
+    }
+  }, 45_000);
+
   it("handles loading/error without fake zeros, queue-only, idle-only, empty state, and preserves open Ask drafts across re-sorting", async ({
     web: { browser, server, signIn, workspace },
   }) => {
@@ -403,17 +534,7 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
       hasTouch: true,
     });
     const page = await context.newPage();
-    await page.addInitScript(`(() => {
-      const NativeWebSocket = window.WebSocket;
-      const sockets = [];
-      window.__pierRunsTestSockets = sockets;
-      window.WebSocket = class extends NativeWebSocket {
-        constructor(url, protocols) {
-          super(url, protocols);
-          sockets.push(this);
-        }
-      };
-    })()`);
+    const pushRunStatusUpdate = await captureRunUpdates(page);
 
     let runsStatus = 500;
     let runsBody: unknown = { error: { code: "INTERNAL", message: "Runs temporarily unavailable." } };
@@ -432,16 +553,6 @@ describeWeb("Prioritized Runs first screen, folded details, and edge states in W
         body: JSON.stringify({ processes: [] }),
       });
     });
-
-    const pushRunStatusUpdate = async (runId: string) => {
-      await page.evaluate(`(() => {
-        for (const ws of window.__pierRunsTestSockets ?? []) {
-          if (ws.readyState === WebSocket.OPEN) {
-            ws.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ type: "run:status", run_id: ${JSON.stringify(runId)}, status: "running" }) }));
-          }
-        }
-      })()`);
-    };
 
     try {
       await signIn(page);

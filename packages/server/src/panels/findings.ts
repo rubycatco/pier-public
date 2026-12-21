@@ -99,6 +99,7 @@ export function isReviewMaterialComplete(subject: PanelSubjectDto): boolean {
     case "code":
       return !subject.diff_truncated;
     case "message":
+    case "question":
       return true;
   }
 }

@@ -18,13 +18,13 @@ export interface MergedPrItemDisplay {
   readonly name: string;
   readonly url: string;
   readonly title: string;
-  /** Per-PR status suffix such as `" (on this server)"` when PRs on the Task do not all share one status. */
+  /** Per-PR status suffix such as `" (live)"` when PRs on the Task do not all share one status. */
   readonly note: string;
 }
 
 export interface MergedPrListDisplay {
   readonly items: readonly MergedPrItemDisplay[];
-  /** Group status such as `"On this server"` or `"Not listed in this build"` when every PR on the Task shares it. */
+  /** Group status such as `"Live"` or `"Not live yet"` when every PR on the Task shares it. */
   readonly sharedStatus: string | null;
 }
 
@@ -33,7 +33,7 @@ export interface UndeployedPrsSummary {
   readonly capped: boolean;
   /** Compact badge next to the version label, such as `"3"` or `"12+"`. */
   readonly badge: string;
-  /** Concise line under the sidebar version row, such as `"3 Task PRs not listed in this build"`. */
+  /** Concise line under the sidebar version row, such as `"3 Task PRs not live yet"`. */
   readonly sidebarNote: string;
   /** Complete English sentence for ARIA labels, tooltips, and the release dialog. */
   readonly sentence: string;
@@ -47,7 +47,7 @@ export function mergedPrName(pr: TaskMergedPrDto, all: readonly TaskMergedPrDto[
 
 const inlineReleaseNote = (deployed: boolean | undefined, includeRelease: boolean): string => {
   if (!includeRelease || deployed === undefined) return "";
-  return deployed ? " (on this server)" : " (not listed in this build)";
+  return deployed ? " (live)" : " (not live yet)";
 };
 
 /** An untracked PR supplies no evidence for either release label. */
@@ -78,14 +78,14 @@ export function mergedPrsChip(
 
   const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(all);
   if (allUnlisted) {
-    return { text: `${base} · Not listed in this build`, title, tone: "sea" };
+    return { text: `${base} · Not live yet`, title, tone: "sea" };
   }
   if (unlistedCount > 0) {
-    return { text: `${base} · ${unlistedCount} not listed in this build`, title, tone: "sea" };
+    return { text: `${base} · ${unlistedCount} not live yet`, title, tone: "sea" };
   }
-  // Mixed "on this server" + external-repo unknown PRs do not stamp "On this server" onto the whole group.
+  // Mixed live + external-repo unknown PRs do not stamp "Live" onto the whole group.
   if (allOnServer) {
-    return { text: `${base} · On this server`, title, tone: "neutral" };
+    return { text: `${base} · Live`, title, tone: "neutral" };
   }
   return { text: base, title, tone: "neutral" };
 }
@@ -99,7 +99,7 @@ export function describeTaskMergedPrs(
   if (all.length === 0) return null;
   const includeRelease = status === "done";
   const { allOnServer, allUnlisted } = mergedPrRelease(includeRelease ? all : []);
-  const sharedStatus = allOnServer ? "On this server" : allUnlisted ? "Not listed in this build" : null;
+  const sharedStatus = allOnServer ? "Live" : allUnlisted ? "Not live yet" : null;
   return {
     items: all.map((pr) => {
       const inline = inlineReleaseNote(pr.deployed, includeRelease);
@@ -137,11 +137,11 @@ export function summarizeUndeployedPrs(
   const capped = response.truncated;
   const badge = `${count}${capped ? "+" : ""}`;
   const noun = count === 1 && !capped ? "PR" : "PRs";
-  const sidebarNote = `${badge} Task ${noun} not listed in this build`;
+  const sidebarNote = `${badge} Task ${noun} not live yet`;
   const sentence = capped
-    ? `At least ${count} merged Task pull requests are not listed in this server build.`
+    ? `At least ${count} merged Task pull requests are not live yet.`
     : count === 1
-      ? "1 merged Task pull request is not listed in this server build."
-      : `${count} merged Task pull requests are not listed in this server build.`;
+      ? "1 merged Task pull request is not live yet."
+      : `${count} merged Task pull requests are not live yet.`;
   return { count, capped, badge, sidebarNote, sentence };
 }

@@ -38,9 +38,9 @@ describe("an html block's frame in the page's look (T-1268)", () => {
     const outline = /\.html-block-frame \{\s*@apply ([^;]+);/.exec(INDEX_CSS)?.[1]?.split(/\s+/) ?? [];
     expect(outline).toContain("bg-white");
     expect(outline).toContain("dark:bg-ink-950");
-    // The page's dark scheme comes from the reader's system, as the frame's does: no switch of its own.
-    expect(THEME_CSS).toContain("@media (prefers-color-scheme: dark)");
-    expect(INDEX_CSS).not.toMatch(/@custom-variant\s+dark/);
+    // The frame and its outline both use the page's resolved scheme.
+    expect(THEME_CSS).toContain('[data-scheme="dark"]');
+    expect(INDEX_CSS).toMatch(/@custom-variant\s+dark.*data-scheme/);
   });
 
   it("leaves out what the page does not have, and anything that could end a declaration or the frame's style", () => {

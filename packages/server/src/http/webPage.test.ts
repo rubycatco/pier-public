@@ -265,7 +265,7 @@ describe("the web page", () => {
       expect(policy.split("; ")).toEqual(
         expect.arrayContaining([
           "default-src 'self'",
-          "frame-src 'self' data:",
+          "frame-src 'self'",
           "frame-ancestors 'none'",
           "object-src 'none'",
           "base-uri 'none'",
@@ -309,6 +309,28 @@ describe("the API, with the web page beside it", () => {
     expect((await app.request("/api/inbox")).status).toBe(401);
     expect(await (await app.request("/healthz")).json()).toEqual({ status: "ok" });
     expect((await app.request("/api")).status).toBe(401);
+  });
+
+  it("answers the retired public pages' old addresses with its 404, never with the page or a Doc (T-1361)", async () => {
+    const token = "old-public-page-token-not-a-real-one";
+    for (const path of ["/p", "/p/", `/p/${token}`, `/p/${token}.txt`, `/p/${token}/extra`]) {
+      for (const method of ["GET", "HEAD"]) {
+        const answer = await app.request(path, { method, headers: { accept: "text/html" } });
+        const body = await answer.text();
+        expect([path, method, answer.status]).toEqual([path, method, 404]);
+        expect(answer.headers.get("content-type") ?? "").not.toContain("text/html");
+        expect(body).not.toContain(PAGE);
+        if (method === "GET") expect(JSON.parse(body)).toMatchObject({ error: { code: "NOT_FOUND" } });
+      }
+    }
+  });
+
+  it("tells crawlers to keep out of the API, sign-in, git and sockets, and names no other path", async () => {
+    for (const server of [app, createApp({ db: database.db, isDraining: () => false })]) {
+      const robots = await server.request("/robots.txt");
+      expect([robots.status, await robots.text()]).toEqual([200, "User-agent: *\nDisallow: /api/\nDisallow: /auth/\nDisallow: /git/\nDisallow: /ws/\n"]);
+      expect(robots.headers.get("content-type")).toBe("text/plain; charset=utf-8");
+    }
   });
 
   it("is not answered with the page under git's paths, whether or not this server keeps repositories", async () => {

@@ -1,16 +1,19 @@
-import { useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
 
-import { addSent } from "../messages/timelineStore.ts";
+import { Markdown } from "../messages/Markdown.tsx";
+import { addSent, loadEarlier, openTimeline, timelineKey } from "../messages/timelineStore.ts";
 import { hashForConversation, navigateHash } from "../routes.ts";
-import { ASKING_PAGE, askingSeq, discussionDraft, discussPlace, withDiscussion } from "../tasks/discussRequest.ts";
+import { ASKING_PAGE, askingSeq, discussionAfter, discussionDraft, discussPlace, withDiscussion } from "../tasks/discussRequest.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
 import { Composer } from "./Composer.tsx";
-import { Icon, LINK, QUIET_BUTTON } from "./bits.tsx";
+import { Icon, INLINE_QUIET_BUTTON, LINK, QUIET_BUTTON } from "./bits.tsx";
+import { MessageTime } from "./MessageBody.tsx";
 import { useKeyboardViewport, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
+import { Who } from "./Who.tsx";
 
 export interface DiscussElsewhere {
   readonly label: string;
@@ -50,8 +53,17 @@ export function useDiscussElsewhere(task: TaskDto): DiscussElsewhere | undefined
   };
 }
 
-/** The Board's Decisions view, under the reply: ask in the Task or talk it over in its Home, the request left open. */
+/** Keep new messages below the reply controls and outside the composer’s keyboard scroll target. */
 export function DecisionDiscuss({ task }: { readonly task: TaskDto }) {
+  return (
+    <>
+      <AskInTask task={task} />
+      <FollowUps task={task} />
+    </>
+  );
+}
+
+function AskInTask({ task }: { readonly task: TaskDto }) {
   const { api, me } = useSession();
   const queries = useQueryClient();
   const elsewhere = useDiscussElsewhere(task);
@@ -128,6 +140,61 @@ export function DecisionDiscuss({ task }: { readonly task: TaskDto }) {
           </div>
         </>
       )}
+    </div>
+  );
+}
+
+/** Subscribe to the same live, peek-only timeline as the Task. Only its conversation pane advances the read cursor. */
+function FollowUps({ task }: { readonly task: TaskDto }) {
+  const { api } = useSession();
+  const queries = useQueryClient();
+  const { ref, waiting_event_id: eventId } = task;
+  const timeline = useQuery({
+    queryKey: timelineKey(ref), queryFn: () => openTimeline(api, ref), staleTime: Infinity, gcTime: 0,
+  });
+  const messages = timeline.data?.messages ?? [];
+  const anchor = messages.find((message) => message.id === eventId)?.conv_seq;
+  // On returning after a long discussion, the request itself can precede the newest page.
+  const earlier = useQuery({
+    queryKey: ["discussionStart", ref, eventId],
+    enabled: !!eventId && anchor === undefined && !!timeline.data?.hasEarlier,
+    queryFn: () => askingSeq(eventId!, async (before) =>
+      (await api.messages(ref, { limit: ASKING_PAGE, before: before ?? messages[0]!.conv_seq })).messages).then((seq) => seq ?? null),
+    staleTime: Infinity, retry: false,
+  });
+  const seq = anchor ?? earlier.data ?? undefined;
+  const previous = useMutation({ mutationFn: () => loadEarlier(api, queries, ref) });
+  const discussion = discussionAfter(messages, seq);
+  const log = useRef<HTMLDivElement>(null);
+  const atEnd = useRef(true);
+  useLayoutEffect(() => {
+    if (log.current && atEnd.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [discussion.at(-1)?.id]);
+  if (timeline.isPending || (seq === undefined && earlier.isFetching)) return null;
+  if (timeline.isError || seq === undefined) {
+    return <p className="mt-2 text-xs">Could not load follow-ups. <TaskLink taskRef={ref} className={LINK}>Open Task</TaskLink></p>;
+  }
+  const hasEarlier = (messages[0]?.conv_seq ?? 0) > seq + 1;
+  if (!discussion.length && !hasEarlier) return null;
+  return (
+    <div ref={log} role="log" aria-label="Follow-ups" tabIndex={0}
+      className="mt-2 max-h-64 min-w-0 divide-y divide-ink-200 overflow-y-auto text-sm dark:divide-ink-700"
+      onScroll={({ currentTarget: el }) => { atEnd.current = el.scrollHeight - el.scrollTop <= el.clientHeight + 2; }}>
+      {hasEarlier && (
+        <button type="button" className={INLINE_QUIET_BUTTON} disabled={previous.isPending}
+          onClick={() => previous.mutate()}>
+          {previous.isError ? "Could not load earlier messages. Retry" : "Show earlier follow-ups"}
+        </button>
+      )}
+      {discussion.map((message) => (
+        <article key={message.id} className="py-1.5">
+          <div className="mb-1 flex items-center gap-2 text-xs">
+            <Who handle={message.sender_handle} className="font-semibold" />
+            <MessageTime at={message.created_at} />
+          </div>
+          <div className="request-prose"><Markdown chat text={message.content} /></div>
+        </article>
+      ))}
     </div>
   );
 }

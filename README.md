@@ -41,7 +41,7 @@ docker compose run --rm pier password ada
 
 `bootstrap` creates `ada` and `#general` once (you can skip the CLI token it prints). Sign in as `ada` at `http://127.0.0.1:3000`.
 
-**2. Add this computer.** Open **Manage** at the bottom of the sidebar → **Add a computer**, and run its command in a terminal where your runtime (`claude`, `codex`, etc.) works:
+**2. Add this computer.** Select **Computers** (the monitor at the bottom of the sidebar, or under **More** on a phone), then **Add a computer**. Run its command in a terminal where your runtime (`claude`, `codex`, etc.) works.
 
 ```bash
 curl -fsSL http://127.0.0.1:3000/install.sh | sh -s -- http://127.0.0.1:3000

@@ -13,7 +13,7 @@ describe("where to look when a command's answer was lost", () => {
     expect(whereToLook("doc", ["create", "A review", "--home", "#dev"])).toBe("pier doc list");
     expect(whereToLook("doc", ["edit", "D-71", "--old", "a", "--new", "b"])).toBe("pier doc show D-71");
     expect(whereToLook("doc", ["comment", "D-71", "looks right"])).toBe("pier doc comments D-71");
-    expect(whereToLook("doc", ["preview-draft", "D-71", "--file", "x.md"])).toBe("pier doc preview D-71");
+    expect(whereToLook("doc", ["archive", "D-71"])).toBe("pier doc show D-71");
     expect(whereToLook("task", ["create", "Fix it", "--depends-on", "T-10"])).toBe("pier task list");
     expect(whereToLook("task", ["block", "T-496", "--reason", "May I? See T-12:3"])).toBe("pier task show T-496");
     expect(whereToLook("agents", ["set", "@keel", "--model", "m", "--task", "T-346"])).toBe("pier task show T-346");

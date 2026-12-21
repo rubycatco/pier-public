@@ -12,10 +12,27 @@ describe("back to the list a page was opened from", () => {
     expect(pushedFrom({ pierBack: "#/threads?view=all" })).toBe("#/threads?view=all");
     expect(pushedFrom({ pierBack: "#/threads?view=none" })).toBeUndefined();
     expect(pushedFrom({ pierBack: "#/activity?kind=task" })).toBeUndefined();
-    expect(pushedFrom({ pierBack: "#/board" })).toBeUndefined();
+    expect(pushedFrom({ pierBack: "#/board" })).toBe("#/board");
+    const grouped = "#/board?home=dev&by=work";
+    expect(pushedFrom({ pierBack: grouped })).toBe(grouped);
+    expect(isReturnableList(grouped)).toBe(true);
+    expect(backLabelFor(grouped)).toBe("Back to Overview");
+    expect(pushedFrom({ pierBack: "#/board?task=T-1" })).toBeUndefined();
+    expect(pushedFrom({ pierBack: "#/board?outcome=D-1" })).toBeUndefined();
+    expect(pushedFrom({ pierBack: "#/board?view=decisions" })).toBeUndefined();
     expect(pushedFrom({ pierBack: 3 })).toBeUndefined();
     expect(pushedFrom(null)).toBeUndefined();
     expect(pushedFrom("#/activity")).toBeUndefined();
+  });
+
+  it("recognizes a return to a Doc or its discussion without making either a conversation list", () => {
+    for (const from of ["#/d/D-7", "#/t/D-7"]) {
+      expect(pushedFrom({ pierBack: from })).toBe(from);
+      expect(isReturnableList(from)).toBe(false);
+    }
+    expect(backLabelFor("#/d/D-7")).toBe("Back to Doc");
+    expect(backLabelFor("#/t/D-7")).toBe("Back to discussion");
+    expect(pushedFrom({ pierBack: "#/t/T-7" })).toBeUndefined();
   });
 
   it("names the list in the back control", () => {

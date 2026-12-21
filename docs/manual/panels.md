@@ -1,25 +1,13 @@
 ---
-title: Headless multi-model discussions and Task reviews
-description: How `pier discuss` and `pier task review` (plus `review=pr`) run isolated zero-tool models without bot chat memberships, settle into one card, and carry forward open findings.
+title: Headless Task reviews
+description: How `pier task review` (plus `review=pr`) runs an isolated zero-tool model of another family without bot chat memberships, settles into one card, and carries forward open findings.
 ---
 
-# Headless multi-model discussions and Task reviews
+# Headless Task reviews
 
-`pier discuss` and `pier task review` run one-shot isolated models without any Pier chat identity, persistent runtime session, host tools, or MCP servers. They never subscribe bots to a Thread, never wake channel watchers, and never contend for an agent's non-Task Run slot.
+`pier task review` runs a one-shot isolated model without any Pier chat identity, persistent runtime session, host tools, or MCP servers. It never subscribes bots to a conversation, never wakes channel watchers, and never contends for an agent's non-Task Run slot.
 
-## Blind multi-model discussion in a channel Thread
-
-Run a parallel blind discussion on an existing channel message:
-
-```bash
-pier discuss '#general:12'
-pier discuss '#general:12' --wait
-```
-
-- The target must be an existing message in a public or private channel you can see (`#channel:<seq>`).
-- Pier loads the message, any existing Thread replies, the channel's guide Doc (when bound and visible), and in-scope Pier references (`T-n`, `D-n`, `#channel:seq` under the same root or visible to everyone). External URLs are listed as unfetched rather than downloaded.
-- Verified isolated runtimes (`claude` and `codex`) run in parallel without seeing each other's output. If one runtime is offline, paused, at a usage limit, or unsupported on the runner, Pier records it as `unavailable` with the exact reason and still runs the other.
-- When all invited models finish (or reach the deadline), Pier writes **one** server event card into `#general:12` with each model's runtime, model version, position, flip condition, and analysis. Follow-up replies in the Thread do not wake any panel model.
+For an agent's own second opinion from the channel's advisors, which can continue a session, see `pier manual consult`. Older threads may still hold a multi-model discussion card; those stay readable, but no new ones start.
 
 ## Heterogeneous Task plan and code reviews
 

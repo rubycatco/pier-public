@@ -1,15 +1,23 @@
 /**
  * WebKit checks for the Board beside an open Task on a desktop screen (T-317). The Board is the desk (T-1013): one list
- * down the page, so nothing scrolls sideways. The pane floats over it by default, and then the desk keeps its width and
+ * down the page, so nothing scrolls sideways. When the pane floats over it, the desk keeps its width and
  * layout and the pane covers its right side (T-512); side by side, the desk narrows and is laid out by its own width,
  * not the window's (T-1049). Either way the line of the open Task is scrolled into sight.
  */
 
+import type { Locator } from "playwright";
 import { expect } from "vitest";
 
 import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+// WebKit rounds the scroll offset to whole pixels but reports fractional line edges. For example, after a
+// 145px scroll the line can end at 360.17px in a 360px viewport. A half pixel or more still counts as clipped.
+async function lineInSight(desk: Locator, line: Locator): Promise<boolean> {
+  const [box, rect] = await Promise.all([desk.boundingBox(), line.boundingBox()]);
+  return box !== null && rect !== null && rect.y > box.y - 0.5 && rect.y + rect.height < box.y + box.height + 0.5;
+}
 
 describeWeb("Board beside an open Task in WebKit (T-317)", () => {
   it("keeps the opened Task's line where it was, under the floating pane, and the Board as it was on close", { timeout: 90_000 }, async ({
@@ -64,14 +72,11 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       // The pane opens as a loading shell that the Task pane then replaces, close button included: a click pressed on
       // the shell and released on its replacement closes nothing (T-754). Act on the Task pane itself.
       await page.getByRole("link", { name: `Open ${finished.ref} as a full page` }).waitFor();
+      await page.getByRole("button", { name: "Float over page" }).click();
       // The pane covers the line's right side and takes no width from it, and the line is in sight from top to bottom.
-      const lineBox = () => card.locator("xpath=ancestor::li[1]").boundingBox();
-      const inSight = async () => {
-        const [box, rect] = [await scroller.boundingBox(), await lineBox()];
-        return box !== null && rect !== null && rect.y >= box.y && rect.y + rect.height <= box.y + box.height;
-      };
-      await expect.poll(inSight).toBe(true);
-      expect(await lineBox()).toMatchObject({ x: opened!.x, width: opened!.width });
+      const row = card.locator("xpath=ancestor::li[1]");
+      await expect.poll(() => lineInSight(scroller, row)).toBe(true);
+      expect(await row.boundingBox()).toMatchObject({ x: opened!.x, width: opened!.width });
       const pane = await page.locator("[data-side-pane]").boundingBox();
       expect(pane!.x).toBeLessThan(opened!.x + opened!.width);
 
@@ -148,6 +153,7 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       };
       // Floating, at its widest and narrowest and maximized: the desk is as it was before the Task opened. Narrowing
       // uncovers the line where the press began, whose link must not start a drag of its own and end the resize.
+      await pane.getByRole("button", { name: "Float over page" }).click();
       expect(await layout()).toEqual(alone);
       await dragTo(300);
       await expect.poll(paneWidth).toBe(832);
@@ -178,10 +184,7 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       await page.goto(`${server.url}/#/board?task=${other.ref}`);
       await line.waitFor();
       const desk = page.locator("[data-board-desk]");
-      await expect.poll(async () => {
-        const [box, rect] = [await desk.boundingBox(), await line.locator("xpath=ancestor::li[1]").boundingBox()];
-        return box !== null && rect !== null && rect.y >= box.y && rect.y + rect.height <= box.y + box.height;
-      }).toBe(true);
+      await expect.poll(() => lineInSight(desk, line.locator("xpath=ancestor::li[1]"))).toBe(true);
       expect(await desk.evaluate((element) => element.scrollTop)).toBeGreaterThan(0);
       expect(await line.getAttribute("aria-current")).toBe("true");
       await page.getByRole("link", { name: `Open ${other.ref} as a full page` }).waitFor();

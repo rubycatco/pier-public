@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 
 /**
- * Whether a media query matches now, kept in step as it changes: the Board's layout and keyboard navigation when a
- * screen rotates or resizes, an `html` block's frame when the reader's light or dark changes.
+ * Keep the Board's layout and keyboard navigation in step as a screen rotates or resizes.
  */
 export function useMediaQuery(query: string): boolean {
   const media = useMemo(() => typeof matchMedia === "undefined" ? undefined : matchMedia(query), [query]);

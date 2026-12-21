@@ -9,7 +9,7 @@
 
 import type { QueryClient } from "@tanstack/react-query";
 
-import type { MeResponse, MessageDto, ReceiptDto, RunsResponse, SendMessageResponse, TasksResponse } from "@pier/shared/protocol";
+import type { DocContentResponse, MeResponse, MessageDto, ReceiptDto, RunsResponse, SendMessageResponse, TasksResponse } from "@pier/shared/protocol";
 
 import { ApiError, type Api, type PageQuery } from "../api/client.ts";
 import { threadOf } from "../routes.ts";
@@ -469,7 +469,7 @@ export async function applyChange(
 ): Promise<void> {
   if (event.type === "run:status") {
     // Runs, account usage limits, and any open channel rosters showing agents' limit/pause flags change together; so do
-    // the computers on the Manage page and the agents listed with the computer each is on, as a computer's name,
+    // the Computers page and the agents listed with the computer each is on, as a computer's name,
     // pause or Task slots change with this too (`onRunnerChanged`, http/app.ts).
     // Not `runtime-usage` (T-424): what a runtime reported changes only on Refresh, and the account's wait for a limit
     // comes with the Runs, so its cards read that from there. Asked again on each of these, they flashed.
@@ -495,14 +495,11 @@ export async function applyChange(
       ...(live?.data?.background || live?.fetchStatus === "fetching" ? [LIVE_RUNS] : []),
     );
   }
-  // The Docs the page holds, listed or open, with their comments and publication, plus Doc rows on an open Activity
-  // stream. When the event names the Doc, only its own and the lists (T-700). Not the public text a request to
-  // publish Docs shows (`publish-review`): that runs preflight, so it is read once a request.
+  // The Docs the page holds, listed or open, with their comments, plus Doc rows on an open Activity stream. When the
+  // event names the Doc, only its own and the lists (T-700).
   if (event.type === "doc:updated") {
     return refresher.refresh(
       docQueriesStaleAfter(event.doc_ref),
-      // What a request to publish Docs holds, and whether each one's draft is still the one asked about (T-735).
-      queryPrefix("tasks", "waiting-action"),
       queryPrefix("inbox", "activity"),
       // A Doc's text now may refer to more, or fewer, things than before (T-212).
       queryPrefix("refs"),
@@ -584,6 +581,14 @@ export async function applyChange(
         ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
         queryPrefix("inbox"),
+        // The first independent message promotes Discussion out of the menu. Subsequent counts come from the inbox.
+        {
+          queryKey: ["docs", "one"],
+          predicate: ({ state }) => {
+            const held = state.data as DocContentResponse | undefined;
+            return held === undefined || (held.has_discussion === false && held.doc.conversation_id === event.conversation_id);
+          },
+        },
         // Channels and Docs are keyed by conversation id. A DM's id arrives with its first preview,
         // so a change during that first fetch must follow it up even if we cannot match the id yet.
         {

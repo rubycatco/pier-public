@@ -21,7 +21,7 @@ import { docNumberOf, docRef, docStatusLine, type DocContentResponse, type DocDt
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversations, docComments, docPublicLinks, docs, docVersions, messages, readStates } from "../db/schema.ts";
+import { actors, conversations, docComments, docs, docVersions, messages, readStates } from "../db/schema.ts";
 import { DocNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { isInboxMessageUnreadSql } from "../inbox/needsMe.ts";
@@ -85,8 +85,6 @@ export async function findDocs(
       openComments: sql<number>`(SELECT count(*)::int FROM ${docComments}
         WHERE ${docComments.docId} = ${docs.id} AND ${docComments.state} = 'published'
           AND ${docComments.replyToId} IS NULL AND ${docComments.resolvedAt} IS NULL)`,
-      publicPreviewActive: sql<boolean>`EXISTS (SELECT 1 FROM ${docPublicLinks}
-        WHERE ${docPublicLinks.docId} = ${docs.id} AND ${docPublicLinks.revokedAt} IS NULL)`,
       createdBy: actors.handle,
       homeId: conversations.parentConversationId,
       conversationId: docs.conversationId,
@@ -150,7 +148,6 @@ export async function findDocs(
     version: row.version,
     settled_version: row.settledVersion,
     open_comments: row.openComments,
-    public_preview_active: row.publicPreviewActive,
     pinned_at: row.status === "archived" || row.pinnedAt === null ? null : row.pinnedAt.toISOString(),
     sidebar_position: row.status === "archived" || row.pinnedAt === null ? null : row.sidebarPosition,
     ...(statusLine ? { status_line: row.head === null ? null : docStatusLine(row.head) } : {}),
@@ -231,12 +228,20 @@ export async function getDoc(db: DbPool, actorId: string, reference: string): Pr
  * The Doc's latest version, or the `shown` one, with who last changed each of its blocks. Either is read under the
  * same visibility as the Doc itself; who may ask for an earlier version is the route's to decide.
  */
-export async function getDocContent(db: DbPool, actorId: string, reference: string, shown?: number): Promise<DocContentResponse> {
-  const doc = await getDoc(db, actorId, reference);
+export async function getDocContent(db: DbPool, actor: Actor, reference: string, shown?: number): Promise<DocContentResponse> {
+  const doc = await getDoc(db, actor.id, reference);
   const number = shown ?? doc.version;
   if (number > doc.version) throw new InvalidRequestError(`${doc.ref} has no version ${number}; its latest is ${doc.version}.`);
   const [version] = await db
-    .select({ content: docVersions.content, blame: docVersions.blockBlame, authorId: docVersions.authorId })
+    .select({
+      content: docVersions.content,
+      blame: docVersions.blockBlame,
+      authorId: docVersions.authorId,
+      // Even a long run of reviews can have an older conversation behind it.
+      hasDiscussion: actor.kind === "human" ? sql<boolean>`EXISTS (SELECT 1 FROM ${messages}
+        WHERE ${messages.conversationId} = ${doc.conversation_id} AND ${messages.kind} = 'chat'
+          AND NOT (${messages.metadata} ? 'doc_review'))` : sql<null>`NULL`,
+    })
     .from(docVersions)
     .where(and(eq(docVersions.docId, doc.id), eq(docVersions.version, number)));
   if (version === undefined) throw new Error(`${doc.ref} has no version ${number}`);
@@ -254,6 +259,7 @@ export async function getDocContent(db: DbPool, actorId: string, reference: stri
 
   return {
     doc,
+    ...(version.hasDiscussion === null ? {} : { has_discussion: version.hasDiscussion }),
     content: version.content,
     blocks: blocks.map((block, index) => {
       const entry = blame[index];

@@ -36,6 +36,7 @@ import {
   RunNotFoundError,
 } from "../errors.ts";
 import { isUuid } from "../ids.ts";
+import { consultRunFields } from "./consultFields.ts";
 
 /** Validates the `review` Task label value (`review=pr` only) and checks initiator authorization. */
 export function checkReviewLabelPermission(input: {
@@ -129,11 +130,21 @@ export async function loadPanelDto(
       failureReason: panelRuns.failureReason,
       startedAt: panelRuns.startedAt,
       endedAt: panelRuns.endedAt,
+      ordinal: panelRuns.ordinal,
+      session: panelRuns.session,
+      inputTokens: panelRuns.inputTokens,
+      inputNewTokens: panelRuns.inputNewTokens,
+      cacheReadTokens: panelRuns.cacheReadTokens,
+      cacheWriteTokens: panelRuns.cacheWriteTokens,
+      outputTokens: panelRuns.outputTokens,
     })
     .from(panelRuns)
     .leftJoin(runners, eq(runners.id, panelRuns.runnerId))
     .where(eq(panelRuns.panelId, row.id))
     .orderBy(asc(panelRuns.ordinal));
+  if (runRows.length === 0) {
+    throw new ConversationNotFoundError(panelId, `Panel ${panelId} was not found`);
+  }
 
   const models: PanelModelRunDto[] = runRows.map((r) => ({
     id: r.id,
@@ -152,6 +163,7 @@ export async function loadPanelDto(
         : { reason: r.failureReason }),
     started_at: r.startedAt.toISOString(),
     ended_at: r.endedAt?.toISOString() ?? null,
+    ...(row.subject.kind === "question" ? consultRunFields(row.subject, r) : {}),
   }));
 
   const archivedAt = row.conversationArchivedAt ?? row.rootArchivedAt;

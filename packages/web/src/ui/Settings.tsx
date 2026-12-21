@@ -1,10 +1,11 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
 
 import { MAX_IDLE_STOP_MINUTES, type RunnerDto, type RunnersResponse } from "@pier/shared/protocol";
+import { getAppearance, setAppearance, subscribeAppearance } from "../appearance.ts";
 import { idleDefaultNote, parseIdleMinutes } from "../manage/idleStop.ts";
 import { pushOutcomeText } from "../pwa/pushOutcomeText.ts";
-import { hashForManageSection } from "../routes.ts";
+import { COMPUTERS_HASH, hashForManageSection } from "../routes.ts";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import {
   ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, HEADER, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
@@ -12,6 +13,7 @@ import {
 import { toasts } from "./kit.tsx";
 import { NOTE } from "./ManageShared.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
+import { Segmented } from "./Segmented.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
 import { DisplayTimeZoneSection } from "./TimeZoneSettings.tsx";
 import { TwoFactorSettings } from "./TwoFactorSettings.tsx";
@@ -43,6 +45,7 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
           <section aria-labelledby="settings-device">
             <h2 className={TITLE} id="settings-device">This device</h2>
             <div className={GROUP}>
+              <Appearance />
               <DisplayTimeZoneSection />
               <DeviceNotifications state={notifications} />
             </div>
@@ -57,6 +60,22 @@ export function Settings({ notifications }: { readonly notifications: DeviceNoti
         </div>
       </div>
     </>
+  );
+}
+
+function Appearance() {
+  const preference = useSyncExternalStore(subscribeAppearance, getAppearance);
+  return (
+    <div className={ROW}>
+      <h3 className="font-semibold">Appearance</h3>
+      <Segmented
+        label="Appearance"
+        options={["system", "light", "dark"]}
+        labels={{ system: "System", light: "Light", dark: "Dark" }}
+        value={preference}
+        onChange={setAppearance}
+      />
+    </div>
   );
 }
 
@@ -240,7 +259,7 @@ function ManageLinks() {
       <h2 id="settings-manage" className={TITLE}>Manage</h2>
       <div className="grid gap-x-6 sm:grid-cols-2">
         {MANAGE_LINKS.map(([section, title, note]) => (
-          <a key={section} className="flex items-center justify-between gap-3 border-t border-ink-200 py-3 hover:text-signal-700 dark:border-ink-800 dark:hover:text-signal-400" href={hashForManageSection(section)}>
+          <a key={section} className="flex items-center justify-between gap-3 border-t border-ink-200 py-3 hover:text-signal-700 dark:border-ink-800 dark:hover:text-signal-400" href={section === "computers" ? COMPUTERS_HASH : hashForManageSection(section)}>
             <div>
               <span className="font-semibold">{title}</span>
               <p className={FIELD_HELP}>{note}</p>

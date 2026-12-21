@@ -12,7 +12,7 @@
 #   2. Uses Node.js 24 or later with npm from PATH; else fetches Node.js into PIER_HOME/runner/node, checked against
 #      the digest below. Neither the system's Node.js nor any shell startup file is touched.
 #   3. Pairs this computer with the server, unless PIER_HOME/runner.json already is for it: shows a code that an owner
-#      approves in the web page (Manage, Add a computer).
+#      approves in the web page (Computers, Add a computer).
 #   4. Fetches the package with the runner token this computer was given, and checks it against the digest below.
 #   5. Installs it as the service: `pier daemon install` on a computer paired just now; `pier daemon upgrade --from`
 #      on one paired before, which waits for its daemon's turns to end, and does nothing when the service already
@@ -192,7 +192,7 @@ if (command === "paired") {
   }
 } else if (command === "pair") {
   const pairing = await post("/pair/start", { machine: hostname() });
-  console.log(`\nTo add this computer, enter the code ${pairing.code} in Manage, Add a computer, or open\n\n  ${new URL(`/#/pair/${pairing.code}`, server).href}\n\nsigned in as an owner of ${server}.`);
+  console.log(`\nTo add this computer, enter the code ${pairing.code} in Computers, Add a computer, or open\n\n  ${new URL(`/#/pair/${pairing.code}`, server).href}\n\nsigned in as an owner of ${server}.`);
   console.log(`Waiting for it, until ${new Date(pairing.expires_at).toLocaleTimeString()}…`);
   for (;;) {
     await sleep(2_000);

@@ -57,6 +57,10 @@ describeWeb("a Task's ask and its answer as one exchange (T-914)", () => {
       for (const settled of ["Group the pushes by conversation?", "May I merge PR #81?", "May I merge PR #82 instead?"]) {
         expect(await transition(settled).count()).toBe(0);
       }
+      const current = page.locator("li[data-conv-seq]").filter({ has: page.locator("[data-row-transition]") });
+      expect(await current.innerText()).toContain("waiting");
+      expect(await current.innerText()).not.toContain("Ship it on Friday?");
+      await current.getByRole("button", { name: /for an answer/ }).tap();
       expect(await transition("Ship it on Friday?").innerText()).toContain("waiting");
       expect(await page.evaluate("document.documentElement.scrollWidth")).toBe(430);
     } finally {

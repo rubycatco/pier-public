@@ -29,7 +29,7 @@ import {
   threadRootKey,
   timelineKey,
 } from "../messages/timelineStore.ts";
-import { threadTarget } from "../routes.ts";
+import { isPlainLeftClick, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { threadsKey } from "./useThreadPreviews.ts";
 import {
@@ -39,6 +39,7 @@ import {
   type ChannelVisibilityKind,
   ICON_BUTTON,
   LINK,
+  PierMark,
   TONE,
   Working,
   PAGE_NOTICE,
@@ -47,7 +48,6 @@ import { ImageSizesContext } from "./Attachments.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
-import { KeepOpenButton, useKeepChatIdentity } from "./KeepOpen.tsx";
 import { Tip, type MenuAction } from "./kit.tsx";
 import { bringIntoView } from "./focusMessage.ts";
 import {
@@ -61,6 +61,7 @@ import {
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useThreadInbox, useTimelineTasks } from "./session.ts";
+import { widePaneLayout } from "./PaneContext.ts";
 import { SidePane } from "./SidePane.tsx";
 import { NextUnreadThread, useOpenedFromThreads } from "./UnreadThreads.tsx";
 
@@ -99,11 +100,8 @@ function ThreadParentSubtitle({
         onLocate === undefined
           ? undefined
           : (event) => {
-              if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
-                return;
-              }
-              // On wide screens where the parent conversation is already open on the left, jumping to the root message is more useful than closing the thread.
-              if (typeof window !== "undefined" && window.matchMedia("(min-width: 1024px)").matches) {
+              // Only locate in a visible parent conversation. On a narrow screen, follow the link back.
+              if (isPlainLeftClick(event) && widePaneLayout()) {
                 event.preventDefault();
                 onLocate();
               }
@@ -161,10 +159,10 @@ export type ThreadProps = {
   /** Activity uses the arrow keys to browse rows without moving focus into the reply box. */
   readonly keepListFocus?: boolean;
   readonly onLocateRoot?: (() => void) | undefined;
-} & (
-  | { maximized: boolean; onToggleMaximize(): void; onClose(): void }
-  | { maximized?: never; onToggleMaximize?: never; onClose?: never }
-);
+  readonly maximized: boolean;
+  onToggleMaximize(): void;
+  onClose(): void;
+};
 
 /**
  * The replies under one message of a channel, and the box to reply in, opened
@@ -218,7 +216,6 @@ export function Thread({
   });
 
   const threadId = timeline.data?.conversation?.id;
-  useKeepChatIdentity(channel, channelId, seq, threadId);
   const effectiveArchivedAt = timeline.data?.conversation?.archived_at ?? channelArchivedAt;
   const isArchived = channelArchived || effectiveArchivedAt !== null;
   /** Archived, or looked on at: nothing is written, marked read or woken from here, and it is addressed by id. */
@@ -237,13 +234,13 @@ export function Thread({
   const fromThreads = useOpenedFromThreads();
   const readThrough = useMemo(
     () =>
-      onClose === undefined || readOnly || !named
+      readOnly || !named
         ? undefined
         : readThroughStep(
             fromThreads ? unreadThreadsEverywhere(threadInbox, threadTarget(channel, seq)) : unreadThreadQueue(threadInbox, channel, seq),
             { wasUnread: openedUnread === true, isUnread: unreadNow },
           ),
-    [onClose, readOnly, named, fromThreads, threadInbox, channel, seq, openedUnread, unreadNow],
+    [readOnly, named, fromThreads, threadInbox, channel, seq, openedUnread, unreadNow],
   );
   const addresses = useMemo(
     () =>
@@ -341,10 +338,8 @@ export function Thread({
   const [rootReceiptsOpen, setRootReceiptsOpen] = useState(false);
   const liveRootMessage = root.data ?? undefined;
   // A phone's header keeps back, where the thread is, More and close; the rest is in More (T-853).
-  const phone = useCompactViewport() && onClose !== undefined;
+  const phone = useCompactViewport();
   const rootRef = messageRefFor(rootRefTarget, seq, me.handle);
-  const keepAddress =
-    channelId && liveRootMessage ? { parent: lookOn ? channelId : channel, parentId: channelId, seq, threadId, between: lookOn } : undefined;
   const refsMore = useReferencesAction(rootRef, phone && lookOn === undefined);
   const usageMore = useConversationUsageAction(threadId, phone);
   const more: MenuAction[] = [];
@@ -413,6 +408,7 @@ export function Thread({
       <MessageList
         fullWidth
         timeline={timeline.data}
+        taskHome={isDm || readOnly ? undefined : openChannels?.find((entry) => entry.id === channelId)}
         title={addresses.actionTarget}
         myId={me.id}
         actors={actors}
@@ -463,7 +459,6 @@ export function Thread({
       />
     </>
   );
-  if (!onClose) return content;
   const listedFrom = currentPushedFrom();
 
   return (
@@ -501,7 +496,6 @@ export function Thread({
               <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
             </p>
           )}
-          {!phone && keepAddress && <KeepOpenButton address={keepAddress} />}
           {!phone && onLocateRoot !== undefined && (
             <Tip label={`Show #${seq} in ${channel}`}>
               <button
@@ -579,11 +573,17 @@ function RootMessage({
       data-thread-root-card={message.conv_seq}
       className="group flex gap-2.5 border-b border-ink-200/80 px-3 py-4 sm:gap-3 sm:px-4 dark:border-ink-800 bg-white dark:bg-ink-950/60"
     >
-      <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
+      {message.by_server ? (
+        <PierMark className="mx-2 size-5" />
+      ) : (
+        <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
+      )}
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-          <span className="min-w-0 text-[15px] leading-5 font-semibold break-words">{sender?.display_name ?? message.sender_handle}</span>
-          {agent && <span className="sr-only">Agent</span>}
+          <span className="min-w-0 text-[15px] leading-5 font-semibold break-words">
+            {message.by_server ? "Pier server" : sender?.display_name ?? message.sender_handle}
+          </span>
+          {!message.by_server && agent && <span className="sr-only">Agent</span>}
           <MessageTime at={message.created_at} />
           {onLocateRoot !== undefined ? (
             <button

@@ -7,8 +7,6 @@ import type {
   QueuedWakeDto,
   RunDto,
   RunnerDto,
-  UsageValue,
-  WorkspaceUsageResponse,
 } from "@pier/shared/protocol";
 
 import type { ChannelWithAttention } from "../channels/channelDetails.ts";
@@ -25,7 +23,6 @@ import {
   drainWaitingFor,
   filterManagedAgents,
   filterManagedChannels,
-  formatManageUsageSummary,
   NO_COMPUTER_FILTER,
   NO_RUNTIME_FILTER,
   normalizePairCode,
@@ -38,7 +35,6 @@ import {
 const NOW_ISO = "2026-12-08T18:00:00.000Z";
 const NOW_MS = Date.parse(NOW_ISO);
 
-const completeVal = (value: number): UsageValue => ({ value, status: "complete" });
 const fmtHhMm = (iso: string): string => iso.slice(11, 16);
 
 function makeRunner(overrides: Partial<RunnerDto> & { id: string; name: string }): RunnerDto {
@@ -172,79 +168,6 @@ describe("manageView helpers", () => {
       tone: "neutral",
       detail: "Waiting for its daemon to connect",
     });
-  });
-
-  it("formats the compact 14-day Token usage link summary across complete, partial, unknown, and empty states", () => {
-    const baseUsage: WorkspaceUsageResponse = {
-      period: "14d",
-      time_zone: "UTC",
-      since: "2026-11-25T00:00:00.000Z",
-      until: "2026-12-09T00:00:00.000Z",
-      estimate: { basis: "api_list_price", current_price_version: "2026-12", cache_write_rate: "shortest" },
-      total: {
-        runs: 42,
-        tokens: {
-          input: completeVal(1_200_000),
-          input_new: completeVal(200_000),
-          cache_read: completeVal(900_000),
-          cache_write: completeVal(100_000),
-          output: completeVal(300_000),
-        },
-        cost: { usd: 14.5, status: "complete" },
-      },
-      days: [],
-      by_model: [],
-      by_agent: [],
-      by_runtime: [],
-      by_computer: [],
-    };
-
-    expect(formatManageUsageSummary(undefined)).toBe("Last 14 days");
-    expect(formatManageUsageSummary(baseUsage)).toBe("1.5M in 14 days");
-    expect(
-      formatManageUsageSummary({
-        ...baseUsage,
-        total: {
-          ...baseUsage.total,
-          tokens: {
-            ...baseUsage.total.tokens,
-            input: { value: 1_200_000, status: "partial" },
-          },
-        },
-      }),
-    ).toBe("1.5M in 14 days (partial)");
-    expect(
-      formatManageUsageSummary({
-        ...baseUsage,
-        total: {
-          runs: 3,
-          tokens: {
-            input: { value: null, status: "unknown" },
-            input_new: { value: null, status: "unknown" },
-            cache_read: { value: null, status: "unknown" },
-            cache_write: { value: null, status: "unknown" },
-            output: { value: null, status: "unknown" },
-          },
-          cost: { usd: null, status: "unknown" },
-        },
-      }),
-    ).toBe("— in 14 days");
-    expect(
-      formatManageUsageSummary({
-        ...baseUsage,
-        total: {
-          runs: 0,
-          tokens: {
-            input: completeVal(0),
-            input_new: completeVal(0),
-            cache_read: completeVal(0),
-            cache_write: completeVal(0),
-            output: completeVal(0),
-          },
-          cost: { usd: 0, status: "complete" },
-        },
-      }),
-    ).toBe("No Runs in 14 days");
   });
 
   it("summarizes computers header pulse, bubbled computer slot alerts, and agent/channel section headers", () => {

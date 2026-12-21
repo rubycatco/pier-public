@@ -19,7 +19,7 @@ import { handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../t
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
-import { offeredOptions, reviewedOnTaskPage } from "../tasks/waitingOptions.ts";
+import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
   ChannelIcon,
@@ -146,7 +146,7 @@ export function Card({
   const showWaitingBox = isWaiting && (shownPrompt !== null || answerable || mayDecide);
 
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
-  // Asked as urgent by its agent (T-699): first in Waiting on you, larger, tinted, with why.
+  // Asked as urgent by its agent (T-699): first in Decisions, larger, tinted, with why.
   const urgent = isWaiting ? (task.waiting_urgent ?? null) : null;
   const urgentMine = urgent !== null && waitsOnMe;
   const rowTone = selected
@@ -297,12 +297,7 @@ export function Card({
           {answerButtonLabel(asked)}
         </button>
       )}
-      {mayDecide && reviewedOnTaskPage(task) && (
-        <button type="button" className={PRIMARY_BUTTON} onClick={() => onOpenReply(task.ref, undefined, request)}>
-          Review Docs…
-        </button>
-      )}
-      {mayDecide && options.length === 0 && !reviewedOnTaskPage(task) && (
+      {mayDecide && options.length === 0 && (
         <>
           <button
             type="button"

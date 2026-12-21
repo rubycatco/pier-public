@@ -1,5 +1,5 @@
 /**
- * Selects eligible connected runners for isolated `discuss` and heterogeneous `task review` panels (T-1229).
+ * Selects eligible connected runners for isolated heterogeneous `task review` panels (T-1229).
  *
  * A runner is eligible for `runtime` (`claude` or `codex`) only when:
  * 1. Its daemon is connected, unpaused, and advertised `PANEL_RUN_FEATURE` in `runner:ready`.
@@ -16,7 +16,7 @@ import { asc, eq, inArray, sql } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
-  ISOLATED_PANEL_RUNTIMES,
+  REVIEW_PANEL_RUNTIMES,
   type IsolatedPanelRuntime,
   type RuntimeCatalogDto,
 } from "@pier/shared/protocol";
@@ -97,7 +97,7 @@ export async function inspectPanelRuntimes(
   const limitByKey = new Map(activeLimits.map((row) => [row.key, row]));
 
   const results = new Map<IsolatedPanelRuntime, SelectedPanelSlot>();
-  for (const runtime of ISOLATED_PANEL_RUNTIMES) {
+  for (const runtime of REVIEW_PANEL_RUNTIMES) {
     const candidates: { runnerId: string; runnerName: string; defaultModel: string | null; load: number }[] = [];
     const reasons: string[] = [];
 
@@ -165,22 +165,6 @@ export async function inspectPanelRuntimes(
   }
 
   return results;
-}
-
-export async function selectDiscussSlots(
-  executor: DbPool | DbTx,
-  env: RunnerEnvironment,
-  now: Date,
-): Promise<readonly [SelectedPanelSlot, SelectedPanelSlot]> {
-  const inspected = await inspectPanelRuntimes(executor, env, now);
-  const claude = inspected.get("claude")!;
-  const codex = inspected.get("codex")!;
-  if (!claude.available && !codex.available) {
-    throw new RunnerUnavailableError(
-      `No isolated panel runtime is available now (claude: ${claude.reason}; codex: ${codex.reason}).`,
-    );
-  }
-  return [claude, codex];
 }
 
 export async function selectHeterogeneousReviewSlot(

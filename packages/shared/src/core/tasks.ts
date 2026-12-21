@@ -33,7 +33,7 @@ import {
   UUID_PATTERN,
 } from "../protocol/index.ts";
 
-import { docFolder, publishDocsAction } from "./docs.ts";
+import { docFolder } from "./docs.ts";
 import { grantMcpAction } from "./mcp.ts";
 import { waitingOptions, waitingQuestions, waitingUrgent } from "./taskWaiting.ts";
 import { nameSchema, absolutePath } from "./fields.ts";
@@ -59,6 +59,7 @@ const handOff = z
   .refine((text) => text.trim() !== "", { message: "It is empty" });
 
 export const createTaskBodySchema: z.ZodType<CreateTaskBody> = z.strictObject({
+  idempotency_key: z.string().min(1).max(200).optional(),
   title: taskTitle,
   home: z.string().min(1).max(200).nullable().optional(),
   from_message: z.strictObject({ target: z.string().min(1).max(200), seq: z.number().int().min(1) }).optional(),
@@ -117,7 +118,6 @@ const waitingAction = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("pause_runner"), runner: z.string().min(1).max(100), reason: z.string().trim().min(1).max(RUNNER_PAUSE_LIMITS.reason).optional() }),
   z.strictObject({ kind: z.literal("resume_runner"), runner: z.string().min(1).max(100) }),
   grantMcpAction,
-  publishDocsAction,
 ]);
 
 

@@ -1,6 +1,6 @@
 /**
- * End-to-end WebKit verification for the layered Manage page (`#/manage`, T-159):
- * - Token usage in the header and links to each section
+ * End-to-end WebKit verification for Computers and Manage:
+ * - Independent pages, section links and computer deep links
  * - Computer comparison rows with a details panel (version, Pause, task slots, per-runtime slot breakdown),
  *   direct Resume banner when paused, and clickable agent-count filter shortcut into Agents
  * - Compact first-screen Agent rows with visible search and folded filters, clickable header active/attention shortcuts, and
@@ -164,12 +164,32 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     await api("POST", "/api/channels/dev/guide", { doc: createdDoc.doc.ref });
   }, 60_000);
 
+  it("opens legacy computer links on Computers and closes a pasted pane to that list", async ({ web: { browser, server, signIn, workspace } }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/manage?section=computers`);
+      await page.getByRole("heading", { name: "Computers", level: 1 }).waitFor();
+      const link = page.getByRole("navigation", { name: "Workspace tools" }).getByRole("link", { name: "Computers" });
+      expect(await link.getAttribute("aria-current")).toBe("page");
+      await page.goto(`${server.url}/#/manage?pane=computer%3A${workspace.runnerId}`);
+      await page.locator('[data-side-pane] input[aria-label^="Task slots per runtime on "]').waitFor();
+      expect(await link.getAttribute("aria-current")).toBe("page");
+      await page.getByRole("button", { name: "Close computer panel" }).click();
+      await expect.poll(() => new URL(page.url()).hash).toBe("#/computers");
+      expect(await page.locator("[data-side-pane]").count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
   it("keeps the computer and the active agent in the shared panel history", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
     const page = await context.newPage();
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       const list = page.locator("#manage-computers .computer-cards");
       const panel = page.locator("[data-side-pane]");
       const active = list.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` });
@@ -184,8 +204,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       const slots = panel.locator('input[aria-label^="Task slots per runtime on "]');
       await slots.waitFor();
       const computerUrl = page.url();
-      await panel.getByRole("button", { name: "Show side by side" }).click();
-      await page.locator('[data-side-pane="docked"]').waitFor();
+      expect(await panel.getAttribute("data-side-pane")).toBe("docked");
       await panel.getByRole("link", { name: `@${adminAgent.handle}`, exact: true }).first().click();
       await panel.getByRole("button", { name: `Close details of @${adminAgent.handle}` }).waitFor();
       await page.goBack();
@@ -198,9 +217,9 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       const input = panel.locator('input[aria-label^="New name for "]');
       await input.press("Escape");
       await input.waitFor({ state: "detached" });
-      await panel.getByRole("link", { name: "Back to Manage" }).click();
+      await panel.getByRole("link", { name: "Back to Computers" }).click();
       await list.waitFor();
-      expect(page.url()).toBe(`${server.url}/#/manage`);
+      expect(page.url()).toBe(`${server.url}/#/computers`);
     } finally {
       await context.close();
     }
@@ -211,7 +230,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     const page = await context.newPage();
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       const section = page.locator("section#manage-computers");
       const panel = page.locator("[data-side-pane]");
       const atWork = section.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` });
@@ -268,11 +287,20 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     };
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       const first = page.locator("li.computer-card").first();
       expect(await first.textContent()).toContain(name);
       expect(await first.textContent()).toContain("Offline");
       expect(await first.textContent()).toContain(handle);
+      await page.locator("[data-mobile-nav=more]").click();
+      await page.getByRole("menuitem", { name: "Manage" }).click();
+      // Opening a pane adds the default Agents section to the URL. It must not jump to the top.
+      const lowerRow = page.getByRole("button", { name: "Open studio for @agent-30", exact: true });
+      await lowerRow.scrollIntoViewIfNeeded();
+      const rowTop = (await lowerRow.boundingBox())!.y;
+      await lowerRow.click();
+      await page.getByRole("link", { name: "Back to Manage" }).click();
+      await expect.poll(async () => (await lowerRow.boundingBox())?.y).toBeCloseTo(rowTop, 0);
       await jump("Agents", "agents");
       const search = page.getByRole("searchbox", { name: "Filter agents" });
       await search.fill(handle);
@@ -309,7 +337,10 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await page.goBack();
       await search.waitFor();
       expect((await list.boundingBox())!.y).toBeLessThan(130);
-      await jump("Computers", "computers");
+      await page.locator("[data-mobile-nav=more]").click();
+      await page.getByRole("menuitem", { name: "Computers" }).click();
+      await first.waitFor();
+      expect(await page.locator("[data-mobile-nav=more]").getAttribute("aria-label")).toContain("Computers");
     } finally {
       await page.unrouteAll({ behavior: "ignoreErrors" });
       await context.close();
@@ -323,14 +354,11 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await signIn(await context.newPage());
       await page.route((url) => url.pathname === "/api/runs", (route) => route.fulfill({ status: 403, json: { error: "unavailable" } }));
       await page.route("**/api/pairings/ABCD-EFGH", (route) => route.fulfill({ json: { machine: "sample.local" } }));
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       const computers = page.locator("#manage-computers");
       const top = (await computers.boundingBox())!.y;
-      await page.locator("#manage-github").scrollIntoViewIfNeeded();
-      expect((await computers.boundingBox())!.y).toBeLessThan(0);
-
-      await page.getByRole("button", { name: `Open workstation-local for @${uiAgent.handle}` }).click();
-      await page.getByRole("link", { name: "Back to Manage" }).waitFor();
+      await computers.getByRole("button", { name: "Details of workstation-local" }).click();
+      await page.getByRole("link", { name: "Back to Computers" }).waitFor();
 
       // A pairing link in this tab should reveal the form instead of restoring the scroll behind the panel.
       await page.goto(`${server.url}/#/pair/abcd-efgh`);
@@ -342,11 +370,18 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await page.getByText("Live activity is unavailable.").waitFor();
       expect(await page.locator(".card-activity").allTextContents()).not.toContain("Idle");
       await pair.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "Add a computer" }).click();
+      await page.route("**/api/pairings/ABCD-EFGH/approve", (route) =>
+        route.fulfill({ json: { machine: "sample.local", runner: "sample" } }));
+      await pair.getByRole("button", { name: "Approve" }).click();
+      await page.waitForURL("**/#/computers");
+      await pair.waitFor({ state: "hidden" });
 
       await page.route((url) => url.pathname === "/api/runners", (route) => route.fulfill({ json: { runners: [] } }));
       await page.route((url) => url.pathname === "/api/agents", (route) => route.fulfill({ json: { agents: [] } }));
       await page.reload({ waitUntil: "networkidle" });
       await page.getByText(/No computers are paired/).waitFor();
+      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
       expect(await page.getByRole("button", { name: "Add an agent" }).isDisabled()).toBe(true);
     } finally {
       await context.close();
@@ -362,17 +397,9 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
 
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
-      await page.waitForSelector('h1:has-text("Manage")');
-
-      // 1. Token usage and section shortcuts share the fixed header.
-      const usageLink = page.getByRole("link", { name: /^Token usage/ });
-      await usageLink.waitFor();
-      await expect
-        .poll(async () => (await usageLink.textContent()) ?? "", { timeout: 5_000 })
-        .toContain("438K in 14 days");
-      expect(await page.getByRole("navigation", { name: "Manage sections" }).getByRole("link").count()).toBe(5);
-      expect(await page.getByRole("region", { name: "Workspace overview" }).count()).toBe(0);
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
+      await page.getByRole("heading", { name: "Computers", level: 1 }).waitFor();
+      expect(await page.locator("#manage-agents").count()).toBe(0);
 
       // 2. Computers: compact cards with Details folded by default; Add form opens above list
       const computersSection = page.locator("section#manage-computers");
@@ -413,7 +440,12 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       // Clicking "1 agent" on workstation-local jumps straight into the Agents computer filter
       const agentsSection = page.locator("section#manage-agents");
       await computersSection.getByRole("button", { name: /Filter agents on workstation-local/ }).click();
-      expect(await agentsSection.locator("ul > li").count()).toBe(1);
+      await page.getByRole("heading", { name: "Manage", level: 1 }).waitFor();
+      expect(await page.getByRole("navigation", { name: "Manage sections" }).getByRole("link").allTextContents())
+        .toEqual(["Agents", "Channels", "Wakes", "GitHub"]);
+      expect(await computersSection.count()).toBe(0);
+      expect(await page.locator("main").getByRole("link", { name: /^Token usage/ }).count()).toBe(0);
+      await expect.poll(() => agentsSection.locator("ul > li").count()).toBe(1);
       expect((await agentsSection.locator("ul > li").first().textContent()) ?? "").toContain(`@${uiAgent.handle}`);
       await agentsSection.getByRole("button", { name: "Reset filters" }).click();
       expect(await agentsSection.locator("ul > li").count()).toBe(3);
@@ -582,16 +614,15 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       });
 
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
-      await page.waitForSelector('h1:has-text("Manage")');
-      await assertMobileFit("Manage concise first screen");
-
-      // Token usage row & collapsed Channels toggle meet >= 44px touch targets on coarse pointers.
-      const usageRowBox = await page.getByRole("link", { name: /^Token usage/ }).boundingBox();
-      expect(usageRowBox?.height).toBeGreaterThanOrEqual(44);
-
-      const channelsHeaderToggle = page.locator('section#manage-channels button[aria-controls="manage-channels-body"]');
-      expect((await channelsHeaderToggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
+      await page.getByRole("heading", { name: "Computers", level: 1 }).waitFor();
+      await assertMobileFit("Computers first screen");
+      await page.getByRole("button", { name: "Add a computer" }).click();
+      await assertMobileFit("Add a computer on 375px");
+      await page.locator('section#manage-computers button[aria-label^="Details of "]').first().click();
+      await page.locator("[data-side-pane]").waitFor();
+      await assertMobileFit("Computer details on 375px");
+      await page.keyboard.press("Escape");
 
       // Computer row shows "Account limits" (distinct from Token usage).
       await page.locator('section#manage-computers button[aria-label^="Account limits on "]').first().waitFor();
@@ -599,6 +630,9 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       // Tapping "1 limited" after scoping to another computer resets prior filters and isolates the limited agent.
       await page.locator("section#manage-computers").getByRole("button", { name: /Filter agents on laptop-/ }).click();
       const agentsSection = page.locator("section#manage-agents");
+      const channelsHeaderToggle = page.locator('section#manage-channels button[aria-controls="manage-channels-body"]');
+      expect((await channelsHeaderToggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+      await assertMobileFit("Manage first screen");
       await agentsSection.getByRole("button", { name: "1 limited" }).click();
       expect(await agentsSection.locator("ul > li").count()).toBe(1);
       expect((await agentsSection.locator("ul > li").first().textContent()) ?? "").toContain(`@${uiAgent.handle}`);
@@ -619,12 +653,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       const channelRowToggle = page.locator("section#manage-channels ul > li button[aria-expanded]").first();
       expect((await channelRowToggle.boundingBox())?.height).toBeGreaterThanOrEqual(44);
 
-      // Open all inline creation forms + folded details on 375px and verify zero horizontal overflow.
-      await page.getByRole("button", { name: "Add a computer" }).click();
-      await page.locator('section#manage-computers button[aria-label^="Details of "]').first().click();
-      await page.locator("[data-side-pane]").waitFor();
-      await assertMobileFit("Computer details on 375px");
-      await page.keyboard.press("Escape");
+      // Expand the forms on Manage.
       await page.getByRole("button", { name: "Add an agent" }).click();
       await page.locator('section#manage-agents button[aria-label^="Edit @"]').first().click();
       await page.getByRole("button", { name: "New channel" }).click();
@@ -866,7 +895,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
 
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       await expect.poll(() => page.evaluate("(window.__pierManageTestSockets ?? []).some((ws) => ws.readyState === WebSocket.OPEN)")).toBe(true);
 
       const computersSection = page.locator("section#manage-computers");
@@ -969,7 +998,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
 
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       await page.locator("section#manage-computers").getByRole("button", { name: "Account limits on workstation-local" }).click();
       const card = page.locator("[data-side-pane]").getByRole("article", { name: "Claude Code usage" });
       await card.getByText("27%").waitFor();
@@ -1054,7 +1083,7 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
 
     try {
       await signIn(page);
-      await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
       await page.locator("section#manage-computers").getByRole("button", { name: "Account limits on workstation-local" }).click();
       const card = page.locator("[data-side-pane]").getByRole("article", { name: "Codex usage" });
       await card.getByText("100%").waitFor();

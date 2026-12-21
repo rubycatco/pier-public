@@ -16,7 +16,7 @@
  *   stores a machine stores its id, so the old name is free at once, and an approved move finds the target by id.
  * - List machines (`listRunners`): owners and admin agents, which name a machine when asking for approval.
  * - Make and carry out a management request on a Task (`updateTask`, `prepareAction`, `decideTask`, `carryOut`):
- *   admin agents ask (a grant or publishing Docs: the agent that has the Task); the owner decides when it sees the Task; it runs as the approver, checks again that the asker
+ *   admin agents ask (a grant: the agent that has the Task); the owner decides when it sees the Task; it runs as the approver, checks again that the asker
  *   is still an admin agent, and checks the event and values approved (tasks/waitingAction.ts).
  * - Decide an ordinary Task approval (`decideTask`): the human owner, who must see the Task.
  * - Create and rename channels (`createChannel`, `renameChannel`, looked up with `visibleTo`): owners and admin agents
@@ -56,11 +56,6 @@
  * - Read wake traces (`traceOfMessage`, `listTraces` in runs/wakeTraces.ts, `webHub.tracesChanged`): the owner,
  *   for what it sees; agents as far as they may see (§4.5 item 2, T-408); no other person. Trace-change notices in the
  *   web app go only to owners.
- * - Doc public previews (`getDocPublicationState`, `discardDocPublicationDraft`, `revokeDocPublicLink`,
- *   `publishDocPreview`): the source Doc must be visible first. Owners get the active link, discard drafts and revoke
- *   links; publishing or updating also needs the owner in a signed-in, same-origin web session. The agent that has a
- *   Task asks for it from the Task's Run (`holdPublishDocs`); the owner approves it only in that web session, with what
- *   was seen of each Doc (`refuseUnreviewedApproval` in docs/publishRequest.ts).
  *
  * Business entry points check the caller themselves. Where HTTP refused before validating parameters, the route
  * calls the same guard before parsing, so refusals and their messages keep their order. The `pier-server` admin
@@ -106,10 +101,7 @@ export function requireOwnerOrAgent(actor: RoleHolder, message = "Only the owner
   if (!isOwner(actor) && actor.kind !== "agent") throw new ForbiddenError(message);
 }
 
-export function requireOwnerWebSession(
-  actor: Actor,
-  message = "Only a signed-in human workspace owner in the web page may publish or update a public preview. An agent asks for it: pier doc publish D-n --task T-n.",
-): void {
+export function requireOwnerWebSession(actor: Actor, message: string): void {
   if (!isOwnerWebSession(actor)) throw new ForbiddenError(message);
 }
 

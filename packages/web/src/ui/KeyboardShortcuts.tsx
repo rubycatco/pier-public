@@ -1,7 +1,6 @@
 import type { Dialog } from "@base-ui/react/dialog";
 import {
   createContext,
-  Fragment,
   useCallback,
   useContext,
   useEffect,
@@ -22,7 +21,6 @@ import {
   isEditableTarget,
   pageFocusHold,
   parentListHashForHash,
-  SHORTCUT_SECTIONS,
   shouldNavigateUpOnKey,
   shouldOpenSearchOnKey,
   shouldStartNewTaskOnKey,
@@ -34,8 +32,10 @@ import {
   type EscapeStack,
   type SidebarStep,
 } from "../keyboard.ts";
+import { openShortcut } from "../tasks/boardNavigation.ts";
+import { useSession } from "./session.ts";
 import { navigateHash, placeFromHash, SEARCH_HASH } from "../routes.ts";
-import { GROUP_LABEL } from "./bits.tsx";
+import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { ModalDialog } from "./kit.tsx";
 
 const ShowShortcuts = createContext(true);
@@ -145,6 +145,7 @@ export function KeyboardShortcutsProvider({
   onNewTask,
   children,
 }: KeyboardShortcutsProviderProps) {
+  const { boardView } = useSession();
   const stack = useMemo(() => createEscapeStack(), []);
   // A tablet may add a trackpad or use a keyboard alone. Keep shortcuts active even before the first key.
   const [touchOnly] = useState(() => matchMedia("(pointer: coarse) and (not (any-pointer: fine))"));
@@ -220,7 +221,7 @@ export function KeyboardShortcutsProvider({
       if (go === "pending") return;
       if (go !== undefined) {
         event.preventDefault();
-        navigateHash(go, "push");
+        openShortcut(go, boardView);
         return;
       }
 
@@ -284,7 +285,7 @@ export function KeyboardShortcutsProvider({
       window.removeEventListener("keyup", onKeyUp, true);
       window.removeEventListener("keydown", onKeyDown);
     };
-  }, [stack, touchOnly]);
+  }, [stack, touchOnly, boardView]);
 
   return (
     <EscapeStackContext value={stack}>
@@ -293,7 +294,7 @@ export function KeyboardShortcutsProvider({
   );
 }
 
-const MODIFIER_KEYS = new Set(["Shift", "⌘", "Ctrl", "Alt", "⌥"]);
+const ShortcutList = createLazyComponent(() => import("./ShortcutList.tsx").then((module) => module.ShortcutList));
 
 const KEYCAP =
   "inline-flex min-w-5 items-center justify-center rounded border border-ink-300/90 bg-ink-50 px-1.5 py-0.5 font-mono text-[11px] leading-4 font-medium text-ink-800 shadow-[0_1px_0_0_oklch(21.6%_0.017_255/0.12)] dark:border-ink-600 dark:bg-ink-900 dark:text-ink-100 dark:shadow-[0_1px_0_0_rgb(0_0_0/0.45)]";
@@ -320,52 +321,9 @@ export function ShortcutsDialog({
       title="Keyboard shortcuts"
       subtitle="Press ? anywhere outside a text field to open this list, or Esc to close the topmost layer."
     >
-      <div className="divide-y divide-ink-100 dark:divide-ink-700/60">
-        {SHORTCUT_SECTIONS.map((section) => (
-          <section key={section.title} className="px-4 py-2.5">
-            <h3 className={GROUP_LABEL}>
-              {section.title}
-            </h3>
-            <dl className="mt-1.5 space-y-2 text-sm">
-              {section.items.map((item) => {
-                const keySignature = item.keys.map((group) => group.join("+")).join("/");
-                return (
-                  <div
-                    key={`${section.title}:${keySignature}`}
-                    className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4"
-                  >
-                    <dt className="flex shrink-0 flex-wrap items-center gap-1">
-                      {item.keys.map((group, groupIndex) => {
-                        const isChord = group.length > 1 && MODIFIER_KEYS.has(group[0] ?? "");
-                        return (
-                          <Fragment key={group.join("+")}>
-                            {groupIndex > 0 && (
-                              <span className="px-0.5 text-xs text-ink-400 dark:text-ink-500">or</span>
-                            )}
-                            <span className="inline-flex flex-wrap items-center gap-0.5">
-                              {group.map((key, keyIndex) => (
-                                <Fragment key={key}>
-                                  {keyIndex > 0 && isChord && (
-                                    <span className="text-[11px] text-ink-400 dark:text-ink-500">+</span>
-                                  )}
-                                  <Keycap>{key}</Keycap>
-                                </Fragment>
-                              ))}
-                            </span>
-                          </Fragment>
-                        );
-                      })}
-                    </dt>
-                    <dd className="min-w-0 flex-1 text-xs leading-relaxed break-words text-ink-700 sm:text-right dark:text-ink-300">
-                      {item.description}
-                    </dd>
-                  </div>
-                );
-              })}
-            </dl>
-          </section>
-        ))}
-      </div>
+      <LazySlot resetKey="shortcuts" label="keyboard shortcuts" compact>
+        <ShortcutList />
+      </LazySlot>
     </ModalDialog>
   );
 }

@@ -35,6 +35,7 @@ const message = z.object({
   kind: messageKindSchema,
   content: z.string(),
   mentions: z.array(z.uuid()),
+  doc_review: z.object({ ref: z.string(), end: sequence, comments: z.array(z.int().positive()).optional() }).optional(),
   task_ref: z.string().optional(),
   waiting_event_id: z.uuid().optional(),
   by_server: z.literal(true).optional(),
@@ -104,6 +105,7 @@ const inboxTaskSummary = z.object({
 }) satisfies z.ZodType<InboxTaskSummary>;
 
 const inboxDocSummary = z.object({
+  discussion: z.object({ unread: sequence.max(99), unread_capped: z.boolean(), mentioned: z.boolean() }).optional(),
   title: z.string(),
   status: docStatusSchema,
   version: z.int().positive(),

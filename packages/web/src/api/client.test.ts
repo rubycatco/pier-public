@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { serverClock } from "../serverClock.ts";
 import { ApiError, createApi, signIn } from "./client.ts";
+import { withFetchCause } from "./fetchCause.ts";
 
 const answering = (status: number, body: unknown) =>
   vi.fn<typeof fetch>(async () => new Response(typeof body === "string" ? body : JSON.stringify(body), { status }));
@@ -28,6 +29,27 @@ describe("a request", () => {
     });
     expect(requestOf(fetchMock, 1).path).toBe("/api/conversations/%40keel/messages?peek=true&limit=20&after=7");
     expect(requestOf(fetchMock, 2).path).toBe("/api/conversations/%23general/messages?peek=true&limit=20&before=4");
+  });
+
+  it("says why a GET is made while a cause is set, and never on a write or after an await (T-1351)", async () => {
+    const fetchMock = answering(200, { tasks: [], truncated: false });
+    const api = createApi("t", { fetch: fetchMock });
+
+    await withFetchCause("task", () => api.tasks("closed", 30));
+    await withFetchCause("task", async () => {
+      await api.tasks("closed", 30);
+      await api.tasks("closed", 30);
+    });
+    await withFetchCause("conv", () => api.send("#general", "hello", "key-1"));
+    await api.tasks("closed", 30);
+
+    expect(fetchMock.mock.calls.map(([, init]) => (init?.headers as Record<string, string> | undefined)?.["x-pier-cause"])).toEqual([
+      "task",
+      "task",
+      undefined,
+      undefined,
+      undefined,
+    ]);
   });
 
   it("sends a message with its idempotency key, and never forces it", async () => {

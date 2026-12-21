@@ -183,6 +183,11 @@ describe("the document of a diagram's frame", () => {
     expect(page.endsWith(`<script src="${SCRIPTS[0]}"></script><script src="${SCRIPTS[1]}"></script>`)).toBe(true);
   });
 
+  it("sets the frame scheme independently of the operating system", () => {
+    expect(frameDocument("graph TD", SCRIPTS, "dark")).toContain('<html class="dark">');
+    expect(frameDocument("graph TD", SCRIPTS, "light")).toContain("<html>");
+  });
+
   it("keeps a source that tries to end its block inside it", () => {
     const source = `flowchart LR\n  A["</script><script>alert(1)</script><!-- <script>"] --> B\n</SCRIPT ><img src=x onerror=alert(1)>`;
     const page = frameDocument(source, SCRIPTS);

@@ -60,6 +60,10 @@ function makeWake(
   };
 }
 
+function offline(handle: string, minutes: number, fields: Partial<QueuedWakeDto> = {}): QueuedWakeDto {
+  return makeWake({ agent_handle: handle, reason: "runner_offline", since: isoAgo(minutes), ...fields });
+}
+
 function makeLimit(overrides: Partial<CredentialLimitDto> = {}): CredentialLimitDto {
   return {
     runner_id: "runner-local",
@@ -241,6 +245,34 @@ describe("runsView priority and partitioning (T-167)", () => {
     expect(allHandles).toHaveLength(wakes.length);
   });
 
+  it("groups only offline waits on an identified machine, oldest first, even across runtimes (T-1382)", () => {
+    const queued = [
+      offline("second", 2, { runtime: "codex", conversation: null }),
+      offline("other", 8, { runner_id: "other-mini" }),
+      offline("first", 12),
+      offline("paused", 7, { reason: "runner_paused", paused_by: "owner" }),
+      offline("unnamed", 6, { runner_name: null }),
+      offline("missing", 5, { runner_name: null }),
+      offline("unknown", 4, { runner_id: null }),
+      offline("another", 3, { runner_id: null }),
+      offline("newer", 1, { reason: "future_reason" as QueuedWakeDto["reason"] }),
+      offline("retry", 9, { reason: "backoff", until: isoAhead(2) }),
+      offline("last", 0, { runner_id: "other-mini" }),
+    ];
+    const model = buildRunsPageModel({ runsResponse: { runs: [], queued }, nowMs: NOW_MS, formatAt: formatIso });
+
+    expect(model.offlineCount).toBe(8);
+    expect(model.offlineMachines.map(({ items }) => items.map(({ wake }) => wake.agent_handle))).toEqual([
+      ["first", "second"], ["other", "last"], ["unnamed"], ["missing"], ["unknown"], ["another"],
+    ]);
+    expect(model.offlineMachines[0]?.items[1]?.wake.conversation).toBeNull();
+    expect(model.blockedWakes.map(({ chipLabel }) => chipLabel)).toEqual([
+      "Retrying after a failure", "Machine paused", "Unknown reason",
+    ]);
+    expect(model.blockedWakes[1]?.reasonText).toContain("paused by an owner");
+    expect(model.slotWakes).toHaveLength(0);
+  });
+
   it("floats quiet and slow-starting Runs above healthy working Runs and folds idle Runs under 'idle'", () => {
     const earlyHealthy = makeRun({
       id: "aaaa0001-0000-4000-8000-000000000001",
@@ -338,7 +370,7 @@ describe("runsView priority and partitioning (T-167)", () => {
       nowMs: NOW_MS,
       formatAt: formatIso,
     });
-    expect(reviewOnly.headerAtWorkLabel).toBe("0 at work · 1 in discussions and reviews");
+    expect(reviewOnly.headerAtWorkLabel).toBe("0 at work · 1 in reviews");
     expect(reviewOnly.showEmptyState).toBe(false);
 
     const queueOnly = buildRunsPageModel({
@@ -351,7 +383,7 @@ describe("runsView priority and partitioning (T-167)", () => {
     });
     expect(queueOnly.headerAtWorkLabel).toBe("0 at work");
     expect(queueOnly.showEmptyState).toBe(false);
-    expect(queueOnly.blockedWakes[0]?.wake.conversation).toBeNull();
+    expect(queueOnly.offlineMachines[0]?.items[0]?.wake.conversation).toBeNull();
 
     const idleOnly = buildRunsPageModel({
       runsResponse: {

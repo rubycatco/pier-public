@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { InboxEntry, TaskDto, TaskStatus } from "@pier/shared/protocol";
 
-import { arrangeBoard, resolveBoardKeyTarget, stepBoardCard, type BoardColumn, type BoardColumnId } from "./board.ts";
+import { arrangeBoard, type BoardColumn, type BoardColumnId } from "./board.ts";
+import { resolveBoardKeyTarget, stepBoardCard } from "./boardKeys.ts";
 import {
   BOARD_BOOKMARKS_STORAGE_PREFIX,
   columnHolding,

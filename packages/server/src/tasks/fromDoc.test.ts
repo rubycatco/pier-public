@@ -60,6 +60,19 @@ async function make(caller: Caller, body: Record<string, unknown>) {
 }
 
 describe("a Task made from a Doc", () => {
+  it("returns the first Task on a retry without appending its number or announcing a change again", async () => {
+    const doc = await docIn(null, "Ship the build");
+    const body = { from_doc: { doc: doc.ref, quote: "Ship the build" }, idempotency_key: "from-passage" };
+    const first = await make(workspace.owner, body);
+    expect(first.status).toBe(201);
+    changedDocs.length = 0;
+    said.length = 0;
+    const second = await make(workspace.owner, body);
+    expect(second.body).toMatchObject({ replayed: true, task: { ref: first.body.task.ref } });
+    expect(await textOf(doc)).toBe(`Ship the build (${first.body.task.ref})`);
+    expect([changedDocs, said]).toEqual([[], []]);
+  });
+
   it("has the Doc's Home and outcome, and says it was made from it", async () => {
     const doc = await docIn(`#${workspace.channelName}`);
 

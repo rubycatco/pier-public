@@ -14,9 +14,15 @@
  *
  * This holds only for the refreshes made through it: a button that calls `invalidateQueries` itself may
  * still fetch beside them.
+ *
+ * Each fetch says why on the wire (T-1351): the cause each `refresh` was asked under, `batch` when refreshes under
+ * different causes match the same query. The fetch made once the one on its way has settled says `followup.<cause>`
+ * when all that asked for it meanwhile had that one cause, and `followup` when they had several or one not known.
  */
 
-import type { Query, QueryCache, QueryClient, QueryFilters } from "@tanstack/react-query";
+import { QueryCache, type Query, type QueryClient, type QueryFilters } from "@tanstack/react-query";
+import type { FetchCause, FirstFetchCause } from "@pier/shared/protocol";
+import { currentFetchCause, withFetchCause } from "../api/fetchCause.ts";
 
 export interface QueryRefresher {
   /**
@@ -50,17 +56,50 @@ function settled(cache: QueryCache, query: Query, inFlight: Promise<unknown> | u
 
 const only = (picked: ReadonlySet<Query>) => (query: Query) => picked.has(query);
 
+const startsReads = (cause: FetchCause | undefined): cause is FirstFetchCause =>
+  cause !== undefined && cause !== "batch" && !cause.startsWith("followup");
+
+/** A follow-up names the one cause all its askers had; several, or one not known, stay a plain `followup`. */
+function followUpCause(causes: ReadonlySet<FetchCause | undefined>): FetchCause {
+  const [cause] = causes;
+  return causes.size === 1 && startsReads(cause) ? `followup.${cause}` : "followup";
+}
+
+/** Queries a `refresh` asked for, and the cause it was asked under. */
+interface Asked {
+  readonly filters: QueryFilters;
+  readonly cause: FetchCause | undefined;
+}
+
+/**
+ * The query cache of the page: the query library's own refetches, when the browser comes back online and when the
+ * page comes into view, say so on the wire (T-1351).
+ */
+export class CausedQueryCache extends QueryCache {
+  override onFocus(): void {
+    withFetchCause("focus", () => super.onFocus());
+  }
+
+  override onOnline(): void {
+    withFetchCause("reconnect", () => super.onOnline());
+  }
+}
+
 export function createQueryRefresher(queries: QueryClient, options: QueryRefresherOptions = {}): QueryRefresher {
   const cache = queries.getQueryCache();
   const canFetch = (): boolean => options.canFetch?.() !== false;
-  /** Queries waiting for their fetch on its way to settle, to be fetched again then. */
-  const followUps = new Map<Query, Promise<void>>();
-  /** What the calls of the current turn asked for, fetched together once the turn is over. */
-  let round: { readonly filters: QueryFilters[]; readonly done: Promise<void> } | undefined;
+  /** Queries waiting for their fetch on its way to settle, to be fetched again then, and the causes that asked meanwhile. */
+  const followUps = new Map<Query, { readonly done: Promise<void>; readonly causes: Set<FetchCause | undefined> }>();
+  /** What the calls of the current turn asked for, and under which cause, fetched together once the turn is over. */
+  let round: { readonly asked: Asked[]; readonly done: Promise<void> } | undefined;
 
-  const followUp = (query: Query): Promise<void> => {
+  const followUp = (query: Query, causes: ReadonlySet<FetchCause | undefined>): Promise<void> => {
     const waiting = followUps.get(query);
-    if (waiting !== undefined) return waiting;
+    if (waiting !== undefined) {
+      for (const cause of causes) waiting.causes.add(cause);
+      return waiting.done;
+    }
+    const asked = new Set(causes);
     const inFlight = query.promise;
     const done = settled(cache, query, inFlight).then(async () => {
       followUps.delete(query);
@@ -72,35 +111,48 @@ export function createQueryRefresher(queries: QueryClient, options: QueryRefresh
         await queries.invalidateQueries({ predicate: picked, refetchType: "none" });
         return;
       }
-      await queries.invalidateQueries({ predicate: picked }, { cancelRefetch: false });
+      await withFetchCause(followUpCause(asked), () => queries.invalidateQueries({ predicate: picked }, { cancelRefetch: false }));
     });
-    followUps.set(query, done);
+    followUps.set(query, { done, causes: asked });
     return done;
   };
 
-  const run = async (filters: readonly QueryFilters[]): Promise<void> => {
-    const matched = new Set<Query>();
-    for (const each of filters) for (const query of cache.findAll(each)) matched.add(query);
-    const now = new Set<Query>();
-    for (const query of matched) {
-      if (followUps.has(query) || query.state.fetchStatus !== "idle") void followUp(query);
-      else now.add(query);
+  const run = async (asked: readonly Asked[]): Promise<void> => {
+    const matched = new Map<Query, Set<FetchCause | undefined>>();
+    for (const { filters, cause } of asked) {
+      for (const query of cache.findAll(filters)) {
+        const causes = matched.get(query) ?? new Set();
+        causes.add(cause);
+        matched.set(query, causes);
+      }
     }
-    if (now.size > 0) await queries.invalidateQueries({ predicate: only(now) });
+    const now = new Map<FetchCause | undefined, Set<Query>>();
+    for (const [query, causes] of matched) {
+      if (followUps.has(query) || query.state.fetchStatus !== "idle") {
+        void followUp(query, causes);
+        continue;
+      }
+      const cause = causes.size === 1 ? [...causes][0] : "batch";
+      const picked = now.get(cause) ?? new Set();
+      picked.add(query);
+      now.set(cause, picked);
+    }
+    await Promise.all([...now].map(([cause, picked]) => withFetchCause(cause, () => queries.invalidateQueries({ predicate: only(picked) }))));
   };
 
   return {
     refresh(...filters) {
       if (round === undefined) {
         // Whatever else is asked for in this turn joins in before anything is fetched.
-        const asked: QueryFilters[] = [];
+        const asked: Asked[] = [];
         const done = Promise.resolve().then(() => {
           round = undefined;
           return run(asked);
         });
-        round = { filters: asked, done };
+        round = { asked, done };
       }
-      round.filters.push(...filters);
+      const cause = currentFetchCause();
+      round.asked.push(...filters.map((each) => ({ filters: each, cause })));
       return round.done;
     },
   };

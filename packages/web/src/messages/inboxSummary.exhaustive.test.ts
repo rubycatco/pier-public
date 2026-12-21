@@ -343,7 +343,7 @@ describe("unread threads, the attention flag and the title count over every inbo
       const threadUnread = threads.unread >= 1;
       const attention = hasActivityAttention(inbox);
 
-      // Each row answers for its own group: `Board` follows `board.needs_me`, `Docs` follows `docs.needs_me`.
+      // The indicator respects the summary it is given. Board navigation supplies its decision count separately.
       for (const [waits, group] of [
         [boardWaits, inbox.board],
         [docsWaits, inbox.docs],

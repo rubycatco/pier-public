@@ -1,13 +1,12 @@
-import { HANDLE_PATTERN, TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
+import { TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
 
 import { splitHashQuery } from "./routeHash.ts";
 import {
+  COMPUTERS_HASH, MANAGE_HASH, hashForManageSection, managePane, type ManagePane,
   boardScope, hashForActivity, hashForBoard, hashForChannelTask, hashForTarget, placeFromHash, streamOf, threadOf, type Place,
 } from "./routes.ts";
 
 type Destination = Extract<Place, { kind: "doc" | "conversation" }>;
-
-export type ManagePane = { readonly kind: "computer" | "limits" | "agent"; readonly id: string };
 
 export interface PaneRoute {
   readonly manage?: ManagePane;
@@ -30,15 +29,6 @@ function withField(hash: string, name: string, value: string | undefined): strin
 export const managePaneHash = (base: string, kind: ManagePane["kind"], id: string): string =>
   withField(base, "pane", `${kind}:${id}`);
 
-function managePane(value: string | null): ManagePane | undefined {
-  if (!value) return undefined;
-  const [kind, id, extra] = value.split(":");
-  if (!id || extra !== undefined) return undefined;
-  if (kind === "agent" && HANDLE_PATTERN.test(id)) return { kind, id };
-  if ((kind === "computer" || kind === "limits") && UUID_PATTERN.test(id)) return { kind, id };
-  return undefined;
-}
-
 export const detailHash = (base: string, href: string): string => withField(base, "pane", href.slice(1));
 
 /** Only the workspace's own Doc and conversation routes are valid inside a pane. */
@@ -55,9 +45,12 @@ export function paneRoute(hash: string): PaneRoute {
   const { path, query } = splitHashQuery(hash);
   const params = new URLSearchParams(query);
   const place = placeFromHash(hash);
-  if (place?.kind === "manage") {
+  if (place?.kind === "manage" || place?.kind === "computers") {
     const manage = managePane(params.get("pane"));
-    return { base: withField(hash, "pane", undefined), open: Boolean(manage), detail: undefined, task: undefined, ...(manage && { manage }) };
+    // Old computer links close to Computers. Keep an explicit section when opening a pane from Agents.
+    const base = place.kind === "computers" && path === MANAGE_HASH ? COMPUTERS_HASH
+      : place.kind === "manage" && !place.section ? hashForManageSection("agents") : withField(hash, "pane", undefined);
+    return { base, open: Boolean(manage), detail: undefined, task: undefined, ...(manage && { manage }) };
   }
   const supported = place?.kind === "board" || place?.kind === "activity" || place?.kind === "conversation" ||
     place?.kind === "doc";
@@ -68,7 +61,7 @@ export function paneRoute(hash: string): PaneRoute {
     ? hashForTarget(streamOf(place.target))
     : task
       ? place?.kind === "board"
-        ? hashForBoard(undefined, boardScope(place), place.home)
+        ? hashForBoard(undefined, boardScope(place), place.home, place.decisions)
         // The Threads page's All stays All under a Task (T-1241).
         : place?.kind === "activity" ? hashForActivity(undefined, hash) : path
       : detail ? withField(hash, "pane", undefined) : hash;
@@ -79,8 +72,7 @@ export function paneRoute(hash: string): PaneRoute {
 }
 
 /**
- * Whether going from the page at `before` to the one at `after` stays on the same page, so the pane beside it keeps
- * how it was shown (side by side, floating or maximized): the same base, or the Threads page's Unread and All (T-1241).
+ * A maximized pane stays maximized on the same page, including between Unread and All on Threads (T-1241).
  */
 export function samePaneSource(before: string, after: string): boolean {
   if (before === after) return true;
@@ -91,7 +83,7 @@ export function samePaneSource(before: string, after: string): boolean {
 /** Keep the existing Task and thread links wherever the source page already understands them. */
 export function paneHref(base: string, href: string): string | undefined {
   const source = placeFromHash(base);
-  if (source?.kind === "manage") {
+  if (source?.kind === "manage" || source?.kind === "computers") {
     const panel = paneRoute(href).manage;
     return panel ? managePaneHash(base, panel.kind, panel.id) : undefined;
   }
@@ -100,7 +92,7 @@ export function paneHref(base: string, href: string): string | undefined {
   if (target.kind === "conversation") {
     const ref = target.target;
     if (TASK_REF_PATTERN.test(ref) && target.message === undefined) {
-      if (source.kind === "board") return hashForBoard(ref, boardScope(source), source.home);
+      if (source.kind === "board") return hashForBoard(ref, boardScope(source), source.home, source.decisions);
       if (source.kind === "activity") return hashForActivity(ref, base);
       if (source.kind === "conversation" && source.target.startsWith("#")) return hashForChannelTask(source.target, ref);
     }

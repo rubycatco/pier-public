@@ -7,7 +7,6 @@ import { createAgent, createChannel, serverCommand } from "../admin.ts";
 import type { Database } from "../db/client.ts";
 import { conversationMembers, conversations, messages } from "../db/schema.ts";
 import { createActor, createConversation, createPgliteDatabase, seedWorkspace, type Workspace } from "../db/testing.ts";
-import { clearPublicationPreflightCache, runPublicationPreflight } from "../docs/publicPreflight.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
 import { findNeeds } from "../runs/wake.ts";
@@ -195,21 +194,5 @@ describe("renaming a channel", () => {
     expect(joined.filter((member) => member.role !== "admin")).toHaveLength(2);
     // Out of the way of other tests.
     await database.db.update(conversations).set({ archivedAt: new Date() }).where(eq(conversations.id, general?.id ?? ""));
-  });
-
-  it("flags a private channel's old name in a public edition, as its name is", async () => {
-    const secret = await database.db.transaction((tx) => createConversation(tx, { kind: "private" }, [workspace.ownerId]));
-    expect((await rename(secret.name ?? "", fresh("hush"))).status).toBe(200);
-    clearPublicationPreflightCache();
-
-    const preflight = await runPublicationPreflight(database.db, {
-      actorId: workspace.ownerId,
-      title: "Notes",
-      content: `We talked about it in #${secret.name}.\n`,
-      byline: null,
-      sourceHomeKind: "channel",
-      coalesce: false,
-    });
-    expect(preflight.findings.some((finding) => finding.rule === "private_reference" && finding.excerpt === `#${secret.name}`)).toBe(true);
   });
 });

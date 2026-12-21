@@ -22,7 +22,7 @@ import type { FileStore } from "./attachments/store.ts";
 import { recordRunnerMachine, recordRuntimeModels } from "./admin.ts";
 import { databaseWebhookSecretStore, githubWebhookKeys } from "./github/webhookKeys.ts";
 import { createBackgroundRegistry } from "./background/backgroundRegistry.ts";
-import { loadRelease, type RuntimeRelease } from "./release.ts";
+import { createLiveReleases, hasTrackedRelease, loadRelease, type RuntimeRelease } from "./release.ts";
 import type { RunnerPackage } from "./http/runnerPackage.ts";
 import { startPushDelivery } from "./push/delivery.ts";
 import { createApp } from "./http/app.ts";
@@ -36,6 +36,8 @@ import { createPanels } from "./panels/service.ts";
 import { createRuntimeAccounts, type RuntimeAccounts } from "./runs/runtimeAccounts.ts";
 import { createRuntimeUsage } from "./runs/runtimeUsage.ts";
 import { startReleaseAnnouncement } from "./tasks/announceRelease.ts";
+import { publish, readDeployments, releaseRounds } from "./tasks/releaseWatch.ts";
+import { eachInTurn, repoPullRounds } from "./tasks/repoPulls.ts";
 import { startPrWatch } from "./tasks/prWatch.ts";
 import { createTaskPrs } from "./tasks/taskPrs.ts";
 import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "./wakes/wakes.ts";
@@ -139,6 +141,8 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
   let draining = false;
   const release = options.release ?? loadRelease();
   setDeployedCommit(release?.build.commit);
+  // What is live: this build, from its image, and other repositories' deployments, read with the PR watch (T-1305).
+  const liveReleases = createLiveReleases(release);
   const heartbeat = options.heartbeatMs === undefined ? {} : { heartbeatMs: options.heartbeatMs };
   const browsers = createWebHub({ db: options.db, ...heartbeat });
   const daemons = createDaemonHub({
@@ -148,7 +152,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes, frame.ended);
       if (frame.type === "bg:output") return background.answered(runnerId, frame);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
-      if (frame.type === "task:prs" || frame.type === "task:pr_watch") return taskPrs.answered(runnerId, frame);
+      if (frame.type === "task:prs" || frame.type === "task:pr_watch" || frame.type === "release:watch" || frame.type === "repo:pulls") return taskPrs.answered(runnerId, frame);
       if (frame.type === "task:review_material") return panels.materialAnswered(runnerId, frame);
       if (frame.type === "panel:event") {
         panels.eventReported(runnerId, frame).catch((error: unknown) => {
@@ -304,10 +308,29 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       if (wakes) orchestrator.taskChanged();
     },
     onOpenPrs: (taskId, prs) => panels.reviewOpenPrs(taskId, prs),
+    alsoEachRound: eachInTurn(
+      releaseRounds({
+        db: options.db,
+        taskPrs,
+        live: liveReleases,
+        own: hasTrackedRelease(release) ? release.repo.toLowerCase() : undefined,
+        now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
+        onWritten: (conversationId) => browsers.conversationUpdated(conversationId),
+        onTasksChanged: () => browsers.tasksChanged(),
+      }),
+      // The pull requests closed in the repositories channels follow (T-1344), whatever became of the reading above.
+      repoPullRounds({
+        db: options.db,
+        taskPrs,
+        now: options.orchestrator?.now ?? DEFAULT_ORCHESTRATOR_CONFIG.now,
+        onWritten: (conversationId) => browsers.conversationUpdated(conversationId),
+      }),
+    ),
     ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
   });
   const app = createApp({
     release,
+    liveReleases: liveReleases.current,
     db: options.db,
     isDraining: () => draining,
     // One limit on hops and one clock, for what the orchestrator wakes and for what the API lets an agent set.
@@ -345,7 +368,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     runLogs,
     taskPrs,
     sideQuestions: confirmedBefore(sideQuestions, ["ask"], primary?.confirm),
-    panels: confirmedBefore(panels, ["discuss", "reviewTask"], primary?.confirm),
+    panels: confirmedBefore(panels, ["reviewTask", "consult"], primary?.confirm),
     runtimeUsage: confirmedBefore(runtimeUsage, ["redeem"], primary?.confirm),
     runtimeAccounts: confirmedBefore(runtimeAccounts, ["switchTo"], primary?.confirm),
     runActivity,
@@ -400,6 +423,10 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
         release,
         onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
       });
+      // What was last read of other repositories, for the pages until the first round reads it again.
+      readDeployments(options.db)
+        .then((deployments) => publish(liveReleases, deployments))
+        .catch((error: unknown) => console.error("Reading what is live of other repositories failed:", error));
     },
     drain() {
       draining = true;

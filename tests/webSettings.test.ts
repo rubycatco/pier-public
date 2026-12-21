@@ -11,7 +11,9 @@ describeWeb("Owner settings", () => {
     try {
       const page = await context.newPage();
       await signIn(page);
-      await page.goto(`${server.url}/#/settings`, { waitUntil: "networkidle" });
+      await page.goto(`${server.url}/#/settings`);
+      await page.getByRole("heading", { name: "This device" }).waitFor();
+      await page.waitForLoadState("networkidle");
       await page.evaluate(() => localStorage.setItem("pier.theme", "letterpress"));
       const errors: string[] = [];
       page.on("pageerror", (error) => errors.push(error.message));
@@ -28,28 +30,30 @@ describeWeb("Owner settings", () => {
       await page.locator(".pixel-wordmark").waitFor();
       expect(await page.locator("html").getAttribute("data-theme")).toBe("pixel-pier");
       expect(await page.getByRole("radiogroup", { name: "Theme" }).count()).toBe(0);
-      const tint = (scheme: string) => page.locator(`meta[name="theme-color"][media="(prefers-color-scheme: ${scheme})"]`).getAttribute("content");
-      expect(await tint("light")).toBe("#f3f9fd");
-      expect(await tint("dark")).toBe("#0c1c30");
+      const tint = page.locator('meta[name="theme-color"]');
+      expect(await tint.getAttribute("content")).toBe("#f3f9fd");
       const background = () => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--sidebar').trim()");
       expect(await background()).toBe("#e5f3fb");
       await page.emulateMedia({ colorScheme: "dark" });
       await expect.poll(background).toBe("#0c1b31");
+      expect(await tint.getAttribute("content")).toBe("#0c1c30");
       expect(errors).toEqual([]);
     } finally {
       await context.close();
     }
   }, 45_000);
 
-  it("loads the Pixel Pier font after reconnecting from the offline draft screen", async ({
+  it("keeps the chosen scheme offline on a phone and loads the Pixel Pier font on reconnect", async ({
     web: { browser, server, signIn, workspace },
   }) => {
-    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+    const context = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, colorScheme: "light" });
     try {
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/settings`);
       await page.getByRole("heading", { name: "This device" }).waitFor();
+      await page.getByRole("group", { name: "Appearance" }).getByRole("button", { name: "Dark" }).click();
+      expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#0c1c30");
       await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
       await page.close();
 
@@ -57,6 +61,8 @@ describeWeb("Owner settings", () => {
       const draft = await context.newPage();
       await draft.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "domcontentloaded" });
       await draft.getByRole("button", { name: "Offline", exact: true }).waitFor();
+      expect(await draft.evaluate("getComputedStyle(document.body).colorScheme")).toBe("dark");
+      expect(await draft.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#0c1c30");
       const fontStatus = () => draft.evaluate(
         "document.fonts.ready.then(() => [...document.fonts].find(font => font.family === 'Inter')?.status)",
       );
@@ -95,7 +101,7 @@ describeWeb("Owner settings", () => {
       page.on("console", (message) => {
         if (message.type() === "error" || message.type() === "warning") errors.push(message.text());
       });
-      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).click();
+      await page.locator('nav[aria-label="Workspace tools"]').getByRole("link", { name: "Settings" }).click();
       await page.getByRole("heading", { name: "Settings" }).waitFor();
       expect(page.url()).toBe(`${server.url}/#/settings`);
       expect(await page.title()).toContain("Pier");
@@ -140,7 +146,7 @@ describeWeb("Owner settings", () => {
     }
   }, 45_000);
 
-  it("opens each existing Manage section, including an empty schedule, from a phone", async ({
+  it("opens Computers and the Manage sections from a phone", async ({
     web: { browser, signIn },
   }) => {
     const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
@@ -154,7 +160,8 @@ describeWeb("Owner settings", () => {
         await links.getByRole("link", { name: new RegExp(`^${link}`) }).click();
         const target = page.locator(`#manage-${section}`);
         await target.waitFor();
-        await expect.poll(() => page.evaluate("document.activeElement.id")).toBe(`manage-${section}`);
+        if (section === "computers") expect(new URL(page.url()).hash).toBe("#/computers");
+        else await expect.poll(() => page.evaluate("document.activeElement.id")).toBe(`manage-${section}`);
         if (section === "channels") await page.locator("#manage-channels-body").waitFor();
         if (section === "repeating-wakes") expect(await target.textContent()).toContain("No repeating wakes");
         await page.goBack();

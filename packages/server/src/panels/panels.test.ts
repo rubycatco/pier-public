@@ -6,6 +6,7 @@ import {
   PANEL_LIMITS,
   PANEL_RUN_FEATURE,
   type PanelStartFrame,
+  type PanelSubjectDto,
   type PanelStopFrame,
   type PrStatusDto,
   type RuntimeCatalogDto,
@@ -18,12 +19,10 @@ import { panelStartFrameSchema, REVIEW_OUTPUT_JSON_SCHEMA } from "@pier/shared/c
 import { generateToken, hashToken } from "../auth/tokens.ts";
 import type { Database } from "../db/client.ts";
 import {
-  actors,
   credentialLimits,
   messages,
   panelRuns,
   panels,
-  readStates,
   runners,
   runs,
   taskWorkspaces,
@@ -48,7 +47,9 @@ import { watchOnce } from "../tasks/prWatch.ts";
 import type { TaskPrs } from "../tasks/taskPrs.ts";
 import { getConversationUsage, getConversationUsageSummary } from "../usage/conversationUsage.ts";
 import { getWorkspaceUsage, HEADLESS_PANELS_SERIES_KEY } from "../usage/workspaceUsage.ts";
-import { clipMaterial, composeReviewPrompt, REVIEW_SYSTEM_PROMPT } from "./materials.ts";
+import { appendMessage } from "../messages/appendMessage.ts";
+import { BY_SERVER } from "../messages/byServer.ts";
+import { clipMaterial, composeReviewPrompt, PANEL_CONCLUSION_KEY, REVIEW_SYSTEM_PROMPT } from "./materials.ts";
 import { createPanels, type Panels } from "./service.ts";
 
 const BOTH_ISOLATED: Record<string, RuntimeCatalogDto> = {
@@ -241,193 +242,123 @@ async function addTaskWorkspace(
   });
 }
 
-describe("pier discuss blind multi-model panels", () => {
-  it("runs blind parallel models on an existing channel message with zero watcher wakes, zero bot thread follows, scoped guide/refs, and #637 URL disclosure", async () => {
-    // Have the workspace's agent watch the channel AND be mentioned in the root message so auto-follow would normally subscribe it.
-    await api.watch(workspace.owner, `#${workspace.channelName}`, true, workspace.agent.handle);
+/** A panel written straight into the database, as one from before an upgrade may be, with one run per runtime. */
+async function insertPanel(
+  values: {
+    readonly kind: "discuss" | "consult";
+    readonly status: "running" | "completed";
+    readonly conversationId: string;
+    readonly subject: PanelSubjectDto;
+  },
+  models: readonly { readonly runtime: "claude" | "codex"; readonly position?: string; readonly flipCondition?: string; readonly body?: string }[],
+): Promise<{ readonly panelId: string; readonly runIds: string[] }> {
+  const ended = values.status === "running" ? null : clock.now;
+  const [panel] = await database.db
+    .insert(panels)
+    .values({
+      kind: values.kind,
+      status: values.status,
+      conversationId: values.conversationId,
+      requestedBy: workspace.ownerId,
+      subjectKind: values.subject.kind,
+      subject: values.subject,
+      createdAt: clock.now,
+      deadlineAt: new Date(clock.now.getTime() + PANEL_LIMITS.runtimeTimeoutMs),
+      settledAt: ended,
+    })
+    .returning({ id: panels.id });
+  const rows = await database.db
+    .insert(panelRuns)
+    .values(
+      models.map((run, ordinal) => ({
+        panelId: panel!.id,
+        runnerId: workspace.runnerId,
+        ordinal,
+        runtime: run.runtime,
+        model: run.runtime === "claude" ? "claude-opus-5-5" : "gpt-6.2-astra",
+        status: values.status,
+        position: run.position ?? null,
+        flipCondition: run.flipCondition ?? null,
+        body: run.body ?? null,
+        startedAt: clock.now,
+        endedAt: ended,
+      })),
+    )
+    .returning({ id: panelRuns.id });
+  return { panelId: panel!.id, runIds: rows.map((row) => row.id) };
+}
 
-    // Bind a channel guide Doc and create a second private channel whose Doc must NOT leak into the public channel's panel.
-    const guideDoc = (
-      await api.createDoc(workspace.owner, {
-        title: "Channel norms",
-        home: `#${workspace.channelName}`,
-        content: "Always state concrete trade-offs.",
-      })
-    ).body.doc;
-    await api.setGuide(workspace.owner, workspace.channelName, guideDoc.ref);
-
-    const secretMember = await database.db.transaction((tx) => createActor(tx, "human"));
-    const secretChannel = await database.db.transaction((tx) =>
-      createConversation(tx, { kind: "private", name: "secret-room" }, [workspace.ownerId, secretMember.id]),
-    );
-    const secretDoc = (
-      await api.createDoc(workspace.owner, {
-        title: "Top secret roadmap",
-        home: `#${secretChannel.name}`,
-        content: "CLASSIFIED_PRIVATE_CONTENT",
-      })
-    ).body.doc;
-
-    const sent = await api.send(
-      workspace.owner,
-      `#${workspace.channelName}`,
-      `Evaluate https://github.com/makecindy/cindy alongside ${secretDoc.ref} for @${workspace.agent.handle}`,
-    );
-    expect(sent.status).toBe(201);
-    const target = `#${workspace.channelName}:${sent.body.message.conv_seq}`;
-
-    const started = await api.discuss(workspace.owner, target, { idempotency_key: "idem-discuss-1" });
-    expect(started.status).toBe(202);
-    expect(started.body.panel.status).toBe("running");
-    expect(started.body.panel.subject).toMatchObject({
-      kind: "message",
-      source_target: target,
-      guide: { doc: guideDoc.ref, version: 1 },
-      unfetched_urls: ["https://github.com/makecindy/cindy"],
+describe("retired pier discuss (T-1397)", () => {
+  it("answers its route with 404, and still shows a discussion's card and panel from before", async () => {
+    const asked = (await api.send(workspace.owner, `#${workspace.channelName}`, "Ship now or wait?")).body.message;
+    const target = `#${workspace.channelName}:${asked.conv_seq}`;
+    const retired = await api.call<unknown>(workspace.owner.token, "POST", `/api/conversations/${encodeURIComponent(target)}/discuss`, {
+      body: {},
     });
+    expect([retired.status, retired.error?.code]).toEqual([404, "NOT_FOUND"]);
+    expect(await database.db.select({ id: panels.id }).from(panels)).toEqual([]);
 
-    // Idempotent replay with the same key returns 200 and the exact same panel without dispatching again.
-    const replayed = await api.discuss(workspace.owner, target, { idempotency_key: "idem-discuss-1" });
-    expect(replayed.status).toBe(200);
-    expect(replayed.body).toMatchObject({ replayed: true, panel: { id: started.body.panel.id } });
-    expect(startedFrames).toHaveLength(2);
-
-    // Verify both models received identical bounded materials: guide included, URL marked NOT fetched, private Doc excluded!
-    for (const { frame } of startedFrames) {
-      expect(frame.prompt).toContain("Always state concrete trade-offs.");
-      expect(frame.prompt).toContain("External URLs NOT fetched");
-      expect(frame.prompt).toContain("https://github.com/makecindy/cindy");
-      expect(frame.prompt).not.toContain("CLASSIFIED_PRIVATE_CONTENT");
-    }
-
-    // Zero bots follow the newly created Thread, even though `@agent` was mentioned in the root message!
-    const threadId = started.body.panel.conversation.id;
-    const threadFollowers = await database.db
-      .select({ actorId: readStates.actorId, kind: actors.kind, following: readStates.following })
-      .from(readStates)
-      .innerJoin(actors, eq(actors.id, readStates.actorId))
-      .where(and(eq(readStates.targetKind, "conv"), eq(readStates.targetId, threadId), eq(readStates.following, true)));
-    expect(threadFollowers.filter((f) => f.kind === "agent")).toEqual([]);
-    expect(threadFollowers.map((f) => f.actorId)).toEqual([workspace.ownerId]);
-
-    // First model finishes: panel stays running (blind, single settlement).
-    await panelsSvc.answered(workspace.runnerId, {
-      type: "panel:answer",
-      panel_run_id: startedFrames[0]!.frame.panel_run_id,
-      outcome: "completed",
-      model: "claude-opus-5-5",
-      output: JSON.stringify({
-        position: "Keep identity-free panels",
-        flip_condition: "If sub-second multi-turn chat is required",
-        body: "Avoids bot-to-bot chatter and hop exhaustion.",
-      }),
-      usage: SAMPLE_USAGE,
-    });
-    expect((await api.panel(workspace.owner, started.body.panel.id)).body.panel.status).toBe("running");
-
-    // Second model finishes: server settles once into one by_server event card in the Thread.
-    await panelsSvc.answered(workspace.runnerId, {
-      type: "panel:answer",
-      panel_run_id: startedFrames[1]!.frame.panel_run_id,
-      outcome: "completed",
-      model: "gpt-6.2-astra",
-      output: JSON.stringify({
-        position: "Use one-shot panels with explicit provenance",
-        flip_condition: "If models need interactive shell debugging",
-        body: "Blind parallel answers prevent anchoring.",
-      }),
-      usage: SAMPLE_USAGE,
-    });
-
-    const settled = (await api.panel(workspace.owner, started.body.panel.id)).body.panel;
-    expect(settled.status).toBe("completed");
-    expect(settled.message_seq).toBe(1);
-
-    const threadRead = await api.read(workspace.owner, target);
-    expect(threadRead.body.messages).toHaveLength(1);
-    const card = threadRead.body.messages[0]!;
-    expect(card.kind).toBe("event");
-    expect(card.by_server).toBe(true);
-    expect(card.content).toContain("Not fetched: https://github.com/makecindy/cindy");
-    expect(card.panel).toMatchObject({
-      panel_id: started.body.panel.id,
-      kind: "discuss",
-      status: "completed",
-    });
-    expect(card.panel?.models.map((m) => [m.runtime, m.model, m.status])).toEqual([
-      ["claude", "claude-opus-5-5", "completed"],
-      ["codex", "gpt-6.2-astra", "completed"],
+    // A discussion that settled before the retirement: its rows, and the card settling wrote in the thread.
+    const reply = (await api.send(workspace.owner, target, "Weigh both sides.")).body.message;
+    const thread = (await api.read(workspace.owner, target)).body.conversation;
+    const subject: PanelSubjectDto = { kind: "message", source_target: target, source_seq: asked.conv_seq };
+    const { panelId, runIds } = await insertPanel({ kind: "discuss", status: "completed", conversationId: thread.id, subject }, [
+      { runtime: "claude", position: "Wait for the review.", flipCondition: "A dry run passes.", body: "The migration rewrites two tables." },
+      { runtime: "codex", position: "Ship now.", flipCondition: "Any write fails.", body: "The change is small." },
     ]);
-
-    // The settled card wakes zero agents!
-    expect(await actuallyWokenAgents(card.id)).toEqual([]);
+    const shown = (await api.panel(workspace.owner, panelId)).body.panel;
+    expect([shown.kind, shown.status, shown.subject]).toEqual(["discuss", "completed", subject]);
+    expect(shown.models.map((run) => [run.runtime, run.position, run.flip_condition])).toEqual([
+      ["claude", "Wait for the review.", "A dry run passes."],
+      ["codex", "Ship now.", "Any write fails."],
+    ]);
+    const conclusion = { panel_id: panelId, kind: "discuss" as const, trigger: "manual" as const, status: "completed" as const, subject, summary: "claude: Wait for the review. · codex: Ship now.", models: shown.models };
+    await database.db.transaction((tx) =>
+      appendMessage(tx, {
+        conversationId: thread.id,
+        senderId: workspace.ownerId,
+        kind: "event",
+        content: `TL;DR: ${conclusion.summary}`,
+        metadata: { ...BY_SERVER, [PANEL_CONCLUSION_KEY]: conclusion },
+        countsUnread: true,
+        breaksFreshness: false,
+      }),
+    );
+    const card = (await api.read(workspace.owner, target)).body.messages.find((message) => message.conv_seq > reply.conv_seq);
+    expect(card?.panel).toMatchObject({ panel_id: panelId, kind: "discuss", status: "completed" });
+    expect(card?.panel?.models.map((run) => [run.id, run.position])).toEqual([
+      [runIds[0], "Wait for the review."],
+      [runIds[1], "Ship now."],
+    ]);
   });
 
-  it("marks an unsupported runtime explicitly unavailable while settling the remaining runtime, and cancels without posting if the channel is archived mid-flight", async () => {
-    await database.db
-      .update(runners)
-      .set({ runtimeModels: CLAUDE_ONLY_ISOLATED })
-      .where(eq(runners.id, workspace.runnerId));
+  it("cancels a discussion still running from before the retirement, stopping its runs and writing no card", async () => {
+    const asked = (await api.send(workspace.owner, `#${workspace.channelName}`, "Still discussing?")).body.message;
+    const target = `#${workspace.channelName}:${asked.conv_seq}`;
+    expect((await api.send(workspace.owner, target, "Reply")).status).toBe(201);
+    const thread = (await api.read(workspace.owner, target)).body.conversation;
+    const { panelId, runIds } = await insertPanel(
+      { kind: "discuss", status: "running", conversationId: thread.id, subject: { kind: "message", source_target: target, source_seq: asked.conv_seq } },
+      [{ runtime: "claude" }, { runtime: "codex" }],
+    );
 
-    const m1 = (await api.send(workspace.owner, `#${workspace.channelName}`, "First topic")).body.message;
-    const p1 = (await api.discuss(workspace.owner, `#${workspace.channelName}:${m1.conv_seq}`)).body.panel;
-    expect(startedFrames).toHaveLength(1);
-    expect(p1.models).toEqual([
-      expect.objectContaining({ runtime: "claude", status: "running" }),
-      expect.objectContaining({
-        runtime: "codex",
-        status: "unavailable",
-        reason: expect.stringContaining("Codex 0.177.0 or later"),
-      }),
-    ]);
-
+    // One model answers: the other still runs, so nothing settles yet.
     await panelsSvc.answered(workspace.runnerId, {
       type: "panel:answer",
-      panel_run_id: startedFrames[0]!.frame.panel_run_id,
+      panel_run_id: runIds[0]!,
       outcome: "completed",
       model: "claude-opus-5-5",
-      output: JSON.stringify({ position: "Proceed", flip_condition: "None", body: "Solo answer." }),
+      output: JSON.stringify({ position: "Wait.", flip_condition: "None.", body: "Late answer." }),
     });
-    expect((await api.panel(workspace.owner, p1.id)).body.panel.status).toBe("completed");
+    expect((await api.panel(workspace.owner, panelId)).body.panel.status).toBe("running");
 
-    // Start a second discuss panel, and also post a third message without any Thread yet, then archive the channel.
-    startedFrames = [];
-    const m2 = (await api.send(workspace.owner, `#${workspace.channelName}`, "Topic before archive")).body.message;
-    const m3NoThread = (await api.send(workspace.owner, `#${workspace.channelName}`, "Untouched message before archive")).body.message;
-    const p2 = (await api.discuss(workspace.owner, `#${workspace.channelName}:${m2.conv_seq}`)).body.panel;
-    expect(startedFrames).toHaveLength(1);
-
-    const archived = await api.archiveChannel(workspace.owner, workspace.channelId);
-    expect(archived.status).toBe(200);
-    expect(stoppedFrames).toContainEqual({
-      runnerId: workspace.runnerId,
-      frame: { type: "panel:stop", panel_run_id: startedFrames[0]!.frame.panel_run_id, reason: "ended" },
-    });
-
-    // Attempting to start a discuss panel on `m3NoThread` (which had no Thread yet) by immutable channel UUID target is refused with 409 CONVERSATION_ARCHIVED!
-    const afterArchiveCount = startedFrames.length;
-    const refusedAfterArchive = await api.discuss(workspace.owner, `${workspace.channelId}:${m3NoThread.conv_seq}`);
-    expect(refusedAfterArchive.status).toBe(409);
-    expect(refusedAfterArchive.error?.code).toBe("CONVERSATION_ARCHIVED");
-    expect(startedFrames).toHaveLength(afterArchiveCount);
-
-    // Late answer arriving after archive only records usage and never posts a card in the archived thread.
-    await panelsSvc.answered(workspace.runnerId, {
-      type: "panel:answer",
-      panel_run_id: startedFrames[0]!.frame.panel_run_id,
-      outcome: "completed",
-      model: "claude-opus-5-5",
-      output: JSON.stringify({ position: "Late", flip_condition: "Never", body: "Should not post." }),
-      usage: SAMPLE_USAGE,
-    });
-    const [p2Row] = await database.db.select().from(panels).where(eq(panels.id, p2.id));
-    expect(p2Row?.status).toBe("canceled");
-    expect(p2Row?.settledMessageId).toBeNull();
-    const threadMessages = await database.db
-      .select()
-      .from(messages)
-      .where(eq(messages.conversationId, p2.conversation.id));
-    expect(threadMessages).toHaveLength(0);
+    // Past its deadline the sweep ends it: canceled, the other run stopped, and no card in the thread.
+    clock.now = new Date(clock.now.getTime() + PANEL_LIMITS.runtimeTimeoutMs + 1_000);
+    await panelsSvc.sweep();
+    expect((await api.panel(workspace.owner, panelId)).body.panel.status).toBe("canceled");
+    expect(stoppedFrames).toEqual([{ runnerId: workspace.runnerId, frame: { type: "panel:stop", panel_run_id: runIds[1], reason: "ended" } }]);
+    const inThread = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.conversationId, thread.id));
+    expect(inThread.filter((message) => Object.hasOwn(message.metadata, PANEL_CONCLUSION_KEY))).toEqual([]);
   });
 });
 
@@ -528,13 +459,22 @@ describe("pier task review bare defaults, permissions, and heterogeneous model s
     const privateChannel = await database.db.transaction((tx) =>
       createConversation(tx, { kind: "private", name: "exec-only" }, [workspace.ownerId]),
     );
-    const msg = (await api.send(workspace.owner, `#${privateChannel.name}`, "Private architecture question")).body.message;
-    const panel = (await api.discuss(workspace.owner, `#${privateChannel.name}:${msg.conv_seq}`)).body.panel;
-    const panelRunId = panel.models[0]!.id;
+    const advisor = { id: "00000000-0000-4000-8000-000000000001", name: "opus", runtime: "claude" as const, model: null, effort: null };
+    const { panelId, runIds } = await insertPanel(
+      {
+        kind: "consult",
+        status: "running",
+        conversationId: privateChannel.id,
+        subject: { kind: "question", channel: `#${privateChannel.name}`, question: "Private architecture question", advisors: [advisor] },
+      },
+      [{ runtime: "claude" }],
+    );
+    const panelRunId = runIds[0]!;
 
     expect((await api.runLogs(workspace.owner, panelRunId)).status).toBe(200);
     expect((await api.runLogs(adminAgent, panelRunId)).status).toBe(404);
-    expect((await api.panel(adminAgent, panel.id)).status).toBe(404);
+    expect((await api.panel(workspace.owner, panelId)).status).toBe(200);
+    expect((await api.panel(adminAgent, panelId)).status).toBe(404);
     // GET /api/runs redacts private conversation details for non-members.
     const seenByAdmin = (await api.runs(adminAgent)).body.panels ?? [];
     expect(seenByAdmin.find((p) => p.id === panelRunId)?.conversation).toBeNull();
@@ -1123,14 +1063,28 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
   });
 
   it("applies credential-limit side effects only once per live slot and processes reconnected panel:answer before runner:ready", async () => {
-    const sentMsg = (await api.send(workspace.owner, `#${workspace.channelName}`, "Check reconnect replay.")).body.message;
-    const target = `#${workspace.channelName}:${sentMsg.conv_seq}`;
     const credKey = credentialKeyOf(workspace.runnerId, "claude");
     const policy = { limitBackoffBaseMs: 60_000, limitBackoffMaxMs: 3_600_000 };
 
-    const started = (await api.discuss(workspace.owner, target)).body.panel;
-    const claudeFrame = startedFrames.find((f) => f.frame.runtime === "claude")!;
-    const codexFrame = startedFrames.find((f) => f.frame.runtime === "codex")!;
+    // Two plan reviews in flight at once: a Codex assignee's runs on Claude, a Claude assignee's on Codex.
+    const codexAgent = await database.db.transaction((tx) =>
+      createActor(tx, "agent", { defaultRunnerId: workspace.runnerId, runtime: "codex" }),
+    );
+    const reviewFor = async (assignee: string, title: string) => {
+      const task = (await api.createTask(workspace.owner, { title, assignee })).body.task;
+      const plan = (await api.send(workspace.owner, task.ref, "Plan v1")).body.message;
+      return (await api.reviewTask(workspace.owner, task.ref, { plan: `${task.ref}:${plan.conv_seq}` })).body.panel;
+    };
+    const startReviews = async (topic: string) => ({
+      claudePanel: await reviewFor(codexAgent.handle, `${topic}, reviewed by Claude`),
+      codexPanel: await reviewFor(workspace.agent.handle, `${topic}, reviewed by Codex`),
+    });
+    const reviewOutput = JSON.stringify({ verdict: "pass", summary: "Looks good.", body: "No issues.", prior_findings: [], new_findings: [] });
+
+    const { claudePanel, codexPanel } = await startReviews("Check reconnect replay");
+    const claudeFrame = startedFrames.find((f) => f.frame.panel_id === claudePanel.id)!;
+    const codexFrame = startedFrames.find((f) => f.frame.panel_id === codexPanel.id)!;
+    expect([claudeFrame.frame.runtime, codexFrame.frame.runtime]).toEqual(["claude", "codex"]);
 
     // Another Run on Claude hits a quota wait while this panel slot is already in flight; Claude's first completion clears it.
     await database.db.transaction((tx) =>
@@ -1149,11 +1103,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
       panel_run_id: claudeFrame.frame.panel_run_id,
       outcome: "completed" as const,
       model: "claude-opus-5-5",
-      output: JSON.stringify({
-        position: "Proceed.",
-        flip_condition: "If quota replay clears limits.",
-        body: "First answer.",
-      }),
+      output: reviewOutput,
     };
     const codexQuotaFailed = {
       type: "panel:answer" as const,
@@ -1170,10 +1120,10 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
       panelsSvc.ready(workspace.runnerId, [PANEL_RUN_FEATURE], []),
     ]);
 
-    const settled = (await api.panel(workspace.owner, started.id)).body.panel;
-    expect(settled.status).toBe("completed");
-    expect(settled.models.find((r) => r.runtime === "claude")?.status).toBe("completed");
-    expect(settled.models.find((r) => r.runtime === "codex")?.reason).toBe("Codex usage limit reached");
+    const claudeSettled = (await api.panel(workspace.owner, claudePanel.id)).body.panel;
+    expect([claudeSettled.status, claudeSettled.models[0]?.status]).toEqual(["completed", "completed"]);
+    const codexSettled = (await api.panel(workspace.owner, codexPanel.id)).body.panel;
+    expect([codexSettled.status, codexSettled.models[0]?.reason]).toEqual(["failed", "Codex usage limit reached"]);
 
     // Claude's initial completion cleared its old quota wait; Codex's initial quota failure recorded one.
     expect(await database.db.select().from(credentialLimits).where(eq(credentialLimits.credentialKey, credKey))).toHaveLength(0);
@@ -1241,10 +1191,9 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
     // record an old-account quota failure onto the new account!
     await database.db.transaction((tx) => clearLimit(tx, credKey));
     startedFrames = [];
-    const sent2 = (await api.send(workspace.owner, `#${workspace.channelName}`, "Check account switch.")).body.message;
-    const pSwitch = (await api.discuss(workspace.owner, `#${workspace.channelName}:${sent2.conv_seq}`)).body.panel;
-    const claudeSwitchedFrame = startedFrames.find((f) => f.frame.runtime === "claude")!;
-    const codexSwitchedFrame = startedFrames.find((f) => f.frame.runtime === "codex")!;
+    const switched = await startReviews("Check account switch");
+    const claudeSwitchedFrame = startedFrames.find((f) => f.frame.panel_id === switched.claudePanel.id)!;
+    const codexSwitchedFrame = startedFrames.find((f) => f.frame.panel_id === switched.codexPanel.id)!;
 
     await database.db.transaction((tx) =>
       recordLimit(
@@ -1261,7 +1210,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
       outcome: "completed",
       account_switched: true,
       model: "claude-opus-5-5",
-      output: JSON.stringify({ position: "Old account", flip_condition: "None", body: "Finished on old account." }),
+      output: reviewOutput,
     });
     await panelsSvc.answered(workspace.runnerId, {
       type: "panel:answer",
@@ -1272,7 +1221,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
       reason: "Old codex account hit quota",
     });
 
-    expect((await api.panel(workspace.owner, pSwitch.id)).body.panel.status).toBe("completed");
+    expect((await api.panel(workspace.owner, switched.claudePanel.id)).body.panel.status).toBe("completed");
     expect(
       (await database.db.select().from(credentialLimits).where(eq(credentialLimits.credentialKey, credKey)))[0]?.reason,
     ).toBe("New account quota wait");

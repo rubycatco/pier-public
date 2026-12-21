@@ -63,31 +63,31 @@ describe("a done Task's merged pull requests", () => {
       tone: "neutral",
     });
 
-    // All on this server.
+    // All live.
     expect(mergedPrsChip([pr(113, { deployed: true }), pr(117, { deployed: true })])).toEqual({
-      text: "#113 +1 · On this server",
-      title: "Merged: rubycatco/pier#113 (on this server), rubycatco/pier#117 (on this server)",
+      text: "#113 +1 · Live",
+      title: "Merged: rubycatco/pier#113 (live), rubycatco/pier#117 (live)",
       tone: "neutral",
     });
 
-    // All unlisted in this build.
+    // None live yet.
     expect(mergedPrsChip([pr(118, { deployed: false })])).toEqual({
-      text: "#118 · Not listed in this build",
-      title: "Merged: rubycatco/pier#118 (not listed in this build)",
+      text: "#118 · Not live yet",
+      title: "Merged: rubycatco/pier#118 (not live yet)",
       tone: "sea",
     });
 
     // Partial deployment: one listed, one not yet.
     expect(mergedPrsChip([pr(114, { deployed: true }), pr(119, { deployed: false })])).toEqual({
-      text: "#114 +1 · 1 not listed in this build",
-      title: "Merged: rubycatco/pier#114 (on this server), rubycatco/pier#119 (not listed in this build)",
+      text: "#114 +1 · 1 not live yet",
+      title: "Merged: rubycatco/pier#114 (live), rubycatco/pier#119 (not live yet)",
       tone: "sea",
     });
 
-    // Mixed "on this server" + external-repo unknown PR: never stamps "On this server" onto the whole group.
+    // Mixed live + external-repo unknown PR: never stamps "Live" onto the whole group.
     expect(mergedPrsChip([pr(7, { repo: "botiverse/oar" }), pr(117, { deployed: true })])).toEqual({
       text: "#7 +1",
-      title: "Merged: botiverse/oar#7, rubycatco/pier#117 (on this server)",
+      title: "Merged: botiverse/oar#7, rubycatco/pier#117 (live)",
       tone: "neutral",
     });
 
@@ -113,7 +113,7 @@ describe("a done Task's merged pull requests", () => {
       items: [{ name: "#117", note: "" }],
     });
     expect(describeTaskMergedPrs([pr(113, { deployed: true }), pr(117, { deployed: true })])).toMatchObject({
-      sharedStatus: "On this server",
+      sharedStatus: "Live",
       items: [
         { name: "#113", note: "" },
         { name: "#117", note: "" },
@@ -122,15 +122,15 @@ describe("a done Task's merged pull requests", () => {
     expect(describeTaskMergedPrs([pr(114, { deployed: true }), pr(119, { deployed: false })])).toMatchObject({
       sharedStatus: null,
       items: [
-        { name: "#114", note: " (on this server)" },
-        { name: "#119", note: " (not listed in this build)" },
+        { name: "#114", note: " (live)" },
+        { name: "#119", note: " (not live yet)" },
       ],
     });
     expect(describeTaskMergedPrs([pr(7, { repo: "botiverse/oar" }), pr(117, { deployed: true })])).toMatchObject({
       sharedStatus: null,
       items: [
         { name: "botiverse/oar#7", note: "" },
-        { name: "rubycatco/pier#117", note: " (on this server)" },
+        { name: "rubycatco/pier#117", note: " (live)" },
       ],
     });
   });
@@ -155,8 +155,8 @@ describe("a done Task's merged pull requests", () => {
       count: 1,
       capped: false,
       badge: "1",
-      sidebarNote: "1 Task PR not listed in this build",
-      sentence: "1 merged Task pull request is not listed in this server build.",
+      sidebarNote: "1 Task PR not live yet",
+      sentence: "1 merged Task pull request is not live yet.",
     });
 
     // Truncated query marks the count as a lower bound.
@@ -170,8 +170,8 @@ describe("a done Task's merged pull requests", () => {
       count: 2,
       capped: true,
       badge: "2+",
-      sidebarNote: "2+ Task PRs not listed in this build",
-      sentence: "At least 2 merged Task pull requests are not listed in this server build.",
+      sidebarNote: "2+ Task PRs not live yet",
+      sentence: "At least 2 merged Task pull requests are not live yet.",
     });
   });
 });

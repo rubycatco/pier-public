@@ -421,6 +421,34 @@
       "when": 1797663947228,
       "tag": "0059_obligations_recall",
       "breakpoints": true
+    },
+    {
+      "idx": 60,
+      "version": "7",
+      "when": 1797702185510,
+      "tag": "0060_release_deployments",
+      "breakpoints": true
+    },
+    {
+      "idx": 61,
+      "version": "7",
+      "when": 1797706445012,
+      "tag": "0061_channel_github_repos",
+      "breakpoints": true
+    },
+    {
+      "idx": 62,
+      "version": "7",
+      "when": 1797752727662,
+      "tag": "0062_retire_doc_publications",
+      "breakpoints": true
+    },
+    {
+      "idx": 63,
+      "version": "7",
+      "when": 1797770835387,
+      "tag": "0063_consult_advisors",
+      "breakpoints": true
     }
   ]
 }

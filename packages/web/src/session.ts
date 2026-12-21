@@ -32,25 +32,26 @@ interface StoredSessionActor {
   readonly actor: SessionActorHint;
 }
 
-const safeGet = (storage: TokenStorage, key: string): string | undefined => {
+// Some browsers throw on reading window.localStorage itself. Resolve it inside each guard.
+const safeGet = (storage: TokenStorage | undefined, key: string): string | undefined => {
   try {
-    return storage.getItem(key) ?? undefined;
+    return (storage ?? localStorage).getItem(key) ?? undefined;
   } catch {
     return undefined;
   }
 };
 
-const safeSet = (storage: TokenStorage, key: string, value: string): void => {
+const safeSet = (storage: TokenStorage | undefined, key: string, value: string): void => {
   try {
-    storage.setItem(key, value);
+    (storage ?? localStorage).setItem(key, value);
   } catch {
     // Storage unavailable or full.
   }
 };
 
-const safeRemove = (storage: TokenStorage, key: string): void => {
+const safeRemove = (storage: TokenStorage | undefined, key: string): void => {
   try {
-    storage.removeItem(key);
+    (storage ?? localStorage).removeItem(key);
   } catch {
     // Storage unavailable.
   }
@@ -96,13 +97,13 @@ function parseStoredSessionActor(raw: string | undefined): StoredSessionActor | 
   }
 }
 
-export const loadToken = (storage: TokenStorage = localStorage): string | undefined => safeGet(storage, TOKEN_KEY);
+export const loadToken = (storage?: TokenStorage): string | undefined => safeGet(storage, TOKEN_KEY);
 
-export const clearToken = (storage: TokenStorage = localStorage): void => safeRemove(storage, TOKEN_KEY);
+export const clearToken = (storage?: TokenStorage): void => safeRemove(storage, TOKEN_KEY);
 
-export const loadSessionKey = (storage: TokenStorage = localStorage): string | undefined => safeGet(storage, SESSION_KEY);
+export const loadSessionKey = (storage?: TokenStorage): string | undefined => safeGet(storage, SESSION_KEY);
 
-export function saveSessionKey(key: string, storage: TokenStorage = localStorage): void {
+export function saveSessionKey(key: string, storage?: TokenStorage): void {
   const existing = parseStoredSessionActor(safeGet(storage, SESSION_ACTOR_KEY));
   if (existing !== undefined && existing.sessionKey !== key) {
     safeRemove(storage, SESSION_ACTOR_KEY);
@@ -110,7 +111,7 @@ export function saveSessionKey(key: string, storage: TokenStorage = localStorage
   safeSet(storage, SESSION_KEY, key);
 }
 
-export function clearSessionKey(storage: TokenStorage = localStorage): void {
+export function clearSessionKey(storage?: TokenStorage): void {
   safeRemove(storage, SESSION_KEY);
   safeRemove(storage, SESSION_ACTOR_KEY);
 }
@@ -119,7 +120,7 @@ export function clearSessionKey(storage: TokenStorage = localStorage): void {
  * Records the minimal identity fields of a verified `/api/me` or `/auth/login`
  * response, strictly bound to the active `pier.sessionKey`.
  */
-export function saveSessionActor(actor: MeResponse["actor"], storage: TokenStorage = localStorage): void {
+export function saveSessionActor(actor: MeResponse["actor"], storage?: TokenStorage): void {
   const sessionKey = loadSessionKey(storage);
   if (sessionKey === undefined || sessionKey === "") {
     safeRemove(storage, SESSION_ACTOR_KEY);
@@ -143,7 +144,7 @@ export function saveSessionActor(actor: MeResponse["actor"], storage: TokenStora
  * signed in again on this device (the key changed and its hint names `actorId`). Signing out, or another person
  * signing in, ends it.
  */
-export function stillSignedIn(sessionKey: string, actorId: string | undefined, storage: TokenStorage = localStorage): boolean {
+export function stillSignedIn(sessionKey: string, actorId: string | undefined, storage?: TokenStorage): boolean {
   const current = loadSessionKey(storage);
   if (current === sessionKey) return true;
   return current !== undefined && actorId !== undefined && loadSessionActor(storage)?.id === actorId;
@@ -153,7 +154,7 @@ export function stillSignedIn(sessionKey: string, actorId: string | undefined, s
  * Returns the cached actor hint only when `pier.sessionKey` is still present
  * and matches the session key under which the hint was stored.
  */
-export function loadSessionActor(storage: TokenStorage = localStorage): SessionActorHint | undefined {
+export function loadSessionActor(storage?: TokenStorage): SessionActorHint | undefined {
   const sessionKey = loadSessionKey(storage);
   if (sessionKey === undefined || sessionKey === "") return undefined;
   const stored = parseStoredSessionActor(safeGet(storage, SESSION_ACTOR_KEY));

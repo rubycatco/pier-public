@@ -66,7 +66,12 @@ describeWeb("Board Review in WebKit (T-1236)", () => {
         });
         await signIn(page);
         await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
-        await page.getByRole("group", { name: "Board view" }).getByRole("button", { name: "Review" }).click();
+        const review = page.getByRole("group", { name: "Board view" }).getByRole("button", { name: "Review" });
+        if (mobile) {
+          await page.getByRole("button", { name: "More Board actions" }).click();
+          await page.getByRole("menuitem", { name: "Review" }).click();
+        } else await review.click();
+        await expect.poll(() => review.getAttribute("aria-pressed")).toBe("true");
         await page.locator("[data-board-review]").waitFor();
 
         // GTD's steps head the lists, each list saying its GTD name.
@@ -106,7 +111,7 @@ describeWeb("Board Review in WebKit (T-1236)", () => {
           await expect.poll(() => message.inputValue().catch(() => "")).toBe(`@${agent} `);
 
           // Side by side, the review stays in reach beside the Task; a cancel confirmed in the line cancels with its reason.
-          await pane.getByRole("button", { name: "Show side by side" }).click();
+          expect(await pane.getAttribute("data-side-pane")).toBe("docked");
           await droppedLine.getByRole("button", { name: "Drop" }).click();
           await expect.poll(() => inView(page, confirm)).toBe(true);
           await droppedLine.getByRole("textbox").fill("Print is rare.");

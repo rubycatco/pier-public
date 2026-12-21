@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useMemo, useRef, useState, type FormEvent } from "react";
+import { useCallback, useMemo, useRef, useState, type FormEvent, type ReactNode } from "react";
 import {
   HANDLE_PATTERN,
   type CredentialLimitDto,
@@ -14,33 +14,40 @@ import {
   DOWNLOADS_FOLDER,
   installScriptCommand,
 } from "../manage/cliInstall.ts";
-import { MANAGE_HASH } from "../routes.ts";
-import { ALERT, CHIP, FIELD, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { COMPUTERS_HASH, navigateHash } from "../routes.ts";
+import { ALERT, BackLink, CHIP, FIELD, HEADER, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
-import { FORM_CARD, LABEL, NAME_RULE, NOTE, SectionHead, useRefresh } from "./ManageShared.tsx";
+import { FORM_CARD, LABEL, NAME_RULE, NOTE, useRefresh } from "./ManageShared.tsx";
 import { ComputerCards } from "./ComputerCard.tsx";
+import { usePane } from "./PaneContext.ts";
+import { sidePaneMainClass } from "./SidePane.tsx";
+import { useKeepScroll } from "./useKeepScroll.ts";
 
 export function Computers({
+  notice,
   pairCode,
   runnersQuery,
-  managedAgents,
+  agents,
   runs,
   queued,
   limits,
   nowMs,
   onFilterAgentsByComputer,
 }: {
+  readonly notice: ReactNode;
   readonly pairCode: string | undefined;
   readonly runnersQuery: ReturnType<typeof useRunners>;
-  readonly managedAgents: readonly ManagedAgentDto[] | undefined;
+  readonly agents: readonly ManagedAgentDto[] | undefined;
   readonly runs: readonly RunDto[] | undefined;
   readonly queued: readonly QueuedWakeDto[];
   readonly limits: readonly CredentialLimitDto[];
   readonly nowMs: number;
   onFilterAgentsByComputer(runnerId: string): void;
 }) {
+  const { open } = usePane();
+  const keepScroll = useKeepScroll(open);
   const [adding, setAdding] = useState(pairCode !== undefined);
   const addButtonRef = useRef<HTMLButtonElement>(null);
   const runnersList = runnersQuery.data?.runners;
@@ -56,16 +63,12 @@ export function Computers({
   }, []);
 
   return (
-    <section
-      className="computers"
-      id="manage-computers"
-      aria-labelledby="manage-computers-heading"
-    >
-      <SectionHead
-        id="manage-computers-heading"
-        title="Computers"
-        count={runnersList?.length}
-        summary={
+    <div ref={keepScroll} className={`@container min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>
+      <header className={HEADER}>
+        <BackLink />
+        <h1 className={PAGE_TITLE} id="computers-heading">Computers</h1>
+        {runnersList && <span className={`${CHIP} font-mono tabular-nums ${TONE.neutral}`}>{runnersList.length}</span>}
+        {
           // Each card says how many are at work there; the heading adds only what the cards do not sum up.
           (sectionSummary.alertNotes.length > 0 || sectionSummary.waitingNote !== null) && (
             <span
@@ -82,46 +85,50 @@ export function Computers({
             </span>
           )
         }
-        action={
+        <div className="ml-auto">
           <button
             ref={addButtonRef}
             type="button"
             aria-expanded={adding}
             aria-label="Add a computer"
             className={adding ? PRESSED_BUTTON : OUTLINE_BUTTON}
-            onClick={() => setAdding((open) => !open)}
+            onClick={() => setAdding((wasAdding) => !wasAdding)}
           >
             <span>Add<span className="@max-[350px]:hidden"> a computer</span></span>
           </button>
-        }
-      />
-
-      {adding && <AddComputer initialCode={pairCode ?? ""} onDone={closeAdd} />}
-
-      {runnersList === undefined ? (
-        <p className="mt-2.5 text-sm text-ink-500">
-          {runnersQuery.error === null ? "Loading…" : messageOf(runnersQuery.error)}
-        </p>
-      ) : runnersList.length === 0 ? (
-        <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
-          <p className="text-sm text-ink-500 dark:text-ink-400">
-            No computers are paired yet. Each runs the Pier daemon as you, with your logins. Add a computer shows how
-            to install it on one and pair it.
-          </p>
         </div>
-      ) : (
-        <ComputerCards
-          runners={runnersList}
-          usage={runnersQuery.data?.usage ?? []}
-          agents={managedAgents}
-          runs={runs}
-          queued={queued}
-          limits={limits}
-          nowMs={nowMs}
-          onFilterAgentsByComputer={onFilterAgentsByComputer}
-        />
-      )}
-    </section>
+      </header>
+      {notice}
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <section className="computers mx-auto w-full max-w-5xl px-3 pb-4 @md:px-5 @md:pt-1.5" id="manage-computers" aria-labelledby="computers-heading">
+          {adding && <AddComputer initialCode={pairCode ?? ""} onDone={closeAdd} />}
+
+          {runnersList === undefined ? (
+            <p className="mt-2.5 text-sm text-ink-500">
+              {runnersQuery.error === null ? "Loading…" : messageOf(runnersQuery.error)}
+            </p>
+          ) : runnersList.length === 0 ? (
+            <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
+              <p className="text-sm text-ink-500 dark:text-ink-400">
+                No computers are paired yet. Each runs the Pier daemon as you, with your logins. Add a computer shows how
+                to install it on one and pair it.
+              </p>
+            </div>
+          ) : (
+            <ComputerCards
+              runners={runnersList}
+              usage={runnersQuery.data?.usage ?? []}
+              agents={agents}
+              runs={runs}
+              queued={queued}
+              limits={limits}
+              nowMs={nowMs}
+              onFilterAgentsByComputer={onFilterAgentsByComputer}
+            />
+          )}
+        </section>
+      </div>
+    </div>
   );
 }
 
@@ -145,12 +152,13 @@ function AddComputer({ initialCode, onDone }: { readonly initialCode: string; on
 
   const approve = (event: FormEvent): void => {
     event.preventDefault();
+    const submittedFrom = location.hash;
     setBusy(true);
     setProblem(undefined);
     api.approvePairing(code, chosenName).then(
       () => {
         refresh();
-        if (location.hash !== MANAGE_HASH) history.replaceState(null, "", MANAGE_HASH);
+        if (initialCode && location.hash === submittedFrom) navigateHash(COMPUTERS_HASH, "replace");
         onDone();
       },
       (error: unknown) => {

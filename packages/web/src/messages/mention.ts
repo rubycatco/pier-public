@@ -15,7 +15,7 @@ import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
 
-import { MENTION_ALL, type ActorDto, type ChannelsResponse, type MentionableActorDto } from "@pier/shared/protocol";
+import { MENTION_ALL, type ActorDto, type ChannelsResponse, type MentionableActorDto, type RunnerDto } from "@pier/shared/protocol";
 
 import { endBareAddresses } from "./autolinkEnd.ts";
 
@@ -206,6 +206,11 @@ export interface MentionChannelInfo {
   /** Channel target with `#`, such as `#dev`. */
   readonly target: string;
   readonly kind: "channel" | "private";
+}
+
+/** Only a disconnected computer says an agent is offline. An idle agent or a computer refusing work may be online. */
+export function offlineAgents(runners: readonly Pick<RunnerDto, "agents" | "online">[] | undefined): ReadonlySet<string> {
+  return new Set(runners?.flatMap((runner) => runner.online === false ? runner.agents : []));
 }
 
 export interface MentionRowBadge {

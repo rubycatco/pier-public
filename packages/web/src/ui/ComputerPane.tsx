@@ -11,7 +11,7 @@ import { describeComputerMachine } from "../manage/computerMachine.ts";
 import { agentChanges, comparisonRows, computerAttention } from "../manage/computerSummary.ts";
 import { summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
-import { hashForConversation, isPlainLeftClick } from "../routes.ts";
+import { hashForConversation, isPlainLeftClick, placeFromHash } from "../routes.ts";
 import {
   buildComputerRuntimeSlots,
   describeTaskSlotsCap,
@@ -61,6 +61,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
   const { base, manage, close, maximized, setMaximized } = usePane();
   const actors = useActors().data?.actors;
   if (!manage) return null;
+  const backLabel = placeFromHash(base)?.kind === "computers" ? "Back to Computers" : "Back to Manage";
   const shell = { maximized, onClose: close, onToggleMaximize: () => setMaximized((value) => !value) };
   if (manage.kind === "agent") {
     return (
@@ -68,7 +69,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
         key={manage.id}
         handle={manage.id}
         actor={actors?.find((actor) => actor.handle === manage.id)}
-        manageHref={base}
+        origin={{ href: base, label: backLabel }}
         {...shell}
       />
     );
@@ -82,7 +83,7 @@ export function ComputerPane({ runnersQuery, onFilter, ...work }: Work & {
       title={name}
       ariaLabel={limits ? `Account limits on ${name}` : `Details of ${name}`}
       backHref={base}
-      backLabel="Back to Manage"
+      backLabel={backLabel}
       closeLabel="Close computer panel"
       maximizeLabel="Maximize computer panel"
       restoreLabel="Restore computer panel width"

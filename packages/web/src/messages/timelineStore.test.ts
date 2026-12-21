@@ -670,6 +670,21 @@ describe("what the server announces", () => {
     expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
   });
 
+  it("refreshes only the Doc still waiting for its first discussion message", async () => {
+    const { api } = serverWith({});
+    const queries = await opened(api);
+    const key = ["docs", "one", "D-1"];
+    const stale = () => queries.getQueryState(key)?.isInvalidated;
+    queries.setQueryData(key, { doc: { conversation_id: "one" }, has_discussion: false });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "two" });
+    expect(stale()).toBe(false);
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "one" });
+    expect(stale()).toBe(true);
+    queries.setQueryData(key, { doc: { conversation_id: "one" }, has_discussion: true });
+    await applyChange(api, queries, { type: "conv:updated", conversation_id: "one" });
+    expect(stale()).toBe(false);
+  });
+
   it("invalidates just the changed phone preview, by channel id or the id behind a DM handle", async () => {
     const { api } = serverWith({});
     const queries = await opened(api);

@@ -25,7 +25,7 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       const requests = page.locator('[data-desk-section="requests"]');
       const rows = requests.getByRole("listitem");
       await rows.nth(6).waitFor();
-      expect(await requests.getByRole("heading").innerText()).toMatch(/Waiting on you\s*7/);
+      expect(await requests.getByRole("heading").innerText()).toMatch(/Decisions\s*7/);
       const last = (await rows.last().boundingBox())!;
       expect(last.y + last.height).toBeLessThanOrEqual(803);
 

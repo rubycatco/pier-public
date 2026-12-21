@@ -98,45 +98,39 @@ describeWeb("Desktop sidebar", () => {
     }
   }, 60_000);
 
-  it("keeps the chat clear of a Task as the sidebar moves, including in a split", async ({ web }) => {
-    const { api, browser, server, signIn, workspace } = web;
+  it("keeps a Task panel in view as the sidebar moves, including in a split", async ({ web }) => {
+    const { api, browser, server, signIn } = web;
     const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Test the new sidebar" });
     const context = await browser.newContext({ viewport: { width: 1366, height: 768 }, serviceWorkers: "block" });
     try {
       const page = await context.newPage();
       await signIn(page);
-      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
-      await page.locator("main [data-keep-chat]").click();
       await page.goto(`${server.url}/#/board?task=${task.ref}`);
       const resize = page.getByRole("separator", { name: "Resize sidebar" });
       const panel = page.locator("[data-side-pane]");
-      const chat = page.locator("[data-kept-chat]");
-      await chat.waitFor();
       await panel.waitFor();
-      const gap = async () => {
-        const chatBox = await chat.boundingBox();
+      const panelFits = async () => {
+        const sidebar = await page.getByRole("navigation", { name: "Conversations" }).boundingBox();
         const side = await panel.boundingBox();
-        return chatBox && side ? Math.round(side.x - chatBox.x - chatBox.width) : null;
+        return sidebar && side && side.x >= sidebar.x + sidebar.width && side.x + side.width <= page.viewportSize()!.width;
       };
-      await expect.poll(gap).toBe(16);
+      await expect.poll(panelFits).toBe(true);
       await resize.hover();
       await page.mouse.down();
       await page.mouse.move(450, 300, { steps: 5 });
       await page.mouse.up();
       await expect.poll(() => resize.getAttribute("aria-valuenow")).toBe("400");
-      await expect.poll(gap).toBe(16);
+      await expect.poll(panelFits).toBe(true);
       await resize.press("Enter");
       await expect.poll(() => resize.getAttribute("aria-valuenow")).toBe("288");
-      await expect.poll(gap).toBe(16);
+      await expect.poll(panelFits).toBe(true);
       await page.setViewportSize({ width: 1024, height: 768 });
-      await expect.poll(gap).toBe(16);
-      await expect.poll(async () => (await chat.boundingBox())?.x).toBeGreaterThan(256);
+      await expect.poll(panelFits).toBe(true);
       await panel.getByRole("button", { name: "Show side by side" }).click();
       await expect.poll(() => panel.getAttribute("data-side-pane")).toBe("docked");
       await resize.press("ArrowRight");
       await expect.poll(() => resize.getAttribute("aria-valuenow")).toBe("264");
-      await expect.poll(gap).toBe(16);
-      await expect.poll(async () => (await chat.boundingBox())?.x).toBeGreaterThan(264);
+      await expect.poll(panelFits).toBe(true);
     } finally {
       await context.close();
     }

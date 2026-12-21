@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { DraftStorage } from "../messages/drafts.ts";
 import { SESSION_KEY } from "../session.ts";
+import { newDraft } from "./newTask.ts";
 import {
   activeDecisionFor,
   BOARD_VIEW_FOR_NOT_IN_BUILD,
@@ -26,6 +27,21 @@ function createMemoryStorage(): DraftStorage {
 }
 
 describe("Task form drafts across sidebar card switches", () => {
+  it("keeps private creation drafts in memory until sign-out, even when another Task note is saved", () => {
+    const storage = createMemoryStorage();
+    const settings = { actorId: "actor-1", sessionKey: "sk-1", storage };
+    storage.setItem(SESSION_KEY, settings.sessionKey);
+    const store = createTaskFormDraftStore(settings);
+    const draft = newDraft({ kind: "global", home: null }, "retry");
+    store.creating.set("source", { ...draft, brief: "Private text" });
+    store.writeNote("T-1", "Another note", null);
+    expect(storage.getItem(taskFormDraftStorageKey(settings.actorId))).not.toContain("Private text");
+    expect(createTaskFormDraftStore(settings).creating.size).toBe(0);
+    expect(store.creating.get("source")?.brief).toBe("Private text");
+    store.dispose();
+    expect(store.creating.size).toBe(0);
+  });
+
   it("isolates decision notes and closing conclusions per Task reference (case-insensitive)", () => {
     const store = createTaskFormDraftStore();
     store.chooseDecision("t-12", "approve", "evt-1");
@@ -122,11 +138,11 @@ describe("Task form drafts across sidebar card switches", () => {
 describe("board view state across card switches and full-page round-trips", () => {
   it("preserves filters and per-column scroll positions until sign-out", () => {
     const view = createBoardViewStore();
-    view.update({ assignee: "@max", home: "#dev", focus: "waiting_on_me" });
+    view.update({ assignee: "@max", home: "#dev", focus: "review" });
     view.setColumnScroll("waiting", 180);
     view.setColumnScroll("in_progress", 95);
 
-    expect(view.get()).toEqual({ focus: "waiting_on_me", assignee: "@max", home: "#dev" });
+    expect(view.get()).toEqual({ focus: "review", assignee: "@max", home: "#dev" });
     expect(view.getColumnScroll("waiting")).toBe(180);
     expect(view.getColumnScroll("in_progress")).toBe(95);
     expect(view.getColumnScroll("todo")).toBe(0);

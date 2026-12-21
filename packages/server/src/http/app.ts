@@ -36,12 +36,6 @@ import { requireOwnOrigin, requireOwnPageRead, serveWebLogin } from "../auth/web
 import { actorOfSession } from "../auth/webSessions.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { ApiError, PairingNotFoundError } from "../errors.ts";
-import {
-  isPublicPreviewPath,
-  publicPreviewErrorResponse,
-  servePublicPreviews,
-  type PublicPreviewOptions,
-} from "../docs/publicPreview.ts";
 import { servePushSettings } from "../push/routes.ts";
 import { search } from "../search/search.ts";
 import type { MemoryRoot } from "../memory/sharedMemory.ts";
@@ -50,7 +44,7 @@ import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
 import type { TaskChange } from "../tasks/updateTask.ts";
 import { DEFAULT_WAKE_LIMITS, type WakeLimits } from "../wakes/wakes.ts";
-import type { RuntimeRelease } from "../release.ts";
+import { liveReleasesOf, type LiveReleases, type RuntimeRelease } from "../release.ts";
 import { serveActors } from "./actorRoutes.ts";
 import { serveAgents } from "./agentRoutes.ts";
 import { apiV1 } from "./apiV1.ts";
@@ -80,12 +74,14 @@ import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { errorBody, jsonBody, valid, type Env } from "./requestHelpers.ts";
 import { leadershipLostIn } from "../ha/writeFence.ts";
-import { serveWebPage } from "./webPage.ts";
+import { serveRobotsTxt, serveWebPage } from "./webPage.ts";
 import { serveGithubSetup, serveGithubWebhook, type GithubWebhookDependencies } from "./githubRoutes.ts";
 
 export interface AppDependencies {
   readonly db: DbPool;
   readonly release?: RuntimeRelease | undefined;
+  /** What is live, the server's own build and other repositories' deployments (release.ts); by default `release` alone. */
+  readonly liveReleases?: (() => LiveReleases) | undefined;
   readonly runnerPackage?: RunnerPackage | undefined;
   /** True once the process has been asked to stop; readiness then fails. */
   readonly isDraining: () => boolean;
@@ -165,13 +161,12 @@ export interface AppDependencies {
   readonly mcpUpstream?: McpUpstream | undefined;
   /** Which secret GitHub's deliveries are checked with, and what a signed one rings (githubRoutes.ts). Without it there are no such routes. */
   readonly githubWebhook?: GithubWebhookDependencies | undefined;
-  /** Optional overrides for Doc public preview preflight (used in tests). */
-  readonly publicPreviewOptions?: PublicPreviewOptions | undefined;
 }
 
 export function createApp({
   db,
   release,
+  liveReleases = () => liveReleasesOf(release),
   isDraining,
   onMessageSent,
   onTaskChanged,
@@ -210,7 +205,6 @@ export function createApp({
   mcp = NO_MCP_CONNECTIONS,
   mcpUpstream = httpMcpUpstream(),
   runnerPackage,
-  publicPreviewOptions,
   githubWebhook,
 }: AppDependencies): Hono<Env> {
   const app = new Hono<Env>();
@@ -243,7 +237,7 @@ export function createApp({
     return c.json({ status: "ready" });
   });
 
-  servePublicPreviews(app, { db });
+  serveRobotsTxt(app);
   const signInLimits = serveWebLogin(app, { db, twoFactorKey });
   serveRunnerPackage(app, db, runnerPackage);
   serveInstallScript(app, runnerPackage);
@@ -317,10 +311,10 @@ export function createApp({
   servePanels(app, { db, panels });
   serveWakes(app, { db, wakeLimits, now, onMessageSent });
   app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
-  serveRefs(app, { db, release });
+  serveRefs(app, { db, liveReleases });
 
   serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
-  serveTasks(app, { db, now, release, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, publicPreviewOptions, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
+  serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
@@ -329,7 +323,7 @@ export function createApp({
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
-  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy });
+  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, notWokenBy });
 
   const attachmentFiles = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
   if (attachmentFiles !== undefined) serveAttachments(app, { db, store: attachmentFiles });
@@ -350,7 +344,6 @@ export function createApp({
     // One line for the request (slowOperations.ts): the error's class, PG's codes and Pier's frames, never its message,
     // which can carry a query's parameters and so what people wrote.
     noteFailure(error);
-    if (isPublicPreviewPath(c.req.path)) return publicPreviewErrorResponse(c.req.method);
     return c.json(errorBody("INTERNAL", "The server failed to handle the request."), 500);
   });
 

@@ -44,7 +44,7 @@ import type { DbPool } from "../db/client.ts";
 import { conversations, docs, messages, tasks } from "../db/schema.ts";
 import { findDocs } from "../docs/docView.ts";
 import { ConversationNotFoundError, DocNotFoundError, InvalidRequestError, TaskNotFoundError } from "../errors.ts";
-import type { RuntimeRelease } from "../release.ts";
+import type { LiveReleases } from "../release.ts";
 import { writtenForms } from "../refs/refs.ts";
 import { findTasks, namedBy } from "../tasks/taskView.ts";
 import {
@@ -180,7 +180,7 @@ export async function getLinks(
   db: DbPool,
   reader: Actor,
   centerText: string,
-  { release }: { readonly release?: RuntimeRelease | undefined } = {},
+  { releases }: { readonly releases?: LiveReleases | undefined } = {},
 ): Promise<LinksResponse> {
   const center = centerText.trim();
   const graph = new Graph();
@@ -241,7 +241,7 @@ export async function getLinks(
   }
 
   linkOutcomes(graph);
-  addPrs(graph, release);
+  addPrs(graph, releases);
   await addReports(db, reader, graph);
   return graph.response(centerId);
 }
@@ -551,11 +551,11 @@ function linkOutcomes(graph: Graph): void {
   }
 }
 
-/** Each Task's pull requests, the merged ones said on this server or not when the release can tell. */
-function addPrs(graph: Graph, release: RuntimeRelease | undefined): void {
+/** Each Task's pull requests, the merged ones said live or not where that is known. */
+function addPrs(graph: Graph, releases: LiveReleases | undefined): void {
   for (const task of graph.tasks.values()) {
     const node = graph.nodes.get(task.ref);
-    if (node?.kind === "task") graph.nodes.set(task.ref, { ...node, prs: prsOf(task, release) });
+    if (node?.kind === "task") graph.nodes.set(task.ref, { ...node, prs: prsOf(task, releases) });
   }
 }
 

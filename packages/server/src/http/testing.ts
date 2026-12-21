@@ -15,17 +15,18 @@ import {
   type WorkspaceUsageResponse,
   type ApiErrorResponse,
   type ChannelGuideResponse,
+  type ChannelAdvisorInput,
+  type ChannelAdvisorsResponse,
+  type ChannelReposResponse,
+  type ConsultRequestBody,
   type ChannelsResponse,
   type DocContentResponse,
   type DocCommentChangeResponse,
   type DocCommentResponse,
   type DocCommentsResponse,
   type DocConflictDetails,
-  type DocPublicationStateResponse,
   type LoginResponse,
   type PublishDocReviewResponse,
-  type PublicationDraftChangedDetails,
-  type PublicationPreflightRefusalDetails,
   type UnreadDocCommentsDetails,
   type DocEditRefusedDetails,
   type DocSettledDetails,
@@ -51,11 +52,9 @@ import {
   type LinksResponse,
   type TaskTrendsResponse,
   type TaskResponse,
-  type TaskWaitingActionReviewResponse,
   type ThreadsResponse,
   type TasksResponse,
   type ArchiveChannelResponse,
-  type DiscussRequestBody,
   type PanelResponse,
   type TaskReviewRequestBody,
   type WakeResponse,
@@ -91,11 +90,12 @@ export interface WebSessionCaller {
   readonly origin?: string;
 }
 
-export type PublicationCaller = Caller | WebSessionCaller;
+/** An API token, or a browser sign-in. */
+type AnyCaller = Caller | WebSessionCaller;
 
 const DEFAULT_WEB_HOST = "127.0.0.1:3000";
 
-function authOf(caller: PublicationCaller): { readonly bearer: string | undefined; readonly headers: Record<string, string> } {
+function authOf(caller: AnyCaller): { readonly bearer: string | undefined; readonly headers: Record<string, string> } {
   if ("cookie" in caller) {
     const host = caller.host ?? DEFAULT_WEB_HOST;
     return {
@@ -114,8 +114,8 @@ function authOf(caller: PublicationCaller): { readonly bearer: string | undefine
   };
 }
 
-const credentials = (caller: PublicationCaller): Record<string, string> => authOf(caller).headers;
-const bearerOf = (caller: PublicationCaller): string | undefined => authOf(caller).bearer;
+const credentials = (caller: AnyCaller): Record<string, string> => authOf(caller).headers;
+const bearerOf = (caller: AnyCaller): string | undefined => authOf(caller).bearer;
 
 const messagesPath = (target: string): string => `/api/conversations/${encodeURIComponent(target)}/messages`;
 
@@ -170,7 +170,7 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<AgentDetailsResponse>(caller.token, "GET", `/api/agents/${encodeURIComponent(handle)}`, { headers: credentials(caller) }),
     agentUsage: (caller: Caller, handle: string, query = "") =>
       call<AgentUsageResponse>(caller.token, "GET", `/api/agents/${encodeURIComponent(handle)}/usage${query}`, { headers: credentials(caller) }),
-    workspaceUsage: (caller: PublicationCaller, query = "") =>
+    workspaceUsage: (caller: AnyCaller, query = "") =>
       call<WorkspaceUsageResponse>(bearerOf(caller), "GET", `/api/usage${query}`, { headers: credentials(caller) }),
     markRead: (caller: Caller, target: string, body: unknown) =>
       call<MarkReadResponse>(caller.token, "POST", `/api/conversations/${encodeURIComponent(target)}/read`, {
@@ -186,10 +186,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         headers: credentials(caller),
       }),
     /** `approve` or `decline`. */
-    decideTask: (caller: PublicationCaller, reference: string, verb: "approve" | "decline", body: unknown = {}) =>
+    decideTask: (caller: AnyCaller, reference: string, verb: "approve" | "decline", body: unknown = {}) =>
       call<TaskResponse>(bearerOf(caller), "POST", `/api/tasks/${reference}/${verb}`, { body, headers: credentials(caller) }),
-    taskWaitingAction: (caller: PublicationCaller, reference: string) =>
-      call<TaskWaitingActionReviewResponse>(bearerOf(caller), "GET", `/api/tasks/${reference}/waiting-action`, { headers: credentials(caller) }),
     answerTask: (caller: Caller, reference: string, body: unknown, seen?: { upToSeq: number; messageIds?: readonly string[] }) =>
       call<TaskResponse & Partial<Pick<UnseenMessagesResponse, "unseen">>>(caller.token, "POST", `/api/tasks/${reference}/answer`, {
         body,
@@ -208,7 +206,7 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     links: (caller: Caller, center: string) =>
       call<LinksResponse>(caller.token, "GET", `/api/links?center=${encodeURIComponent(center)}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?since=…`. */
-    taskTrends: (caller: PublicationCaller, query: string) =>
+    taskTrends: (caller: AnyCaller, query: string) =>
       call<TaskTrendsResponse>(bearerOf(caller), "GET", `/api/tasks/day/trends${query}`, { headers: credentials(caller) }),
     /** `query` is a raw query string such as `?ready=true`. */
     tasks: (caller: Caller, query = "") =>
@@ -218,7 +216,7 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     doc: (caller: Caller, reference: string) =>
       call<DocContentResponse>(caller.token, "GET", `/api/docs/${reference}`, { headers: credentials(caller) }),
     /** `version` is the raw value of `?version=`. */
-    docVersion: (caller: PublicationCaller, reference: string, version: string) =>
+    docVersion: (caller: AnyCaller, reference: string, version: string) =>
       call<DocContentResponse>(bearerOf(caller), "GET", `/api/docs/${reference}?version=${version}`, { headers: credentials(caller) }),
     docs: (caller: Caller, query = "") => call<DocsResponse>(caller.token, "GET", `/api/docs${query}`, { headers: credentials(caller) }),
     /** A refusal of every edit carries the Doc as it is. */
@@ -241,7 +239,7 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<DocCommentsResponse>(caller.token, "GET", `/api/docs/${reference}/comments${query}`, {
         headers: { ...credentials(caller), ...headers },
       }),
-    commentChange: (caller: PublicationCaller, reference: string, number: number) =>
+    commentChange: (caller: AnyCaller, reference: string, number: number) =>
       call<DocCommentChangeResponse>(bearerOf(caller), "GET", `/api/docs/${reference}/comments/${number}/change`, {
         headers: credentials(caller),
       }),
@@ -259,33 +257,6 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         body: { resolved },
         headers: credentials(caller),
       }),
-    docPublication: (caller: PublicationCaller, reference: string) =>
-      call<DocPublicationStateResponse>(bearerOf(caller), "GET", `/api/docs/${reference}/publication`, {
-        headers: credentials(caller),
-      }),
-    saveDocPublicationDraft: (caller: PublicationCaller, reference: string, body: unknown) =>
-      call<DocPublicationStateResponse & Partial<PublicationDraftChangedDetails>>(
-        bearerOf(caller),
-        "PUT",
-        `/api/docs/${reference}/publication/draft`,
-        { body, headers: credentials(caller) },
-      ),
-    discardDocPublicationDraft: (caller: PublicationCaller, reference: string) =>
-      call<DocPublicationStateResponse>(bearerOf(caller), "DELETE", `/api/docs/${reference}/publication/draft`, {
-        headers: credentials(caller),
-      }),
-    publishDocPreview: (caller: PublicationCaller, reference: string, body: unknown) =>
-      call<DocPublicationStateResponse & Partial<PublicationDraftChangedDetails & PublicationPreflightRefusalDetails>>(
-        bearerOf(caller),
-        "POST",
-        `/api/docs/${reference}/publication/publish`,
-        { body, headers: credentials(caller) },
-      ),
-    revokeDocPublicLink: (caller: PublicationCaller, reference: string) =>
-      call<DocPublicationStateResponse>(bearerOf(caller), "POST", `/api/docs/${reference}/publication/revoke`, {
-        body: {},
-        headers: credentials(caller),
-      }),
     threads: (caller: Caller, target: string, previews?: string) =>
       call<ThreadsResponse>(caller.token, "GET", `/api/conversations/${encodeURIComponent(target)}/threads${previews === undefined ? "" : `?previews=${encodeURIComponent(previews)}`}`, {
         headers: credentials(caller),
@@ -297,12 +268,24 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
     cancelWake: (caller: Caller, number: number | string) =>
       call<WakeResponse>(caller.token, "POST", `/api/wakes/${number}/cancel`, { body: {}, headers: credentials(caller) }),
     /** `query` is an optional raw query string such as `?include_read=true&limit=50`. */
-    inbox: (caller: Caller, query = "") =>
-      call<InboxResponse>(caller.token, "GET", `/api/inbox${query}`, { headers: credentials(caller) }),
+    inbox: (caller: AnyCaller, query = "") =>
+      call<InboxResponse>(bearerOf(caller), "GET", `/api/inbox${query}`, { headers: credentials(caller) }),
     markAllRead: (caller: Caller, body: unknown) =>
       call<MarkAllReadResponse>(caller.token, "POST", "/api/inbox/read", { body, headers: credentials(caller) }),
     channels: (caller: Caller) =>
       call<ChannelsResponse>(caller.token, "GET", "/api/channels", { headers: credentials(caller) }),
+    setChannelRepos: (caller: Caller, channel: string, repos: readonly string[]) =>
+      call<ChannelReposResponse>(caller.token, "PATCH", `/api/channels/${encodeURIComponent(channel.replace(/^#/, ""))}`, {
+        body: { github_repos: repos },
+        headers: credentials(caller),
+      }),
+    setChannelAdvisors: (caller: Caller, channel: string, advisors: readonly ChannelAdvisorInput[]) =>
+      call<ChannelAdvisorsResponse>(caller.token, "PATCH", `/api/channels/${encodeURIComponent(channel.replace(/^#/, ""))}`, {
+        body: { advisors },
+        headers: credentials(caller),
+      }),
+    consult: (caller: Caller, body: ConsultRequestBody) =>
+      call<PanelResponse>(caller.token, "POST", "/api/consult", { body, headers: credentials(caller) }),
     archiveChannel: (caller: Caller, id: string) =>
       call<ArchiveChannelResponse>(caller.token, "POST", `/api/channels/${encodeURIComponent(id)}/archive`, {
         body: {},
@@ -336,11 +319,6 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       call<unknown>(caller.token, "GET", `/api/runs/${encodeURIComponent(runId)}/logs${query}`, {
         headers: credentials(caller),
       }),
-    discuss: (caller: Caller, target: string, body: DiscussRequestBody = {}) =>
-      call<PanelResponse>(caller.token, "POST", `/api/conversations/${encodeURIComponent(target)}/discuss`, {
-        body,
-        headers: credentials(caller),
-      }),
     reviewTask: (caller: Caller, ref: string, body: TaskReviewRequestBody = {}) =>
       call<PanelResponse>(caller.token, "POST", `/api/tasks/${encodeURIComponent(ref)}/review`, {
         body,
@@ -351,8 +329,8 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
         headers: credentials(caller),
       }),
     /** `query` is a raw query string such as `?after=3&limit=10`. */
-    read: (caller: Caller, target: string, query = "") =>
-      call<ReadMessagesResponse>(caller.token, "GET", messagesPath(target) + query, { headers: credentials(caller) }),
+    read: (caller: AnyCaller, target: string, query = "") =>
+      call<ReadMessagesResponse>(bearerOf(caller), "GET", messagesPath(target) + query, { headers: credentials(caller) }),
     previewSend: (caller: Caller, target: string, content: string) =>
       call<SendPreviewResponse>(caller.token, "POST", `${messagesPath(target)}/preview`, { body: { content }, headers: credentials(caller) }),
     send: (

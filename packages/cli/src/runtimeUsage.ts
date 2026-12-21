@@ -1,6 +1,6 @@
 /**
  * `pier runners --usage`: how much of its account's limits each runtime on each machine has used, and when each
- * window resets, as the Manage page shows it (T-407), for an owner or an admin agent to plan work by. The server
+ * window resets, as the Computers page shows it (T-407), for an owner or an admin agent to plan work by. The server
  * answers with the last read, however old, and reads the runtime again only the first time or on `--refresh`.
  */
 
@@ -96,7 +96,7 @@ function formatEntry(entry: RuntimeUsageEntry, now: Date): string[] {
       lines.push(`    credits: ${balance}`);
     }
     const held = usage.limit_resets?.available ?? 0;
-    if (held > 0) lines.push(`    holds ${resetCount(held)}${response.can_redeem ? "" : "; only an owner spends one, on the Manage page"}`);
+    if (held > 0) lines.push(`    holds ${resetCount(held)}${response.can_redeem ? "" : "; only an owner spends one, on the Computers page"}`);
     if (response.redeem_note !== undefined) lines.push(`    ${response.redeem_note}`);
   }
   if (response.refresh_failed !== undefined) {

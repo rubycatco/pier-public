@@ -13,7 +13,7 @@ import {
   usageInFull,
   type AgentDetailTab,
 } from "../agents/agentDetails.ts";
-import { hashForConversation, hashForTarget, MANAGE_HASH, RUNS_HASH } from "../routes.ts";
+import { hashForConversation, hashForTarget, COMPUTERS_HASH, RUNS_HASH } from "../routes.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
 import { AgentConfiguration, SECTION_HEADING, useCanEditAgent } from "./AgentConfiguration.tsx";
@@ -48,17 +48,17 @@ import { messageOf, useAgent, useNow, useRefreshWhenLimitsEnd, useRunners, useRu
 
 export interface AgentDetailsProps {
   readonly handle: string;
-  readonly manageHref?: string;
+  readonly origin?: { readonly href: string; readonly label: string };
   readonly actor?: ActorDto | undefined;
   readonly maximized: boolean;
   onToggleMaximize(): void;
   onClose(): void;
 }
 
-/** Agent details can open from a direct conversation or from a computer on Manage. */
+/** Agent details can open from a direct conversation or from a computer. */
 export function AgentDetails({
   handle,
-  manageHref,
+  origin,
   actor,
   maximized,
   onToggleMaximize,
@@ -89,8 +89,8 @@ export function AgentDetails({
           </p>
         ) : undefined
       }
-      backHref={manageHref ?? hashForTarget(`@${handle}`)}
-      backLabel={manageHref ? "Back to Manage" : `Back to @${handle}`}
+      backHref={origin?.href ?? hashForTarget(`@${handle}`)}
+      backLabel={origin?.label ?? `Back to @${handle}`}
       maximized={maximized}
       maximizeLabel={`Maximize details of @${handle}`}
       restoreLabel={`Restore details width of @${handle}`}
@@ -306,8 +306,8 @@ function DetailsBody({
                   >
                     {health.runnerNotice}
                     {health.runnerNotice.endsWith(".") ? " " : " · "}
-                    <a className={LINK} href={MANAGE_HASH}>
-                      Open Manage
+                    <a className={LINK} href={COMPUTERS_HASH}>
+                      Open Computers
                     </a>
                     {health.runnerNotice.endsWith(".") ? "." : ""}
                   </p>
@@ -405,8 +405,8 @@ function AgentCurrentWork({
               {snapshot.pool.summary}
             </span>
             {" · "}
-            <a className={LINK} href={MANAGE_HASH}>
-              Manage
+            <a className={LINK} href={COMPUTERS_HASH}>
+              Computers
             </a>
           </p>
           {snapshot.pool.totalLimit !== null && snapshot.pool.totalLimit > 0 && (

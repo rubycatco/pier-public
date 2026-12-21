@@ -3,6 +3,7 @@ import type { MouseEvent, ReactNode } from "react";
 
 import { DOC_REF_PATTERN } from "@pier/shared/protocol";
 import { hashForTarget } from "../routeHash.ts";
+import { decisionBadge } from "../tasks/boardNavigation.ts";
 import { LIVE_STATE } from "../tasks/ball.ts";
 import { hashForDoc, isPlainLeftClick } from "../routes.ts";
 import type { OverviewMessage, OverviewRow, OverviewSection, OverviewTone } from "../tasks/boardOverview.ts";
@@ -162,7 +163,7 @@ function Section({ section, empty, oldest, settings }: {
     <h2 className={count === 0 ? "sr-only" : OVERVIEW_HEADING} id={`board-column-${id}`}>
       {title}
       {id === "requests" && count > 0
-        ? <ActionBadge indicator={{ kind: "count", count, capped: false }} />
+        ? <ActionBadge indicator={decisionBadge(count)} />
         : <span className="text-sm leading-5 font-medium text-ink-500 tabular-nums dark:text-ink-400">{count}</span>}
       {home && <span className="text-[13px] font-normal text-ink-500 dark:text-ink-400">{home}</span>}
       {GTD_NAME[id] && <GtdName id={id} />}
@@ -186,7 +187,8 @@ function Section({ section, empty, oldest, settings }: {
  * The overview as the owner chose it in T-1272 ("progress first", T-1336): what waits on the reader and the work under way
  * on the left, today's figures and what comes back when on the right. Where the desk is narrow, one column in that order.
  */
-export function BoardOverview({ groups, metrics, oldest, empty, settings }: {
+export function BoardOverview({ groups, metrics, oldest, empty, settings, children }: {
+  readonly children?: ReactNode;
   readonly groups: readonly OverviewSection[];
   /** Today's figures, for the owner on the whole Board only. */
   readonly metrics?: ReactNode;
@@ -201,6 +203,7 @@ export function BoardOverview({ groups, metrics, oldest, empty, settings }: {
     <div className="board-overview" data-board-overview>
       <div className="board-overview-main">
         {main.map((section) => <Section key={section.id} section={section} empty={empty} oldest={section.id === "requests" ? oldest : undefined} settings={settings} />)}
+        {children}
       </div>
       {(metrics || side.length > 0) && (
         <div className="board-overview-side">

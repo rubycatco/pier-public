@@ -260,7 +260,7 @@ export function Activity({ taskRef }: ActivityProps) {
       const target = event.target instanceof Element ? event.target : document.activeElement;
       if (isEditableTarget(target instanceof HTMLElement ? target : target)) return;
 
-      if (target instanceof Element && target.closest("[data-side-pane], [data-kept-chat]")) {
+      if (target instanceof Element && target.closest("[data-side-pane]")) {
         // Leave keyboard navigation to the focused panel or chat.
         return;
       }

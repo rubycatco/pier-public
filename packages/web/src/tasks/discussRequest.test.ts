@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { ConversationDto } from "@pier/shared/protocol";
 
-import { askingSeq, discussionDraft, discussPlace, requestCitation, withDiscussion } from "./discussRequest.ts";
+import { askingSeq, discussionAfter, discussionDraft, discussPlace, requestCitation, withDiscussion } from "./discussRequest.ts";
 
 const channel: ConversationDto = { id: "c-1", kind: "channel", name: "general", target: "#general" };
 
@@ -90,4 +90,11 @@ describe("askingSeq", () => {
     expect(await askingSeq("asked", far.read)).toBeUndefined();
     expect(far.reads).toHaveLength(5);
   });
+});
+
+it("shows only chat after the current question, never earlier replies, events or projections", () => {
+  const messages = ["chat", "event", "chat", "projection", "event", "chat"].map((kind, conv_seq) => ({ kind, conv_seq }));
+  expect(discussionAfter(messages, undefined)).toEqual([]);
+  expect(discussionAfter(messages, 1)).toEqual([messages[2], messages[5]]);
+  expect(discussionAfter(messages, 4)).toEqual([messages[5]]);
 });

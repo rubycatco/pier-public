@@ -78,7 +78,7 @@ describeWeb("A Task from a Doc", () => {
       const plain = page.waitForResponse((res) => res.url().endsWith("/api/tasks") && res.request().method() === "POST");
       await dialog.getByRole("button", { name: "Add Task" }).click();
       const third = await plain;
-      expect(third.request().postDataJSON()).toMatchObject({ home, from_doc: { doc: doc.ref }, labels: { outcome: null } });
+      expect(third.request().postDataJSON()).toMatchObject({ home: workspace.channelId, from_doc: { doc: doc.ref }, labels: { outcome: null } });
       expect(((await third.json()) as TaskResponse).task.labels).toEqual({});
     } finally {
       await context.close();

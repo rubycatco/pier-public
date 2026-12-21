@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
 
 import { activityStepForKey, stepActivityTarget } from "../activityFeed.ts";
 import { rememberActivityVisit, returningActivity, returnTarget } from "../activityReturn.ts";
@@ -16,7 +16,7 @@ import {
 } from "../messages/threadsPage.ts";
 import { ALL_THREADS_HASH, isPlainLeftClick, THREADS_HASH, threadsViewHash } from "../routes.ts";
 import { BackLink, EMPTY_LIST, HEADER, LIST_PANEL, OUTLINE_BUTTON, PAGE_TITLE, PRIMARY_BUTTON, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
-import { subscribePaneLayout, usePane, widePaneLayout } from "./PaneContext.ts";
+import { usePane, widePaneLayout } from "./PaneContext.ts";
 import { messageOf, useActors, useChannels, useRuns, useSession, useThreadHistory, useThreadInbox } from "./session.ts";
 import { useReadReports } from "./TaskReports.tsx";
 import { ThreadRow } from "./ThreadRow.tsx";
@@ -74,8 +74,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
     () => (actors && runs ? buildHarbourWatchLog({ actors, runs, maxCritters: MAX_AVATARS }) : undefined),
     [actors, runs],
   );
-  const { step, detail, open, docked, setDocked } = usePane();
-  const wide = useSyncExternalStore(subscribePaneLayout, widePaneLayout);
+  const { step, detail, open, wide } = usePane();
   const selected = detail?.kind === "conversation" ? detail.target : undefined;
   const { read: readReports, onSeen: onReportSeen } = useReadReports();
 
@@ -112,8 +111,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   }, []);
   const targets = useMemo(() => items.map((item) => item.target), [items]);
 
-  // A wide screen reads beside the list: the first thread opens when the page does, once, and the pane sits beside
-  // the list rather than over it each time one opens (its own control still floats it).
+  // On a wide screen the first thread opens once when the page does. The workspace chooses the layout.
   const [started, setStarted] = useState<{ readonly opening: string | undefined }>();
   useEffect(() => {
     if (started !== undefined || !loaded) return;
@@ -139,11 +137,6 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
     () => liveThreadsPage(items, { runs, privateChannels, tasks: tasks.byRef, read: readReports }),
     [items, runs, privateChannels, tasks, readReports],
   );
-  const wasOpen = useRef(false);
-  useEffect(() => {
-    if (open && !wasOpen.current && wide && !docked) setDocked(true);
-    wasOpen.current = open;
-  }, [open, wide, docked, setDocked]);
 
   // Coming back from a thread a row opened on a phone: where the list stood, and that row (or the one in its place).
   const [returning] = useState(() => returningActivity(api));
@@ -185,7 +178,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
       const focused = document.activeElement;
       if (focused instanceof HTMLElement && isEditableTarget(focused)) return;
       // The thread beside the list keeps its own keys; arrows step the list only from within it (or from nowhere).
-      if (focused instanceof Element && focused.closest("[data-side-pane], [data-kept-chat]")) return;
+      if (focused instanceof Element && focused.closest("[data-side-pane]")) return;
       if (event.key.startsWith("Arrow") && focused !== null && focused !== document.body && !list.contains(focused)) return;
       const current = focused instanceof HTMLElement && list.contains(focused) ? focused.dataset.threadRow : selected;
       const next = stepActivityTarget(targets, current, delta);

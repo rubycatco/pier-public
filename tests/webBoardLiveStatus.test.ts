@@ -541,7 +541,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
   it("keeps the phone toolbar on one line until Filters opens and the rarer actions behind More (T-355, T-1079)", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
-    // A Task the agent wrote in is unread, so Mark all read puts More in the toolbar.
+    // A Task the agent wrote in is unread, so More offers Mark all read.
     const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Unread for the phone toolbar", assignee: workspace.agent.handle });
     await api("POST", `/api/conversations/${task.ref}/messages`, { content: "Started on it.", force: true }, workspace.agent.token);
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
@@ -557,7 +557,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       // Today is gone from the header with its page (T-1192).
       expect(await header.getByRole("link", { name: "Today" }).count()).toBe(0);
       const titleY = centerY(await title.boundingBox());
-      for (const control of [filters, header.getByRole("button", { name: /^For me/ }), header.getByRole("button", { name: "New Task" }), more]) {
+      for (const control of [filters, header.getByRole("button", { name: /^Decisions/ }), header.getByRole("button", { name: "New Task" }), more]) {
         expect(Math.abs((centerY(await control.boundingBox())) - titleY)).toBeLessThanOrEqual(2);
       }
       expect((await header.boundingBox())?.height ?? 999).toBeLessThanOrEqual(46);
@@ -573,12 +573,13 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await filters.tap();
       expect(await header.getByRole("combobox").count()).toBe(0);
       await more.click();
-      // The collaboration map it also held is gone (T-1274): with nothing left to mark read, so is More.
+      // The narrow toolbar keeps Review under More, even once everything has been read.
       const markRead = page.getByRole("menuitem", { name: "Mark all read" });
       await markRead.waitFor();
-      expect(await page.getByRole("menuitem").allTextContents()).toEqual(["Mark all read"]);
+      expect(await page.getByRole("menuitem").allTextContents()).toEqual(["Mark all read", "Review"]);
       await markRead.click();
-      await more.waitFor({ state: "detached" });
+      await more.click();
+      await expect.poll(() => page.getByRole("menuitem").allTextContents()).toEqual(["Review"]);
     } finally {
       await context.close();
     }
@@ -647,7 +648,7 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const requests = page.locator('[data-desk-section="requests"]');
       const filters = page.getByRole("button", { name: "Filters", exact: true });
       const assignee = page.getByRole("combobox", { name: "Filter Tasks by assignee" });
-      const count = page.getByRole("button", { name: "For me 1" });
+      const count = page.getByRole("button", { name: "Decisions 1" });
       await count.waitFor();
       expect((await page.locator("main header").first().boundingBox())?.height).toBeLessThanOrEqual(46);
       await filters.tap();

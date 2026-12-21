@@ -26,11 +26,11 @@
  * The messages are stored under the first human owner with `by_server` in their metadata and shown as "Pier server"
  * (messages/byServer.ts); unread is "not written by me", so the owner sees them as unread too. The web page does not
  * fold them together with other events, and they can start the "new messages" divider. A rollback posts no
- * retraction, and recorded events stay. There are no generated release notes and no reporting endpoints for other
- * projects.
+ * retraction, and recorded events stay. There are no generated release notes. Other repositories' deployments are
+ * read from GitHub and said the same way, by `tellShipped` (releaseWatch.ts, T-1305).
  */
 
-import { and, asc, eq, inArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import { humanOwnerRows } from "../auth/permissions.ts";
@@ -82,7 +82,7 @@ async function shippedTasks(tx: DbTx, release: RuntimeRelease, added: readonly R
 /** The Tasks this build found when it first started: found and kept now, unless another start of it kept them first. */
 async function batchOf(db: DbPool, release: RuntimeRelease, commit: string, builtAt: string): Promise<ReleaseAnnouncementTask[]> {
   return db.transaction(async (tx) => {
-    const kept = and(eq(releaseAnnouncements.commit, commit), eq(releaseAnnouncements.builtAt, builtAt));
+    const kept = and(eq(releaseAnnouncements.commit, commit), eq(releaseAnnouncements.builtAt, builtAt), isNull(releaseAnnouncements.repo));
     const [earlier] = await tx.select({ tasks: releaseAnnouncements.tasks }).from(releaseAnnouncements).where(kept);
     if (earlier !== undefined) return earlier.tasks;
     // A start of the same build at the same time waits here on the key, and then keeps nothing of its own.
@@ -151,12 +151,33 @@ export async function announceRelease(
 
   const batch = await batchOf(db, release, commit, builtAt);
   if (batch.length === 0) return [];
+  const build = `${commit} ${builtAt}`;
+  const version = versionLabel(release.build, commit);
+  const total = `${added.length} new pull ${added.length === 1 ? "request" : "requests"}`;
+  return tellShipped(db, batch, build, {
+    workroom: (prs) => `is live at ${version}, with ${prs} of this Task.`,
+    home: (listed) => `is live at ${version}, with ${total}. From Tasks here: ${listed}.`,
+  }, onWritten);
+}
+
+/**
+ * Tells the workroom of each Task in `batch`, and each of their Homes once, that its pull requests went live, unless
+ * `build` told it already: `words.workroom` gets the Task's pull requests (`PR #4`), `words.home` the Home's Tasks
+ * (`T-2 (PR #4), T-3 (PRs #5, #6)`). Resolves to the conversations it wrote in; `onWritten` is called with each as
+ * soon as its message is committed.
+ */
+export async function tellShipped(
+  db: DbPool,
+  batch: readonly ReleaseAnnouncementTask[],
+  build: string,
+  words: { readonly workroom: (prs: string) => string; readonly home: (listed: string) => string },
+  onWritten: (conversationId: string) => void = () => {},
+): Promise<string[]> {
+  if (batch.length === 0) return [];
   // Messages need a sender, and Pier has no actor of its own: the owner stands in (messages/byServer.ts).
   const [owner] = await db.select({ id: actors.id }).from(actors).where(humanOwnerRows).limit(1);
   if (owner === undefined) throw new Error("No owner to record what went live under.");
 
-  const build = `${commit} ${builtAt}`;
-  const version = versionLabel(release.build, commit);
   const prsOf = new Map(batch.map((task) => [task.task_id, task.prs]));
   const rows = await db
     .select({
@@ -179,8 +200,7 @@ export async function announceRelease(
     onWritten(conversationId);
   };
   for (const row of rows) {
-    const prs = prsOf.get(row.id) ?? [];
-    const content = `is live at ${version}, with ${prList(prs)} of this Task.`;
+    const content = words.workroom(prList(prsOf.get(row.id) ?? []));
     // The Task's record: whoever follows it sees it there, and nobody is told of it as news.
     if (await tellOnce(db, row.workroomId, build, { senderId: owner.id, content, countsUnread: false })) wrote(row.workroomId);
   }
@@ -191,10 +211,8 @@ export async function announceRelease(
     if (row.homeId === null || row.homeArchivedAt !== null || !(HOME_KINDS as readonly string[]).includes(row.homeKind ?? "")) continue;
     homes.set(row.homeId, [...(homes.get(row.homeId) ?? []), { taskNumber: row.taskNumber, prs: prsOf.get(row.id) ?? [] }]);
   }
-  const total = `${added.length} new pull ${added.length === 1 ? "request" : "requests"}`;
   for (const [homeId, shipped] of homes) {
-    const listed = shipped.map((task) => `T-${task.taskNumber} (${prList(task.prs)})`).join(", ");
-    const content = `is live at ${version}, with ${total}. From Tasks here: ${listed}.`;
+    const content = words.home(shipped.map((task) => `T-${task.taskNumber} (${prList(task.prs)})`).join(", "));
     // News for the people here: what they asked for is now in use.
     if (await tellOnce(db, homeId, build, { senderId: owner.id, content, countsUnread: true })) wrote(homeId);
   }

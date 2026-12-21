@@ -16,9 +16,10 @@ import { Markdown } from "../messages/Markdown.tsx";
 import { previewedMessage } from "../messages/refPreview.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { citedItems, type CitedItem } from "../tasks/decisionContext.ts";
+import { decisionExcerpts, otherCitations } from "../tasks/decisionExcerpts.ts";
 import { waitingHeading } from "../tasks/waitingPrompt.ts";
 import { ICON_BUTTON, Icon, OUTLINE_BUTTON } from "./bits.tsx";
-import { CitedMessageCard, CitedOtherCard, messageQuery, MUTED, SECTION_TITLE } from "./DecisionContextCards.tsx";
+import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED, SECTION_TITLE } from "./DecisionContextCards.tsx";
 import { SURFACE } from "./kit.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useSession, useTask } from "./session.ts";
@@ -42,8 +43,8 @@ function Section({ title, count, children }: { readonly title: string; readonly 
   );
 }
 
-/** The request itself, whole: who asks, since when, and its text. */
-function RequestCard({ task }: { readonly task: TaskDto }) {
+/** Who asks, since when, and the request text. The excerpts follow as individual cards. */
+function RequestCard({ task, note }: { readonly task: TaskDto; readonly note: string }) {
   return (
     <div
       data-decision-request={task.ref}
@@ -53,9 +54,9 @@ function RequestCard({ task }: { readonly task: TaskDto }) {
         <WhoText text={waitingHeading(task)} className="font-semibold text-signal-800 dark:text-signal-200" />
         {task.waiting_since !== null && <MessageTime at={task.waiting_since} />}
       </p>
-      {task.waiting_note !== null && (
+      {note && (
         <div className="request-prose mt-2 text-[15px]">
-          <Markdown chat text={task.waiting_note} tldr />
+          <Markdown chat text={note} tldr />
         </div>
       )}
     </div>
@@ -80,12 +81,14 @@ function knownPrs(links: ReturnType<typeof useLinks>["data"]): ReadonlyMap<strin
 /** What is asked, then what it cites, top to bottom. */
 function Context({
   task,
+  request,
   messages,
   reads,
   others,
   prs,
 }: {
   readonly task: TaskDto;
+  readonly request: ReturnType<typeof decisionExcerpts>;
   readonly messages: readonly MessageItem[];
   readonly reads: ReadonlyMap<string, MessageDto | null | undefined>;
   readonly others: readonly OtherItem[];
@@ -95,7 +98,8 @@ function Context({
   return (
     <div className="flex min-w-0 flex-col gap-5">
       <Section title="The request">
-        <RequestCard task={task} />
+        <RequestCard task={task} note={request.note} />
+        <ExcerptCards excerpts={request.excerpts} />
       </Section>
       {cited > 0 && (
         <Section title="What it cites" count={cited}>
@@ -153,10 +157,11 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
   // The request as it was asked: once it is decided the Task waits no more, and the view keeps showing what was
   // decided on (with the Dock saying so) instead of emptying under the reader.
   const [asked, setAsked] = useState<TaskDto | undefined>(undefined);
-  if (live !== undefined && live.status === "waiting" && live.waiting_note !== null && live !== asked) setAsked(live);
+  if (live !== undefined && live.status === "waiting" && live !== asked) setAsked(live);
   const task = asked ?? live;
   const links = useLinks(taskRef);
-  const cited = useMemo(() => (task?.waiting_note == null ? [] : citedItems(task.waiting_note, task.ref, me.handle)), [task?.waiting_note, task?.ref, me.handle]);
+  const request = useMemo(() => decisionExcerpts(task?.waiting_note ?? "", taskRef, me.handle), [task?.waiting_note, taskRef, me.handle]);
+  const cited = useMemo(() => otherCitations(citedItems(request.note, taskRef, me.handle), request.excerpts), [request, taskRef, me.handle]);
   const messages = cited.filter((item): item is MessageItem => item.kind === "message");
   const others = cited.filter((item): item is OtherItem => item.kind !== "message");
   const read = useQueries({ queries: messages.map((item) => messageQuery(api, item.message)) });
@@ -202,7 +207,7 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
               {task === undefined ? (
                 <p className={`text-sm ${MUTED}`}>Loading…</p>
               ) : (
-                <Context task={task} messages={messages} reads={reads} others={others} prs={prs} />
+                <Context key={task.waiting_event_id} task={task} request={request} messages={messages} reads={reads} others={others} prs={prs} />
               )}
             </div>
             <Dock taskRef={taskRef} />

@@ -24,7 +24,7 @@ import { parseReleaseAnnouncement, type ReleaseAnnouncement } from "./releaseAnn
 import { parseProjection, summarizeProjectionDetail, type ParsedProjection } from "./taskCard.ts";
 import { pairFollowUps, type FollowUp } from "./followUps.ts";
 import { pairHandoffs, type Handoff } from "./handoff.ts";
-import { describePrStates, parsePrEvent, prEventText, prRepos, prStates, type PrEvent, type PrState } from "./prEvents.ts";
+import { describePrStates, parsePrEvent, prEventText, prStates, type PrEvent, type PrState } from "./prEvents.ts";
 import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** Messages of one sender this close together are shown under one name. */
@@ -304,8 +304,8 @@ export function releaseLabel(task: TaskDto | undefined): string | undefined {
   if (task?.status !== "done" || !task.merged_prs?.length) return undefined;
   const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(task.merged_prs);
   if (allOnServer) return "Live";
-  if (allUnlisted) return "Not listed in this build";
-  if (unlistedCount > 0) return `${unlistedCount} ${unlistedCount === 1 ? "PR" : "PRs"} not listed in this build`;
+  if (allUnlisted) return "Not live yet";
+  if (unlistedCount > 0) return `${unlistedCount} ${unlistedCount === 1 ? "PR" : "PRs"} not live yet`;
   return undefined;
 }
 
@@ -597,10 +597,10 @@ export function buildTimelineItems(
   let heldRiders: Pending | undefined;
   // Every pull request event already in a row, so a later row of the same pull request says only what changed.
   const prsShown: PrEvent[] = [];
-  const repos = prRepos(messages.flatMap((message) => {
+  const timeline = messages.flatMap((message) => {
     const pr = message.kind === "event" && message.by_server === true ? parsePrEvent(message.content) : undefined;
     return pr === undefined ? [] : [pr];
-  }));
+  });
 
   const push = ({ entries, startsNew, dayDivider, prs }: Pending): void => {
     const first = entries[0];
@@ -613,7 +613,7 @@ export function buildTimelineItems(
     }
     // A pull request's row says where it stands even for one event of it, never the event's raw text.
     const events = prs ? prEventsOf(entries) : [];
-    const states = prs ? prStates(events, { before: prsShown, repos }) : undefined;
+    const states = prs ? prStates(events, { before: prsShown, timeline }) : undefined;
     prsShown.push(...events);
     items.push({
       kind: "activity_group",

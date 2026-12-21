@@ -96,8 +96,13 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   // own identity for focus and stepping (T-1186, #619) added about 1,620 and 531 to main's 1,392,809 and 376,061:
   // 1,394,429 and 376,592 measured. Activity is on the first screen. Its web half (#628) drops the chime's message
   // peek and comes to 376,036 with it.
-  maxInitialJsTotalBytes: 1_396_100,
-  maxInitialJsBrotliBytes: 376_800,
+  // Saying why each read is made (T-1351: the cause of every live refresh, sent in a header and logged on slow reads)
+  // is part of live sync, which the first screen runs: main's 376,534 became 376,929. Merged after #640 (376,713) with
+  // its follow-up causes it measured 377,469; leaving the server's list of causes out of the bundle brings it to 377,193.
+  // T-1383 includes the blocking appearance script (725 bytes, 322 compressed) in both totals. Together with
+  // the live scheme for controls and previews, main's 1,395,363 and 377,295 became 1,397,059 and 378,012.
+  maxInitialJsTotalBytes: 1_397_800,
+  maxInitialJsBrotliBytes: 378_150,
   // Only the two Latin weights of DM Mono are precached. Inter loads when the workspace opens.
   expectedPrecachedFontCount: 2,
   maxPrecachedFontBytes: 200_000,
@@ -123,7 +128,6 @@ const FORBIDDEN_INITIAL_CHUNK_PREFIXES = [
   "/assets/Search-",
   "/assets/AgentDetails-",
   "/assets/ChannelDetailsPane-",
-  "/assets/KeptChatWindow-",
   "/assets/TaskPane-",
   "/assets/TaskPanel-",
   "/assets/CommandPalette-",
@@ -136,7 +140,8 @@ describe("web bundle size and SW font precache budget", () => {
     const distDir = inject("webBuild");
     const html = await readFile(join(distDir, "index.html"), "utf8");
     const { entryScript, preloadedScripts } = parseEntryScriptsFromHtml(html);
-    const initialJsPaths = [entryScript, ...preloadedScripts];
+    expect(html).toContain('<script src="/appearance.js"></script>');
+    const initialJsPaths = ["/appearance.js", entryScript, ...preloadedScripts];
 
     const entryScriptBytes = (await stat(join(distDir, entryScript.slice(1)))).size;
     const entryScriptBrotliBytes = (await stat(join(distDir, `${entryScript.slice(1)}.br`))).size;
@@ -163,6 +168,7 @@ describe("web bundle size and SW font precache budget", () => {
 
     const swCode = await readFile(join(distDir, "sw.js"), "utf8");
     const manifest = parsePrecacheManifestFromSw(swCode);
+    expect(manifest).toContain("/appearance.js");
     const precachedFonts: { readonly path: string; readonly bytes: number }[] = [];
     for (const assetPath of manifest) {
       expect(assetPath, "SW precache manifest must never include .br/.gz sidecars").not.toMatch(/\.(?:br|gz)$/i);

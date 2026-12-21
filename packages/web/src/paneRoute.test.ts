@@ -22,6 +22,9 @@ describe("Workspace pane links", () => {
   it("keeps the Board on one Doc's work while a Task is open beside it, and after it closes (T-593)", () => {
     expect(paneHref("#/board?outcome=D-82", "#/t/T-8")).toBe("#/board?outcome=D-82&task=T-8");
     expect(paneRoute("#/board?outcome=D-82&task=T-8")).toMatchObject({ base: "#/board?outcome=D-82", open: true, task: "T-8" });
+    const queue = "#/board?home=dev&view=decisions&by=work";
+    expect(paneHref(queue, "#/t/T-8")).toBe(`${queue}&task=T-8`);
+    expect(paneRoute(`${queue}&task=T-8`)).toMatchObject({ base: queue, open: true, task: "T-8" });
     expect(paneHref("#/board?by=work", "#/t/T-8")).toBe("#/board?by=work&task=T-8");
     expect(paneRoute("#/board?by=work&task=T-8")).toMatchObject({ base: "#/board?by=work", open: true, task: "T-8" });
   });
@@ -65,12 +68,23 @@ describe("Workspace pane links", () => {
   });
 
   it("keeps Manage sections and pairing links when switching from a computer to its agents or limits", () => {
-    for (const base of ["#/manage", "#/manage?section=computers", "#/pair/ABC-123"]) {
+    for (const base of ["#/computers", "#/manage?section=agents", "#/pair/ABC-123"]) {
       const computer = managePaneHash(base, "computer", id);
       expect(paneHref(base, computer)).toBe(computer);
       expect(paneRoute(computer)).toMatchObject({ base, open: true, manage: { kind: "computer", id } });
       expect(paneRoute(managePaneHash(base, "agent", "keel"))).toMatchObject({ base, manage: { kind: "agent", id: "keel" } });
       expect(paneRoute(managePaneHash(base, "limits", id)).base).toBe(base);
+    }
+    // Opening a computer from the default Manage page needs an explicit source to distinguish it from old links.
+    const agents = paneRoute("#/manage").base;
+    expect(agents).toBe("#/manage?section=agents");
+    expect(paneRoute(managePaneHash(agents, "computer", id)).base).toBe(agents);
+    for (const legacy of ["#/manage", "#/manage?section=computers"]) {
+      for (const kind of ["computer", "limits", "agent"] as const) {
+        const target = kind === "agent" ? "keel" : id;
+        const hash = managePaneHash(legacy, kind, target);
+        expect(paneRoute(hash)).toMatchObject({ base: "#/computers", open: true, manage: { kind, id: target } });
+      }
     }
     for (const pane of ["agent:", "computer:unknown", "agent:keel:more", "limits:bad", "/d/D-1"]) {
       expect(paneRoute("#/manage?pane=" + pane).open).toBe(false);

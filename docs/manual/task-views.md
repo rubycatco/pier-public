@@ -38,7 +38,7 @@ Every key may be left out, and each is given at most once, as `key: value` on a 
 |---|---|
 | The app: a Doc, a message, a comment, a Task's request or report | the view, with `Live` and `Source` above it |
 | A Board card or an Activity row | a `Show Task view` button that draws it there |
-| The public page, `pier read` | the code |
+| `pier read` | the code |
 | `pier doc show D-12` (also with `--section`) | the text as it is, then for each block, by the line of its fence, the Tasks it selects in their groups, or what is wrong with it |
 
 Check a view you wrote with `pier doc show`: it lists what the page shows, without a screenshot. A block counts only when its fence starts at the first column of its line: one inside a quote, a list item or a longer fence (as in the example above) is code everywhere.

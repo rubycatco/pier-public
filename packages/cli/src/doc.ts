@@ -19,9 +19,6 @@ import {
   type DocConflictDetails,
   type DocContentResponse,
   type DocEditRefusedDetails,
-  type DocPublicationStateResponse,
-  type PublicDocRefDto,
-  type PublicLinkingPageDto,
   type DocSettledDetails,
   type DocDto,
   type DocResponse,
@@ -30,12 +27,9 @@ import {
   type EditDocResponse,
   type OverwritesOthersDetails,
   type PublishDocReviewResponse,
-  type SaveDocPublicationDraftBody,
   type SubmitDocBody,
   type SubmitDocResponse,
-  type TaskResponse,
   type UpdateDocBody,
-  type UpdateTaskBody,
   type PierVerb,
   PIER_COMMANDS,
   verbOf,
@@ -101,16 +95,6 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
       --root                       out of any folder instead of into one
   archive <D-n...>               Archive Docs: kept, out of pier doc list and the page's Active list
   unarchive <D-n...>             Make archived Docs working again; others stay as they are
-  preview <D-n>                  Inspect the Doc's public preview draft, preflight findings, and live status
-      --html                       print the exact static visitor HTML of the draft (or live edition)
-  preview-draft <D-n>            Save a public preview draft for review and run server preflight
-      --file <path|->              Markdown body for the draft (default: standard input)
-      --base <revision>            draft revision your edits start from (0 for a new draft; pier doc preview prints it)
-      --title <text>               public title (default: the Doc's current title)
-      --byline <text>              optional public byline (empty string clears it)
-      --source-version <v>         source Doc version this draft was selected from
-  publish <D-n...> --task <T-n>  Ask the owner to publish these Docs' saved drafts, all or none (at most 20)
-      --why <text>                 why, added to the request; name no private Doc in it
 
 Each --old must occur exactly once in the Doc. An edit that does not is refused on its
 own; the others still apply. When none applies, the Doc is printed as it is: quote from it.
@@ -486,151 +470,6 @@ function setStatus(status: "settled" | "working") {
   };
 }
 
-function formatPublicationState(state: DocPublicationStateResponse, includeHtml: boolean): string {
-  if (includeHtml) {
-    const html = state.draft?.preview_html ?? state.published?.preview_html;
-    return html ?? `No public preview draft or live edition for ${state.doc_ref}.`;
-  }
-  const lines: string[] = [
-    `${state.doc_ref} public preview (source v${state.doc_version})`,
-    state.public_link !== null && state.published !== null
-      ? `  live     edition #${state.published.publication_number} (from v${state.published.source_version}, approved by @${state.published.approved_by})` +
-        (state.public_link.path === null ? "" : `  ${state.public_link.path}`)
-      : "  live     none",
-  ];
-  // The live public pages that name this Doc and so link to it once it is published (T-702); a server before it sends none.
-  const linkedFrom = (state as { readonly linked_from?: readonly PublicLinkingPageDto[] }).linked_from;
-  if (linkedFrom !== undefined) {
-    lines.push(
-      `  linked from  ${linkedFrom.length === 0 ? "no live public page you can see" : linkedFrom.map((page) => `${page.ref} “${page.title}”`).join(", ")}`,
-      "    (anyone who can open a public page that names this Doc can open it from there, also after it is revoked and published again)",
-    );
-  }
-  if (state.draft === null) {
-    lines.push("  draft    none");
-    return lines.join("\n");
-  }
-  const { draft } = state;
-  lines.push(
-    `  draft    rev #${draft.revision}  sha256:${draft.content_sha256.slice(0, 12)}  from v${draft.source_version}  by @${draft.updated_by}`,
-    `  title    ${draft.title}`,
-  );
-  if (draft.byline !== null) lines.push(`  byline   ${draft.byline}`);
-  const blocks = draft.preflight.findings.filter((item) => item.severity === "block");
-  const warns = draft.preflight.findings.filter((item) => item.severity === "warn");
-  lines.push(`  preflight  ${blocks.length} blocking, ${warns.length} warning(s)`);
-  for (const finding of draft.preflight.findings) {
-    const at = finding.line === null ? finding.field : `${finding.field}:L${finding.line}`;
-    lines.push(`    [${finding.severity.toUpperCase()}] ${finding.rule} (${at}): ${finding.excerpt} — ${finding.message}`);
-  }
-  if (draft.preflight.degraded_links.length > 0 || draft.preflight.degraded_images.length > 0) {
-    lines.push(
-      `  degraded  ${draft.preflight.degraded_links.length} link(s), ${draft.preflight.degraded_images.length} image(s) rendered as text`,
-    );
-  }
-  // What each Doc reference becomes on the public page now (T-702); a server before it sends none.
-  const docRefs: readonly PublicDocRefDto[] = (draft as { readonly doc_refs?: readonly PublicDocRefDto[] }).doc_refs ?? [];
-  if (docRefs.length > 0) {
-    lines.push(`  doc refs  ${docRefs.filter((each) => each.title !== null).length} of ${docRefs.length} link to a live public page`);
-    for (const each of docRefs) {
-      lines.push(`    ${each.ref}${each.line === null ? "" : ` (L${each.line})`} → ${each.title === null ? "[unavailable]" : `“${each.title}”`}`);
-    }
-  }
-  return lines.join("\n");
-}
-
-async function preview({ client, show }: DocContext, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: { html: { type: "boolean", default: false } },
-  });
-  atMost(1, positionals, "Name one Doc: pier doc preview D-<n>.");
-  const state = await client.get<DocPublicationStateResponse>(`${docPath(positionals[0])}/publication`);
-  show(state, (response) => formatPublicationState(response, values.html));
-  return EXIT.done;
-}
-
-async function previewDraft({ client, show, stdin }: DocContext, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: {
-      file: { type: "string" },
-      base: { type: "string" },
-      title: { type: "string" },
-      byline: { type: "string" },
-      "source-version": { type: "string" },
-    },
-  });
-  atMost(1, positionals, "Name one Doc, and give the draft with --file or on standard input: pier doc preview-draft D-<n>.");
-  const ref = positionals[0];
-  const path = docPath(ref);
-  let expectedRevision: number;
-  if (values.base !== undefined) {
-    const parsed = Number(values.base);
-    if (!Number.isSafeInteger(parsed) || parsed < 0) {
-      throw new UsageError("--base must be a non-negative integer draft revision (0 for a new draft).");
-    }
-    expectedRevision = parsed;
-  } else {
-    const existing = await client.get<DocPublicationStateResponse>(`${path}/publication`);
-    if (existing.draft !== null) {
-      throw new UsageError(
-        `A public preview draft already exists for ${existing.doc_ref} (rev #${existing.draft.revision}). Inspect it with pier doc preview ${existing.doc_ref} and pass --base ${existing.draft.revision} to update it.`,
-      );
-    }
-    expectedRevision = 0;
-  }
-  const content =
-    values.file === undefined || values.file === "-" ? await standardInputOrEmpty(stdin) : readFileSync(values.file, "utf8");
-  let title = values.title?.trim();
-  if (title === undefined || title === "") {
-    const current = await client.get<DocContentResponse>(path);
-    title = current.doc.title;
-  }
-  const sourceVersion = values["source-version"] === undefined ? undefined : Number(values["source-version"]);
-  if (sourceVersion !== undefined && (!Number.isSafeInteger(sourceVersion) || sourceVersion < 1)) {
-    throw new UsageError("--source-version must be a positive integer.");
-  }
-  const body: SaveDocPublicationDraftBody = {
-    title,
-    content,
-    expected_revision: expectedRevision,
-    ...(values.byline === undefined ? {} : { byline: values.byline.trim() === "" ? null : values.byline.trim() }),
-    ...(sourceVersion === undefined ? {} : { source_version: sourceVersion }),
-  };
-  const state = await client.put<DocPublicationStateResponse>(`${path}/publication/draft`, body);
-  show(state, (response) => formatPublicationState(response, false));
-  return EXIT.done;
-}
-
-/**
- * Asks the owner, in a Task the agent has, to publish these Docs' saved drafts as they are now (docs/DESIGN.md §4.6;
- * server: docs/publishRequest.ts). The owner approves it on the Task's page, where each draft is shown in full.
- */
-async function publish({ client, show }: DocContext, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { task: { type: "string" }, why: { type: "string" } } });
-  const task = values.task?.toUpperCase();
-  if (task === undefined || !/^T-\d+$/.test(task) || positionals.length === 0) {
-    throw new UsageError("Name the Docs and the Task you ask in: pier doc publish D-12 D-14 --task T-3. Save each draft first with pier doc preview-draft.");
-  }
-  const docs = positionals.map((ref) => ref.toUpperCase());
-  const bad = docs.find((ref) => !/^D-\d+$/.test(ref));
-  if (bad !== undefined) throw new UsageError(`Name each Doc as D-<n>, not "${bad}".`);
-  const body: UpdateTaskBody = {
-    status: "waiting",
-    waiting_on: "approval",
-    waiting_action: { kind: "publish_docs", docs },
-    ...(values.why === undefined || values.why.trim() === "" ? {} : { waiting_note: values.why }),
-  };
-  show(await client.patch<TaskResponse>(`/api/tasks/${task}`, body), (response) =>
-    `Asked; ${task} waits for the owner, who reads each draft in full on its page. Approved, every Doc is published and you are woken there;\n` +
-    `if one of them changes before then, none is, and you ask again.\n${response.task.waiting_note ?? ""}`.trimEnd(),
-  );
-  return EXIT.done;
-}
-
 const COMMANDS: Record<PierVerb<"doc">, (context: DocContext, args: string[]) => Promise<number>> = {
   create,
   list,
@@ -645,9 +484,6 @@ const COMMANDS: Record<PierVerb<"doc">, (context: DocContext, args: string[]) =>
   mv: move,
   archive: setArchived(true),
   unarchive: setArchived(false),
-  preview,
-  "preview-draft": previewDraft,
-  publish,
 };
 
 export function docCommand(context: DocContext, args: string[]): Promise<number> {

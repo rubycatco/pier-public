@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { SHORTCUT_SECTIONS } from "./shortcutHelp.ts";
 
 import {
   createCompositionTracker,
@@ -13,7 +14,6 @@ import {
   isEditableTarget,
   isImeComposing,
   parentListHashForHash,
-  SHORTCUT_SECTIONS,
   shouldNavigateUpOnKey,
   shouldOpenSearchOnKey,
   shouldStartNewTaskOnKey,
@@ -320,7 +320,7 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
       "Command palette",
       "Messages & Task replies",
       "Sidebar",
-      "Activity",
+      "Threads & Activity",
       "Board",
       "Docs",
       "Runs",
@@ -330,7 +330,7 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
     const everywhereKeys = everywhereSection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(everywhereKeys).toEqual(expect.arrayContaining(["Esc", "U", "/", "?", "⌘", "Ctrl", "K", "C"]));
     const goKeys = SHORTCUT_SECTIONS.find((section) => section.title === "Go to")?.items.map((item) => item.keys) ?? [];
-    expect(goKeys).toEqual([[["G", "A"]], [["G", "B"]], [["G", "D"]], [["G", "S"]], [["G", "R"]]]);
+    expect(goKeys).toEqual([[["G", "T"]], [["G", "Q"]], [["G", "B"]], [["G", "D"]], [["G", "S"]], [["G", "R"]], [["G", "A"]]]);
     const sidebarSection = SHORTCUT_SECTIONS.find((section) => section.title === "Sidebar");
     expect(sidebarSection?.items.map((item) => item.keys.map((group) => group.join("+")))).toEqual([
       ["⌥+↑", "⌥+↓"],
@@ -338,7 +338,7 @@ describe("Keyboard shortcuts (?) trigger and reference table", () => {
       ["⌘+Shift+↑", "Ctrl+Shift+↑"],
       ["⌘+Shift+↓", "Ctrl+Shift+↓"],
     ]);
-    const activitySection = SHORTCUT_SECTIONS.find((section) => section.title === "Activity");
+    const activitySection = SHORTCUT_SECTIONS.find((section) => section.title === "Threads & Activity");
     const activityKeys = activitySection?.items.flatMap((item) => item.keys.flat()) ?? [];
     expect(activityKeys).toEqual(expect.arrayContaining(["↑", "↓", "J", "K", "Enter"]));
     const boardSection = SHORTCUT_SECTIONS.find((section) => section.title === "Board");
@@ -397,6 +397,10 @@ describe("g then a letter, and c (T-425)", () => {
     expect(go.onKey({ key: "s" }, plain, 7_100)).toBe("#/saved");
     expect(go.onKey({ key: "g" }, plain, 8_000)).toBe("pending");
     expect(go.onKey({ key: "r" }, plain, 8_100)).toBe("#/runs");
+    go.onKey({ key: "g" }, plain, 9_000);
+    expect(go.onKey({ key: "t" }, plain, 9_100)).toBe("#/threads");
+    go.onKey({ key: "g" }, plain, 10_000);
+    expect(go.onKey({ key: "Q" }, plain, 10_100)).toBe("#/board?view=decisions");
   });
 
   it("lets a late, unknown or second letter do what it does alone", () => {

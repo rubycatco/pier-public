@@ -71,7 +71,7 @@ export function KitSamples() {
 
 function SampleRow({ sample }: { readonly sample: KitSample }) {
   return (
-    <article id={sample.name} data-kit-sample={sample.name} className="grid gap-3 px-4 py-3 lg:grid-cols-2">
+    <article id={sample.name} data-kit-sample={sample.name} className="grid gap-3 px-4 py-3 sm:grid-cols-2">
       <div className="min-w-0">
         <h3 className="flex flex-wrap items-baseline gap-x-2">
           <code className="font-mono text-[13px] font-medium text-ink-900 dark:text-ink-50">{sample.name}</code>

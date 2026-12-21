@@ -1,9 +1,9 @@
 /**
- * Isolated multi-model discussions and Task reviews (`pier discuss`, `pier task review`; T-1229) as the page shows them
+ * Isolated multi-model discussions, consults and Task reviews as the page shows them
  * while they run (T-1231): which channel message a discussion is under, and how its models are named.
  */
 
-import type { LivePanelRunDto, MessageDto, PanelKind, PanelModelRunDto } from "@pier/shared/protocol";
+import type { LivePanelRunDto, PanelKind } from "@pier/shared/protocol";
 
 import type { ThreadWorkingSummary } from "../messages/threadSignals.ts";
 import { threadOf } from "../routes.ts";
@@ -21,19 +21,6 @@ export function joinNames(names: readonly string[]): string {
   return `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
 
-/**
- * What a discussion of `message` is started on: `#general:12` for a chat message at the top of a channel (`#general`).
- * Nothing for events, for threads and direct conversations, or before the channel's target is known.
- */
-export function discussTarget(
-  channelTarget: string | undefined,
-  message: Pick<MessageDto, "kind" | "conv_seq">,
-): string | undefined {
-  if (channelTarget === undefined || message.kind !== "chat") return undefined;
-  if (!/^#[^\s:#]+$/.test(channelTarget)) return undefined;
-  return `${channelTarget}:${message.conv_seq}`;
-}
-
 /** The panel runs still at work in one conversation, of one kind when given, oldest first. */
 export function livePanelRunsIn(
   panels: readonly LivePanelRunDto[] | undefined,
@@ -45,13 +32,23 @@ export function livePanelRunsIn(
     .toSorted((one, other) => Date.parse(one.started_at) - Date.parse(other.started_at));
 }
 
-/**
- * What stopping one model of a discussion or review ends, said before the owner confirms: the whole review or
- * discussion when no other model of it is still at work, else only this model's part.
- */
+const PANEL_NAMES = { discuss: "Discussion", consult: "Consult", review: "Review" } as const;
+
+export function panelRunName(run: Pick<LivePanelRunDto, "kind" | "trigger">): string {
+  return run.kind === "review" && run.trigger === "pr" ? "Pull request review" : PANEL_NAMES[run.kind];
+}
+
+/** Name only the kinds actually running, once each, in a stable order. */
+export function livePanelHeading(runs: readonly Pick<LivePanelRunDto, "kind">[]): string {
+  const kinds = new Set(runs.map((run) => run.kind));
+  const names = (["consult", "discuss", "review"] as const).filter((kind) => kinds.has(kind));
+  return joinNames(names.map((kind, index) => `${index === 0 ? PANEL_NAMES[kind] : PANEL_NAMES[kind].toLowerCase()}s`));
+}
+
+/** Say whether stopping one model ends the whole panel. */
 export function stopNote(run: LivePanelRunDto, live: readonly LivePanelRunDto[]): string {
   const name = panelRuntimeName(run.runtime);
-  const what = run.kind === "discuss" ? "discussion" : "review";
+  const what = PANEL_NAMES[run.kind].toLowerCase();
   const others = live.filter((each) => each.panel_id === run.panel_id && each.id !== run.id).map((each) => panelRuntimeName(each.runtime));
   if (others.length === 0) return `This ends the ${what} at once: no other model is at work on it, and its card says ${name} was stopped.`;
   return `This stops ${name} at once and its card says so; ${joinNames(others)} ${others.length === 1 ? "goes" : "go"} on with the ${what}.`;
@@ -75,7 +72,7 @@ export function byPanel<Run extends Pick<LivePanelRunDto, "panel_id" | "started_
 }
 
 /** Distinct model families of `runs` in the order they started: `["Claude", "Codex"]`. */
-export function familiesOf(runs: readonly Pick<LivePanelRunDto, "runtime">[]): string[] {
+function familiesOf(runs: readonly Pick<LivePanelRunDto, "runtime">[]): string[] {
   return [...new Set(runs.map((run) => panelRuntimeName(run.runtime)))];
 }
 
@@ -117,24 +114,6 @@ export function discussionsBySeq(
     });
   }
   return result;
-}
-
-/**
- * What starting a discussion says: who answers, and who cannot and why (`Codex is unavailable: …`), so a model left out
- * is never left out silently.
- */
-export function discussStartedNote(models: readonly Pick<PanelModelRunDto, "runtime" | "status" | "reason">[]): string {
-  const answering = familiesOf(models.filter((model) => model.status === "running"));
-  const absent = models.filter((model) => model.status !== "running");
-  const lead =
-    answering.length > 1
-      ? `${joinNames(answering)} answer without seeing each other; one card with their answers lands in the thread.`
-      : `${answering[0] ?? "The model"} answers alone; its card lands in the thread.`;
-  const missing = absent.map((model) => {
-    const why = model.reason?.trim();
-    return `${panelRuntimeName(model.runtime)} is unavailable${why === undefined || why === "" ? "." : `: ${why}`}`;
-  });
-  return [lead, ...missing].join(" ");
 }
 
 /** A fresh key for one press of a button that starts a panel: sent twice, the server starts it once. */

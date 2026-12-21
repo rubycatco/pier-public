@@ -12,8 +12,8 @@ export function WaitingRequests({ requests, className = "shrink-0 px-3 pt-2.5 sm
 }) {
   if (requests.length === 0) return null;
   return (
-    <section aria-label="Requests in messages waiting on you" data-waiting-requests className={className}>
-      {!desktopRow && <h2 className="mb-1.5 text-xs font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300">Waiting on you · in messages</h2>}
+    <section aria-label="Decisions in messages" data-waiting-requests className={className}>
+      {!desktopRow && <h2 className="mb-1.5 text-xs font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300">Decisions in messages</h2>}
       <ul className={desktopRow ? "board-requests" : "flex flex-col gap-2"}>
         {requests.map((each) => (
           <WaitingRequest key={each.message.id} each={each} desktopRow={desktopRow} />

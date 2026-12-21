@@ -1,5 +1,6 @@
 /**
- * CLI commands and plain-text formatters for identity-free `pier discuss` and `pier task review` panels (T-1229).
+ * CLI command and plain-text formatters for identity-free `pier task review` panels (T-1229), and the helpers
+ * `pier consult` shares with it.
  */
 
 import { randomUUID } from "node:crypto";
@@ -9,7 +10,6 @@ import {
   formatMinute as minute,
   formatNotWoken,
   QUOTE_GUTTER,
-  type DiscussRequestBody,
   type LivePanelRunDto,
   type PanelDto,
   type PanelResponse,
@@ -18,7 +18,6 @@ import {
 } from "@pier/shared/protocol";
 
 import { answerLost, UsageError, type Client } from "./api.ts";
-import { conversationTarget } from "./arguments.ts";
 import { formatRunActivity, table } from "./format.ts";
 
 export interface PanelCliContext {
@@ -34,7 +33,7 @@ const gutter = (text: string): string =>
     .map((line) => QUOTE_GUTTER + line)
     .join("\n");
 
-async function postWithIdempotentRetry<T>(client: Client, path: string, body: Record<string, unknown>): Promise<T> {
+export async function postWithIdempotentRetry<T>(client: Client, path: string, body: Record<string, unknown>): Promise<T> {
   try {
     return await client.post<T>(path, body);
   } catch (error) {
@@ -43,43 +42,13 @@ async function postWithIdempotentRetry<T>(client: Client, path: string, body: Re
   }
 }
 
-async function waitForPanel(client: Client, initial: PanelResponse): Promise<PanelResponse> {
+export async function waitForPanel(client: Client, initial: PanelResponse): Promise<PanelResponse> {
   let current = initial;
   while (current.panel.status === "running") {
     // oxlint-disable-next-line no-await-in-loop -- Sequential long-poll until the server settles the panel.
     current = await client.get<PanelResponse>(`/api/panels/${encodeURIComponent(current.panel.id)}?wait=25`);
   }
   return current;
-}
-
-export async function discussCommand({ client, show }: PanelCliContext, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
-    args,
-    allowPositionals: true,
-    options: {
-      wait: { type: "boolean", default: false },
-    },
-  });
-  const rawTarget = positionals[0];
-  if (rawTarget === undefined || rawTarget === "" || positionals.length > 1) {
-    throw new UsageError("Name one existing channel message: pier discuss '#general:12' [--wait].");
-  }
-  const target = conversationTarget(rawTarget);
-  if (!target.includes(":") || target.startsWith("@") || /^[TD]-\d+:/i.test(target)) {
-    throw new UsageError(
-      "pier discuss takes an existing channel message target such as '#general:12', not a top-level channel, DM, Task, or Doc.",
-    );
-  }
-
-  const body: DiscussRequestBody = { idempotency_key: randomUUID() };
-  let response = await postWithIdempotentRetry<PanelResponse>(
-    client,
-    `/api/conversations/${encodeURIComponent(target)}/discuss`,
-    body as Record<string, unknown>,
-  );
-  if (values.wait) response = await waitForPanel(client, response);
-  show(response, formatPanelResponse);
-  return values.wait && response.panel.status !== "completed" ? EXIT.failed : EXIT.done;
 }
 
 export async function taskReviewCommand({ client, show }: PanelCliContext, args: string[]): Promise<number> {
@@ -139,16 +108,16 @@ function describePanelSubject(panel: PanelDto): string {
   if (s.kind === "message") return s.source_target;
   if (s.kind === "plan_doc") return `${s.doc_ref} v${s.doc_version}`;
   if (s.kind === "plan_message") return s.source_ref;
+  if (s.kind === "question") return `${s.channel}: ${s.advisors.map((advisor) => advisor.name).join(", ")}`;
   const range = `${s.base_commit.slice(0, 7)}..${s.head_commit.slice(0, 7)}`;
   return `${s.repo}${s.pr_number == null ? "" : `#${s.pr_number}`} (${range}${s.base_ref == null ? "" : ` vs ${s.base_ref}`})`;
 }
 
 export function formatPanelResponse({ panel, replayed }: PanelResponse): string {
-  const label = panel.kind === "discuss" ? "Discussion panel" : "Task review panel";
   const subject = describePanelSubject(panel);
   const place = panel.task_ref ?? panel.conversation.target;
   const lines: string[] = [
-    `${label} ${panel.id}${replayed === true ? " (replayed)" : ""}: ${panel.status}${panel.verdict === undefined ? "" : ` (${panel.verdict})`}`,
+    `Task review panel ${panel.id}${replayed === true ? " (replayed)" : ""}: ${panel.status}${panel.verdict === undefined ? "" : ` (${panel.verdict})`}`,
     `  target      ${place}`,
     `  subject     ${subject}`,
   ];
@@ -158,7 +127,7 @@ export function formatPanelResponse({ panel, replayed }: PanelResponse): string 
     const where = model.runner_name === null ? "" : ` on ${model.runner_name}`;
     const detail =
       model.status === "completed"
-        ? model.position ?? "answered"
+        ? "answered"
         : model.reason == null
           ? model.status
           : `${model.status}: ${model.reason}`;
@@ -170,9 +139,7 @@ export function formatPanelResponse({ panel, replayed }: PanelResponse): string 
 
   if (panel.status === "running") {
     lines.push(
-      panel.kind === "review"
-        ? `Pier posts one advisory review card in ${place} when it finishes and wakes whoever has the Task. End your turn if you are waiting for it, or pass --wait.`
-        : `Pier posts one discussion card in ${place} when all invited models finish (deadline ${minute(panel.deadline_at)}).`,
+      `Pier posts one advisory review card in ${place} when it finishes and wakes whoever has the Task. End your turn if you are waiting for it, or pass --wait.`,
     );
     return lines.join("\n");
   }

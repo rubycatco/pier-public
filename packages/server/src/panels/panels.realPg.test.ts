@@ -11,7 +11,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { messages, panels, runners, tasks, taskWorkspaces } from "../db/schema.ts";
+import { panels, runners, tasks, taskWorkspaces } from "../db/schema.ts";
 import {
   createRealPgDatabase,
   seedWorkspace,
@@ -113,40 +113,6 @@ afterAll(async () => {
 });
 
 describe("real Postgres concurrency, lock ordering, and restart recovery for panels", () => {
-  it("settles a blind multi-model discuss panel into exactly one card when both models answer concurrently", async () => {
-    startedFrames = [];
-    const sent = (await api.send(workspace.owner, `#${workspace.channelName}`, "Concurrent discuss settlement")).body.message;
-    const target = `#${workspace.channelName}:${sent.conv_seq}`;
-    const created = (await api.discuss(workspace.owner, target)).body.panel;
-    expect(startedFrames).toHaveLength(2);
-    const [f1, f2] = startedFrames as [PanelStartFrame, PanelStartFrame];
-
-    await Promise.all([
-      panelsSvc.answered(workspace.runnerId, {
-        type: "panel:answer",
-        panel_run_id: f1.panel_run_id,
-        outcome: "completed",
-        model: "claude-opus-5-5",
-        output: JSON.stringify({ position: "A", flip_condition: "X", body: "Model 1." }),
-      }),
-      panelsSvc.answered(workspace.runnerId, {
-        type: "panel:answer",
-        panel_run_id: f2.panel_run_id,
-        outcome: "completed",
-        model: "gpt-6.2-astra",
-        output: JSON.stringify({ position: "B", flip_condition: "Y", body: "Model 2." }),
-      }),
-    ]);
-
-    const settled = (await api.panel(workspace.owner, created.id)).body.panel;
-    expect(settled.status).toBe("completed");
-    const cards = await database.db
-      .select()
-      .from(messages)
-      .where(eq(messages.conversationId, created.conversation.id));
-    expect(cards).toHaveLength(1);
-  });
-
   it("serializes Task close against panel settlement under tasks -> panels -> conversations without posting after close", async () => {
     startedFrames = [];
     const task = (

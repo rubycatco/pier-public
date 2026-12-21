@@ -105,7 +105,7 @@ function server(usage: (runtime: string) => RuntimeUsageResponse | Error) {
 }
 
 describe("pier runners --usage (T-407)", () => {
-  it("reads the runtimes the Manage page shows a card for, and asks for a fresh read only with --refresh", async () => {
+  it("reads the runtimes the Computers page shows a card for, and asks for a fresh read only with --refresh", async () => {
     const plain = server((runtime) => (runtime === "claude" ? CLAUDE : CODEX));
     await runnersCommand(plain.context, ["--usage"]);
     expect(plain.asked).toEqual(["/api/runners", "/api/runners/id-mini/runtime-usage/claude", "/api/runners/id-mini/runtime-usage/codex"]);
@@ -135,7 +135,7 @@ describe("pier runners --usage (T-407)", () => {
         "  codex: plan pro, someone@example.com, rate limited now, read 2 h 10 min ago (2026-12-12 12:30 UTC)",
         "    Codex · 1 week: 100% used; resets in 1 d 17 h, 2026-12-14 08:00 UTC",
         "    credits: 1,234.57",
-        "    holds 1 limit reset; only an owner spends one, on the Manage page",
+        "    holds 1 limit reset; only an owner spends one, on the Computers page",
         "    the last refresh, 3 min ago, read nothing new: Codex did not answer in time.",
         "    Pier's agents wait: the account reached a usage limit (weekly); it resets at 2026-12-14 08:00 UTC",
         "attic  online",

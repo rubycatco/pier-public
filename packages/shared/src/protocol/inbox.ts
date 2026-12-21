@@ -38,6 +38,8 @@ export interface InboxTaskSummary {
 
 /** Doc metadata attached to a `doc` entry on `GET /api/inbox?include_read=true`. */
 export interface InboxDocSummary {
+  /** Discussion activity alone, on the web app's list of unread Docs. */
+  readonly discussion?: Pick<InboxEntry, "unread" | "unread_capped" | "mentioned"> | undefined;
   readonly title: string;
   readonly status: DocStatus;
   readonly version: number;

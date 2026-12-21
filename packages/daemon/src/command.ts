@@ -402,7 +402,7 @@ async function upgradeCommand(context: Context): Promise<number> {
   const from = values.from === undefined ? undefined : resolve(values.from);
   if (from !== undefined && !existsSync(from)) throw new Refusal(`${from} does not exist.`, EXIT.usage);
   const { serverUrl, runnerToken } = await runnerLogin(env, pierHome, build);
-  const resumeHint = `Resume it on the Computers page: ${new URL("/#/manage", serverUrl).href}`;
+  const resumeHint = `Resume it on the Computers page: ${new URL("/#/manage?section=computers", serverUrl).href}`;
 
   // Ctrl-C lifts the pause while the old daemon still runs, and leaves the computer as it was. Once it is stopped,
   // the upgrade runs to its end, which starts a daemon again either way.

@@ -69,13 +69,10 @@ export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
   "ui/DailyUsageChart.tsx": ["ml-10", "mx-[0.5px]", "sm:mx-[3px]"],
   "ui/DocFolder.tsx": ["padding-left: `${depth * 0.75}rem`"],
   "ui/DocPage.tsx": ["leading-[1.3]", "md:py-[18px]", "mt-12", "sm:text-[2rem]", "text-[1.5rem]"],
-  "ui/DocPublicPreview.tsx": ["padding-left: `${Math.max(0, section.level - 1) * 14}px`", "py-10"],
   "ui/DocToc.tsx": ["text-[10.5px]", "text-[12.5px]"],
   "ui/FollowUpRow.tsx": ["ml-9"],
   "ui/ImagePreview.tsx": ["sm:px-16"],
-  "ui/KeptChatWindow.tsx": ["leading-3"],
   "ui/Login.tsx": ["sm:p-7"],
-  "ui/Manage.tsx": ["@min-[54rem]:py-[11px]"],
   "ui/ManageAgentRow.tsx": ["sm:pl-[3.25rem]"],
   "ui/ManageChannels.tsx": ["sm:pl-9", "sm:pl-9"],
   "ui/ManageUsage.tsx": ["pr-14"],
@@ -171,7 +168,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
     ".decision-top .decision-info > button { padding-inline: .125rem }", ".decision-top .decision-info [data-later-menu] { gap: .25rem }",
     "header .decision-switch button { padding-inline: .1875rem }",
   ],
-  "ui/ChannelDetailsPane.tsx": ["QUIET_BUTTON + px-1.5", "QUIET_BUTTON + px-1.5", "QUIET_BUTTON + py-0.5", "QUIET_BUTTON + py-0.5"],
   "ui/ChannelRoster.tsx": [
     "ICON_BUTTON + lg:focus-visible:opacity-100", "ICON_BUTTON + lg:focus-visible:opacity-100", "ICON_BUTTON + lg:group-hover:opacity-100",
     "ICON_BUTTON + lg:group-hover:opacity-100", "ICON_BUTTON + lg:opacity-0", "ICON_BUTTON + lg:opacity-0", "ICON_BUTTON + opacity-100",
@@ -190,7 +186,7 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/ComputerPane.tsx": ["FIELD + tabular-nums"],
   "ui/Conversation.tsx": [
     "PRESSED_BUTTON/OUTLINE_BUTTON + dark:max-sm:bg-transparent", "PRESSED_BUTTON/OUTLINE_BUTTON + dark:max-sm:border-transparent",
-    "PRESSED_BUTTON/OUTLINE_BUTTON + max-[360px]:px-1.5", "PRESSED_BUTTON/OUTLINE_BUTTON + max-sm:bg-transparent",
+    "PRESSED_BUTTON/OUTLINE_BUTTON + max-sm:bg-transparent",
     "PRESSED_BUTTON/OUTLINE_BUTTON + max-sm:border-transparent", "PRESSED_BUTTON/OUTLINE_BUTTON + max-sm:px-2",
     "PRESSED_BUTTON/OUTLINE_BUTTON + max-sm:shadow-none",
   ],
@@ -198,10 +194,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/decisionContextOpen.tsx": ["QUIET_BUTTON + gap-1"],
   "ui/DocFolder.tsx": ["QUIET_BUTTON + px-1.5", "QUIET_BUTTON + py-0.5"],
   "ui/DocPage.tsx": ["ICON_BUTTON/PRESSED_BUTTON/OUTLINE_BUTTON + gap-1", "ICON_BUTTON/PRESSED_BUTTON/OUTLINE_BUTTON + px-1"],
-  "ui/DocPublicPreview.tsx": [
-    "FIELD + font-mono", "FIELD + font-mono", "FIELD + leading-relaxed", "FIELD + sm:text-xs", "FIELD + sm:text-xs",
-    "QUIET_BUTTON + font-mono",
-  ],
   "ui/Docs.tsx": ["FIELD + pl-8", "FIELD + pr-8", "PRESSED_BUTTON/OUTLINE_BUTTON + px-1.5", "PRESSED_BUTTON/OUTLINE_BUTTON + py-0"],
   "ui/DocSelectionComments.tsx": [
     "DANGER_BUTTON/QUIET_BUTTON + px-2", "DANGER_BUTTON/QUIET_BUTTON + py-0", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2",
@@ -215,7 +207,6 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/ForgotPassword.tsx": [
     "FIELD + py-2", "PRIMARY_BUTTON + py-2", "PRIMARY_BUTTON + py-2", "PRIMARY_BUTTON + text-sm", "PRIMARY_BUTTON + text-sm",
   ],
-  "ui/KeepOpen.tsx": ["PRESSED_BUTTON/OUTLINE_BUTTON + px-1.5"],
   "ui/Later.tsx": [
     "QUIET_BUTTON + dark:data-popup-open:bg-ink-800", "QUIET_BUTTON + data-popup-open:bg-ink-100", "QUIET_BUTTON + gap-1",
     "QUIET_BUTTON + px-1.5", "QUIET_BUTTON + px-1.5",
@@ -231,14 +222,11 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   "ui/MessageList.tsx": [
     "OUTLINE_BUTTON + gap-1", "OUTLINE_BUTTON + px-2", "QUIET_BUTTON + px-1", "QUIET_BUTTON + px-2.5", "QUIET_BUTTON + px-2.5",
   ],
-  "ui/NewTaskDialog.tsx": ["FIELD + py-1.5", "FIELD + read-only:opacity-60", "FIELD + read-only:opacity-60"],
   "ui/OfflineDraftShell.tsx": ["FIELD + p-3"],
-  "ui/PublishDocsReview.tsx": ["QUIET_BUTTON + py-0.5", "QUIET_BUTTON + py-0.5"],
   "ui/RuntimeAccounts.tsx": ["OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + py-0.5"],
   "ui/Search.tsx": ["FIELD + pl-8", "FIELD + pr-8"],
   "ui/Settings.tsx": ["FIELD + tabular-nums"],
   "ui/Sidebar.tsx": ["MENU_ITEM + dark:text-white", "MENU_ITEM + font-medium", "MENU_ITEM + gap-0.5", "MENU_ITEM + text-ink-900"],
-  "ui/SidePane.tsx": ["ICON_BUTTON + aria-pressed:bg-ink-100", "ICON_BUTTON + dark:aria-pressed:bg-ink-700"],
   "ui/SideQuestion.tsx": ["QUIET_BUTTON + dark:text-ink-500", "QUIET_BUTTON + text-ink-400"],
   "ui/SignInNotices.tsx": ["FIELD + py-0.5", "FIELD + py-0.5"],
   "ui/TaskLabels.tsx": ["FIELD + font-mono"],
@@ -246,7 +234,7 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
     "Select + border-transparent", "Select + dark:hover:border-ink-700", "Select + dark:text-ink-200", "Select + font-medium",
     "Select + hover:border-ink-200", "Select + px-1.5", "Select + py-0.5", "Select + text-ink-700", "Select + text-xs",
   ],
-  "ui/TaskWaitingBox.tsx": ["QUIET_BUTTON + px-2.5", "QUIET_BUTTON + px-2.5"],
+  "ui/TaskWaitingBox.tsx": ["QUIET_BUTTON + px-2.5"],
   "ui/TimeZoneSettings.tsx": ["FIELD + pl-8", "FIELD + pr-8", "MENU_ITEM + bg-ink-100", "MENU_ITEM + dark:bg-ink-700"],
   "ui/TwoFactorSettings.tsx": ["FIELD + font-mono", "FIELD + py-1.5", "FIELD + tracking-wider"],
 };

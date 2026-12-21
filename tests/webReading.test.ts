@@ -160,19 +160,24 @@ describeWeb("Reading and responding", () => {
       const rows = page.locator("a[data-doc-row]");
       await expect.poll(() => rows.count()).toBe(2);
       const next = await rows.nth(1).getAttribute("data-doc-row");
-      await rows.first().click();
-      await page.getByRole("complementary", { name: "Comments" }).getByText(/ready for review/).waitFor();
-      // Leave the pre-read cache in place until the list remounts and asks for fresh unread Docs.
+      // The Doc's discussion badge shares the list's unread query. Hold its refresh before opening the Doc
+      // so the list still has both unread rows when we return, even if the request starts on the Doc.
+      const first = await rows.first().getAttribute("data-doc-row");
       const inboxUrl = `${server.url}/api/inbox?kind=doc`;
       await page.route(inboxUrl, async (route) => {
         await refresh.promise;
         await route.continue();
       });
       const refreshing = page.waitForRequest(inboxUrl);
+      const read = page.waitForResponse(`${server.url}/api/docs/${first}/comments`);
+      await rows.first().click();
+      await page.getByRole("complementary", { name: "Comments" }).getByText(/ready for review/).waitFor();
+      expect((await read).ok()).toBe(true);
       await page.goBack();
       await refreshing;
       await unread.waitFor();
       expect(await unread.getAttribute("aria-pressed")).toBe("true");
+      expect(await rows.count()).toBe(2);
       refresh.resolve();
       await expect.poll(() => rows.count()).toBe(1);
       expect(await rows.first().getAttribute("data-doc-row")).toBe(next);

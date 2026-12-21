@@ -24,7 +24,8 @@ import { BOARD_HASH, hashForTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { describeTaskActivity, queuedWakeForTask, type ShownTaskQueuedWake, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { askEntry, liveRunForTask } from "../runs/sideQuestion.ts";
-import { asksAnAgent, mayAnswer, mayDecideApproval, movesFrom, statusLabel, type TaskMove } from "../tasks/board.ts";
+import { asksAnAgent, mayAnswer, mayDecideApproval, statusLabel } from "../tasks/board.ts";
+import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
@@ -108,7 +109,7 @@ export function useTaskActions(taskRef: string): TaskActionController {
   const request = task === undefined ? null : requestKeyForTask(task);
   const { choice: deciding, note } = activeDecisionFor(draft, request, mayDecide || answerable);
 
-  const availableMoves = task === undefined ? [] : movesFrom(task.status);
+  const availableMoves = task === undefined ? [] : movesFrom(task);
   const closing = draft.closing === undefined ? undefined : availableMoves.find((candidate) => candidate.status === draft.closing && candidate.closes);
   const conclusion = draft.conclusion;
 
@@ -290,10 +291,11 @@ export function TaskOverview({
     (!inSidebar || asking) &&
     (task.waiting_note !== null || (!inSidebar && (mayDecide || answerable)));
 
+  const answering = mayDecide || answerable;
   // Keep status changes separate from the answers. A narrow pane leaves the title row to the request.
   const moves = closing === undefined && deciding === undefined && (
-    <div className={`flex flex-wrap items-center gap-1.5 ${inSidebar ? "mt-2" : ""}`}>
-      {movesFrom(task.status)
+    <span className={`flex flex-wrap items-center gap-1.5 ${inSidebar && !answering ? "mt-2" : ""}`}>
+      {movesFrom(task)
         .filter((to) => !to.secondary)
         .map((to) => (
           <button
@@ -314,11 +316,11 @@ export function TaskOverview({
         label={`More for ${task.ref}`}
         disabled={busy}
         triggerRef={moreMovesButtonRef}
-        actions={movesFrom(task.status)
+        actions={movesFrom(task)
           .filter((to) => to.secondary)
-          .map((to) => ({ label: to.label, danger: to.status === "canceled", onSelect: () => move(to) }))}
+          .map((to) => ({ label: to.label, danger: to.status === "canceled", handsOffFocus: to.closes, onSelect: () => move(to) }))}
       />
-    </div>
+    </span>
   );
 
   const Wrapper = inSidebar ? "div" : "section";
@@ -335,7 +337,7 @@ export function TaskOverview({
       )}
       {stage !== undefined && <TaskStageLine stage={stage} className="not-first:mt-1.5" />}
       <p className={`not-first:mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 ${META}`}>
-        {!inSidebar && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}><WhoText text={statusLabel(task)} /></span>}
+        {!inSidebar && !answering && <span className={`${CHIP} ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}><WhoText text={statusLabel(task)} /></span>}
         {liveActivity !== null && (
           <span className="inline-flex min-w-0 items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
             <Working label={`@${liveActivity.agentHandle} is working on ${task.ref}`} />
@@ -413,6 +415,7 @@ export function TaskOverview({
           </a>
         )}
         {!inSidebar && <ReferencesChip refText={task.ref} />}
+        {inSidebar && answering && moves}
       </p>
       {askOpen && askRun !== undefined && (
         <div className="mt-2.5">
@@ -483,7 +486,7 @@ export function TaskOverview({
         </p>
       ))}
 
-      {inSidebar && moves}
+      {inSidebar && !answering && moves}
       {closing !== undefined && (
         <div className="mt-3">
           <textarea

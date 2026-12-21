@@ -1,4 +1,4 @@
-/** Zod schemas and strict JSON Schemas for isolated `discuss` and `task review` panels (T-1229). */
+/** Zod schemas and strict JSON Schemas for isolated `task review` panels (T-1229). */
 
 import { z } from "zod";
 
@@ -12,16 +12,12 @@ import {
   PANEL_LIMITS,
   PANEL_MAX_WAIT_SECONDS,
   REVIEW_MATERIAL_OUTCOMES,
+  RUNTIME_CATALOG_LIMITS,
   TASK_REF_PATTERN,
-  type DiscussRequestBody,
   type TaskReviewRequestBody,
 } from "../protocol/index.ts";
 
 import { absolutePath } from "./fields.ts";
-
-export const discussRequestBodySchema: z.ZodType<DiscussRequestBody> = z.strictObject({
-  idempotency_key: z.string().trim().min(1).max(200).optional(),
-});
 
 export const taskReviewRequestBodySchema: z.ZodType<TaskReviewRequestBody> = z
   .strictObject({
@@ -42,33 +38,6 @@ export const taskReviewRequestBodySchema: z.ZodType<TaskReviewRequestBody> = z
 
 export const panelWaitQuerySchema = z.strictObject({
   wait: z.coerce.number().int().min(0).max(PANEL_MAX_WAIT_SECONDS).optional(),
-});
-
-/** Strict JSON Schema passed via `SessionOptions.outputSchema` to both Claude and Codex for `pier discuss`. */
-export const DISCUSS_OUTPUT_JSON_SCHEMA = {
-  type: "object",
-  additionalProperties: false,
-  required: ["position", "flip_condition", "body"],
-  properties: {
-    position: {
-      type: "string",
-      description: "One concise sentence stating your direct stance or recommendation on the message.",
-    },
-    flip_condition: {
-      type: "string",
-      description: "One concrete fact, metric, or counterexample that would make you change that stance.",
-    },
-    body: {
-      type: "string",
-      description: "Short Markdown reasoning grounded strictly in the provided material, noting any missing context.",
-    },
-  },
-} as const;
-
-export const discussModelOutputSchema = z.object({
-  position: z.string().trim().min(1).max(PANEL_LIMITS.summaryLength),
-  flip_condition: z.string().trim().min(1).max(PANEL_LIMITS.summaryLength),
-  body: z.string().trim().min(1).max(PANEL_LIMITS.bodyLength),
 });
 
 /** Strict JSON Schema passed via `SessionOptions.outputSchema` to both Claude and Codex for `pier task review`. */
@@ -201,10 +170,18 @@ export const panelStartFrameSchema = z.object({
   kind: z.enum(PANEL_KINDS),
   runtime: z.string().min(1).max(40),
   model: z.string().min(1).max(200).optional(),
+  effort: z.string().min(1).max(RUNTIME_CATALOG_LIMITS.effort).optional(),
   system_prompt: z.string().min(1).max(PANEL_LIMITS.systemPromptLength),
   prompt: z.string().min(1).max(PANEL_LIMITS.promptLength),
-  output_schema: z.record(z.string(), z.unknown()),
+  output_schema: z.record(z.string(), z.unknown()).optional(),
   timeout_ms: z.number().int().min(1_000).max(600_000),
+  consult: z
+    .object({
+      session_key: z.string().min(1).max(200),
+      continue_from: z.uuid().nullable(),
+      new_reason: z.string().max(300).optional(),
+    })
+    .optional(),
 });
 
 export const panelStopFrameSchema = z.object({
@@ -239,4 +216,6 @@ export const panelAnswerFrameSchema = z.object({
   usage: panelTokenUsageSchema.optional(),
   by_model: panelModelUsageSchema.optional(),
   ended_at: z.iso.datetime({ offset: true }).optional(),
+  session_turn: z.number().int().min(1).max(100_000).optional(),
+  session_note: z.string().max(300).optional(),
 });

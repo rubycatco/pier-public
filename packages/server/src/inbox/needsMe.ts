@@ -94,6 +94,11 @@ export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL 
     AND ${isNewsOfTaskSql(actor)}`;
 }
 
+/** What stays unread until the person opens Discussion, even after they see all the text and comments. */
+export function discussionUnreadSql(unread: SQL): SQL {
+  return sql`${unread} AND NOT (${messages.metadata} ? 'doc_review') AND NOT ${isDocVersionOrStatusEventSql(docs.id)}`;
+}
+
 /**
  * The oldest unread Task reports of a thread as a JSON array of `ReportRow`s, the oldest first, when nothing else is
  * unread there for the person (`InboxEntry.task_reports`); otherwise null. Taken with the unread count in one
@@ -191,6 +196,7 @@ export interface NeedingMessageRow {
   readonly content: string;
   readonly at: string;
   readonly by_server: boolean;
+  readonly review: string | null;
 }
 
 /**
@@ -198,12 +204,15 @@ export interface NeedingMessageRow {
  * the inbox marks the conversation `needs_me` by it and shows it, as Web Push tells of the same one
  * (`newestNeedingMessage`). Same scope as `needsMeMessageSql`.
  */
-export function needingMessageSql(actor: Pick<Actor, "id" | "kind">): SQL<NeedingMessageRow | null> {
+export function needingMessageSql(actor: Pick<Actor, "id" | "kind" | "webSession">): SQL<NeedingMessageRow | null> {
+  // The web preview drops the generated footer before shortening. A partial footer might be the author's words.
+  const review = actor.webSession ? sql`${messages.metadata} ->> 'doc_review'` : sql`NULL::text`;
   return sql<NeedingMessageRow | null>`(SELECT json_build_object(
       'seq', ${messages.convSeq},
       'sender_handle', ${needingSender.handle},
       'kind', ${messages.kind},
-      'content', left(${messages.content}, ${NEEDING_MESSAGE_CHARS}),
+      'review', ${review},
+      'content', CASE WHEN ${review} IS NOT NULL THEN ${messages.content} ELSE left(${messages.content}, ${NEEDING_MESSAGE_CHARS}) END,
       'at', to_char(${messages.createdAt} AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'),
       'by_server', coalesce(${messages.metadata} @> ${JSON.stringify(BY_SERVER)}::jsonb, false)
     )

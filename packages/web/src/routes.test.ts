@@ -4,6 +4,7 @@ import {
   ACTIVITY_HASH,
   ALL_THREADS_HASH,
   BOARD_HASH,
+  DECISIONS_HASH,
   CHANNELS_HASH,
   dmParentOfThread,
   hashForActivity,
@@ -15,7 +16,7 @@ import {
   hashForChannelTask,
   hashForChannelView,
   hashForDoc,
-  hashForManageUsage,
+  hashForUsage,
   hashForManageSection,
   hashForSearch,
   hashForTarget,
@@ -27,7 +28,7 @@ import {
   isPlainLeftClick,
   landAt,
   MANAGE_HASH,
-  MANAGE_USAGE_HASH,
+  USAGE_HASH,
   placeFromHash,
   RUNS_HASH,
   SEARCH_HASH,
@@ -113,6 +114,14 @@ describe("the place in the URL", () => {
     expect(placeFromHash(hashForTarget("T-42"))).toEqual({ kind: "conversation", target: "T-42" });
     expect(placeFromHash("#/c/board")).toEqual({ kind: "conversation", target: "#board" });
     expect(placeFromHash("#/board/x")).toBeUndefined();
+  });
+
+  it("keeps the channel and grouping under Decisions, but lets a single Doc open its own list", () => {
+    expect(hashForBoard(undefined, undefined, undefined, true)).toBe(DECISIONS_HASH);
+    const hash = hashForBoard("T-7", BY_WORK, "#dev", true);
+    expect(placeFromHash(hash)).toEqual({ kind: "board", taskRef: "T-7", byWork: true, home: "#dev", decisions: true });
+    expect(hashForBoard(undefined, "D-3", undefined, true)).toBe("#/board?outcome=D-3");
+    expect(placeFromHash("#/board?view=decisions&outcome=D-3")).toEqual({ kind: "board", outcome: "D-3" });
   });
 
   it("opens a Task sidebar on the board or a channel via ?task=T-n while preserving encoded channel names and thread URLs", () => {
@@ -216,30 +225,35 @@ describe("the place in the URL", () => {
     expect(isPlainLeftClick({ ...base, defaultPrevented: true })).toBe(false);
   });
 
-  it("names the owner's settings, its token usage child page, and a computer's code when pier daemon login links there", () => {
+  it("opens Computers, Token usage and Manage from current and legacy links", () => {
     expect(placeFromHash("#/settings")).toEqual({ kind: "settings" });
-    for (const section of ["agents", "computers", "channels", "repeating-wakes"] as const) {
+    for (const section of ["agents", "github", "channels", "repeating-wakes"] as const) {
       expect(placeFromHash(hashForManageSection(section))).toEqual({ kind: "manage", section });
     }
     expect(placeFromHash("#/manage?section=unknown")).toEqual({ kind: "manage" });
     // The retired Agent review page (T-690): bookmarks open Manage at its Agents.
     expect(placeFromHash("#/manage/review?period=30d")).toEqual({ kind: "manage", section: "agents" });
     expect(placeFromHash(MANAGE_HASH)).toEqual({ kind: "manage" });
-    expect(placeFromHash(MANAGE_USAGE_HASH)).toEqual({ kind: "manage_usage", filters: {} });
-    expect(hashForManageUsage()).toBe("#/manage/usage");
-    expect(hashForManageUsage({ period: "14d", by: "model", metric: "all" })).toBe("#/manage/usage");
-    expect(hashForManageUsage({ period: "30d", by: "agent", metric: "uncached" })).toBe(
-      "#/manage/usage?period=30d&by=agent&metric=uncached",
+    expect(placeFromHash("#/computers")).toEqual({ kind: "computers" });
+    expect(placeFromHash("#/manage?section=computers")).toEqual({ kind: "computers" });
+    expect(placeFromHash("#/manage/usage?period=7d&by=computer&metric=output")).toEqual({
+      kind: "usage", filters: { period: "7d", by: "computer", metric: "output" },
+    });
+    expect(placeFromHash(USAGE_HASH)).toEqual({ kind: "usage", filters: {} });
+    expect(hashForUsage()).toBe("#/usage");
+    expect(hashForUsage({ period: "14d", by: "model", metric: "all" })).toBe("#/usage");
+    expect(hashForUsage({ period: "30d", by: "agent", metric: "uncached" })).toBe(
+      "#/usage?period=30d&by=agent&metric=uncached",
     );
-    expect(placeFromHash("#/manage/usage?period=30d&by=agent&metric=uncached")).toEqual({
-      kind: "manage_usage",
+    expect(placeFromHash("#/usage?period=30d&by=agent&metric=uncached")).toEqual({
+      kind: "usage",
       filters: { period: "30d", by: "agent", metric: "uncached" },
     });
-    expect(placeFromHash("#/manage/usage?period=bogus&by=bogus&metric=bogus")).toEqual({
-      kind: "manage_usage",
+    expect(placeFromHash("#/usage?period=bogus&by=bogus&metric=bogus")).toEqual({
+      kind: "usage",
       filters: {},
     });
-    expect(placeFromHash("#/pair/abcd-efgh")).toEqual({ kind: "manage", pairCode: "ABCD-EFGH" });
+    expect(placeFromHash("#/pair/abcd-efgh")).toEqual({ kind: "computers", pairCode: "ABCD-EFGH" });
     expect(placeFromHash("#/pair/")).toBeUndefined();
     expect(placeFromHash("#/pair/<script>")).toBeUndefined();
   });
@@ -347,6 +361,12 @@ describe("Docs list folders and status tabs in the fragment", () => {
 });
 
 describe("Doc section links and same-origin hash normalization", () => {
+  it("opens numbered comments without confusing them with discussion message links", () => {
+    expect(placeFromHash("#/d/d-7?comment=12")).toEqual({ kind: "doc", ref: "D-7", comment: 12 });
+    expect(placeFromHash("#/d/D-7?comment=0")).toEqual({ kind: "doc", ref: "D-7" });
+    expect(placeFromHash("#/t/D-7?m=12")).toEqual({ kind: "conversation", target: "D-7", message: 12 });
+  });
+
   it("encodes and parses ?section= on Doc routes while preserving plain Doc URLs", () => {
     expect(hashForDoc("d-7")).toBe("#/d/D-7");
     expect(hashForDoc("D-7", "  ")).toBe("#/d/D-7");
@@ -395,8 +415,8 @@ describe("Doc section links and same-origin hash normalization", () => {
       ),
     ).toBe("#/d/D-7?section=%E9%9C%80%E8%A6%81-marlow-%E6%8B%8D%E6%9D%BF");
 
-    // Must not intercept public previews, API links, query-bearing server paths, or external sites.
-    expect(internalHashFromHref("https://pier.example.com/p/abc123token456789012345678901234", origin)).toBeUndefined();
+    // Must not intercept server paths, API links, query-bearing server paths, or external sites.
+    expect(internalHashFromHref("https://pier.example.com/git/memory/ada.git", origin)).toBeUndefined();
     expect(internalHashFromHref("https://pier.example.com/?code=1#/d/D-7", origin)).toBeUndefined();
     expect(internalHashFromHref("https://github.com/rubycatco/pier/#/d/D-7", origin)).toBeUndefined();
     expect(internalHashFromHref("#not-a-place", origin)).toBeUndefined();

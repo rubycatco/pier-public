@@ -233,7 +233,7 @@ describe("arrangeDesk", () => {
   });
 
   // T-1027 asks the owner in a message, with no Task: it waits on them in the same place as a Task's question.
-  it("puts what is asked in a message and what a Task asks together under Waiting on you, never All clear while either waits", () => {
+  it("puts what is asked in a message and what a Task asks together under Decisions, never All clear while either waits", () => {
     const asked = task(1, "waiting", { waiting_on: "approval", waiting_for: "alice", waiting_for_kind: "human" });
     const inMessage = { message: { id: "message-1" } as MessageDto, target: "#general:12", counted_unread: false } satisfies InboxRequest;
     const both = deskOf([asked], [inMessage]);

@@ -1,7 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import peleScript from "pele/global?url";
 
+import { getScheme, subscribeAppearance } from "../appearance.ts";
 import { frameDocument, frameSaid, NOT_LOADED } from "./diagram.ts";
 import frameScript from "./diagramFrame.js?url&no-inline";
 
@@ -19,7 +20,8 @@ export function Diagram({ source }: { readonly source: string }) {
   const frame = useRef<HTMLIFrameElement>(null);
   const [height, setHeight] = useState<number>();
   const [failure, setFailure] = useState<string>();
-  const page = useMemo(() => frameDocument(source, [peleScript, frameScript]), [source]);
+  const scheme = useSyncExternalStore(subscribeAppearance, getScheme);
+  const page = useMemo(() => frameDocument(source, [peleScript, frameScript], scheme), [source, scheme]);
 
   // Before the frame can have loaded anything: what it says first is heard.
   useLayoutEffect(() => {

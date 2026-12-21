@@ -154,8 +154,8 @@ export async function branchOf(exec: Exec, repoPath: string, branch: string): Pr
   return { repo, names, head: head === undefined || head === "" ? undefined : head };
 }
 
-export async function gh(exec: Exec, cwd: string, args: readonly string[]): Promise<unknown> {
-  const done = await exec("gh", args, { cwd, timeout: PR_READ_TIMEOUT_MS });
+export async function gh(exec: Exec, cwd: string, args: readonly string[], timeout = PR_READ_TIMEOUT_MS): Promise<unknown> {
+  const done = await exec("gh", args, { cwd, timeout });
   if (done.code !== 0) {
     throw new ReadError(done.code === null ? `gh did not run or did not finish: ${firstLine(done.stderr)}` : `gh said: ${firstLine(done.stderr)}`);
   }

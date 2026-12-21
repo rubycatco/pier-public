@@ -46,7 +46,6 @@ export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: 
             settled v{info.settled_version}
           </span>
         )}
-        {info.public_preview_active === true && <span className={`${CHIP} ${TONE.emerald}`}>public</span>}
         {info.home !== null ? (
           <a
             href={hashForTarget(info.home.target)}

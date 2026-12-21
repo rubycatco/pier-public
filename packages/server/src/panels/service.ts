@@ -1,5 +1,5 @@
 /**
- * Orchestrates identity-free `pier discuss` and `pier task review` / `review=pr` panels on the server (T-1229):
+ * Orchestrates identity-free `pier task review` / `review=pr` and `pier consult` (T-1386) panels on the server (T-1229):
  * creation, idempotent replay, static material requests, daemon frame handling, `deadline_at` sweep, and long-poll reads.
  */
 
@@ -9,12 +9,13 @@ import { and, asc, desc, eq, isNull, lte, or } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
+  CONSULT_RUN_FEATURE,
   OPEN_TASK_STATUSES,
   PANEL_RUN_FEATURE,
   TASK_REVIEW_LABEL,
   TASK_REVIEW_PR_VALUE,
   taskRef,
-  type DiscussRequestBody,
+  type ConsultRequestBody,
   type PanelAnswerFrame,
   type PanelEventFrame,
   type PanelResponse,
@@ -50,7 +51,7 @@ import { taskWakeDepthLimit } from "../runs/wake.ts";
 import { timeTick } from "../slowOperations.ts";
 import type { TaskPrs } from "../tasks/taskPrs.ts";
 import { namedBy, visibleTaskIds } from "../tasks/taskView.ts";
-import { createDiscussPanelInTx } from "./discussTransaction.ts";
+import { createConsult } from "./consult.ts";
 import { loadCarriedFindings } from "./findings.ts";
 import { loadPanelDto, requireTaskReviewInitiator } from "./panelView.ts";
 import {
@@ -80,8 +81,8 @@ const DEFAULT_LIMIT_POLICY: LimitPolicy = {
 };
 
 export interface Panels {
-  discuss(actor: Actor, target: string, body: DiscussRequestBody): Promise<PanelResponse>;
   reviewTask(actor: Actor, reference: string, body: TaskReviewRequestBody): Promise<PanelResponse>;
+  consult(actor: Actor, body: ConsultRequestBody): Promise<PanelResponse>;
   reviewOpenPrs(taskId: string, prs: readonly PrStatusDto[]): Promise<void>;
   read(actor: Actor, panelId: string, waitSeconds: number): Promise<PanelResponse>;
   settleAfterStop(panelId: string): Promise<void>;
@@ -127,6 +128,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
   const now = options.now ?? (() => new Date());
   const limitPolicy = options.limitPolicy ?? DEFAULT_LIMIT_POLICY;
   const capableRunners = new Set<string>();
+  const consultRunners = new Set<string>();
   const waitingMaterials = new Map<string, WaitingMaterial>();
   const waiters = new Map<string, Set<() => void>>();
   const runnerQueues = new Map<string, Promise<void>>();
@@ -143,10 +145,11 @@ export function createPanels(options: CreatePanelsOptions): Panels {
     return current;
   }
 
-  const runnerEnv: RunnerEnvironment = {
+  const runnerEnv: RunnerEnvironment & { readonly supportsConsult: (runnerId: string) => boolean } = {
     isRunnerOnline: options.isRunnerOnline,
     acceptsWork: options.acceptsWork,
     supportsPanels: (runnerId) => capableRunners.has(runnerId),
+    supportsConsult: (runnerId) => consultRunners.has(runnerId),
   };
 
   function notifyWaiters(panelId: string): void {
@@ -271,22 +274,6 @@ export function createPanels(options: CreatePanelsOptions): Panels {
   timer?.unref();
 
   return {
-    async discuss(actor, targetText, body) {
-      const created = await createDiscussPanelInTx(
-        db,
-        runnerEnv,
-        options.wakeDepthLimit,
-        now(),
-        actor,
-        targetText,
-        body,
-      );
-      if (!created.replayed) {
-        await dispatchPanelStarts(created.panel.id, created.dispatches);
-      }
-      return { panel: created.panel, ...(created.replayed ? { replayed: true } : {}) };
-    },
-
     async reviewTask(actor, reference, body) {
       const named = namedBy(reference);
       const [initialTask] =
@@ -473,6 +460,12 @@ export function createPanels(options: CreatePanelsOptions): Panels {
         options.onTasksChanged?.();
         await dispatchPanelStarts(created.panel.id, created.dispatches);
       }
+      return { panel: created.panel, ...(created.replayed ? { replayed: true } : {}) };
+    },
+
+    async consult(actor, body) {
+      const created = await createConsult(db, runnerEnv, now(), actor, body);
+      if (!created.replayed) await dispatchPanelStarts(created.panel.id, created.dispatches);
       return { panel: created.panel, ...(created.replayed ? { replayed: true } : {}) };
     },
 
@@ -701,6 +694,8 @@ export function createPanels(options: CreatePanelsOptions): Panels {
     ready(runnerId, features, activePanelRunIds) {
       if (features?.includes(PANEL_RUN_FEATURE) === true) capableRunners.add(runnerId);
       else capableRunners.delete(runnerId);
+      if (features?.includes(CONSULT_RUN_FEATURE) === true) consultRunners.add(runnerId);
+      else consultRunners.delete(runnerId);
 
       return inRunnerOrder(runnerId, async () => {
         if (activePanelRunIds === undefined) return;
@@ -742,6 +737,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
 
     disconnected(runnerId) {
       capableRunners.delete(runnerId);
+      consultRunners.delete(runnerId);
       for (const [reqId, waiting] of waitingMaterials) {
         if (waiting.runnerId === runnerId) {
           waitingMaterials.delete(reqId);

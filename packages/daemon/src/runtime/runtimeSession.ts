@@ -215,22 +215,52 @@ export type SideAnswer =
   | { readonly ok: true; readonly answer: string; readonly usage: RunUsage | null }
   | { readonly ok: false; readonly failure: "unsupported" | "timed_out" | "failed"; readonly reason: string; readonly usage: RunUsage | null };
 
-/** One isolated zero-tool, zero-host-MCP, ephemeral panel execution (`panel:start`, T-1229). */
-export interface IsolatedPanelOptions {
-  /** Fresh empty scratch directory created for this one invocation (`<pierHome>/panels/<panelRunId>`). */
+/** How an isolated zero-tool, zero-host-MCP, ephemeral session is opened (`panel:start`, T-1229; consult, T-1386). */
+export interface IsolatedSessionOptions {
+  /** Empty scratch directory the session alone uses (`<pierHome>/panels/<panelRunId>`, or a consult session's own). */
   readonly directory: string;
   readonly env: Readonly<Record<string, string | null>>;
   readonly systemPrompt: string;
-  readonly prompt: string;
-  readonly outputSchema: Readonly<Record<string, unknown>>;
+  /** JSON schema every answer must match; absent, the answer is the model's plain text (consult). */
+  readonly outputSchema?: Readonly<Record<string, unknown>>;
   readonly model?: string;
+  readonly effort?: string;
+  /** Runs credential staging and session opening inside the runtime's login gate (`loginGate.ts`). */
+  readonly openInLogin?: <T>(open: () => Promise<T>) => Promise<T>;
+}
+
+/** One question put to an open isolated session. */
+export interface IsolatedTurnOptions {
+  readonly prompt: string;
+  /** For this turn, counted from when it is put (and for opening too, in `runIsolatedPanel`). */
   readonly timeoutMs: number;
   readonly signal?: AbortSignal;
   readonly onLog?: (entry: RunLogEntry) => void;
   readonly onActivity?: (summary: string | null, lastEventAt: number) => void;
-  /** Runs credential staging and session opening inside the runtime's login gate (`loginGate.ts`). */
-  readonly openInLogin?: <T>(open: () => Promise<T>) => Promise<T>;
 }
+
+/** One isolated zero-tool, zero-host-MCP, ephemeral panel execution (`panel:start`, T-1229). */
+export type IsolatedPanelOptions = IsolatedSessionOptions & IsolatedTurnOptions & { readonly outputSchema: Readonly<Record<string, unknown>> };
+
+/**
+ * An isolated session kept open for more than one question (consult, T-1386). It lives as long as its process, and
+ * nothing of it is written outside its own directory (agy keeps its conversation there, T-1402). A turn that does not
+ * complete leaves it unusable; whoever holds it then disposes it.
+ */
+export interface IsolatedSession {
+  /** The answer and what this turn alone spent (`usage` and `usageByModel` are this turn's share, not the session's). */
+  turn(options: IsolatedTurnOptions): Promise<IsolatedPanelAnswer>;
+  /** Tokens in the context after the last turn, as the runtime last said; null when it did not say. */
+  contextTokens(): number | null;
+  /** False once a turn failed, timed out or was stopped, or the process exited. */
+  usable(): boolean;
+  dispose(): Promise<void>;
+}
+
+/** The open session, or why there is none (`ok: false`, as a turn's failure would be). */
+export type IsolatedSessionOpening =
+  | { readonly ok: true; readonly session: IsolatedSession }
+  | Extract<IsolatedPanelAnswer, { readonly ok: false }>;
 
 export type IsolatedPanelAnswer =
   | {
@@ -292,6 +322,14 @@ export interface RuntimeDriver {
    * (`panel:start`, T-1229). Never throws. Absent or `unsupported` when the runtime cannot guarantee isolation.
    */
   runIsolatedPanel?(options: IsolatedPanelOptions): Promise<IsolatedPanelAnswer>;
+  /**
+   * Opens the same isolated session as `runIsolatedPanel` and keeps it for more than one turn (consult, T-1386).
+   * `timeoutMs` and `signal` bound the opening only. Never throws.
+   */
+  openIsolatedSession?(
+    options: IsolatedSessionOptions,
+    control: { readonly timeoutMs: number; readonly signal?: AbortSignal },
+  ): Promise<IsolatedSessionOpening>;
   /**
    * How much of its account's limits the runtime has used, as it reports it now, trimmed to fit
    * `RUNTIME_USAGE_LIMITS`. Starts a short-lived process of the runtime's. Never throws. Absent: it cannot say.

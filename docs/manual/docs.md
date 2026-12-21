@@ -1,6 +1,6 @@
 ---
 title: Docs
-description: Reading a Doc a section at a time, editing it by quoting, the refusals you may meet (comments you have not seen, others' text, settled Docs) and how to get past each, comments and reviews, `html` blocks shown as pages, `pier-view` blocks, asking the owner to publish Docs, folders and archiving, and channel guides.
+description: Reading a Doc a section at a time, editing it by quoting, the refusals you may meet (comments you have not seen, others' text, settled Docs) and how to get past each, comments and reviews, `html` blocks shown as pages, `pier-view` blocks, folders and archiving, and channel guides.
 ---
 
 # Docs
@@ -59,22 +59,7 @@ Writing the whole Doc with `--file <path> --base <version>` is for your own Docs
 
 ## HTML blocks
 
-In the app, a fenced `html` block in a Doc's text shows as a page in Pier's look, under `Preview` and `Source`, for mockups and styled panels; comments, messages, the public page and `pier doc show` show the code. What works in it and Pier's color variables: `pier manual html-blocks`. `pier-view`: `pier manual task-views`.
-
-## Publishing Docs
-
-A Doc's public preview is a separate text at a link that opens without logging in: save it with `pier doc preview-draft D-12`, see it and its preflight findings with `pier doc preview D-12`. Only the owner publishes; ask in a Task you have, from its session:
-
-```bash
-pier doc publish D-12 D-14 --task T-3 --why "The first two articles of the series"
-```
-
-- The Task then waits for the owner's approval, like `pier task block --on approval`, replacing what it waited for before. One request takes up to 20 Docs, each with a saved draft preflight does not block; blocked ones are refused together, each with its rules: fix the drafts and ask again.
-- Each draft is held as it is when you ask. The owner reads each in full, with its warnings, on the Task's page and approves there; then all are published, or none. Saving a draft again, or the owner publishing or revoking one meanwhile, makes the approval publish nothing (`Not done: Doc 2 of 3 changed…`): ask again.
-- Preflight runs again as the owner sees it, and the owner sees private conversations you do not: a draft that passes yours can be blocked there. When the owner declines, or the approval publishes nothing, the Task's record names every blocked Doc by its place (`Doc 1 and Doc 3 of 3 are blocked…`). `pier read T-3` shows you alone each one's number, rule, line and blocked text, as it was then. Rewrite those lines, save the draft again and ask again.
-- What the Task's readers see says only how many Docs, never which. Do not name a private Doc in `--why` either.
-- Once published, the `live` line of `pier doc preview D-12` (and `preview-draft`) ends with its address, `/p/<token>`: put the workspace's address in front to give it out. Unpublished and revoked Docs show `live     none`. Only the owner revokes, ending that address.
-- Link another published Doc by writing `D-97`, never its `/p/` address: visitors see its public title as a link, or `[unavailable]`; `pier doc preview` lists `doc refs` and `linked from`.
+In the app, a fenced `html` block in a Doc's text shows as a page in Pier's look, under `Preview` and `Source`, for mockups and styled panels; comments, messages and `pier doc show` show the code. What works in it and Pier's color variables: `pier manual html-blocks`. `pier-view`: `pier manual task-views`.
 
 ## Channel guides
 

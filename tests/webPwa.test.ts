@@ -195,7 +195,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await page.getByRole("button", { name: /API token/i }).click();
       await page.locator("input#token").fill(workspace.owner.token);
       await page.getByRole("button", { name: /^Sign in$/i }).click();
-      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).click();
+      await page.locator('nav[aria-label="Workspace tools"]').getByRole("link", { name: "Settings" }).click();
       const notifications = page.getByRole("region", { name: "Device notifications" });
       await notifications.waitFor();
       await waitForServiceWorkerShellCaches(page);
@@ -298,7 +298,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       const page = await context.newPage();
       await page.goto(server.url);
       await signInWithToken(page);
-      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).click();
+      await page.locator('nav[aria-label="Workspace tools"]').getByRole("link", { name: "Settings" }).click();
       const notifications = page.getByRole("region", { name: "Device notifications" });
       await waitForServiceWorkerShellCaches(page);
       await notifications.getByLabel("Notification preview").selectOption("show");
@@ -391,7 +391,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
         if (person === workspace.owner) {
           await page.waitForURL(`**/#/board?task=${task.ref}`);
           await page.getByText("Review the proposal", { exact: true }).first().waitFor();
-          const places = page.locator('nav[aria-label="Runs, Manage and Settings"]');
+          const places = page.locator('nav[aria-label="Workspace tools"]');
           await places.getByRole("link", { name: /^Runs\b/ }).waitFor();
           await places.getByRole("link", { name: "Manage", exact: true }).waitFor();
         } else {

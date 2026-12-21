@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { notesFromBody } from "./prepare-release.ts";
+import { notesFromBody } from "./prNotes.ts";
 
 const pr: { number: number; body: string | null } = JSON.parse(readFileSync(0, "utf8"));
 try {

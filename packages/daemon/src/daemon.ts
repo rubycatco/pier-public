@@ -28,22 +28,11 @@ import {
   type RunnerPauseDto,
   MACHINE_REPORT_INTERVAL_MS,
   RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
-  type RunStartFrame,
-  type ServerFrame,
-  TASK_PR_WATCH_FEATURE,
-  FRESH_SESSION_FEATURE,
-  MCP_ENTRY_FEATURE,
-  RUNTIME_ACCOUNTS_FEATURE,
-  DRAIN_REPORT_FEATURE,
-  PANEL_RUN_FEATURE,
-  RUN_CONTEXT_FEATURE,
-  RUN_MCP_FEATURE,
-  TASK_PRS_FEATURE,
-  type TaskPrsRequestFrame,
-  type TaskPrWatchRequestFrame,
-  type TaskReviewMaterialRequestFrame,
-  type TokenUsage,
-  type WorkspaceSettleFrame,
+  type RunStartFrame, type ServerFrame,
+  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE,
+  CONSULT_RUN_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
+  type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
+  type TokenUsage, type WorkspaceSettleFrame,
 } from "@pier/shared/protocol";
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
@@ -64,6 +53,8 @@ import { readMachine, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, drainReport, removeDrainStatus, writeDrainStatus, type DrainReported } from "./service/drainStatus.ts";
 import { followMainCheckouts } from "./workspaces/mainCheckouts.ts";
 import { watchPullRequests } from "./workspaces/prWatch.ts";
+import { answerReleaseWatch } from "./workspaces/releaseWatch.ts";
+import { answerRepoPulls } from "./workspaces/repoPulls.ts";
 import { extractReviewMaterial } from "./workspaces/reviewMaterial.ts";
 import { readPullRequests } from "./workspaces/taskPrs.ts";
 
@@ -307,7 +298,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -847,6 +838,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         break;
       case "task:pr_watch_request":
         void sendPrWatch(frame);
+        break;
+      case "release:watch_request":
+        void answerReleaseWatch(frame).then((answer) => link.send(answer));
+        break;
+      case "repo:pulls_request":
+        void answerRepoPulls(frame).then((answer) => link.send(answer));
         break;
       case "task:review_material_request":
         void sendReviewMaterial(frame);

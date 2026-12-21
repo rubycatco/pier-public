@@ -16,7 +16,7 @@ import { Who } from "./Who.tsx";
 
 const MUTED = "text-ink-500 dark:text-ink-400";
 
-const RELEASE_TEXT = { listed: " · on this server", unlisted: " · not in this build" } as const;
+const RELEASE_TEXT = { listed: " · live", unlisted: " · not live yet" } as const;
 
 function Row({ row, me, timeZone }: { readonly row: OutcomeRow; readonly me: string; readonly timeZone: string }) {
   const { task } = row;

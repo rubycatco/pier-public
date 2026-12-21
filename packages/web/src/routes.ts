@@ -15,8 +15,8 @@
  * `#/docs` for the list of Docs (`#/docs?folder=pier/release` for one folder and those under it,
  * `?unfiled=1` for Docs with no folder, `&status=archived` for a status tab other than Active, `?home=general` for
  * those whose Home is #general), `#/d/D-12` for a Doc, `#/runs` for the agents
- * at work, `#/manage` for an owner's
- * computers, agents and channels (`#/pair/ABCD-EFGH` is that page with a
+ * at work, `#/manage` for agents and channels, `#/usage` for token usage,
+ * `#/computers` for computers (`#/pair/ABCD-EFGH` is that page with a
  * computer's code entered, as `pier daemon login` links to it), and `#/` for the
  * explicit mobile conversation list (distinct from opening `/` with no fragment,
  * which lands on Activity or the primary channel on narrow screens).
@@ -24,6 +24,7 @@
 
 import {
   DOC_REF_PATTERN,
+  HANDLE_PATTERN,
   normalizeDocFolder,
   TASK_REF_PATTERN,
   UUID_PATTERN,
@@ -57,13 +58,15 @@ export function threadsViewHash(hash: string, all: boolean): string {
 }
 export const INBOX_HASH = "#/inbox";
 export const BOARD_HASH = "#/board";
+export const DECISIONS_HASH = `${BOARD_HASH}?view=decisions`;
 export const DOCS_HASH = "#/docs";
 export const RUNS_HASH = "#/runs";
 export const SEARCH_HASH = "#/search";
 export const SAVED_HASH = "#/saved";
 export const SETTINGS_HASH = "#/settings";
 export const MANAGE_HASH = "#/manage";
-const MANAGE_SECTIONS = ["computers", "agents", "channels", "repeating-wakes", "github"] as const;
+export const COMPUTERS_HASH = "#/computers";
+const MANAGE_SECTIONS = ["agents", "channels", "repeating-wakes", "github"] as const;
 export type ManageSection = (typeof MANAGE_SECTIONS)[number];
 export const hashForManageSection = (section: ManageSection): string => `${MANAGE_HASH}?section=${section}`;
 /** Where the retired Agent review page was (T-499, removed in T-690); old links open Manage at its Agents. */
@@ -73,7 +76,7 @@ const RETIRED_REVIEW_HASH = "#/manage/review";
  * collaboration map (T-251, removed in T-1274) and the Agent DMs page it had replaced (removed in T-471).
  */
 const RETIRED_FOR_BOARD = new Set(["#/today", "#/collab", "#/agent-dms"]);
-export const MANAGE_USAGE_HASH = "#/manage/usage";
+export const USAGE_HASH = "#/usage";
 
 /** True when the browser opened `/` without a destination fragment (distinct from explicit `#/`). */
 export const isImplicitRootHash = (hash: string): boolean => hash === "" || hash === "#";
@@ -161,8 +164,19 @@ function searchPlaceFromSearch(query: string): Place {
   };
 }
 
-/** Optional view parameters carried in `#/manage/usage?...`. */
-export interface ManageUsageFilters {
+export type ManagePane = { readonly kind: "computer" | "limits" | "agent"; readonly id: string };
+
+export function managePane(value: string | null): ManagePane | undefined {
+  if (!value) return undefined;
+  const [kind, id, extra] = value.split(":");
+  if (!id || extra !== undefined) return undefined;
+  if (kind === "agent" && HANDLE_PATTERN.test(id)) return { kind, id };
+  if ((kind === "computer" || kind === "limits") && UUID_PATTERN.test(id)) return { kind, id };
+  return undefined;
+}
+
+/** Optional view parameters carried in `#/usage?...`. */
+export interface UsageFilters {
   readonly period?: WorkspaceUsagePeriod | undefined;
   readonly by?: WorkspaceUsageDimension | "token_kind" | undefined;
   readonly metric?: "all" | "uncached" | "output" | undefined;
@@ -186,6 +200,8 @@ export type Place =
       readonly outcome?: string;
       /** One row per piece of work instead of the columns (`#/board?by=work`, D-166 ③). */
       readonly byWork?: true;
+      /** Open the queue over this overview. Keep its grouping and channel for the way back. */
+      readonly decisions?: true;
       /** Only the Tasks whose Home is this channel, `#name` (`#/board?home=name`, T-913). */
       readonly home?: `#${string}`;
     }
@@ -194,10 +210,11 @@ export type Place =
   | { readonly kind: "search"; readonly q: string; readonly sort: SearchSort }
   /** The messages the reader saved, the newest first (T-410). */
   | { readonly kind: "saved" }
-  /** `pairCode`: a computer's code, to approve it. */
   | { readonly kind: "settings" }
-  | { readonly kind: "manage"; readonly pairCode?: string; readonly section?: ManageSection }
-  | { readonly kind: "manage_usage"; readonly filters: ManageUsageFilters }
+  /** `pairCode`: a computer's code, to approve it. */
+  | { readonly kind: "computers"; readonly pairCode?: string }
+  | { readonly kind: "manage"; readonly section?: ManageSection }
+  | { readonly kind: "usage"; readonly filters: UsageFilters }
   /**
    * `folder`: one folder and those under it, `null` for Docs with no folder; absent for all. `status`: a tab
    * other than Active, which is the default.
@@ -205,6 +222,7 @@ export type Place =
   | { readonly kind: "docs"; readonly folder?: string | null; readonly status?: DocsStatusTab; readonly home?: `#${string}` }
   | {
       readonly kind: "doc";
+      readonly comment?: number | undefined;
       readonly ref: string;
       readonly section?: string | undefined;
       readonly heading?: string | undefined;
@@ -228,7 +246,7 @@ function detailsFromSearch(query: string): boolean {
   return query !== "" && new URLSearchParams(query).get("details") === "1";
 }
 
-function searchParam(query: string, name: "section" | "heading"): string | undefined {
+function searchParam(query: string, name: "section" | "heading" | "comment"): string | undefined {
   if (query === "") return undefined;
   const raw = new URLSearchParams(query).get(name)?.trim();
   return raw !== undefined && raw !== "" ? raw : undefined;
@@ -237,17 +255,17 @@ function searchParam(query: string, name: "section" | "heading"): string | undef
 const VALID_USAGE_BY = [...WORKSPACE_USAGE_DIMENSIONS, "token_kind"] as const;
 const VALID_USAGE_METRICS = ["all", "uncached", "output"] as const;
 
-/** The fragment of the workspace daily token usage page (`#/manage/usage`), omitting default view values. */
-export function hashForManageUsage(filters: ManageUsageFilters = {}): string {
+/** The fragment of the workspace daily token usage page (`#/usage`), omitting default view values. */
+export function hashForUsage(filters: UsageFilters = {}): string {
   const params = new URLSearchParams();
   if (filters.period !== undefined && filters.period !== "14d") params.set("period", filters.period);
   if (filters.by !== undefined && filters.by !== "model") params.set("by", filters.by);
   if (filters.metric !== undefined && filters.metric !== "all") params.set("metric", filters.metric);
   const query = params.toString();
-  return query === "" ? MANAGE_USAGE_HASH : `${MANAGE_USAGE_HASH}?${query}`;
+  return query === "" ? USAGE_HASH : `${USAGE_HASH}?${query}`;
 }
 
-function manageUsageFiltersFromSearch(query: string): ManageUsageFilters {
+function usageFiltersFromSearch(query: string): UsageFilters {
   if (query === "") return {};
   const params = new URLSearchParams(query);
   const rawPeriod = params.get("period");
@@ -259,11 +277,11 @@ function manageUsageFiltersFromSearch(query: string): ManageUsageFilters {
       : undefined;
   const by =
     rawBy !== null && (VALID_USAGE_BY as readonly string[]).includes(rawBy)
-      ? (rawBy as ManageUsageFilters["by"])
+      ? (rawBy as UsageFilters["by"])
       : undefined;
   const metric =
     rawMetric !== null && (VALID_USAGE_METRICS as readonly string[]).includes(rawMetric)
-      ? (rawMetric as ManageUsageFilters["metric"])
+      ? (rawMetric as UsageFilters["metric"])
       : undefined;
   return {
     ...(period !== undefined ? { period } : {}),
@@ -298,14 +316,17 @@ export const boardScope = (place: { readonly outcome?: string; readonly byWork?:
 /**
  * The fragment for the Task board, optionally with a Task open in its right sidebar, with only one Doc's work
  * (T-593) or one row per piece of work when `scope` is that Doc or `BY_WORK`, and with only the Tasks whose Home is
- * the channel `home` (T-913).
+ * the channel `home` (T-913). Decisions keeps the overview's grouping and channel. A single Doc always opens its list.
  */
-export function hashForBoard(taskRef?: string, scope?: string, home?: string): string {
+export function hashForBoard(taskRef?: string, scope?: string, home?: string, decisions = false): string {
   const clean = taskRef?.trim();
   const params = new URLSearchParams();
   setChannelHome(params, home);
-  if (scope === BY_WORK) params.set("by", BY_WORK);
-  else if (scope !== undefined && DOC_REF_PATTERN.test(scope.trim())) params.set("outcome", scope.trim().toUpperCase());
+  if (scope !== undefined && DOC_REF_PATTERN.test(scope.trim())) params.set("outcome", scope.trim().toUpperCase());
+  else {
+    if (decisions) params.set("view", "decisions");
+    if (scope === BY_WORK) params.set("by", BY_WORK);
+  }
   if (clean !== undefined && TASK_REF_PATTERN.test(clean)) params.set("task", clean.toUpperCase());
   const query = params.toString();
   return query === "" ? BOARD_HASH : `${BOARD_HASH}?${query}`;
@@ -405,6 +426,7 @@ export function placeFromHash(hash: string): Place | undefined {
       ...(taskRef === undefined ? {} : { taskRef }),
       ...(outcome === undefined ? {} : { outcome }),
       ...(byWork ? { byWork: true as const } : {}),
+      ...(outcome === undefined && params.get("view") === "decisions" ? { decisions: true as const } : {}),
       ...(home === undefined ? {} : { home }),
     };
   }
@@ -414,19 +436,25 @@ export function placeFromHash(hash: string): Place | undefined {
   if (path === SAVED_HASH && query === "") return { kind: "saved" };
   if (RETIRED_FOR_BOARD.has(path)) return { kind: "board" };
   if (path === SETTINGS_HASH && query === "") return { kind: "settings" };
+  if (path === COMPUTERS_HASH) return { kind: "computers" };
   if (path === MANAGE_HASH) {
-    const requested = new URLSearchParams(query).get("section");
+    const params = new URLSearchParams(query);
+    const requested = params.get("section");
+    // The first section used to be Computers. Its cards opened panes without naming a section.
+    if (requested === "computers" || (requested === null && managePane(params.get("pane")))) return { kind: "computers" };
     const section = MANAGE_SECTIONS.find((name) => name === requested);
     return section === undefined ? { kind: "manage" } : { kind: "manage", section };
   }
   if (path === RETIRED_REVIEW_HASH) return { kind: "manage", section: "agents" };
-  if (path === MANAGE_USAGE_HASH) return { kind: "manage_usage", filters: manageUsageFiltersFromSearch(query) };
+  if (path === USAGE_HASH || path === "#/manage/usage") return { kind: "usage", filters: usageFiltersFromSearch(query) };
   if (query === "" || new URLSearchParams(query).has("pane")) {
     const pairCode = /^#\/pair\/([A-Za-z0-9-]{1,16})$/.exec(path)?.[1];
-    if (pairCode !== undefined) return { kind: "manage", pairCode: pairCode.toUpperCase() };
+    if (pairCode !== undefined) return { kind: "computers", pairCode: pairCode.toUpperCase() };
   }
   const doc = /^#\/d\/(D-[1-9]\d{0,14})$/i.exec(path)?.[1];
   if (doc !== undefined) {
+    const comment = searchParam(query, "comment");
+    if (comment !== undefined && /^[1-9]\d{0,14}$/.test(comment)) return { kind: "doc", ref: doc.toUpperCase(), comment: Number(comment) };
     const section = searchParam(query, "section");
     // The retired Map (T-1210) was `?v=links`: an old link opens the text.
     if (section === undefined) return { kind: "doc", ref: doc.toUpperCase() };
@@ -451,7 +479,7 @@ export function placeFromHash(hash: string): Place | undefined {
 /**
  * Normalizes an internal workspace fragment (`#/d/D-7?section=...`) or a same-origin URL
  * pointing to one (`https://host/#/d/D-7?section=...`, `/#/d/D-7`) into its `#/...` fragment,
- * leaving external URLs and standalone server routes (`/p/...`, `/api/...`) untouched.
+ * leaving external URLs and standalone server routes (`/api/...`, `/git/...`) untouched.
  */
 export function internalHashFromHref(
   href: string | undefined,

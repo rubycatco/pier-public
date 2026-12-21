@@ -63,9 +63,7 @@ describeWeb("What Activity lists (T-547)", () => {
       const titleBox = (await title.boundingBox())!;
       expect((await preview.boundingBox())!.x).toBeGreaterThanOrEqual(titleBox.x + titleBox.width);
       await fresh.click();
-      const split = page.getByRole("button", { name: "Show side by side" });
-      await split.waitFor();
-      await split.click();
+      await page.locator('[data-side-pane="docked"]').getByText("CI passed on PR #348.", { exact: true }).waitFor();
       // The header narrows when the page has drawn the two panes.
       await expect.poll(async () => (await main.boundingBox())!.width, { timeout: 15_000 }).toBeLessThan(fullWidth);
       const splitWidth = (await main.boundingBox())!.width;
@@ -74,6 +72,7 @@ describeWeb("What Activity lists (T-547)", () => {
       expect((await preview.boundingBox())!.y).toBeGreaterThanOrEqual(stacked.y + stacked.height);
 
       // Read now, it stays while open beside the list, and goes once the pane closes.
+      await fresh.locator(".activity-unread").waitFor({ state: "detached" });
       await page.keyboard.press("Escape");
       await expect.poll(() => row(ci.ref).count()).toBe(0);
 

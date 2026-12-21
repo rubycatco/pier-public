@@ -15,14 +15,14 @@ import { LINKS_PATH, REFS_PATH } from "@pier/shared/protocol";
 import type { DbPool } from "../db/client.ts";
 import { getLinks } from "../links/links.ts";
 import { findRefs, refsQuerySchema } from "../refs/refs.ts";
-import type { RuntimeRelease } from "../release.ts";
+import type { LiveReleases } from "../release.ts";
 import { valid, type Env } from "./requestHelpers.ts";
 
 const linksQuerySchema = z.strictObject({
   center: z.string().trim().min(1, "Name a Task, a Doc or a thread with ?center=, such as T-42, D-12 or #general:12.").max(200),
 });
 
-export function serveRefs(app: Hono<Env>, { db, release }: { readonly db: DbPool; readonly release?: RuntimeRelease | undefined }): void {
+export function serveRefs(app: Hono<Env>, { db, liveReleases }: { readonly db: DbPool; readonly liveReleases: () => LiveReleases }): void {
   app.get(REFS_PATH, async (c) => c.json(await findRefs(db, c.var.actor, valid(parseWith(refsQuerySchema, c.req.query())))));
-  app.get(LINKS_PATH, async (c) => c.json(await getLinks(db, c.var.actor, valid(parseWith(linksQuerySchema, c.req.query())).center, { release })));
+  app.get(LINKS_PATH, async (c) => c.json(await getLinks(db, c.var.actor, valid(parseWith(linksQuerySchema, c.req.query())).center, { releases: liveReleases() })));
 }

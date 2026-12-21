@@ -23,6 +23,7 @@ import { Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSi
 import { reportFailure, Select } from "./kit.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
+import { ModelPickers } from "./ModelPickers.tsx";
 import { LABEL, NOTE, useRefresh } from "./ManageShared.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -271,36 +272,20 @@ export function ModelFields({
   onModel(model: string | null): void;
   onEffort(effort: string | null): void;
 }) {
-  const models = modelChoices(runner, runtime, model);
-  const efforts = effortChoices(runner, runtime, model, effort);
   return (
-    <>
-      <div className={FORM_FIELD}>
-        <span className={LABEL}>Model</span>
-        <Select
-          label={`Model of ${of}`}
-          value={model}
-          options={models.options}
-          onChange={(chosen) => {
-            onModel(chosen);
-            onEffort(effortAfterModelChange(runner, runtime, chosen, effort));
-          }}
-          className={GRID_SELECT}
-        />
-      </div>
-      <div className={FORM_FIELD}>
-        <span className={LABEL}>Effort</span>
-        <Select label={`Effort of ${of}`} value={effort} options={efforts.options} onChange={onEffort} className={GRID_SELECT} />
-      </div>
-      {[models.note ?? efforts.note, runtimeCaveat(runtime)].map(
-        (note) =>
-          note !== undefined && (
-            <p key={note} className={`col-span-full ${NOTE}`}>
-              {note}
-            </p>
-          ),
-      )}
-    </>
+    <ModelPickers
+      of={of}
+      models={modelChoices(runner, runtime, model)}
+      efforts={effortChoices(runner, runtime, model, effort)}
+      model={model}
+      effort={effort}
+      onModel={(chosen) => {
+        onModel(chosen);
+        onEffort(effortAfterModelChange(runner, runtime, chosen, effort));
+      }}
+      onEffort={onEffort}
+      caveat={runtimeCaveat(runtime)}
+    />
   );
 }
 

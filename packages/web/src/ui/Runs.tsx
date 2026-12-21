@@ -1,20 +1,15 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type Ref } from "react";
 
-import type {
-  ConversationDto,
-  CredentialLimitDto,
-  QueuedWakeDto,
-} from "@pier/shared/protocol";
+import type { CredentialLimitDto } from "@pier/shared/protocol";
 
 import { limitNote, runtimeName } from "../agents/agentDetails.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { hashForConversation, MANAGE_HASH, RUNS_HASH } from "../routes.ts";
+import { COMPUTERS_HASH, RUNS_HASH } from "../routes.ts";
 import {
   buildRunsPageModel,
   CLOSED_RUN_PANELS,
   hasOpenRunPanel,
   runStepForKey,
-  slotWaitLead,
   stepRunRowId,
   updateRunPanelState,
   visibleNavigableRunIds,
@@ -22,8 +17,6 @@ import {
   type RunRowPanelState,
   type RunsLimitView,
   type RunsLiveItemView,
-  type RunsQueuedItemView,
-  type WakeSlotHolder,
 } from "../runs/runsView.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
 import {
@@ -44,7 +37,7 @@ import {
 } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { PanelRunsSection } from "./PanelRuns.tsx";
-import { BusyWaitNote } from "./BusyWaitNote.tsx";
+import { OfflineRow, QueuedRow, TargetWhere } from "./RunsQueue.tsx";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import {
   messageOf,
@@ -56,7 +49,6 @@ import {
   useSession,
   useTasks,
 } from "./session.ts";
-import { PlaceLink } from "./TaskLink.tsx";
 import { Transcript } from "./RunTranscript.tsx";
 import { Who } from "./Who.tsx";
 
@@ -76,12 +68,6 @@ function sameStringSet(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean 
   return true;
 }
 
-/**
- * Prioritized operational view of live agent work (`#/runs`, T-167):
- * puts account limits, hard-blocked wakes, and active slot-holding Runs on the first screen,
- * places normal slot/busy queue behind active Runs, and folds between-turn `idle` processes
- * and `pier bg` background processes behind single-line count bars.
- */
 export function Runs() {
   const runs = useRuns();
   const background = useBackground();
@@ -110,6 +96,7 @@ export function Runs() {
     [runs.data, processes, openTasks, nowMs, displayTimeZone],
   );
 
+  const offlineTitle = model.blockedWakes.length === 0 ? "Blocked" : "Waiting for a machine";
   const [openPanels, setOpenPanels] = useState<Readonly<Record<string, RunRowPanelState>>>({});
   const [idleOpen, setIdleOpen] = useState(false);
   const [prevIdleIds, setPrevIdleIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -272,6 +259,17 @@ export function Runs() {
 
               <PanelRunsSection runs={runs.data.panels ?? []} />
 
+              {model.offlineCount > 0 && (
+                <section aria-label={offlineTitle}>
+                  <SectionHeading title={offlineTitle} count={model.offlineCount} tone="amber" />
+                  <ul className={LIST}>
+                    {model.offlineMachines.map((machine) => (
+                      <OfflineRow key={machine.key} machine={machine} />
+                    ))}
+                  </ul>
+                </section>
+              )}
+
               {model.slotWakes.length > 0 && (
                 <section aria-label="Waiting for a Run">
                   <SectionHeading title="Waiting for a Run" count={model.slotWakes.length} />
@@ -364,8 +362,8 @@ function CompactLimitBanner({
           <span className="min-w-0">{item.headline}</span>
         </p>
         <div className="flex shrink-0 items-center gap-2">
-          <a href={MANAGE_HASH} className={`${LINK} text-xs`}>
-            Manage
+          <a href={COMPUTERS_HASH} className={`${LINK} text-xs`}>
+            Computers
           </a>
           <button
             type="button"
@@ -394,104 +392,6 @@ function CompactLimitBanner({
         </div>
       )}
     </div>
-  );
-}
-
-function TargetWhere({
-  conversation,
-  taskTitle,
-}: {
-  readonly conversation: ConversationDto | null;
-  readonly taskTitle: string | null;
-}) {
-  if (conversation === null) {
-    return <span className="text-ink-500 dark:text-ink-400">in a conversation you cannot see</span>;
-  }
-  return (
-    <span className="min-w-0 break-words">
-      {"in "}
-      <PlaceLink className={LINK} href={hashForConversation(conversation)}>
-        {conversation.target}
-      </PlaceLink>
-      {taskTitle !== null && (
-        <span className="text-ink-600 dark:text-ink-300">
-          {" · "}
-          {taskTitle}
-        </span>
-      )}
-    </span>
-  );
-}
-
-function SlotWaitNote({
-  wake,
-  holders,
-}: {
-  readonly wake: Pick<QueuedWakeDto, "reason" | "runner_name">;
-  readonly holders: readonly WakeSlotHolder[];
-}) {
-  return (
-    <>
-      {slotWaitLead(wake)}
-      {holders.length > 0 && (
-        <>
-          {" (at work: "}
-          {holders.map((holder, index) => (
-            <span key={`${holder.agentHandle}-${holder.conversation?.id ?? index}`}>
-              {index > 0 && ", "}
-              <Who handle={holder.agentHandle} /> in{" "}
-              {holder.conversation === null ? (
-                "a conversation you cannot see"
-              ) : (
-                <PlaceLink className={LINK} href={hashForConversation(holder.conversation)}>
-                  {holder.conversation.target}
-                </PlaceLink>
-              )}
-            </span>
-          ))}
-          {")"}
-        </>
-      )}
-    </>
-  );
-}
-
-/** Something that needs an agent and has no Run yet: why, and for how long. */
-function QueuedRow({ item }: { readonly item: RunsQueuedItemView }) {
-  const { wake } = item;
-  const rowAccent = item.hardBlocked
-    ? "bg-amber-50/25 dark:bg-amber-950/10"
-    : "";
-
-  return (
-    <li className={`px-3.5 py-2.5 ${rowAccent}`}>
-      <div className="flex items-baseline justify-between gap-2 text-sm">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 break-words">
-          {wake.runtime !== null && (
-            <RuntimeIcon runtime={wake.runtime} className="size-3.5" title={runtimeName(wake.runtime)} />
-          )}
-          <Who handle={wake.agent_handle} className="font-semibold text-ink-900 dark:text-ink-100" />
-          <span className={`${CHIP} ${TONE[item.chipTone]}`}>{item.chipLabel}</span>
-          <TargetWhere conversation={wake.conversation} taskTitle={item.taskTitle} />
-        </div>
-        <span
-          className="shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400"
-          title={`Since ${formatTime(wake.since)}`}
-        >
-          waiting {item.waitingFor}
-        </span>
-      </div>
-
-      <p className="mt-1.5 text-[13px] leading-5 break-words text-ink-700 dark:text-ink-200">
-        {wake.reason === "busy" ? (
-          <BusyWaitNote target={item.busyTarget} />
-        ) : wake.reason === "no_slot" || wake.reason === "no_task_slot" ? (
-          <SlotWaitNote wake={wake} holders={item.holders} />
-        ) : (
-          item.reasonText
-        )}
-      </p>
-    </li>
   );
 }
 
@@ -689,7 +589,7 @@ function RunRow({
             <p className="mt-1 flex min-w-0 items-center gap-1.5 text-xs">
               {activity.summary !== null && (
                 <span
-                  className="min-w-0 truncate font-mono text-ink-600 dark:text-ink-300"
+                  className="min-w-0 line-clamp-2 font-mono wrap-anywhere text-ink-600 sm:line-clamp-1 dark:text-ink-300"
                   title={activity.summary}
                 >
                   {activity.summary}

@@ -353,58 +353,26 @@ export interface MatchMediaWindowLike {
   };
 }
 
-const COARSE_POINTER_QUERY = "(pointer: coarse)";
-/** Matches Tailwind's `max-sm:` (`< 40rem`) phone-width breakpoint. */
+/** Keep the subscription and snapshot for a breakpoint on the same query. */
+export function mediaStore(query: string, fallback = false) {
+  const subscribe = (onChange: () => void, win: MatchMediaWindowLike = window): (() => void) => {
+    const media = win.matchMedia?.(query);
+    media?.addEventListener("change", onChange);
+    return () => media?.removeEventListener("change", onChange);
+  };
+  const matches = (win: MatchMediaWindowLike = window): boolean => win.matchMedia?.(query).matches ?? fallback;
+  return [subscribe, matches] as const;
+}
+
+export const [subscribeCoarsePointer, isCoarsePointer] = mediaStore("(pointer: coarse)");
+
+/** Matches Tailwind's `max-sm:` phone-width breakpoint. */
 export const COMPACT_VIEWPORT_QUERY = "(max-width: 39.99875rem)";
-/** Matches Tailwind's `md:` (`48rem`) breakpoint where the left sidebar docks beside `<main>` and `DocPage` places Comments beside the Doc. */
+export const [subscribeCompactViewport, isCompactViewport] = mediaStore(COMPACT_VIEWPORT_QUERY);
+
+/** Matches Tailwind's `md:` breakpoint where the left sidebar docks beside `<main>`. */
 export const DESKTOP_SIDEBAR_QUERY = "(min-width: 48rem)";
-
-/** True when the primary pointing device is touch (`pointer: coarse`). */
-export function isCoarsePointer(win: MatchMediaWindowLike = window): boolean {
-  return win.matchMedia?.(COARSE_POINTER_QUERY).matches === true;
-}
-
-export function subscribeCoarsePointer(onChange: () => void, win: MatchMediaWindowLike = window): () => void {
-  const media = win.matchMedia?.(COARSE_POINTER_QUERY);
-  if (media === undefined) return () => undefined;
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
-
-/** True when the viewport is phone-width (`< 40rem`, matching Tailwind's `max-sm:`). */
-export function isCompactViewport(win: MatchMediaWindowLike = window): boolean {
-  return win.matchMedia?.(COMPACT_VIEWPORT_QUERY).matches === true;
-}
-
-export function subscribeCompactViewport(onChange: () => void, win: MatchMediaWindowLike = window): () => void {
-  const media = win.matchMedia?.(COMPACT_VIEWPORT_QUERY);
-  if (media === undefined) return () => undefined;
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
-
-/** True when the viewport is wide enough (`>= 48rem`, 768px) for the desktop left sidebar layout. */
-export function isDesktopSidebarLayout(win: MatchMediaWindowLike = window): boolean {
-  const media = win.matchMedia?.(DESKTOP_SIDEBAR_QUERY);
-  return media === undefined ? true : media.matches;
-}
-
-export function subscribeDesktopSidebarLayout(onChange: () => void, win: MatchMediaWindowLike = window): () => void {
-  const media = win.matchMedia?.(DESKTOP_SIDEBAR_QUERY);
-  if (media === undefined) return () => undefined;
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
+export const [subscribeDesktopSidebarLayout, isDesktopSidebarLayout] = mediaStore(DESKTOP_SIDEBAR_QUERY, true);
 
 // At 72rem, the default sidebar and 20rem comments column leave 34rem for the reader.
-const SIDE_COMMENTS_QUERY = "(min-width: 72rem)";
-export function isDocSideCommentsLayout(win: MatchMediaWindowLike = window): boolean {
-  return win.matchMedia?.(SIDE_COMMENTS_QUERY).matches ?? true;
-}
-
-export function subscribeDocSideCommentsLayout(onChange: () => void, win: MatchMediaWindowLike = window): () => void {
-  const media = win.matchMedia?.(SIDE_COMMENTS_QUERY);
-  if (media === undefined) return () => undefined;
-  media.addEventListener("change", onChange);
-  return () => media.removeEventListener("change", onChange);
-}
+export const [subscribeDocSideCommentsLayout, isDocSideCommentsLayout] = mediaStore("(min-width: 72rem)", true);

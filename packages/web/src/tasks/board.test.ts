@@ -19,26 +19,22 @@ import {
   cardFor,
   columnOf,
   describeScheduledTaskWake,
-  directionForBoardKey,
-  firstVisibleBoardCard,
   formatWakeCountdown,
-  hasBoardCard,
   holdsTasks,
   matchesBoardFilters,
   mayAnswer,
   mayDecideApproval,
   mergeTasksById,
-  movesFrom,
   newTaskAssigneeOptions,
   newTaskHomeOptions,
-  resolveBoardKeyTarget,
   resolveNewTaskChoice,
   resolveNewTaskHome,
   statusLabel,
-  stepBoardCard,
   visibleBoardColumns,
   waitsOnMe,
 } from "./board.ts";
+import { directionForBoardKey, firstVisibleBoardCard, hasBoardCard, resolveBoardKeyTarget, stepBoardCard } from "./boardKeys.ts";
+import { movesFrom } from "./taskMoves.ts";
 
 const task = (number: number, status: TaskStatus, overrides: Partial<TaskDto> = {}): TaskDto => ({
   id: `task-${number}`,
@@ -103,11 +99,11 @@ describe("the board's columns", () => {
       runs: [],
     });
 
-    expect(columns.map((column) => column.title)).toEqual(["Waiting on you", "Running", "Waiting", "Nobody on it", "In progress", "To do", "Backlog", "Closed"]);
+    expect(columns.map((column) => column.title)).toEqual(["Decisions", "Running", "Waiting", "Nobody on it", "In progress", "To do", "Backlog", "Closed"]);
     expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], requests: [], running: [], nobody: [], waiting: ["T-8"], closed: ["T-2", "T-1"] });
   });
 
-  it("put what an agent asked the viewer as urgent first in Waiting on you, each part in the server's order (T-699)", () => {
+  it("put what an agent asked the viewer as urgent first in Decisions, each part in the server's order (T-699)", () => {
     const mine = (number: number, urgent?: string) =>
       task(number, "waiting", { waiting_on: "approval", waiting_for: "ada", waiting_for_kind: "human", ...(urgent === undefined ? {} : { waiting_urgent: urgent }) });
     const columns = arrangeBoard({
@@ -281,14 +277,24 @@ describe("where a person may move a Task from the page", () => {
     ["done", ["Reopen"], []],
     ["canceled", ["Reopen"], []],
   ] as const)("from %s: %j, and behind More %j", (status, forward, aside) => {
-    const moves = movesFrom(status);
+    const moves = movesFrom(task(1, status));
     expect(moves.filter((move) => !move.secondary).map((move) => move.label)).toEqual(forward);
     expect(moves.filter((move) => move.secondary).map((move) => move.label)).toEqual(aside);
   });
 
+  it("puts all moves in More while a person owes an answer or approval", () => {
+    for (const waiting_on of ["answer", "approval"] as const) {
+      const moves = movesFrom(task(1, "waiting", { waiting_on, waiting_for_kind: "human" }));
+      expect(moves.every((move) => move.secondary)).toBe(true);
+      expect(moves.map((move) => move.label)).toEqual(expect.arrayContaining(["Resume", "Mark done"]));
+    }
+    const agent = movesFrom(task(1, "waiting", { waiting_for_kind: "agent" }));
+    expect(agent.filter((move) => !move.secondary).map((move) => move.label)).toEqual(["Resume", "Mark done"]);
+  });
+
   it("is everywhere the server allows except to waiting, and only closing moves take a conclusion", () => {
     for (const status of TASK_STATUSES) {
-      const moves = movesFrom(status);
+      const moves = movesFrom(task(1, status));
       expect(moves.map((move) => move.status)).toEqual(TASK_TRANSITIONS[status].filter((next) => next !== "waiting"));
       expect(moves.filter((move) => move.closes).map((move) => move.status)).toEqual(
         moves.map((move) => move.status).filter((next) => next === "done" || next === "canceled"),
@@ -464,26 +470,26 @@ describe("New Task dialog options and request payload (T-155)", () => {
       { value: "max", label: "For max" },
     ]);
 
-    const homes = newTaskHomeOptions([{ target: "#general" }, { target: "#pier-dogfooding" }]);
+    const homes = newTaskHomeOptions([{ id: "general", target: "#general" }, { id: "pier", target: "#pier-dogfooding" }]);
     expect(homes).toEqual([
       { value: null, label: "For everyone" },
-      { value: "#general", label: "In #general" },
-      { value: "#pier-dogfooding", label: "In #pier-dogfooding" },
+      { value: "general", label: "In #general" },
+      { value: "pier", label: "In #pier-dogfooding" },
     ]);
 
-    expect(resolveNewTaskChoice("#pier-dogfooding", homes)).toBe("#pier-dogfooding");
+    expect(resolveNewTaskChoice("pier", homes)).toBe("pier");
     expect(resolveNewTaskChoice("#archived", homes)).toBeNull();
     expect(resolveNewTaskChoice(null, homes)).toBeNull();
   });
 
   it("keeps an asked-for Home channel that is not a choice, and adds nothing until it is one", () => {
-    const homes = newTaskHomeOptions([{ target: "#dev" }]);
-    expect(resolveNewTaskHome("#dev", homes, true)).toEqual({ value: "#dev", options: homes });
+    const homes = newTaskHomeOptions([{ id: "dev", target: "#dev" }]);
+    expect(resolveNewTaskHome("dev", homes, true)).toEqual({ value: "dev", options: homes });
     expect(resolveNewTaskHome(null, homes, true)).toEqual({ value: null, options: homes });
     // Channels not loaded yet: the private channel the dialog was opened in waits rather than becoming "For everyone".
-    expect(resolveNewTaskHome("#secret", newTaskHomeOptions([]), false)).toEqual({
-      value: "#secret",
-      options: [{ value: null, label: "For everyone" }, { value: "#secret", label: "In #secret" }],
+    expect(resolveNewTaskHome("secret", newTaskHomeOptions([]), false, "#secret")).toEqual({
+      value: "secret",
+      options: [{ value: null, label: "For everyone" }, { value: "secret", label: "In #secret" }],
       unavailable: "loading",
     });
     expect(resolveNewTaskHome("#gone", homes, true)).toMatchObject({ value: "#gone", unavailable: "missing" });

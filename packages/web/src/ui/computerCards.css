@@ -1,25 +1,15 @@
+@reference "../index.css";
+
 /* One card per computer: its state, memory and disk, then each runtime with its slots, quota and agents. */
 .computers {
   container: computers / inline-size;
-  --rule: var(--color-ink-200);
-  --secondary: var(--color-ink-500);
-  --track: var(--color-ink-100);
-  --node: white;
-  --warning: var(--color-amber-800);
-  --warning-fill: var(--color-amber-600);
-  --waiting: var(--color-amber-500);
-}
-
-@media (prefers-color-scheme: dark) {
-  .computers {
-    --rule: var(--color-ink-700);
-    --secondary: var(--color-ink-400);
-    --track: var(--color-ink-800);
-    --node: var(--color-ink-950);
-    --warning: var(--color-amber-300);
-    --warning-fill: var(--color-amber-400);
-    --waiting: var(--color-amber-400);
-  }
+  --rule: light-dark(var(--color-ink-200), var(--color-ink-700));
+  --secondary: light-dark(var(--color-ink-500), var(--color-ink-400));
+  --track: light-dark(var(--color-ink-100), var(--color-ink-800));
+  --node: light-dark(white, var(--color-ink-950));
+  --warning: light-dark(var(--color-amber-800), var(--color-amber-300));
+  --warning-fill: light-dark(var(--color-amber-600), var(--color-amber-400));
+  --waiting: light-dark(var(--color-amber-500), var(--color-amber-400));
 }
 
 .computer-cards {
@@ -260,7 +250,7 @@
 }
 
 .card-quota .quota-left {
-  color: var(--color-ink-800);
+  color: light-dark(var(--color-ink-800), var(--color-ink-100));
   font-weight: 650;
 }
 
@@ -276,7 +266,7 @@
 
 .card-quota.full,
 .card-quota.full .quota-left {
-  color: var(--color-rose-700);
+  color: light-dark(var(--color-rose-700), var(--color-rose-300));
 }
 
 .quota-age {
@@ -287,17 +277,6 @@
   color: var(--secondary);
   font-size: 11px;
   font-weight: 400;
-}
-
-@media (prefers-color-scheme: dark) {
-  .card-quota .quota-left {
-    color: var(--color-ink-100);
-  }
-
-  .card-quota.full,
-  .card-quota.full .quota-left {
-    color: var(--color-rose-300);
-  }
 }
 
 .card-runtime > .card-marks,
@@ -346,12 +325,7 @@
 
 .card-agent.selected {
   background: var(--color-ink-100);
-}
-
-@media (prefers-color-scheme: dark) {
-  .card-agent.selected {
-    background: var(--color-ink-800);
-  }
+  @variant dark { background: var(--color-ink-800); }
 }
 
 .card-times {

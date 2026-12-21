@@ -16,6 +16,7 @@ import type {
 
 import { ACTIVITY_PAGE_SIZE } from "../activityFeed.ts";
 import type { Api, DocsQuery } from "../api/client.ts";
+import { withFetchCause } from "../api/fetchCause.ts";
 import type { DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
 import type { DocEditDraftStore } from "../docs/docEditDrafts.ts";
 import { originMessageBatches, timelineTaskRefBatches } from "../messages/activity.ts";
@@ -35,7 +36,6 @@ import {
   type KeyboardViewportSnapshot,
 } from "../pwa/viewport.ts";
 import { placeFromHash, type Place } from "../routes.ts";
-import { hasReleaseBuild } from "../release.ts";
 import {
   pinnedIdsFromServerChannels,
   pinnedIdsFromServerDms,
@@ -54,6 +54,7 @@ import {
 } from "../time.ts";
 import { rememberFirstHandles } from "../agents/firstHandles.ts";
 import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
+import type { TaskOrigin } from "../tasks/newTask.ts";
 import type { BoardViewStore, TaskFormDraftStore } from "../tasks/taskFormDrafts.ts";
 
 /** Who is signed in, and how they reach the server. */
@@ -75,6 +76,14 @@ export interface Session {
   /** This page signed in again under a new key: open the workspace anew under it, keeping saved drafts. */
   signedInAgain(actor: MeResponse["actor"]): void;
 }
+
+/** All New Task entry points open the same lazy form. */
+export interface TaskDialogRequest {
+  readonly start: TaskOrigin;
+  readonly finalFocus?: React.RefObject<HTMLElement | null> | undefined;
+  onCreated?(ref: string): void;
+}
+export const NewTaskContext = createContext<(request: TaskDialogRequest) => void>(() => {});
 
 export const SessionContext = createContext<Session | undefined>(undefined);
 
@@ -282,8 +291,9 @@ export function useOutcomeTasks(doc: string, enabled = true) {
   return useQuery({ queryKey: ["tasks", "outcome", doc.toUpperCase()], queryFn: () => api.tasksOfOutcome(doc), enabled });
 }
 /**
- * Visible `done` Tasks with merged pull requests not listed in this server build, however old.
- * Skipped on local source checkouts without a release manifest; re-queried when `tasks` change or the server commit moves.
+ * Visible `done` Tasks with merged pull requests not live yet, however old: of this server's build, or of another
+ * repository's deployments (T-1305), so asked of a server without a release manifest too. Re-queried when `tasks`
+ * change, as when another repository's deployment is read, or the server commit moves.
  */
 export function useTasksUndeployed() {
   const { api } = useSession();
@@ -291,7 +301,7 @@ export function useTasksUndeployed() {
   return useQuery({
     queryKey: ["tasks", "undeployed", discovery?.commit ?? null],
     queryFn: () => api.tasksUndeployed(),
-    enabled: hasReleaseBuild(discovery),
+    enabled: discovery !== undefined,
   });
 }
 export function useTask(ref: string, enabled = true) {
@@ -409,9 +419,9 @@ export function useFolderDocs(query: DocsQuery | undefined): {
   );
   return { docs: shown, pending: query !== undefined && result.isPending, error: query === undefined ? null : result.error };
 }
-export function useDoc(ref: string) {
+export function useDoc(ref: string, enabled = true) {
   const { api } = useSession();
-  return useQuery({ queryKey: ["docs", "one", ref], queryFn: () => api.doc(ref) });
+  return useQuery({ queryKey: ["docs", "one", ref], queryFn: () => api.doc(ref), enabled });
 }
 export function useDocComments(
   ref: string,
@@ -443,10 +453,6 @@ export function useDocComments(
     staleTime: 0,
     placeholderData: (previous, previousQuery) => (previousQuery?.queryKey[2] === ref ? previous : undefined),
   });
-}
-export function useDocPublication(ref: string, enabled = true) {
-  const { api } = useSession();
-  return useQuery({ queryKey: ["docs", "publication", ref], queryFn: () => api.docPublication(ref), enabled });
 }
 
 const onHashChange = (notify: () => void): (() => void) => {
@@ -493,7 +499,7 @@ export function useLookOnRefresh(active: boolean): void {
     wasVisible.current = visible;
     if (!active || !visible) return;
     const refresh = (): void =>
-      void catchUpLookedOn(api, queries).catch((error: unknown) => console.error("Fetching what is new failed:", error));
+      void withFetchCause("poll", () => catchUpLookedOn(api, queries)).catch((error: unknown) => console.error("Fetching what is new failed:", error));
     let shared = lookOnTimers.get(api);
     if (!shared) {
       if (cameBack) refresh();
@@ -523,35 +529,23 @@ export function useNow(active: boolean, intervalMs = 15_000): number {
   return now;
 }
 
-const onCoarsePointerChange = (notify: () => void): (() => void) => subscribeCoarsePointer(notify);
-const readCoarsePointer = (): boolean => isCoarsePointer();
-
 /** True when the device's primary pointer is touch (`pointer: coarse`). */
-export const useCoarsePointer = (): boolean => useSyncExternalStore(onCoarsePointerChange, readCoarsePointer);
+export const useCoarsePointer = (): boolean => useSyncExternalStore(subscribeCoarsePointer, isCoarsePointer);
 
 /** Current mobile software-keyboard state and visual viewport height (updated by `installVisualViewportSync`). */
 export const useKeyboardViewport = (): KeyboardViewportSnapshot =>
   useSyncExternalStore(subscribeKeyboardViewport, getKeyboardViewportSnapshot);
 
-const onCompactViewportChange = (notify: () => void): (() => void) => subscribeCompactViewport(notify);
-const readCompactViewport = (): boolean => isCompactViewport();
-
 /** True when the viewport is phone-width (`< 40rem`, matching Tailwind's `max-sm:`). */
-export const useCompactViewport = (): boolean => useSyncExternalStore(onCompactViewportChange, readCompactViewport);
-
-const onDesktopSidebarChange = (notify: () => void): (() => void) => subscribeDesktopSidebarLayout(notify);
-const readDesktopSidebar = (): boolean => isDesktopSidebarLayout();
+export const useCompactViewport = (): boolean => useSyncExternalStore(subscribeCompactViewport, isCompactViewport);
 
 /** True when the viewport docks the desktop left sidebar beside `<main>` (`>= 48rem`, 768px). */
 export const useDesktopSidebarLayout = (): boolean =>
-  useSyncExternalStore(onDesktopSidebarChange, readDesktopSidebar);
-
-const onDocSideCommentsChange = (notify: () => void): (() => void) => subscribeDocSideCommentsLayout(notify);
-const readDocSideComments = (): boolean => isDocSideCommentsLayout();
+  useSyncExternalStore(subscribeDesktopSidebarLayout, isDesktopSidebarLayout);
 
 /** True when the viewport places `DocPage` Comments in a right-hand column (`>= 72rem`) rather than below the text. */
 export const useDocSideCommentsLayout = (): boolean =>
-  useSyncExternalStore(onDocSideCommentsChange, readDocSideComments);
+  useSyncExternalStore(subscribeDocSideCommentsLayout, isDocSideCommentsLayout);
 
 /** Reactive browser display time zone preference (`null` = browser default) and effective IANA time zone. */
 export function useDisplayTimeZone(): {

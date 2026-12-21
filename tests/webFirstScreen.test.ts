@@ -7,7 +7,7 @@ import { describeWeb, webTest as it } from "./web/harness.ts";
 
 const PHONE = { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: "block" } as const;
 
-/** The Board view switch's pressed button: `Decisions` (`For me` on a phone) once the Board opens on the queue. */
+/** The Board view switch's pressed button: `Decisions` once the Board opens on the queue. */
 const pressedView = (page: Page) => page.getByRole("group", { name: "Board view" }).locator('button[aria-pressed="true"]').textContent();
 
 describeWeb("The first screen (T-1186)", () => {
@@ -31,15 +31,15 @@ describeWeb("The first screen (T-1186)", () => {
 
       // Opened with no hash at all: the Board's Decisions, replacing the address so Back does not come here again.
       await page.goto(server.url);
-      await expect.poll(() => page.evaluate("location.hash")).toBe("#/board");
+      await page.waitForURL("**/#/board?view=decisions");
       await page.locator(`[data-decision="${task.ref}"]`).waitFor();
       expect(await pressedView(page)).toContain("Decisions");
 
       const small = await phone.newPage();
       await signIn(small);
-      await expect.poll(() => small.evaluate("location.hash")).toBe("#/board");
+      await small.waitForURL("**/#/board?view=decisions");
       await small.locator(`[data-decision="${task.ref}"]`).waitFor();
-      expect(await pressedView(small)).toContain("For me");
+      expect(await pressedView(small)).toContain("Decisions");
 
       // A direct link and an explicit `#/` open where they say.
       await page.goto(`${server.url}/${channel}`);
@@ -48,7 +48,7 @@ describeWeb("The first screen (T-1186)", () => {
       expect(await page.evaluate("location.hash")).toBe(channel);
       await page.goto(`${server.url}/#/`);
       await page.reload();
-      await expect.poll(() => page.evaluate("location.hash")).toBe(channel);
+      await page.waitForURL(`**/${channel}`);
 
       // Gone elsewhere while the lists load: the address and the Board's view stay the reader's.
       const held = Promise.withResolvers<void>();
@@ -60,8 +60,9 @@ describeWeb("The first screen (T-1186)", () => {
       await page.getByRole("navigation", { name: "Conversations" }).waitFor();
       await page.evaluate('location.hash = "#/activity"');
       await page.getByRole("region", { name: "Waiting on you" }).waitFor();
+      const waiting = page.waitForResponse("**/api/tasks?waiting_for=me*");
       held.resolve();
-      await page.waitForResponse("**/api/tasks?waiting_for=me*");
+      await waiting;
       await page.waitForTimeout(300);
       expect(await page.evaluate("location.hash")).toBe("#/activity");
       await page.unroute("**/api/tasks?waiting_for=me*");
@@ -80,14 +81,14 @@ describeWeb("The first screen (T-1186)", () => {
         }
       });
       await page.reload();
-      await expect.poll(() => page.title()).toMatch(/^\(\d+\+\) Pier$/);
+      await expect.poll(() => page.title(), { timeout: 15_000 }).toMatch(/^\(\d+\+\) Pier$/);
       await page.unroute("**/api/inbox");
 
       // Nothing waits any more: the first channel again.
       await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
       await page.goto(`${server.url}/#/activity`);
       await page.goto(server.url);
-      await expect.poll(() => page.evaluate("location.hash")).toBe(channel);
+      await page.waitForURL(`**/${channel}`);
     } finally {
       await phone.close();
       await desk.close();

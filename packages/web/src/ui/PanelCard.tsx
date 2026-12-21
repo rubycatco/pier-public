@@ -1,5 +1,5 @@
 /**
- * The card a settled multi-model discussion or Task review leaves in its conversation (`MessageDto.panel`, T-1229),
+ * The card a settled multi-model discussion, Task review or consult leaves in its conversation (`MessageDto.panel`, T-1229),
  * drawn from its structure rather than its text (T-1231): what the models read and what they could not, then each
  * model's position and what would flip it, or a review's open findings with their reproductions first.
  * Loaded only where such a card is shown (`PanelRow.tsx`).
@@ -7,7 +7,7 @@
 
 import { createContext, use, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
-import type { PanelConclusionDto, PanelFindingDto, PanelModelRunDto } from "@pier/shared/protocol";
+import { consultRunLine, type ConsultSubjectDto, type PanelConclusionDto, type PanelFindingDto, type PanelModelRunDto } from "@pier/shared/protocol";
 
 import { Markdown } from "../messages/Markdown.tsx";
 import { panelRuntimeName } from "../panels/livePanels.ts";
@@ -34,8 +34,6 @@ const NOTE = "text-xs leading-5 text-ink-600 dark:text-ink-300";
 const FoldResized = createContext<(() => void) | undefined>(undefined);
 
 export function PanelCard({ panel, onResize }: { readonly panel: PanelConclusionDto; readonly onResize?: (() => void) | undefined }) {
-  const source = sourceView(panel.kind, panel.subject);
-  const badge = cardBadge(panel);
   const title = cardTitle(panel);
   return (
     <FoldResized value={onResize}>
@@ -45,33 +43,48 @@ export function PanelCard({ panel, onResize }: { readonly panel: PanelConclusion
         data-panel-id={panel.panel_id}
         className="@container mt-1 max-w-[55rem] min-w-0 rounded-xl bg-white px-3 py-2.5 text-sm ring-1 ring-ink-200 ring-inset dark:bg-ink-800/70 dark:ring-ink-700/60"
       >
-        <header className="space-y-1">
-          <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
-            {badge !== undefined && <BadgeChip badge={badge} data-panel-verdict={badge.label} />}
-            <span className="font-semibold text-ink-900 dark:text-ink-50">{title}</span>
-          </p>
-          <SourceLine source={source} />
-          {source.warnings.map((warning) => (
-            <p key={warning} role="note" data-panel-warning className="flex items-start gap-1.5 text-xs leading-5 font-medium text-amber-800 dark:text-amber-300">
-              <Icon name="alert" className="mt-0.5 size-3.5" />
-              <span className="min-w-0 break-words">{warning}</span>
-            </p>
-          ))}
-          {source.unfetched.length > 0 && (
-            <p data-panel-unfetched className={`${NOTE} break-words`}>
-              <span className="font-medium">Not fetched:</span> {source.unfetched.join(", ")}
-              <span className="text-ink-500 dark:text-ink-400"> (the models ran without tools or network)</span>
-            </p>
-          )}
-        </header>
-
-        <p data-panel-summary className="mt-2 leading-snug break-words text-ink-900 dark:text-ink-100">
-          {panel.summary}
-        </p>
-
-        {panel.kind === "discuss" ? <DiscussAnswers models={panel.models} /> : <ReviewResult panel={panel} />}
+        {panel.subject.kind === "question" ? (
+          <ConsultResult panel={panel} subject={panel.subject} />
+        ) : (
+          <PanelResult panel={panel} title={title} source={sourceView(panel.kind, panel.subject)} />
+        )}
       </article>
     </FoldResized>
+  );
+}
+
+function PanelResult({ panel, title, source }: { readonly panel: PanelConclusionDto; readonly title: string; readonly source: SourceView }) {
+  const badge = cardBadge(panel);
+  return (
+    <>
+      <header className="space-y-1">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1">
+          {badge !== undefined && <BadgeChip badge={badge} data-panel-verdict={badge.label} />}
+          <span className="font-semibold text-ink-900 dark:text-ink-50">{title}</span>
+        </p>
+        <SourceLine source={source} />
+        {source.warnings.map((warning) => (
+          <p key={warning} role="note" data-panel-warning className="flex items-start gap-1.5 text-xs leading-5 font-medium text-amber-800 dark:text-amber-300">
+            <Icon name="alert" className="mt-0.5 size-3.5" />
+            <span className="min-w-0 break-words">{warning}</span>
+          </p>
+        ))}
+        {source.unfetched.length > 0 && (
+          <p data-panel-unfetched className={`${NOTE} break-words`}>
+            <span className="font-medium">Not fetched:</span> {source.unfetched.join(", ")}
+            <span className="text-ink-500 dark:text-ink-400"> (the models ran without tools or network)</span>
+          </p>
+        )}
+      </header>
+      <p data-panel-summary className="mt-2 leading-snug break-words text-ink-900 dark:text-ink-100">
+        {panel.summary}
+      </p>
+      {panel.kind === "discuss" ? (
+        <DiscussAnswers models={panel.models} />
+      ) : (
+        <ReviewResult panel={panel} />
+      )}
+    </>
   );
 }
 
@@ -234,6 +247,49 @@ function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
   );
 }
 
+/** The server's summary already names the asker and advisors and quotes the question's first line. */
+function ConsultResult({ panel, subject }: { readonly panel: PanelConclusionDto; readonly subject: ConsultSubjectDto }) {
+  const summary = (
+    <p data-panel-summary className="min-w-0 leading-snug wrap-anywhere text-ink-900 dark:text-ink-100">
+      {panel.status === "failed" && <span className={`${CHIP} ${TONE.rose} mr-1.5`}>Failed</span>}
+      {panel.summary}
+    </p>
+  );
+  return (
+    <>
+      <Fold show="Show the question" hide="Hide the question" row={{ lead: summary, label: "Question" }}>
+        <div data-panel-question>
+          <Markdown text={subject.question} />
+          {subject.files?.map((file, index) => (
+            <p key={index} className={`${NOTE} wrap-anywhere`}><code>{file.name}</code> · {file.length} characters</p>
+          ))}
+          <p className={`mt-1 ${NOTE}`}>Advisors only see what the agent sends them.</p>
+        </div>
+      </Fold>
+      <ul aria-label="Advisors" className="mt-2 space-y-2">
+        {panel.models.map((run) => {
+          const name = run.advisor ?? panelRuntimeName(run.runtime);
+          const line = (
+            <div className="flex min-w-0 items-start gap-1.5">
+              <RuntimeIcon runtime={run.runtime} className="mt-0.5 size-3.5 shrink-0" />
+              <p data-panel-consult-line className={`min-w-0 wrap-anywhere ${NOTE}`}>{consultRunLine(run)}</p>
+            </div>
+          );
+          return (
+            <li key={run.id} data-panel-model={run.runtime} data-panel-model-status={run.status}>
+              {run.status === "completed" && run.body ? (
+                <Fold show={`Show ${name}'s answer`} hide={`Hide ${name}'s answer`} row={{ lead: line, label: "Answer" }}>
+                  <Markdown text={run.body} />
+                </Fold>
+              ) : line}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 function Finding({ finding }: { readonly finding: PanelFindingDto }) {
   return (
     <li data-panel-finding={finding.id} data-panel-finding-status={finding.status} className="flex min-w-0 gap-2">
@@ -260,7 +316,12 @@ function Finding({ finding }: { readonly finding: PanelFindingDto }) {
  * A part of the card shown on request. Opening it keeps its button where it was on the screen, also at the end of the
  * list, which would otherwise follow the new end past the text that opened (as `MessageBody` does).
  */
-function Fold({ show, hide, children }: { readonly show: string; readonly hide: string; readonly children: ReactNode }) {
+function Fold({ show, hide, row, children }: {
+  readonly show: string;
+  readonly hide: string;
+  readonly row?: { readonly lead: ReactNode; readonly label: string };
+  readonly children: ReactNode;
+}) {
   const [open, setOpen] = useState(false);
   const id = useId();
   const button = useRef<HTMLButtonElement>(null);
@@ -278,11 +339,15 @@ function Fold({ show, hide, children }: { readonly show: string; readonly hide: 
     setOpen(!open);
   };
   return (
-    <div className="mt-1.5">
-      <button ref={button} type="button" aria-expanded={open} aria-controls={id} onClick={toggle} className={`${QUIET_BUTTON} -ml-2`}>
-        <Icon name="chevronDown" className={`size-3.5 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`} />
-        {open ? hide : show}
-      </button>
+    <div className={row ? undefined : "mt-1.5"}>
+      <div className={row ? "flex items-start justify-between gap-2" : undefined}>
+        {row?.lead}
+        <button ref={button} type="button" aria-expanded={open} aria-controls={id} aria-label={open ? hide : show}
+          onClick={toggle} className={`${QUIET_BUTTON} ${row ? "-mr-2 shrink-0" : "-ml-2"}`}>
+          <Icon name="chevronDown" className={`size-3.5 text-ink-400 transition-transform ${open ? "rotate-180" : ""}`} />
+          {row?.label ?? (open ? hide : show)}
+        </button>
+      </div>
       {open && (
         <div id={id} className="mt-1 min-w-0 text-sm">
           {children}

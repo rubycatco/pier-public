@@ -21,10 +21,20 @@ import {
 } from "@pier/shared/protocol";
 
 import { killRunProcesses } from "../runs/processSweep.ts";
+import { createConsultSessions, type ConsultSessions } from "./consultSessions.ts";
+import { answerConsult } from "./consultTurn.ts";
 import { sideQuestionEnvironmentChanges } from "../runs/runDirectory.ts";
 import { openTranscript } from "../runs/transcripts.ts";
 import type { SignInGate } from "../runtime/loginGate.ts";
-import { isRuntimeKind, RUNTIME_KINDS, type ModelUsage, type RunUsage, type RuntimeDriver, type RuntimeKind } from "../runtime/runtimeSession.ts";
+import {
+  isRuntimeKind,
+  RUNTIME_KINDS,
+  type IsolatedPanelAnswer,
+  type ModelUsage,
+  type RunUsage,
+  type RuntimeDriver,
+  type RuntimeKind,
+} from "../runtime/runtimeSession.ts";
 
 const PANEL_ANSWER_KEPT_MS = 30 * 60_000;
 const RUNTIME_LIST = new Intl.ListFormat("en", { type: "conjunction" }).format(RUNTIME_KINDS);
@@ -43,6 +53,8 @@ export interface PanelRunnerOptions {
   readonly killGraceMs?: number;
   /** Called whenever the set of active panel runs changes, so a paused daemon can refresh its drain standing. */
   readonly onCountChanged?: () => void;
+  /** Advisor sessions kept open between consult calls; made here unless a test gives its own. */
+  readonly consultSessions?: ConsultSessions;
 }
 
 export interface PanelRunner {
@@ -138,8 +150,38 @@ export function fitStructuredPanelOutput(
 }
 
 export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
+  const spentOf = (result: IsolatedPanelAnswer) => ({
+    ...(result.model === undefined || result.model === "" ? {} : { model: result.model.slice(0, 200) }),
+    ...(result.usage === null ? {} : { usage: options.wireUsage(result.usage) }),
+    ...wireByModel(result.usageByModel, options.wireUsage),
+    ended_at: endedIso(),
+  });
+  const completedFrame = (panelRunId: string, result: IsolatedPanelAnswer, output: string): PanelAnswerFrame => ({
+    type: "panel:answer",
+    panel_run_id: panelRunId,
+    outcome: "completed",
+    output,
+    ...spentOf(result),
+  });
+  const failedFrame = (panelRunId: string, result: Extract<IsolatedPanelAnswer, { readonly ok: false }>): PanelAnswerFrame => ({
+    type: "panel:answer",
+    panel_run_id: panelRunId,
+    outcome: result.outcome,
+    ...(result.failure === undefined ? {} : { error_class: result.failure.slice(0, 100) }),
+    reason: result.reason.slice(0, 2_000),
+    ...(result.resetsAt === undefined ? {} : { resets_at: result.resetsAt.slice(0, 100) }),
+    ...(result.limitType === undefined ? {} : { limit_type: result.limitType.slice(0, 100) }),
+    ...spentOf(result),
+  });
+
   const throttleMs = options.activityThrottleMs ?? 5_000;
   const active = new Map<string, { readonly abort: AbortController; readonly done: Promise<void> }>();
+  const consultSessions =
+    options.consultSessions ??
+    createConsultSessions({
+      pierHome: options.pierHome,
+      ...(options.killGraceMs === undefined ? {} : { killGraceMs: options.killGraceMs }),
+    });
 
   function sendAnswer(frame: PanelAnswerFrame): void {
     options.send(frame, {
@@ -190,7 +232,24 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
       const openedTranscript = await openTranscript(options.pierHome, frame.panel_run_id).catch(() => undefined);
       transcript = openedTranscript;
       const driver = await options.loadDriver(frame.runtime);
-      if (driver.runIsolatedPanel === undefined) {
+      if (frame.kind === "consult" && frame.consult !== undefined) {
+        const { answer, ...marks } = await answerConsult(
+          { ...frame, consult: frame.consult },
+          {
+            driver,
+            sessions: consultSessions,
+            gate,
+            env: sideQuestionEnvironmentChanges(process.env),
+            signal: controller.signal,
+            onLog: openedTranscript === undefined ? undefined : (entry) => openedTranscript.append(entry),
+            onActivity: reportActivity,
+          },
+        );
+        await transcript?.flushed().catch(() => {});
+        sendAnswer({ ...(answer.ok ? completedFrame(frame.panel_run_id, answer, answer.output) : failedFrame(frame.panel_run_id, answer)), ...marks });
+        return;
+      }
+      if (driver.runIsolatedPanel === undefined || frame.output_schema === undefined) {
         sendAnswer({
           type: "panel:answer",
           panel_run_id: frame.panel_run_id,
@@ -232,49 +291,12 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
 
       await transcript?.flushed().catch(() => {});
       const switched = isAccountSwitched();
-
-      if (result.ok) {
-        const fittedOutput = fitStructuredPanelOutput(result.output);
-        if (fittedOutput.ok) {
-          sendAnswer({
-            type: "panel:answer",
-            panel_run_id: frame.panel_run_id,
-            outcome: "completed",
-            output: fittedOutput.output,
-            ...(result.model === undefined || result.model === "" ? {} : { model: result.model.slice(0, 200) }),
-            ...(switched ? { account_switched: true } : {}),
-            ...(result.usage === null ? {} : { usage: options.wireUsage(result.usage) }),
-            ...wireByModel(result.usageByModel, options.wireUsage),
-            ended_at: endedIso(),
-          });
-        } else {
-          sendAnswer({
-            type: "panel:answer",
-            panel_run_id: frame.panel_run_id,
-            outcome: "failed",
-            reason: fittedOutput.reason,
-            ...(result.model === undefined || result.model === "" ? {} : { model: result.model.slice(0, 200) }),
-            ...(switched ? { account_switched: true } : {}),
-            ...(result.usage === null ? {} : { usage: options.wireUsage(result.usage) }),
-            ...wireByModel(result.usageByModel, options.wireUsage),
-            ended_at: endedIso(),
-          });
-        }
+      const fitted = result.ok ? fitStructuredPanelOutput(result.output) : undefined;
+      if (result.ok && fitted?.ok === true) {
+        sendAnswer({ ...completedFrame(frame.panel_run_id, result, fitted.output), ...(switched ? { account_switched: true } : {}) });
       } else {
-        sendAnswer({
-          type: "panel:answer",
-          panel_run_id: frame.panel_run_id,
-          outcome: result.outcome,
-          ...(result.failure === undefined ? {} : { error_class: result.failure.slice(0, 100) }),
-          reason: result.reason.slice(0, 2_000),
-          ...(result.resetsAt === undefined ? {} : { resets_at: result.resetsAt.slice(0, 100) }),
-          ...(result.limitType === undefined ? {} : { limit_type: result.limitType.slice(0, 100) }),
-          ...(result.model === undefined || result.model === "" ? {} : { model: result.model.slice(0, 200) }),
-          ...(switched ? { account_switched: true } : {}),
-          ...(result.usage === null ? {} : { usage: options.wireUsage(result.usage) }),
-          ...wireByModel(result.usageByModel, options.wireUsage),
-          ended_at: endedIso(),
-        });
+        const failure = result.ok ? { ...result, ok: false as const, outcome: "failed" as const, reason: fitted?.ok === false ? fitted.reason : "" } : result;
+        sendAnswer({ ...failedFrame(frame.panel_run_id, failure), ...(switched ? { account_switched: true } : {}) });
       }
     } catch (error) {
       await transcript?.flushed().catch(() => {});
@@ -320,6 +342,7 @@ export function createPanelRunner(options: PanelRunnerOptions): PanelRunner {
     async close() {
       for (const entry of active.values()) entry.abort.abort();
       await Promise.allSettled([...active.values()].map((entry) => entry.done));
+      await consultSessions.close();
     },
   };
 }

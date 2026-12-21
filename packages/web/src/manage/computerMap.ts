@@ -120,7 +120,7 @@ export function buildComputerMap({
 }
 
 /**
- * The marks of Manage's computer list (T-707), each put on the node it is about: a weekly quota or an account limit
+ * The marks of the computer list (T-707), each put on the node it is about: a weekly quota or an account limit
  * on its runtime, memory, disk, the daemon and a lowered cap on the computer. Runtime marks drop the runtime's name,
  * which the node beside them already says; those of a runtime the map does not draw stay on the computer, named.
  */

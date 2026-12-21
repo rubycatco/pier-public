@@ -2,6 +2,7 @@ import type { InboxRequest, LinkPrDto, LinksResponse, TaskDto } from "@pier/shar
 import { requestHeadline } from "../messages/ownerRequests.ts";
 import type { TaskCard } from "./board.ts";
 import { CITED_LIMIT, citedItems, type CitedItem } from "./decisionContext.ts";
+import { decisionExcerpts, otherCitations, type DecisionExcerpt } from "./decisionExcerpts.ts";
 import type { Desk } from "./desk.ts";
 import { requestKeyForTask } from "./waitingPrompt.ts";
 
@@ -39,23 +40,33 @@ export function decisionCursor(items: readonly Decision[], before: DecisionCurso
   return { id, request, index, askedAgain: same && (before.askedAgain || before.request !== request) };
 }
 
-export function requestSources(task: TaskDto, viewer: string): CitedItem[] {
-  const text = [
-    task.waiting_note, task.waiting_urgent,
-    ...(task.waiting_questions ?? []).flatMap((q) => [q.text, q.detail, ...q.options.flatMap((o) => [o.text, o.detail])]),
+/** Only the request itself can choose the first source. Keep references in answers and supporting material
+ * available on demand, without fetching their messages or letting them crowd out a later question. */
+export function requestSources(task: TaskDto, viewer: string) {
+  const questions = task.waiting_questions ?? [];
+  const { note, excerpts } = decisionExcerpts(task.waiting_note ?? "", task.ref, viewer);
+  const prompt = [note, task.waiting_urgent, ...questions.map((q) => q.text)].join("\n");
+  const direct = otherCitations(citedItems(prompt, task.ref, viewer), excerpts);
+  const details = [
+    ...questions.flatMap((q) => [q.detail, ...q.options.flatMap((o) => [o.text, o.detail])]),
     ...(task.waiting_options ?? []).flatMap((o) => [o.text, o.detail]),
   ].join("\n");
-  return citedItems(text, task.ref, viewer);
+  return {
+    note, excerpts, direct,
+    all: nestedSources(direct, [details], task.ref, viewer, excerpts),
+    hasPrimary: excerpts.length > 0 || direct.some(({ kind }) => kind !== "pr"),
+  };
 }
 
 /** One more hop catches e.g. the review and the two pull requests linked by the cited instructions. */
-export function nestedSources(direct: readonly CitedItem[], messages: readonly string[], own: string, viewer: string) {
+export function nestedSources(direct: readonly CitedItem[], messages: readonly string[], own: string, viewer: string, excerpts: readonly DecisionExcerpt[] = []) {
   const found = new Map(direct.map((item) => [item.key, item]));
+  const limit = CITED_LIMIT - excerpts.length;
   for (const text of messages) {
-    if (found.size >= CITED_LIMIT) break;
-    for (const item of citedItems(text, own, viewer)) {
+    if (found.size >= limit) break;
+    for (const item of otherCitations(citedItems(text, own, viewer), excerpts)) {
       if (!found.has(item.key)) found.set(item.key, item);
-      if (found.size >= CITED_LIMIT) break;
+      if (found.size >= limit) break;
     }
   }
   return [...found.values()];

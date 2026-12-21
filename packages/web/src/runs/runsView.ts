@@ -1,13 +1,9 @@
 /**
  * Pure priority ordering, section partitioning, and concise copy derivation for `#/runs` (T-167).
  *
- * First screen puts actionable problems and active work ahead of low-frequency process details:
- * 1. Active credential limits (one-line summary distinguishing runtime-reported reset vs Pier retry estimate)
- * 2. Hard-blocked wakes (`no_runner`, `runner_offline`, `backoff`, `usage_limit`) that cannot start on their own
- * 3. Active Runs holding concurrency slots (`starting` / `running`), with quiet (`no activity for >= 3 min`)
- *    or slow-starting (`starting for >= 3 min`) Runs floated to the top
- * 4. Normal concurrency queue (`no_slot`, `no_task_slot`, `busy`) waiting on turns already in flight
- * 5. Folded bars (name + count only) for between-turn `idle` processes and `pier bg` background processes
+ * Keep setup, failure and limit notices in sight even with many active Runs (T-167).
+ * Offline machines follow active work so a backlog cannot obscure what is running (T-1382).
+ * Normal slot waits come next, then folded idle and background processes.
  */
 
 import {
@@ -25,21 +21,14 @@ import {
 } from "@pier/shared/protocol";
 
 import { lasted, limitNote, runtimeName } from "../agents/agentDetails.ts";
+import { livePanelHeading } from "../panels/livePanels.ts";
 import { busyTargetForWake, describeRunActivity, QUIET_MINUTES, STALE_MINUTES, WAKE_WAIT_LABEL } from "./activity.ts";
 
 export type BackgroundProcessItem = BackgroundProcessesResponse["processes"][number];
 
-const HARD_BLOCK_REASONS: ReadonlySet<WakeWaitReason> = new Set([
-  "no_runner",
-  "runner_offline",
-  "runner_paused",
-  "backoff",
-  "usage_limit",
-]);
-
-/** True when a queued wake is blocked on setup, connectivity, failure backoff, or an account limit rather than normal slot contention. */
+/** A newer server may report an unfamiliar reason. Only known slot waits belong in the normal queue. */
 export function isHardBlockedWakeReason(reason: WakeWaitReason): boolean {
-  return HARD_BLOCK_REASONS.has(reason);
+  return reason !== "no_slot" && reason !== "no_task_slot" && reason !== "busy";
 }
 
 export interface RunsLimitView {
@@ -68,6 +57,26 @@ export interface RunsQueuedItemView {
   readonly reasonText: string;
   readonly holders: readonly WakeSlotHolder[];
   readonly busyTarget: string | null;
+}
+
+export interface OfflineMachine {
+  readonly key: string;
+  readonly name: string | null;
+  readonly items: readonly RunsQueuedItemView[];
+}
+
+/** Keep the oldest wait first, both across machines and within each machine. Names need not be unique. */
+function groupOfflineWakes(wakes: readonly RunsQueuedItemView[]): OfflineMachine[] {
+  const machines = new Map<string, RunsQueuedItemView[]>();
+  for (const item of wakes) {
+    const { runner_id, runner_name } = item.wake;
+    // An unidentified machine gets a row of its own, even when several of them have the same label.
+    const key = runner_id && runner_name?.trim() ? runner_id : `wake/${item.key}`;
+    const items = machines.get(key);
+    if (items === undefined) machines.set(key, [item]);
+    else items.push(item);
+  }
+  return Array.from(machines, ([key, items]) => ({ key, name: items[0]!.wake.runner_name, items }));
 }
 
 export interface RunsItemActivityView {
@@ -139,6 +148,8 @@ export interface RunsPageModel {
   readonly headerAtWorkLabel: string | null;
   readonly limits: readonly RunsLimitView[];
   readonly blockedWakes: readonly RunsQueuedItemView[];
+  readonly offlineMachines: readonly OfflineMachine[];
+  readonly offlineCount: number;
   readonly atWork: readonly RunsLiveItemView[];
   readonly slotWakes: readonly RunsQueuedItemView[];
   readonly idle: readonly RunsLiveItemView[];
@@ -345,6 +356,8 @@ export function buildRunsPageModel({
       headerAtWorkLabel: null,
       limits: [],
       blockedWakes: [],
+      offlineMachines: [],
+      offlineCount: 0,
       atWork: [],
       slotWakes: [],
       idle: [],
@@ -399,6 +412,7 @@ export function buildRunsPageModel({
   });
 
   const blockedWakes: RunsQueuedItemView[] = [];
+  const offlineWakes: RunsQueuedItemView[] = [];
   const slotWakes: RunsQueuedItemView[] = [];
 
   sortedQueued.forEach((wake, index) => {
@@ -412,36 +426,41 @@ export function buildRunsPageModel({
       key: `${wake.agent_handle}/${wake.reason}/${wake.conversation?.id ?? `${wake.since}-${index}`}`,
       wake,
       hardBlocked,
-      chipLabel: WAKE_WAIT_LABEL[wake.reason],
+      chipLabel: Object.hasOwn(WAKE_WAIT_LABEL, wake.reason) ? WAKE_WAIT_LABEL[wake.reason] : "Unknown reason",
       chipTone: hardBlocked ? "amber" : "neutral",
       taskTitle: taskTitleFor(wake.conversation),
       waitingFor: lasted(wake.since, null, nowDate),
-      reasonText: describeQueuedWakeReason(wake, heldBy, activeLimits, formatAt),
+      reasonText: describeQueuedWakeReason(wake, heldBy, activeLimits, formatAt) ?? "The agent is still waiting for a Run.",
       holders,
       busyTarget: busyTargetForWake(wake, rawRuns),
     };
-    if (hardBlocked) {
+    if (wake.reason === "runner_offline") {
+      offlineWakes.push(item);
+    } else if (hardBlocked) {
       blockedWakes.push(item);
     } else {
       slotWakes.push(item);
     }
   });
 
-  const panelRuns = runsResponse.panels?.length ?? 0;
+  const panelRuns = runsResponse.panels ?? [];
   const showEmptyState =
     limits.length === 0 &&
     blockedWakes.length === 0 &&
+    offlineWakes.length === 0 &&
     atWork.length === 0 &&
     slotWakes.length === 0 &&
     idle.length === 0 &&
     processes.length === 0 &&
-    panelRuns === 0;
+    panelRuns.length === 0;
 
   return {
-    // Agents at work; the models of discussions and reviews, which are no agents, are counted apart (T-1231).
-    headerAtWorkLabel: `${atWork.length} at work${panelRuns > 0 ? ` · ${panelRuns} in discussions and reviews` : ""}`,
+    // Count models separately from agents.
+    headerAtWorkLabel: `${atWork.length} at work${panelRuns.length > 0 ? ` · ${panelRuns.length} in ${livePanelHeading(panelRuns).toLowerCase()}` : ""}`,
     limits,
     blockedWakes,
+    offlineMachines: groupOfflineWakes(offlineWakes),
+    offlineCount: offlineWakes.length,
     atWork,
     slotWakes,
     idle,

@@ -42,6 +42,7 @@ import { enqueueMessagePush } from "../push/queue.ts";
 import { splitBlocks } from "./blocks.ts";
 import { changedPassage } from "./changedPassage.ts";
 import { changedDoc, lockDoc, type ChangedDoc, type LockedDoc } from "./docLock.ts";
+import { reviewFooter, shortReviewFooter } from "./review.ts";
 import { getDoc } from "./docView.ts";
 import { matchBlocks } from "./merge.ts";
 
@@ -717,11 +718,8 @@ function reviewText(doc: LockedDoc, comments: readonly Comment[], handles: reado
       dto.reply_to !== null ? `in reply to [${dto.reply_to}]` : dto.anchor === null ? "on the whole Doc" : `on "${dto.anchor.quote}"`;
     lines.push("", `[${dto.number}] ${on}:`, dto.body);
   }
-  lines.push("", `pier doc show ${doc.ref} shows them with the text. Answer with pier doc comment ${doc.ref} --reply <number> "...".`);
-  const text = lines.join("\n");
-  return text.length <= MAX_MESSAGE_CONTENT_LENGTH
-    ? text
-    : `${text.slice(0, MAX_MESSAGE_CONTENT_LENGTH - 200)}\n\n(cut short: pier doc show ${doc.ref} shows all of them.)`;
+  const text = lines.join("\n") + reviewFooter(doc.ref);
+  return text.length <= MAX_MESSAGE_CONTENT_LENGTH ? text : text.slice(0, MAX_MESSAGE_CONTENT_LENGTH - 200) + shortReviewFooter(doc.ref);
 }
 
 /** Resolves a thread, or opens it again. Naming a reply means its thread. */

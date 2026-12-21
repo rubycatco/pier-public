@@ -1,7 +1,8 @@
 /** Conversations and their messages on the HTTP API: reading, sending, threads, receipts, search and the channel list. */
 
 import type { ApiErrorResponse } from "./apiErrors.ts";
-import type { DocDto, PublishBlockDto } from "./docs.ts";
+import type { ChannelAdvisorDto } from "./consult.ts";
+import type { DocDto } from "./docs.ts";
 import type { ChannelGuideDto } from "./manage.ts";
 import type { PanelConclusionDto } from "./panels.ts";
 import type { RefsResponse } from "./refs.ts";
@@ -44,6 +45,13 @@ export interface MessageDto {
   readonly mentions: readonly string[];
   /** How many a person's `@all` reached (protocol/mentions.ts); absent on any other message. */
   readonly mentions_all?: number | undefined;
+  /** A published review in the web app. The original message stays intact for the CLI.
+   * `end` is the UTF-16 offset before the generated footer. A conversation page also names its published comments. */
+  readonly doc_review?: {
+    readonly ref: string;
+    readonly end: number;
+    readonly comments?: readonly number[] | undefined;
+  } | undefined;
   /** On a `projection`: the Task it reports on, such as `T-42`, which is also the target of the Task's conversation. */
   readonly task_ref?: string | undefined;
   /**
@@ -80,13 +88,11 @@ export interface MessageDto {
    * then, in a Task's conversation. Absent on any other message.
    */
   readonly receipts?: readonly ReceiptDto[] | undefined;
-  /** For the agent that asked to publish Docs only, on the record of the decision: what preflight blocked then. */
-  readonly publish_blocks?: readonly PublishBlockDto[] | undefined;
   /** On a message that asks the owner to approve (requests.ts): what it asks and how it stands. */
   readonly request?: MessageRequestDto | undefined;
   /** On the owner's decision of such a request: which one, and what came of it. */
   readonly request_decision?: RequestDecisionDto | undefined;
-  /** On a `by_server` event card settled by `pier discuss` or `pier task review` (`panels.ts`): its provenance and model results. */
+  /** On a `by_server` event card settled by a panel (`panels.ts`), including retired `pier discuss` ones: its provenance and model results. */
   readonly panel?: PanelConclusionDto | undefined;
 }
 
@@ -293,6 +299,10 @@ export interface ChannelsResponse {
     readonly sidebar_position?: number | null | undefined;
     /** The names it had before it was renamed, which still name it (`#old`, `#old:12`). Absent from an older server. */
     readonly former_names?: readonly string[];
+    /** The GitHub repositories it follows (`owner/name`, lower case; protocol/repoPulls.ts). Absent from an older server. */
+    readonly github_repos?: readonly string[];
+    /** The advisors `pier consult` asks there, the first by default (protocol/consult.ts). Absent from an older server. */
+    readonly advisors?: readonly ChannelAdvisorDto[];
   })[];
 }
 

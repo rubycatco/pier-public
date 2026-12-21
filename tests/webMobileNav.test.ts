@@ -130,7 +130,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
     }
   }, 180_000);
 
-  it("lands mobile / on joined #general or first pinned channel when caught up, on For me for a decision, on Threads for unread replies, and preserves desktop layout", async ({ web: { api, browser, server, signIn, workspace } }) => {
+  it("lands mobile / on joined #general or first pinned channel when caught up, on Decisions for a decision, on Threads for unread replies, and preserves desktop layout", async ({ web: { api, browser, server, signIn, workspace } }) => {
     const mobileContext = await browser.newContext({
       viewport: { width: 375, height: 812 },
       deviceScaleFactor: 3,
@@ -186,17 +186,19 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       expect(await sidebar.locator('a[href="#/docs"]').isVisible()).toBe(false);
       await assertMobileFit("Explicit #/ conversation list");
 
-      // 4. More menu includes Runs (with live count) and Manage.
+      // 4. More lists all five workspace tools, including the live Runs count.
       await bottomNav.getByRole("button", { name: /^More\b/ }).click();
       await page.getByRole("menu").waitFor();
       await page.getByRole("menuitem", { name: /^Runs\b/ }).waitFor();
       expect(await page.getByRole("menuitem", { name: "Debug", exact: true }).count()).toBe(0);
       expect(await page.getByRole("menuitem", { name: "Keyboard shortcuts" }).count()).toBe(0);
-      await page.getByRole("menuitem", { name: "Manage", exact: true }).waitFor();
+      for (const name of ["Computers", "Token usage", "Manage", "Settings"]) {
+        await page.getByRole("menuitem", { name, exact: true }).waitFor();
+      }
       await page.keyboard.press("Escape");
 
       // 5. Owner mentions member in `#general` (Channels badge turns red `@1`) AND blocks a Task on member (`/` now lands on the
-      // Board's For me, the decision queue: T-1186).
+      // Board's Decisions, the decision queue: T-1186).
       const rootMsg = await api<{ message: { conv_seq: number } }>(
         "POST",
         `/api/conversations/${encodeURIComponent(generalChannel)}/messages`,
@@ -217,14 +219,14 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       });
 
       await page.goto(server.url, { waitUntil: "networkidle" });
-      await page.waitForURL("**/#/board");
-      await expect.poll(() => page.getByRole("group", { name: "Board view" }).getByRole("button", { name: /^For me/ }).getAttribute("aria-pressed")).toBe("true");
+      await page.waitForURL("**/#/board?view=decisions");
+      await expect.poll(() => page.getByRole("group", { name: "Board view" }).getByRole("button", { name: /^Decisions/ }).getAttribute("aria-pressed")).toBe("true");
       await expect
         .poll(async () => bottomNav.locator('a[data-mobile-nav="channels"]').getAttribute("aria-label"))
         .toContain("you are mentioned");
       await expect
         .poll(async () => bottomNav.locator('a[data-mobile-nav="board"]').getAttribute("aria-label"))
-        .toContain("1 item needs your attention");
+        .toContain("Decisions, 1");
       // A badge must not move the icon away from its label, even when several tabs have counts.
       const tabs = bottomNav.locator("[data-mobile-nav]");
       expect(await tabs.count()).toBe(5);
@@ -241,7 +243,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       await runs.waitFor();
       expect(await runs.innerText()).toContain("1 at work");
       await page.keyboard.press("Escape");
-      await assertMobileFit("For me landing with live badges");
+      await assertMobileFit("Decisions landing with live badges");
 
       // 5b. Decided, with only an unread reply in a thread the member follows: `/` lands on Threads, whose tab took
       // Activity's place (T-1207).

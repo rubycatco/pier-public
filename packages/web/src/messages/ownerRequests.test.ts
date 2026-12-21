@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { inboxAttentionCount, type MessageDto, type MessageRequestDto } from "@pier/shared/protocol";
 
-import { boardWithRequests, liveRequests, mayDecideRequest, requestHeadline, requestStandingText, requestsWaitingNow, requestValueLines } from "./ownerRequests.ts";
+import { decisionsWaitingNow, liveRequests, mayDecideRequest, requestHeadline, requestStandingText, requestValueLines } from "./ownerRequests.ts";
 
 const options = [{ text: "Create @keel", decision: "approved" as const }, { text: "Don't", decision: "declined" as const }];
 const open: MessageRequestDto = { kind: "create_agent", options, state: "open" };
@@ -70,15 +70,21 @@ describe("how requests stand as the page holds them", () => {
       { message: message(1, { request: open }), target: "#general:3", counted_unread: false },
       { message: message(2, { request: open }), target: "#general:4", counted_unread: false, later_until: "2026-12-18T00:00:00.000Z" },
     ];
-    expect(requestsWaitingNow(listed).map((each) => each.target)).toEqual(["#general:3"]);
+    expect(decisionsWaitingNow([], listed).messages.map((each) => each.target)).toEqual(["#general:3"]);
   });
 
-  it("adds the requests that wait now to the Board's badge, and leaves it as it is without any", () => {
-    const board = { needs_me: 2, needs_me_capped: false, has_unread: true };
-    const threads = { unread: 0, unread_capped: false, mentioned: false };
-    expect(boardWithRequests({ entries: [], threads, board })).toBe(board);
-    expect(boardWithRequests({ entries: [], threads, board, requests: [listedRequest(false), listedRequest(true, "2026-12-18T00:00:00.000Z")] })).toEqual({ ...board, needs_me: 3 });
-    expect(boardWithRequests({ entries: [], threads, board: { ...board, needs_me: 99 }, requests: [listedRequest(true)] })).toEqual({ ...board, needs_me: 99, needs_me_capped: true });
+  it("counts decisions from either list, excluding deferred and answered ones", () => {
+    const later = "2026-12-18T00:00:00.000Z";
+    const tasks = [
+      { status: "waiting", waiting_later_until: null },
+      { status: "waiting", waiting_later_until: later },
+      { status: "in_progress", waiting_later_until: null },
+    ] as const;
+    const requests = [listedRequest(false), listedRequest(true), listedRequest(true, later)];
+    expect(decisionsWaitingNow(tasks, requests)).toEqual({ count: 3, tasks: [tasks[0]], messages: requests.slice(0, 2) });
+    expect(decisionsWaitingNow(tasks, undefined).count).toBe(1);
+    expect(decisionsWaitingNow(undefined, requests).count).toBe(2);
+    expect(decisionsWaitingNow(undefined, undefined).count).toBe(0);
   });
 
   it("shows a request's values as plain lines on a card", () => {

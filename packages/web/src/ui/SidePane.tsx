@@ -20,7 +20,7 @@ import {
   sidePaneSectionClass,
   sidePaneWidthStore,
 } from "../sidePane.ts";
-import { BackLink, HEADER, Icon, ICON_BUTTON, PAGE_TITLE } from "./bits.tsx";
+import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_TITLE } from "./bits.tsx";
 import { MoreMenu, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
@@ -57,10 +57,7 @@ export interface SidePaneProps {
 /** On a phone, the 28px header buttons answer a 44px square of touch around them; `max-sm:gap-4` keeps the squares apart. */
 const PHONE_TAP = "relative max-sm:after:absolute max-sm:after:-inset-2";
 
-const subscribeWidth = (listener: () => void): (() => void) => sidePaneWidthStore.subscribe(listener);
-const getWidthSnapshot = (): number | undefined => sidePaneWidthStore.get();
-
-/** The desktop layout lasts until the panel closes. Only the width is saved across visits. */
+/** Panels share the chosen desktop layout and width. Maximizing is temporary. */
 export function SidePane({
   ariaLabel,
   title,
@@ -79,7 +76,7 @@ export function SidePane({
   className = "",
 }: SidePaneProps) {
   const { docked, setDocked } = usePane();
-  const customWidth = useSyncExternalStore(subscribeWidth, getWidthSnapshot);
+  const customWidth = useSyncExternalStore(sidePaneWidthStore.subscribe, sidePaneWidthStore.get);
   const paneRef = useRef<HTMLElement>(null);
   const [containerWidth, setContainerWidth] = useState(0);
 
@@ -160,11 +157,11 @@ export function SidePane({
           {!maximized && (
             <button
               type="button"
-              className={`${ICON_BUTTON} max-lg:hidden aria-pressed:bg-ink-100 dark:aria-pressed:bg-ink-700`}
+              className={`${ICON_TOGGLE_BUTTON} max-lg:hidden`}
               aria-label={docked ? "Float over page" : "Show side by side"}
               title={docked ? "Float over page" : "Show side by side"}
               aria-pressed={docked}
-              onClick={() => setDocked((was) => !was)}
+              onClick={() => setDocked(!docked)}
             >
               <Icon name="sidebar" />
             </button>

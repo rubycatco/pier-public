@@ -1,6 +1,6 @@
 /**
  * Pure presentation, live status derivation, section summaries, and filter
- * helpers for `#/manage` (Token usage link, Computers, Agents, and Channels).
+ * helpers for Computers and Manage.
  */
 
 import {
@@ -17,15 +17,12 @@ import {
   type RunDto,
   type RunnerDto,
   type WakeWaitReason,
-  type WorkspaceUsageResponse,
 } from "@pier/shared/protocol";
 
 import { runtimeName } from "../agents/agentDetails.ts";
-import { UNKNOWN_USAGE } from "../agents/agentUsage.ts";
 import { formatChannelAttentionCounts, type ChannelWithAttention } from "../channels/channelDetails.ts";
 import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import type { ComputerRuntimeSlotGroup } from "../runs/slots.ts";
-import { formatCompactTokens, metricValue } from "../usage/workspaceUsage.ts";
 
 type ManageTone = "emerald" | "amber" | "neutral";
 
@@ -122,15 +119,6 @@ const isFutureLimit = (limit: Pick<CredentialLimitDto, "until">, nowMs: number):
   return !Number.isFinite(untilMs) || untilMs > nowMs;
 };
 
-/** Compact single-line 14-day summary for the `#/manage` link into `#/manage/usage`. */
-export function formatManageUsageSummary(usage: WorkspaceUsageResponse | undefined): string {
-  if (usage === undefined) return "Last 14 days";
-  const total = metricValue(usage.total.tokens, "all");
-  if (usage.total.runs === 0 && !total.value) return "No Runs in 14 days";
-  const compact = total.value === null ? UNKNOWN_USAGE : formatCompactTokens(total.value);
-  return `${compact} in 14 days${total.status === "partial" ? " (partial)" : ""}`;
-}
-
 interface ComputersSectionSummary {
   readonly alertNotes: readonly string[];
   readonly activityNotes: readonly string[];
@@ -138,7 +126,7 @@ interface ComputersSectionSummary {
   readonly waitingNote: string | null;
 }
 
-/** Concise header pulse for `Manage -> Computers`, separating problems from normal activity. */
+/** Concise header pulse for Computers, separating problems from normal activity. */
 export function buildComputersSectionSummary({
   runners,
   runs = [],

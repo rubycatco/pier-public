@@ -91,6 +91,12 @@ describe("absenceReason", () => {
 });
 
 describe("cardTitle", () => {
+  it("identifies the channel whose advisors answered a question", () => {
+    expect(cardTitle({ kind: "consult", trigger: "manual", subject: {
+      kind: "question", advisors: [], channel: "#general", question: "Which way?",
+    } })).toBe("Consult with #general advisors");
+  });
+
   it("names discussions and the two kinds of review", () => {
     expect(cardTitle({ kind: "discuss", trigger: "manual", subject: { kind: "message", source_target: "#a:1", source_seq: 1 } })).toBe(
       "Multi-model discussion",

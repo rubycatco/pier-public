@@ -1,8 +1,10 @@
 /**
  * Trusted static material assembly, scope-checked reference expansion (`sameRoot || everyoneSees`), external URL
- * disclosure (`Not fetched: ...`), and deterministic Markdown synthesis for isolated `discuss` and `review` panels
- * (T-1229).
+ * disclosure (`Not fetched: ...`), and deterministic Markdown synthesis for isolated `review` panels (T-1229). Cards of
+ * the retired `pier discuss` (T-1397) still read through `panelConclusionOf`.
  */
+
+import { createHash } from "node:crypto";
 
 import { and, asc, eq, isNull, sql } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
@@ -31,43 +33,44 @@ export function panelConclusionOf(metadata: Readonly<Record<string, unknown>>): 
   const value = metadata[PANEL_CONCLUSION_KEY];
   if (typeof value !== "object" || value === null || Array.isArray(value)) return undefined;
   const record = value as Record<string, unknown>;
-  return typeof record.panel_id === "string" && (record.kind === "discuss" || record.kind === "review")
+  return typeof record.panel_id === "string" && (record.kind === "discuss" || record.kind === "review" || record.kind === "consult")
     ? (value as PanelConclusionDto)
     : undefined;
 }
 
-const URL_PATTERN = /https?:\/\/[^\s<>()[\]"'`]+/gi;
-
-function cleanTrailingPunctuation(url: string): string {
-  return url.replace(/[.,;:!?]+$/, "");
+const [U_RE, H_RE, C_RE, G_RE, GQ_RE, AS_RE] = [/https?:\/\//gi, /[\s<>"`|\\\u3000]/u, /[\u3001\u3002\u3008-\u3011\u3014-\u301f\uff01\uff08\uff09\uff0c\uff1a\uff1b\uff1f]/u, /(?:\[!)?\[[^[\]\r\n]*\]\([ \t]*<?https?:\/\//iy, /'[,;|]*'https?:\/\//iy, /(?:(?:!|\[!)?\[[^[\]\r\n]*\]\([ \t]*<?|\([ \t]*<?|<)?https?:\/\//iy];
+const [clP, isHs] = [(u: string): string => { let e = u.length; while (e > 0 && ".,;:!?".includes(u[e - 1]!)) e -= 1; return e === u.length ? u : u.slice(0, e); }, (c?: string) => c === " " || c === "\t"];
+function wsNb(t: string, p: number): number { let q = p; while (q < t.length && isHs(t[q])) q += 1; if (t[q] === "\r" || t[q] === "\n") { q += t[q] === "\r" && t[q + 1] === "\n" ? 2 : 1; while (q < t.length && isHs(t[q])) q += 1; if (t[q] === "\r" || t[q] === "\n") return -1; } return q; }
+function mdOk(t: string, i: number): boolean {
+  if (t[i] === ")") return true; if (!" \t\r\n".includes(t[i] ?? "x")) return false; const q = wsNb(t, i); if (q < 0) return false; if (t[q] === ")") return true; const d = t[q]; if (d !== '"' && d !== "'" && d !== "(") return false;
+  for (let p = q + 1; p < t.length; p += 1) { const c = t[p]!; if (c === "\\") { if (p + 1 < t.length && t[p + 1] !== "\r" && t[p + 1] !== "\n") p += 1; continue; } if (c === "\r" || c === "\n") { p = wsNb(t, p) - 1; if (p < 0) return false; continue; } if (d === "(" ? c === ")" : c === d) { const r = wsNb(t, p + 1); return r >= 0 && t[r] === ")"; } if (d === "(" && c === "(") return false; }
+  return false;
 }
-
+const [sP, sS] = [(v: string) => v.slice(0, v.charCodeAt(239) >= 0xd800 && v.charCodeAt(239) <= 0xdbff ? 239 : 240), (v: string) => { const s = v.length - 240; return v.slice(v.charCodeAt(s) >= 0xdc00 && v.charCodeAt(s) <= 0xdfff ? s + 1 : s); }];
+const fmtU = (u: string): string => u.length <= 500 ? u : `${sP(u)}...[${createHash("sha256").update(u).digest("hex").slice(0, 12)}]...${sS(u)}`;
 /**
- * Extracts distinct external HTTP(S) URLs mentioned in `texts` so the prompt and settled card honestly disclose that
- * headless models ran without tools or network and did not fetch them (`#pier-dogfooding:637`).
+ * The external URLs named in `texts`, in order, each once and at most `PANEL_LIMITS.maxUnfetchedUrls`, as a review's
+ * `unfetched_urls` disclose them: where a Markdown link, quotes, brackets or CJK punctuation end it, and over 500
+ * characters shortened around a hash. Loopback hosts are left out.
  */
 export function extractExternalUrls(texts: readonly string[]): string[] {
-  const found: string[] = [];
-  const seen = new Set<string>();
-  for (const text of texts) {
-    for (const match of text.matchAll(URL_PATTERN)) {
-      const cleaned = cleanTrailingPunctuation(match[0]);
-      if (cleaned === "") continue;
-      try {
-        const parsed = new URL(cleaned);
-        if (parsed.hostname === "127.0.0.1" || parsed.hostname === "localhost" || parsed.hostname === "::1") continue;
-      } catch {
-        continue;
-      }
-      const bounded = cleaned.length > 500 ? `${cleaned.slice(0, 497)}...` : cleaned;
-      if (!seen.has(bounded)) {
-        seen.add(bounded);
-        found.push(bounded);
-        if (found.length >= PANEL_LIMITS.maxUnfetchedUrls) return found;
-      }
+  const [out, seen]: [string[], Set<string>] = [[], new Set()];
+  for (const t of texts) for (let cur = 0; cur < t.length;) {
+    U_RE.lastIndex = cur; const m = U_RE.exec(t); if (!m) break; const [st, a0, p0] = [m.index, m.index + m[0].length, m.index > 0 ? t[m.index - 1]! : ""]; let k = st - 1;
+    while (k >= 0 && isHs(t[k])) k -= 1; if (k >= 0 && t[k] === "\n") { k -= 1; if (k >= 0 && t[k] === "\r") k -= 1; while (k >= 0 && isHs(t[k])) k -= 1; }
+    const [q1, md, box] = [p0 === "'", k >= 1 && t[k] === "(" && t[k - 1] === "]", p0 === "<" || p0 === '"'], open = md || (Boolean(p0) && "([<\"'".includes(p0)); let [i, pD, bD] = [a0, 0, 0];
+    for (; i < t.length; i += 1) {
+      const ch = t[i]!; if (H_RE.test(ch)) break; if (!open && C_RE.test(ch)) break;
+      if (i > a0 && (ch === "," || ch === ";")) { let j = i + 1; while (j < t.length && (t[j] === "," || t[j] === ";")) j += 1; AS_RE.lastIndex = j; if (AS_RE.test(t)) break; i = j - 1; continue; }
+      if (ch === "'" && q1) { GQ_RE.lastIndex = i; if (GQ_RE.test(t)) break; } if (i > a0 && ch === "!" && t[i + 1] === "[") { G_RE.lastIndex = i + 1; if (G_RE.test(t)) break; }
+      if (!box) { if (ch === "[") { if (i > a0) { G_RE.lastIndex = i; if (G_RE.test(t)) break; } bD += 1; } else if (ch === "]") { if (!bD) break; bD -= 1; } else if (ch === "(") pD += 1; else if (ch === ")") { if (!pD) break; pD -= 1; } }
     }
+    cur = Math.max(i, a0); const [raw, eCh] = [t.slice(st, i), t[i] ?? ""], dlm = (md ? mdOk(t, i) : p0 === "(" && eCh === ")") || (p0 === "[" && eCh === "]") || (p0 === "<" && eCh === ">") || (p0 === '"' && eCh === '"'); let c = raw;
+    if (q1) { if (eCh !== "'") { const x = clP(raw); c = x.endsWith("'") ? x.slice(0, -1) : x; } } else if (!dlm) c = clP(raw);
+    if (!c) continue; let u: URL; try { u = new URL(c); } catch { continue; } const h = u.hostname.toLowerCase(); if (h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]") continue;
+    if (!seen.has(c) && out.length < PANEL_LIMITS.maxUnfetchedUrls) { seen.add(c); out.push(fmtU(c)); }
   }
-  return found;
+  return out;
 }
 
 export function clipMaterial(text: string, maxChars: number): { readonly text: string; readonly truncated: boolean } {
@@ -291,13 +294,6 @@ export async function expandScopedReferences(
   return snippets;
 }
 
-export const DISCUSS_SYSTEM_PROMPT = [
-  "You are an independent model participant in a blind multi-model discussion panel inside Pier.",
-  "You do not see any other model's response, and you have no tools, no filesystem access, no MCP access, and no network access.",
-  "Never claim to have fetched external URLs, read unprovided repository files, or executed commands.",
-  "Take a clear, concrete position grounded strictly in the provided material, state what specific evidence or condition would make you flip your position, and keep your reasoning concise.",
-].join(" ");
-
 export const REVIEW_SYSTEM_PROMPT = [
   "You are an independent reviewer conducting a static headless review of a Pier Task.",
   "You have no tools, no filesystem access, no MCP access, and no network access.",
@@ -305,40 +301,6 @@ export const REVIEW_SYSTEM_PROMPT = [
   "Focus on concrete correctness defects, race conditions, security boundaries, lock ordering, data-loss hazards, and unhandled failure modes.",
   "For every prior open finding listed under <prior-open-findings>, return an explicit entry in prior_findings with its exact id (such as F1), status ('resolved' only if the complete provided material directly fixes it, otherwise 'open'), and concrete evidence from the material.",
 ].join(" ");
-
-export function composeDiscussPrompt(input: {
-  readonly sourceTarget: string;
-  readonly rootAuthor: string;
-  readonly rootContent: string;
-  readonly threadMessages: readonly { readonly seq: number; readonly handle: string; readonly content: string }[];
-  readonly guide: LoadedGuide | null;
-  readonly expandedRefs: readonly string[];
-  readonly unfetchedUrls: readonly string[];
-}): string {
-  const parts: string[] = [];
-  parts.push("<material-limits>");
-  parts.push("- Execution mode: isolated blind single-turn run without tools, filesystem, MCP, or network.");
-  if (input.unfetchedUrls.length > 0) {
-    parts.push(`- External URLs NOT fetched (do not pretend to have read their contents): ${input.unfetchedUrls.join(", ")}`);
-  }
-  parts.push("</material-limits>");
-
-  if (input.guide !== null) {
-    parts.push(`<channel-guide doc="${input.guide.ref.doc}" version="${input.guide.ref.version}" title="${input.guide.title}">\n${input.guide.content}\n</channel-guide>`);
-  }
-  parts.push(`<target-message ref="${input.sourceTarget}" author="@${input.rootAuthor}">\n${input.rootContent}\n</target-message>`);
-  if (input.threadMessages.length > 0) {
-    const threadBody = clipMaterial(
-      input.threadMessages.map((m) => `[${m.seq}] @${m.handle}: ${m.content}`).join("\n\n"),
-      40_000,
-    ).text;
-    parts.push(`<existing-thread-context>\n${threadBody}\n</existing-thread-context>`);
-  }
-  if (input.expandedRefs.length > 0) {
-    parts.push(`<referenced-context>\n${input.expandedRefs.join("\n\n")}\n</referenced-context>`);
-  }
-  return clipMaterial(parts.join("\n\n"), PANEL_LIMITS.promptLength).text;
-}
 
 function fitOptionalXmlBlock(openTag: string, body: string, closeTag: string, remainingBudget: number): string | undefined {
   const wrapperChars = openTag.length + closeTag.length + 4; // `\n\n` separator + two `\n` around body
@@ -367,7 +329,7 @@ function buildReviewLimitsBlock(subj: PanelSubjectDto): string {
     if (subj.diff_truncated) {
       lines.push("- Diff truncated: the full base..head diff exceeded the static review budget and was truncated.");
     }
-  } else if (subj.kind !== "message" && subj.truncated === true) {
+  } else if ((subj.kind === "plan_message" || subj.kind === "plan_doc") && subj.truncated === true) {
     lines.push("- Plan truncated: the plan text exceeded the static review budget and was truncated.");
   }
   if ((subj.unfetched_urls?.length ?? 0) > 0) {
@@ -505,6 +467,8 @@ function subjectHeaderLine(subject: PanelSubjectDto): string {
       const trunc = subject.diff_truncated ? " · Diff truncated" : "";
       return `Static diff review: ${subject.repo} ${range}${baseRef}${pr}${trunc} · Tests not executed${guidePart}`;
     }
+    case "question":
+      return `Consult in ${subject.channel}: ${subject.advisors.map((advisor) => advisor.name).join(", ")}`;
   }
 }
 
@@ -516,25 +480,6 @@ export function renderPanelCardMarkdown(conclusion: PanelConclusionDto): string 
   lines.push(`- ${subjectHeaderLine(conclusion.subject)}`);
   if ((conclusion.subject.unfetched_urls?.length ?? 0) > 0) {
     lines.push(`- Not fetched: ${conclusion.subject.unfetched_urls!.join(", ")} (models ran without tools or network)`);
-  }
-
-  if (conclusion.kind === "discuss") {
-    for (const run of conclusion.models) {
-      lines.push("");
-      if (run.status === "completed") {
-        lines.push(`### ${modelLabel(run)}`);
-        if (run.position) lines.push(`- **Position:** ${run.position}`);
-        if (run.flip_condition) lines.push(`- **Would flip if:** ${run.flip_condition}`);
-        if (run.body) {
-          lines.push("");
-          lines.push(run.body);
-        }
-      } else {
-        lines.push(`### ${modelLabel(run)} — ${run.status.replaceAll("_", " ")}`);
-        lines.push(run.reason ?? "Did not produce a response.");
-      }
-    }
-    return lines.join("\n");
   }
 
   lines.push("- Advisory headless review only: does not substitute for named-agent PR sign-off or human approval.");

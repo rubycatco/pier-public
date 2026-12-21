@@ -4,7 +4,6 @@ import type { Api } from "../api/client.ts";
 import { clearPersistedDocCommentDrafts } from "../docs/docCommentDrafts.ts";
 import { clearPersistedDocEditDrafts } from "../docs/docEditDrafts.ts";
 import { clearPersistedDrafts } from "../messages/drafts.ts";
-import { saveKeptChat } from "../messages/keptChat.ts";
 import { isTransientServerError } from "../pwa/connectivity.ts";
 import { loadSessionActor, loadSessionKey, saveSessionActor, SESSION_ACTOR_KEY, SESSION_KEY } from "../session.ts";
 import { clearPersistedTaskFormDrafts } from "../tasks/taskFormDrafts.ts";
@@ -59,7 +58,6 @@ export function followSignInElsewhere(event: StorageEvent, page: SignedInPage): 
     .me()
     .then(({ actor }) => {
       if (actor.id !== page.actor.id) {
-        saveKeptChat(page.actor.id);
         clearSaved(page.actor.id);
       }
       saveSessionActor(actor);

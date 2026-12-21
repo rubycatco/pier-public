@@ -5,8 +5,18 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, it } from "vitest";
-import { freezeRelease, markdown, notesFromBody } from "../packages/server/scripts/prepare-release.ts";
-import { annotateMergedPrs, isReleasedPr, mergedPrsOf, readChangelog, type ReleaseManifest, type RuntimeRelease } from "../packages/server/src/release.ts";
+import { freezeRelease, markdown } from "../packages/server/scripts/prepare-release.ts";
+import { notesFromBody } from "../packages/server/scripts/prNotes.ts";
+import {
+  annotateMergedPrs,
+  createLiveReleases,
+  isReleasedPr,
+  liveReleasesOf,
+  mergedPrsOf,
+  readChangelog,
+  type ReleaseManifest,
+  type RuntimeRelease,
+} from "../packages/server/src/release.ts";
 
 it("freezes only explicit PR notes and keeps audience labels on individual bullets", () => {
   expect(notesFromBody("## User-visible changes\r\n<!-- help -->\r\n- Open the window.\r\n- [agent] Read\r\n  the guide.\r\n## Tests\r\n- Private notes")).toEqual([
@@ -151,10 +161,10 @@ it("matches a Task's merged pull requests by repository, number, and full merge 
 
   // No manifest or an older manifest without repo: leave deployed omitted instead of marking as unlisted.
   expect(annotateMergedPrs([exact, external], undefined)).toEqual([exact, external]);
-  expect(annotateMergedPrs([exact, external], { ...release, repo: undefined })).toEqual([exact, external]);
+  expect(annotateMergedPrs([exact, external], liveReleasesOf({ ...release, repo: undefined }))).toEqual([exact, external]);
 
   // Tracked manifest: annotate Pier PRs as true/false and leave external or fork repos omitted.
-  expect(annotateMergedPrs([exact, wrongCommit, wrongNumber, fork, external], release)).toEqual([
+  expect(annotateMergedPrs([exact, wrongCommit, wrongNumber, fork, external], liveReleasesOf(release))).toEqual([
     { ...exact, deployed: true },
     { ...wrongCommit, deployed: false },
     { ...wrongNumber, deployed: false },
@@ -181,12 +191,48 @@ it("adds the pull requests a workroom saw merged while its Task was open, once e
     ["rubycatco/pier#121", head], // Not listed: maybe a head, so nothing is said.
     ["not a pull request", sha1],
   ]);
-  expect(mergedPrsOf([recorded], seen, release)).toEqual([
+  expect(mergedPrsOf([recorded], seen, liveReleasesOf(release))).toEqual([
     { ...recorded, deployed: true },
     { repo: "rubycatco/pier", number: 120, url: "https://github.com/rubycatco/pier/pull/120", merge_commit: sha1, while_open: true, deployed: true },
     { repo: "rubycatco/pier", number: 121, url: "https://github.com/rubycatco/pier/pull/121", merge_commit: head, while_open: true },
   ]);
   // Annotated again (as a changed Task is answered), it stays as it was.
-  expect(annotateMergedPrs(mergedPrsOf([], seen, undefined), release).map((pr) => pr.deployed)).toEqual([undefined, true, undefined]);
+  expect(annotateMergedPrs(mergedPrsOf([], seen, undefined), liveReleasesOf(release)).map((pr) => pr.deployed)).toEqual([undefined, true, undefined]);
   expect(mergedPrsOf([recorded], undefined, undefined)).toEqual([recorded]);
+});
+
+const pr = (repo: string, number: number, merge_commit: string) => ({ repo, number, url: `https://github.com/${repo}/pull/${number}`, merge_commit });
+
+it("says another repository's pull requests live or not only where a deployment placed them, never its own build's", () => {
+  const sha1 = "1".repeat(40);
+  const sha2 = "2".repeat(40);
+  const release: RuntimeRelease = {
+    build: { version: `0.0.0-${sha1}`, commit: sha1, built_at: "2026-12-08T10:00:00.000Z" },
+    repo: "rubycatco/pier",
+    previous_commit: null,
+    added_pr_count: 1,
+    pull_requests: [{ number: 7, commit: sha1, notes: [] }],
+    checkpoints: {},
+  };
+  const live = createLiveReleases(release);
+  const ownListed = pr("rubycatco/pier", 7, sha1);
+  const ownNot = pr("rubycatco/pier", 8, sha2);
+  const theirsIn = pr("Example/Shop", 7, sha1);
+  const theirsOut = pr("example/shop", 8, sha2);
+  const theirsUnknown = pr("example/shop", 9, sha2);
+  const elsewhere = pr("example/blog", 7, sha1);
+
+  // Before anything is read of other repositories, only the server's own build is told.
+  expect(annotateMergedPrs([ownListed, ownNot, theirsIn], live.current()).map((each) => each.deployed)).toEqual([true, false, undefined]);
+
+  // What was placed is told; what was not is not known, and a deployment never speaks for the server's own repository.
+  live.setOthers(new Map([
+    ["example/shop", new Map([["7:" + sha1, true], ["8:" + sha2, false]])],
+    ["rubycatco/pier", new Map([["8:" + sha2, true]])],
+  ]));
+  expect(annotateMergedPrs([ownListed, ownNot, theirsIn, theirsOut, theirsUnknown, elsewhere], live.current()).map((each) => each.deployed)).toEqual([
+    true, false, true, false, undefined, undefined,
+  ]);
+  // Seen merged while its Task was open, one not live says nothing: its commit may be a head.
+  expect(annotateMergedPrs([{ ...theirsOut, while_open: true }, { ...theirsIn, while_open: true }], live.current()).map((each) => each.deployed)).toEqual([undefined, true]);
 });

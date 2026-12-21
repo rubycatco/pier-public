@@ -1,5 +1,5 @@
 /**
- * The Docs' routes, `/api/docs` and below: a Doc and its text, its comments and reviews, and its public preview.
+ * The Docs' routes, `/api/docs` and below: a Doc and its text, its comments and reviews.
  * What each may do, and who may do it, lives in `docs/`.
  *
  * These routes come after the `/api/*` sign-in, so each has an actor.
@@ -16,8 +16,6 @@ import {
   listDocsQuerySchema,
   markDocReadBodySchema,
   parseWith,
-  publishDocBodySchema,
-  saveDocPublicationDraftBodySchema,
   submitDocBodySchema,
   updateDocBodySchema,
   updateDocCommentBodySchema,
@@ -29,11 +27,9 @@ import {
   type DocCommentResponse,
   type DocCommentsResponse,
   type DocDto,
-  type DocPublicationStateResponse,
   type DocResponse,
   type DocsResponse,
   type DocStatus,
-  type TaskWaitingActionReviewResponse,
   type EditDocResponse,
   type MarkDocReadResponse,
   type NotWoken,
@@ -45,21 +41,13 @@ import { requireOwnerWebSession } from "../auth/permissions.ts";
 import { findListedHome } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { createDoc, editDoc, submitDoc, updateDoc } from "../docs/changeDoc.ts";
-import { reviewWaitingAction } from "../tasks/waitingActionReview.ts";
 import { createComment, getCommentChange, listComments, markDocRead, publishReview, updateComment } from "../docs/comments.ts";
 import type { ChangedDoc } from "../docs/docLock.ts";
-import { getDoc, getDocContent, listDocs } from "../docs/docView.ts";
+import { getDocContent, listDocs } from "../docs/docView.ts";
 import { markDocShown } from "../docs/versionsShown.ts";
-import {
-  discardDocPublicationDraft,
-  getDocPublicationState,
-  publishDocPreview,
-  revokeDocPublicLink,
-  saveDocPublicationDraft,
-} from "../docs/publicPreview.ts";
 import { InvalidRequestError } from "../errors.ts";
 import type { AppDependencies } from "./app.ts";
-import { beforeParsing, jsonBody, valid, type Env } from "./requestHelpers.ts";
+import { jsonBody, valid, type Env } from "./requestHelpers.ts";
 
 /** What the Docs' routes take from `createApp`: its own dependencies as they were given, and its `notWokenBy`. */
 export interface DocsRoutesOptions {
@@ -67,7 +55,6 @@ export interface DocsRoutesOptions {
   readonly onMessageSent: AppDependencies["onMessageSent"];
   readonly onDocChanged: AppDependencies["onDocChanged"];
   readonly onInboxChanged: AppDependencies["onInboxChanged"];
-  readonly publicPreviewOptions: AppDependencies["publicPreviewOptions"];
   /** `not_woken` for an answer: see `createApp`. */
   readonly notWokenBy: (
     tx: DbTx,
@@ -83,7 +70,7 @@ const ofDto = (doc: DocDto): ChangedDoc => ({ ref: doc.ref, conversationId: doc.
 
 export function serveDocs(
   app: Hono<Env>,
-  { db, onMessageSent, onDocChanged, onInboxChanged, publicPreviewOptions, notWokenBy }: DocsRoutesOptions,
+  { db, onMessageSent, onDocChanged, onInboxChanged, notWokenBy }: DocsRoutesOptions,
 ): void {
   app.get("/api/docs", async (c) => {
     const query = valid(parseWith(listDocsQuerySchema, c.req.query()));
@@ -105,7 +92,7 @@ export function serveDocs(
     const { version } = valid(parseWith(docContentQuerySchema, c.req.query()));
     // Like a quoted passage's change, an earlier version is for the owner's comparison on the page, not for agents.
     if (version !== undefined) requireOwnerWebSession(c.var.actor, "Only the signed-in owner can compare earlier versions of a Doc.");
-    return c.json(await getDocContent(db, c.var.actor.id, c.req.param("ref"), version));
+    return c.json(await getDocContent(db, c.var.actor, c.req.param("ref"), version));
   });
 
   app.post("/api/docs/:ref/edits", async (c) => {
@@ -227,60 +214,5 @@ export function serveDocs(
     onDocChanged?.(undefined, changed.doc);
     const response: DocCommentResponse = { comment: changed.comment };
     return c.json(response);
-  });
-
-  // Doc public preview workflow: persisted drafts, server preflight, owner approval, and revocation (T-68).
-  app.get("/api/docs/:ref/publication", async (c) => {
-    const response: DocPublicationStateResponse = await getDocPublicationState(
-      db,
-      c.var.actor,
-      c.req.param("ref"),
-      publicPreviewOptions,
-    );
-    return c.json(response);
-  });
-
-  app.put("/api/docs/:ref/publication/draft", async (c) => {
-    const body = valid(parseWith(saveDocPublicationDraftBodySchema, await jsonBody(c.req)));
-    const { state, doc } = await db.transaction(async (tx) => {
-      const saved = await saveDocPublicationDraft(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions);
-      // Read under the lock the save took: which Doc browsers are told of.
-      return { state: saved, doc: ofDto(await getDoc(tx, c.var.actor.id, saved.doc_ref)) };
-    });
-    onDocChanged?.(undefined, doc);
-    return c.json(state);
-  });
-
-  app.delete("/api/docs/:ref/publication/draft", async (c) => {
-    const discarded = await db.transaction((tx) => discardDocPublicationDraft(tx, c.var.actor, c.req.param("ref")));
-    onDocChanged?.(undefined, discarded.doc);
-    const state = await getDocPublicationState(db, c.var.actor, discarded.docId, publicPreviewOptions);
-    return c.json(state);
-  });
-
-  app.post("/api/docs/:ref/publication/publish", beforeParsing(requireOwnerWebSession), async (c) => {
-    const body = valid(parseWith(publishDocBodySchema, await jsonBody(c.req)));
-    const published = await db.transaction((tx) =>
-      publishDocPreview(tx, c.var.actor, c.req.param("ref"), body, publicPreviewOptions),
-    );
-    onMessageSent?.(published.event);
-    onDocChanged?.(undefined, published.doc);
-    return c.json(published.state, published.createdNewLink ? 201 : 200);
-  });
-
-  // What a Task's request to publish Docs holds, for the owner to review them on the Task's page (docs/publishRequest.ts).
-  app.get("/api/tasks/:ref/waiting-action", async (c) => {
-    const response: TaskWaitingActionReviewResponse = await db.transaction((tx) => reviewWaitingAction(tx, c.var.actor, c.req.param("ref")));
-    return c.json(response);
-  });
-
-  app.post("/api/docs/:ref/publication/revoke", async (c) => {
-    // Commit revocation, nonce rotation, and audit event first; refresh panel state outside the
-    // transaction so a draft preflight or read failure can never roll back a revocation.
-    const revoked = await db.transaction((tx) => revokeDocPublicLink(tx, c.var.actor, c.req.param("ref")));
-    if (revoked.event !== undefined) onMessageSent?.(revoked.event);
-    onDocChanged?.(undefined, revoked.doc);
-    const state = await getDocPublicationState(db, c.var.actor, revoked.docId, publicPreviewOptions);
-    return c.json(state);
   });
 }

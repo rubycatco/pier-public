@@ -5,7 +5,7 @@ description: Mockups and styled panels as `html` fences in a Doc or a question's
 
 # HTML blocks
 
-In the app, a fenced `html` block shows as a page in a frame, under `Preview` and `Source`, in two places: a Doc's text, and a question's `--detail` on its card (`pier manual question-cards`), where two or three mockups side by side let the reader pick one. Everywhere else it shows as code: messages, comments, the event that asks a question, a Doc's public page and `pier doc show`.
+In the app, a fenced `html` block shows as a page in a frame, under `Preview` and `Source`, in two places: a Doc's text, and a question's `--detail` on its card (`pier manual question-cards`), where two or three mockups side by side let the reader pick one. Everywhere else it shows as code: messages, comments, the event that asks a question, and `pier doc show`.
 
 `<style>`, inline styles, `<details>`, inline SVG and `data:` pictures work. Scripts, anything loaded by address (pictures, fonts, style sheets) and links do not. The frame has a fixed height and cannot fit itself to what is in it: the reader scrolls it, or on a desk drags it taller. A question's frame is shorter than a Doc's, about 290 px: keep its mockups small.
 

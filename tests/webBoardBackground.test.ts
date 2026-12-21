@@ -124,7 +124,7 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         expect(await page.locator(`[data-task-card="${closed.ref}"]`).count()).toBe(0);
         expect(await summary.textContent()).toMatch(/Background processes.*1 failed.*3 running/);
         const requests = page.locator('[data-desk-section="requests"]');
-        const heading = requests.getByRole("heading", { name: /Waiting on you/ });
+        const heading = requests.getByRole("heading", { name: /Decisions/ });
         expect((await heading.boundingBox())!.height).toBeLessThanOrEqual(1);
         const empty = (await requests.locator("[data-all-clear]").boundingBox())!;
         const sentence = (await requests.getByText("Nothing waits on you.").boundingBox())!;
@@ -158,11 +158,11 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         expect(await list.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
         expect(logs).toBe(0);
 
-        const focus = page.getByRole("button", { name: mobile ? /^For me/ : /^Decisions/ });
+        const focus = page.getByRole("button", { name: /^Decisions/ });
         await focus.click();
         await fold.waitFor({ state: "detached" });
         expect(await page.locator("[data-board-process-hint]").count()).toBe(0);
-        await page.getByRole("button", { name: mobile ? "All" : "Overview", exact: true }).click();
+        await page.getByRole("button", { name: "Overview", exact: true }).click();
         await summary.waitFor();
         if (mobile) await page.getByRole("button", { name: "Filters", exact: true }).click();
         await page.getByRole("combobox", { name: "Filter Tasks by Home channel" }).click();
@@ -176,6 +176,8 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         await page.getByRole("option", { name: /\(me\)/ }).click();
         await expect.poll(() => summary.textContent()).toMatch(/Background processes\W*1 running$/);
         await page.goto(`${board}?by=work`);
+        await expect.poll(() => summary.textContent()).toMatch(/Background processes\W*1 running/);
+        await page.getByRole("button", { name: "Reset" }).click();
         await expect.poll(() => summary.textContent()).toMatch(/Background processes.*1 failed.*3 running/);
         await page.goto(`${board}?by=work&home=${workspace.channelName}`);
         await expect.poll(() => summary.textContent()).toMatch(/Background processes.*1 failed.*2 running/);
@@ -184,7 +186,6 @@ describeWeb("Background processes on the Board (T-1069)", () => {
         await page.locator('section[aria-label^="Thread under"] [data-background-strip]').waitFor();
 
         await page.goto(board);
-        await page.getByRole("button", { name: "Reset" }).click();
         await summary.click();
         await list.getByRole("link", { name: dev.title }).click();
         await page.waitForURL(`**/#/t/${dev.ref}`);

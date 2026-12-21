@@ -4,46 +4,36 @@ import type { PanelDto, PanelResponse, RunsResponse, TaskDto } from "@pier/share
 
 import { UsageError, type Client } from "./api.ts";
 import { formatRuns, formatTask } from "./format.ts";
-import { discussCommand, formatPanelResponse, taskReviewCommand } from "./panels.ts";
+import { formatPanelResponse, taskReviewCommand } from "./panels.ts";
 
-const sampleDiscussPanel = (status: PanelDto["status"] = "running"): PanelDto => ({
+const sampleReviewPanel = (status: PanelDto["status"] = "running"): PanelDto => ({
   id: "11111111-2222-4333-8444-555555555555",
-  kind: "discuss",
+  kind: "review",
   trigger: "manual",
   status,
   conversation: {
     id: "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
-    kind: "thread",
+    kind: "task",
     name: null,
-    target: "#general:12",
+    target: "T-42",
   },
-  task_ref: null,
+  task_ref: "T-42",
   requested_by: "alice",
-  subject: {
-    kind: "message",
-    source_target: "#general:12",
-    source_seq: 12,
-    unfetched_urls: ["https://github.com/makecindy/cindy"],
-  },
+  subject: { kind: "plan_message", source_ref: "T-42:5", source_seq: 5 },
+  ...(status === "running" ? {} : { verdict: "pass" as const }),
   models: [
     {
       id: "22222222-2222-4333-8444-555555555555",
-      runtime: "claude",
-      model: "claude-opus-5-5",
+      runtime: "codex",
+      model: "gpt-6.2-astra",
       runner_name: "mac",
       status: status === "running" ? "running" : "completed",
-      ...(status === "running"
-        ? {}
-        : {
-            position: "Split review out of Actor identity",
-            flip_condition: "If interactive multi-turn chat is needed",
-            body: "Eliminates hop exhaustion.",
-          }),
+      ...(status === "running" ? {} : { body: "Keeps drafts when the network drops." }),
       started_at: "2026-12-19T07:00:00.000Z",
       ended_at: status === "running" ? null : "2026-12-19T07:00:10.000Z",
     },
   ],
-  message_seq: status === "running" ? null : 1,
+  message_seq: status === "running" ? null : 6,
   created_at: "2026-12-19T07:00:00.000Z",
   deadline_at: "2026-12-19T07:05:00.000Z",
   settled_at: status === "running" ? null : "2026-12-19T07:00:10.000Z",
@@ -76,14 +66,11 @@ function stubClient(handlers: {
 
 const noopShow = () => {};
 
-describe("CLI pier discuss and pier task review", () => {
+describe("CLI pier task review", () => {
   it("validates targets and option combinations before calling the server", async () => {
     const noopClient = stubClient({});
 
-    await expect(discussCommand({ client: noopClient, show: noopShow }, ["#general"])).rejects.toThrow(UsageError);
-    await expect(discussCommand({ client: noopClient, show: noopShow }, ["@alice:3"])).rejects.toThrow(UsageError);
-    await expect(discussCommand({ client: noopClient, show: noopShow }, ["T-12:3"])).rejects.toThrow(UsageError);
-
+    await expect(taskReviewCommand({ client: noopClient, show: noopShow }, ["#general:12"])).rejects.toThrow(UsageError);
     await expect(
       taskReviewCommand({ client: noopClient, show: noopShow }, ["T-42", "--plan", "D-12", "--repo", "pier"]),
     ).rejects.toThrow(UsageError);
@@ -92,41 +79,42 @@ describe("CLI pier discuss and pier task review", () => {
     ).rejects.toThrow(UsageError);
   });
 
-  it("dispatches pier discuss with an idempotency key and long-polls when --wait is given", async () => {
+  it("dispatches pier task review with an idempotency key and long-polls when --wait is given", async () => {
     const calls: string[] = [];
     let postedBody: Record<string, unknown> | undefined;
     const client = stubClient({
       post: async (path, body) => {
         calls.push(`POST ${path}`);
         postedBody = body as Record<string, unknown>;
-        return { panel: sampleDiscussPanel("running") } satisfies PanelResponse;
+        return { panel: sampleReviewPanel("running") } satisfies PanelResponse;
       },
       get: async (path) => {
         calls.push(`GET ${path}`);
-        return { panel: sampleDiscussPanel("completed") } satisfies PanelResponse;
+        return { panel: sampleReviewPanel("completed") } satisfies PanelResponse;
       },
     });
 
     let rendered = "";
-    const code = await discussCommand(
+    const code = await taskReviewCommand(
       {
         client,
         show: (response, asText) => {
           rendered = asText(response);
         },
       },
-      ["general:12", "--wait"],
+      ["t-42", "--plan", "T-42:5", "--wait"],
     );
 
     expect(code).toBe(0);
     expect(typeof postedBody?.idempotency_key).toBe("string");
+    expect(postedBody?.plan).toBe("T-42:5");
     expect(calls).toEqual([
-      "POST /api/conversations/%23general%3A12/discuss",
+      "POST /api/tasks/T-42/review",
       "GET /api/panels/11111111-2222-4333-8444-555555555555?wait=25",
     ]);
-    expect(rendered).toContain("completed");
-    expect(rendered).toContain("Split review out of Actor identity");
-    expect(rendered).toContain("#general:12:1");
+    expect(rendered).toContain("Task review panel 11111111-2222-4333-8444-555555555555: completed (pass)");
+    expect(rendered).toContain("Keeps drafts when the network drops.");
+    expect(rendered).toContain("T-42:6");
   });
 
   it("formats live headless panels in pier runs and active_panel in pier task show", () => {
@@ -199,6 +187,6 @@ describe("CLI pier discuss and pier task review", () => {
     } satisfies TaskDto);
     expect(taskOutput).toContain("headless codex review running");
     expect(taskOutput).toContain("(auto review=pr)");
-    expect(formatPanelResponse({ panel: sampleDiscussPanel("running") })).toContain("Discussion panel");
+    expect(formatPanelResponse({ panel: sampleReviewPanel("running") })).toContain("Pier posts one advisory review card in T-42");
   });
 });

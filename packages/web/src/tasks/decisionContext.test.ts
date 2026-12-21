@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { CITED_LIMIT, citedItems, sectionText } from "./decisionContext.ts";
+import { CITED_LIMIT, citedDocBody, citedItems, sectionText } from "./decisionContext.ts";
 
 describe("citedItems", () => {
   it("opens the messages a request names, code spans included, in order and once", () => {
@@ -40,5 +40,35 @@ describe("sectionText", () => {
     const headings = [at("# T", 1), at("## A", 2), at("### A.1", 3), at("## B", 2)];
     expect(sectionText(content, headings, headings[1]!)).toBe("## A\none\n### A.1\ntwo");
     expect(sectionText(content, headings, headings[3]!)).toBe("## B\nthree");
+  });
+});
+
+describe("citedDocBody", () => {
+  it("hides only a card title repeated by the opening H1, keeping the original Markdown intact", () => {
+    const content = "\n# **Release** notes\n\nA short Doc.";
+    expect(citedDocBody(content, "Release notes")).toMatchObject({ text: content, repeatsTitle: true, preview: undefined });
+    for (const text of ["# Different", "## Release notes", "First.\n\n# Release notes", "```\n# Release notes\n```"]) {
+      expect(citedDocBody(text, "Release notes").repeatsTitle).toBe(false);
+    }
+  });
+
+  it("starts the preview after the repeated heading and respects the selected section, even if it moved", () => {
+    const content = "# Plan\n\nFirst **steps**.\n\n## Start\nOutside.\n\n## End\n" + "重要".repeat(40);
+    const whole = citedDocBody(content, "Plan");
+    expect(whole.preview).toMatch(/^First steps\./);
+    expect(whole.text).toBe(content);
+    const moved = citedDocBody(content, "Plan", "§1", "End");
+    expect(moved.preview).toMatch(/^End 重要/);
+    expect(moved.text).toBe("## End\n" + "重要".repeat(40));
+    expect(citedDocBody(content, "Plan", "§1").preview).toBeUndefined();
+    const missing = citedDocBody(content, "Plan", "§9");
+    expect(missing.note).toContain("not in this Doc");
+    expect(missing.text).toBeUndefined();
+    expect(missing.preview).toBeUndefined();
+  });
+
+  it("keeps the mockup's source out of the preview and in the full Doc", () => {
+    const content = "# A\n\nCompare both.\n\n```html\n<p>First</p>\n```";
+    expect(citedDocBody(content, "A")).toMatchObject({ text: content, preview: "Compare both." });
   });
 });

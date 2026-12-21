@@ -39,7 +39,6 @@ export function serveRequests(
       const decided = await db.transaction((tx) => decideRequest(tx, c.var.actor, c.req.param("id"), decision, body, { now: now() }));
       const done = decided.carriedOut?.done === true ? decided.carriedOut : undefined;
       for (const run of done?.endedRuns ?? []) onRunEnded?.(run);
-      for (const event of done?.events ?? []) onMessageSent?.(event);
       if (done?.actorsChanged === true) onActorsChanged?.();
       onMessageSent?.(decided.decision);
       const response: RequestDecisionResponse = { request: decided.request, decision: decided.decision };

@@ -12,7 +12,7 @@ const LazyDocs = createLazyComponent<NonNullable<ComponentProps<(typeof import("
   async () => (await import("./Docs.tsx")).Docs,
 );
 const LazySettings = createLazyComponent(async () => (await import("./Settings.tsx")).Settings);
-const LazyManage = createLazyComponent(async () => (await import("./Manage.tsx")).Manage);
+const LazyManagement = createLazyComponent(async () => (await import("./Manage.tsx")).ManagementPages);
 const LazyManageUsage = createLazyComponent(async () => (await import("./ManageUsage.tsx")).ManageUsage);
 const LazyNotificationTarget = createLazyComponent(
   async () => (await import("./NotificationTarget.tsx")).NotificationTarget,
@@ -39,18 +39,19 @@ export function LazyPlaceView({
   readonly notifications: DeviceNotificationsState;
   readonly place: Exclude<Place, { readonly kind: "conversation" | "activity" }>;
 }) {
+  // Keep the agent filter when a computer opens its list of agents.
   const resetKey =
     place.kind === "doc"
       ? `doc:${place.ref}`
       : place.kind === "push"
         ? `push:${place.actorId}/${pushTargetPath(place.target)}`
-        : place.kind;
+        : place.kind === "computers" ? "manage" : place.kind;
   return (
     <LazySlot resetKey={resetKey} label="this page">
       {place.kind === "push" ? (
         <LazyNotificationTarget key={`${place.actorId}/${pushTargetPath(place.target)}`} actorId={place.actorId} target={place.target} />
       ) : place.kind === "board" ? (
-        <LazyBoard taskRef={place.taskRef} outcome={place.outcome} byWork={place.byWork} home={place.home} />
+        <LazyBoard taskRef={place.taskRef} outcome={place.outcome} byWork={place.byWork} decisions={place.decisions} home={place.home} />
       ) : place.kind === "docs" ? (
         <LazyDocs folder={place.folder} status={place.status} home={place.home} />
       ) : place.kind === "runs" ? (
@@ -61,12 +62,12 @@ export function LazyPlaceView({
         <LazySearch q={place.q} sort={place.sort} />
       ) : place.kind === "settings" ? (
         <LazySettings notifications={notifications} />
-      ) : place.kind === "manage" ? (
-        <LazyManage pairCode={place.pairCode} section={place.section} />
-      ) : place.kind === "manage_usage" ? (
+      ) : place.kind === "manage" || place.kind === "computers" ? (
+        <LazyManagement place={place} />
+      ) : place.kind === "usage" ? (
         <LazyManageUsage filters={place.filters} />
       ) : (
-        <LazyDocPage key={place.ref} docRef={place.ref} section={place.section} heading={place.heading} />
+        <LazyDocPage key={place.ref} docRef={place.ref} comment={place.comment} section={place.section} heading={place.heading} />
       )}
     </LazySlot>
   );

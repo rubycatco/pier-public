@@ -23,6 +23,7 @@ import {
   type AgentActivityFilter,
   type AgentListFilter,
 } from "../manage/manageView.ts";
+import { COMPUTERS_HASH } from "../routes.ts";
 import { orderAgentViews } from "../manage/agentRows.ts";
 import {
   ALERT,
@@ -37,6 +38,7 @@ import {
   SEGMENT_GROUP,
   segmentClass,
   FILTER_SELECT,
+  LINK,
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 import { ArchivedAgents } from "./ManageAgentArchive.tsx";
@@ -289,7 +291,7 @@ export function Agents({
         <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
           <p className="text-sm text-ink-500 dark:text-ink-400">
             {runners.length === 0
-              ? "Add a computer above before creating your first agent."
+              ? <><a href={COMPUTERS_HASH} className={LINK}>Add a computer</a> before creating your first agent.</>
               : "No agents yet. Click Add an agent above to create one."}
           </p>
         </div>

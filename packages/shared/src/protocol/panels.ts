@@ -1,20 +1,21 @@
 /**
- * Identity-free multi-model discussion (`pier discuss`) and Task review (`pier task review`, `review=pr`):
- * one-shot isolated runtime runs without Pier chat membership, persistent sessions, host MCP, or external writes,
- * settled once into a single `by_server` event card (T-1229).
+ * Task review (`pier task review`, `review=pr`) and an agent's consult (`pier consult`, T-1386): isolated runtime runs
+ * without Pier chat membership, host MCP, or external writes, settled once into a single `by_server` event card (T-1229).
+ * `discuss` stays a kind only so the cards of the retired `pier discuss` still read (T-1397).
  */
 
+import type { ConsultSessionDto, ConsultSubjectDto } from "./consult.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { ModelUsageDto, TokenUsage } from "./daemonFrames.ts";
 import type { NotWoken } from "./wakes.ts";
 
-export const PANEL_KINDS = ["discuss", "review"] as const;
+export const PANEL_KINDS = ["discuss", "review", "consult"] as const;
 export type PanelKind = (typeof PANEL_KINDS)[number];
 
 export const PANEL_STATUSES = ["running", "completed", "failed", "canceled"] as const;
 export type PanelStatus = (typeof PANEL_STATUSES)[number];
 
-export const PANEL_SUBJECT_KINDS = ["message", "plan_message", "plan_doc", "code"] as const;
+export const PANEL_SUBJECT_KINDS = ["message", "plan_message", "plan_doc", "code", "question"] as const;
 
 export const PANEL_TRIGGERS = ["manual", "pr"] as const;
 export type PanelTrigger = (typeof PANEL_TRIGGERS)[number];
@@ -28,9 +29,15 @@ export type PanelVerdict = (typeof PANEL_VERDICTS)[number];
 export const PANEL_FINDING_STATUSES = ["open", "resolved"] as const;
 export type PanelFindingStatus = (typeof PANEL_FINDING_STATUSES)[number];
 
-/** Runtimes invited to isolated multi-model panels when installed and verified. */
-export const ISOLATED_PANEL_RUNTIMES = ["claude", "codex"] as const;
+/**
+ * Runtimes that run isolated zero-tool sessions where installed and verified (the runner's catalog says `isolated_panel`):
+ * what a channel's advisors may run. agy has no output schema channel (T-1402), so only `REVIEW_PANEL_RUNTIMES` review.
+ */
+export const ISOLATED_PANEL_RUNTIMES = ["claude", "codex", "antigravity"] as const;
 export type IsolatedPanelRuntime = (typeof ISOLATED_PANEL_RUNTIMES)[number];
+
+/** Runtimes that review a Task (`pier task review`): isolated runtimes that also return output matching a schema. */
+export const REVIEW_PANEL_RUNTIMES = ["claude", "codex"] as const satisfies readonly IsolatedPanelRuntime[];
 
 /** Task label (`review=pr`) that opts an open Task into one automatic review per new pull request `(repo, base, head)`. */
 export const TASK_REVIEW_LABEL = "review";
@@ -38,6 +45,12 @@ export const TASK_REVIEW_PR_VALUE = "pr";
 
 /** A daemon that names this in `runner:ready.features` executes isolated `panel:start` runs and `task:review_material_request`. */
 export const PANEL_RUN_FEATURE = "panel_run";
+
+/**
+ * A daemon that names this runs `panel:start` frames of kind `consult`: plain-text answers, `effort`, and isolated
+ * sessions kept warm between calls (`PanelStartFrame.consult`, T-1386).
+ */
+export const CONSULT_RUN_FEATURE = "consult_run";
 
 /** Longest `GET /api/panels/:id?wait=<seconds>` waits before returning the current state. */
 export const PANEL_MAX_WAIT_SECONDS = 25;
@@ -60,13 +73,23 @@ export const PANEL_LIMITS = {
   findingEvidenceLength: 1_000,
   maxFindings: 20,
   maxUnfetchedUrls: 20,
+  /** One advisor's longest answer to `pier consult` (T-1386), from asking to answer, opening included. */
+  consultTimeoutMs: 480_000,
+  /** The question and its `--file`s together. */
+  consultQuestionLength: 200_000,
+  consultAnswerLength: 32_000,
+  /** How long a daemon keeps an advisor's session open after an answer, waiting for the next question. */
+  consultWarmMs: 600_000,
+  /** Past this many tokens of context an advisor's session is not continued: each question would read it all again. */
+  consultContinueMaxTokens: 100_000,
+  /** At most this many advisors' sessions are kept open on one machine; the one unused longest goes first. */
+  consultWarmSessions: 4,
+  /** Advisors one channel may have (`ChannelAdvisorDto`). */
+  maxAdvisors: 4,
 } as const;
 
-/** `POST /api/conversations/:target/discuss` (where `:target` names an existing channel message `#channel:<seq>`). */
-export interface DiscussRequestBody {
-  /** Sending the same key again returns the first panel and starts nothing more. */
-  readonly idempotency_key?: string | undefined;
-}
+/** What a requested panel model may look like: it starts with a letter or digit, so it can never read as a flag. */
+export const PANEL_MODEL_PATTERN = "^[A-Za-z0-9][A-Za-z0-9._:/@\\[\\]-]*$";
 
 /** `POST /api/tasks/:ref/review`. */
 export interface TaskReviewRequestBody {
@@ -95,6 +118,7 @@ export type PanelSubjectDto =
       readonly source_target: string;
       readonly source_seq: number;
       readonly guide?: PanelGuideRefDto | null | undefined;
+      readonly fetched_urls?: readonly string[] | undefined;
       readonly unfetched_urls?: readonly string[] | undefined;
     }
   | {
@@ -129,7 +153,8 @@ export type PanelSubjectDto =
       readonly tests_executed: false;
       readonly guide?: PanelGuideRefDto | null | undefined;
       readonly unfetched_urls?: readonly string[] | undefined;
-    };
+    }
+  | ConsultSubjectDto;
 
 /** One review finding tracked across rounds on the same Task scope (`plan` or `(code, repo)`). */
 export interface PanelFindingDto {
@@ -160,6 +185,18 @@ export interface PanelModelRunDto {
   readonly reason?: string | null | undefined;
   readonly started_at: string;
   readonly ended_at: string | null;
+  /** `consult` only: the advisor's name and effort as asked, its session, and what this answer spent. */
+  readonly advisor?: string | undefined;
+  readonly effort?: string | null | undefined;
+  readonly session?: ConsultSessionDto | null | undefined;
+  readonly tokens?: PanelRunTokensDto | null | undefined;
+}
+
+/** What one panel run spent: all input (cache reads included), the part read from cache, and output; null when unsaid. */
+export interface PanelRunTokensDto {
+  readonly input: number | null;
+  readonly cache_read: number | null;
+  readonly output: number | null;
 }
 
 /**
@@ -280,10 +317,28 @@ export interface PanelStartFrame {
   readonly kind: PanelKind;
   readonly runtime: string;
   readonly model?: string | undefined;
+  /** Runtime-native reasoning effort (consult advisors only); the runtime's default when absent. */
+  readonly effort?: string | undefined;
   readonly system_prompt: string;
   readonly prompt: string;
-  readonly output_schema: Readonly<Record<string, unknown>>;
+  /** JSON schema the answer must match; absent for `consult`, whose answer is plain text. */
+  readonly output_schema?: Readonly<Record<string, unknown>> | undefined;
   readonly timeout_ms: number;
+  /** `consult` only: which advisor session this question belongs to, and which answer it may continue from. */
+  readonly consult?: ConsultSessionRequest | undefined;
+}
+
+/**
+ * The daemon continues an open advisor session only when it holds one under `session_key` whose last answer was
+ * `continue_from`; otherwise it opens a new one (T-1386). The server names the last answer of the same asker,
+ * conversation, advisor and settings within `PANEL_LIMITS.consultWarmMs` when it completed, else null and why.
+ */
+export interface ConsultSessionRequest {
+  /** Opaque, the same for one (asking agent, conversation, advisor). */
+  readonly session_key: string;
+  readonly continue_from: string | null;
+  /** With no `continue_from`: why, which the answer gives as its session's note. */
+  readonly new_reason?: string | undefined;
 }
 
 export interface PanelStopFrame {
@@ -306,7 +361,7 @@ export interface PanelAnswerFrame {
   readonly type: "panel:answer";
   readonly panel_run_id: string;
   readonly outcome: PanelAnswerOutcome;
-  /** Raw JSON string matching `output_schema` when `outcome === "completed"`. */
+  /** Raw JSON string matching `output_schema` when `outcome === "completed"`; the plain answer for `consult`. */
   readonly output?: string | undefined;
   readonly model?: string | undefined;
   readonly error_class?: string | undefined;
@@ -318,4 +373,8 @@ export interface PanelAnswerFrame {
   readonly usage?: TokenUsage | undefined;
   readonly by_model?: readonly ModelUsageDto[] | undefined;
   readonly ended_at?: string | undefined;
+  /** `consult` only: 1 when this answer opened a new session, n when it was the session's nth. */
+  readonly session_turn?: number | undefined;
+  /** `consult` only, with `session_turn` 1 after a `continue_from`: why the session was not continued. */
+  readonly session_note?: string | undefined;
 }

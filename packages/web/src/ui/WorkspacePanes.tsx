@@ -1,17 +1,19 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from "react";
 
+import { DOC_REF_PATTERN } from "@pier/shared/protocol";
+
+import { loadSidePaneDocked, saveSidePaneDocked } from "../sidePane.ts";
 import { withMessage } from "../routeHash.ts";
 import { paneHref, paneRoute, samePaneSource } from "../paneRoute.ts";
 import { currentPushedFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
 import { LINK } from "./bits.tsx";
-import { KeptChatHost } from "./KeptChatHost.tsx";
-import { KeepDetailOpen } from "./KeepOpen.tsx";
 import type { MenuAction } from "./kit.tsx";
+import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
-import { PaneContext, subscribePaneLayout, widePaneLayout } from "./PaneContext.ts";
+import { PaneContext, splitPaneLayout, subscribePaneLayout, subscribeSplitLayout, widePaneLayout } from "./PaneContext.ts";
 import { useCompactViewport } from "./session.ts";
 import { SidePane, sidePaneMainClass } from "./SidePane.tsx";
 import { useKeepScroll } from "./useKeepScroll.ts";
@@ -24,17 +26,21 @@ const blockDismiss = '[role="dialog"][aria-modal="true"]:not([data-closed]), [ro
 export function WorkspacePanes({ hash, children }: { readonly hash: string; readonly children: ReactNode }) {
   const route = useMemo(() => paneRoute(hash), [hash]);
   const { base, open, task, detail } = route;
+  const source = placeFromHash(base);
   const wide = useSyncExternalStore(subscribePaneLayout, widePaneLayout);
-  const [splitRequested, setDocked] = useState(false);
-  // A split can resume after a resize, but below lg the primary page is hidden and cannot be read.
-  const docked = wide && splitRequested;
+  const extraWide = useSyncExternalStore(subscribeSplitLayout, splitPaneLayout);
+  const [preferred, setPreferred] = useState(loadSidePaneDocked);
+  const setDocked = useCallback((next: boolean) => {
+    setPreferred(next);
+    saveSidePaneDocked(next);
+  }, []);
+  // Threads defaults to a split from lg. Below lg the primary page is hidden even with a saved split.
+  const threads = source?.kind === "activity" && source.threads === true;
+  const docked = wide && (preferred ?? (extraWide || threads));
   const [maximized, setMaximized] = useState(false);
   const [previousBase, setPreviousBase] = useState(base);
   if (base !== previousBase) setPreviousBase(base);
-  if (!open || !samePaneSource(previousBase, base)) {
-    if (splitRequested) setDocked(false);
-    if (maximized) setMaximized(false);
-  }
+  if (maximized && (!open || !samePaneSource(previousBase, base))) setMaximized(false);
   const floating = open && (!docked || maximized);
   const opener = useRef<HTMLElement | null>(null);
   const keepScroll = useKeepScroll(open);
@@ -89,8 +95,8 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
   }, [route, base, open, close]);
 
   const context = useMemo(() => ({
-    ...route, floating, docked, maximized, setDocked, setMaximized, show, step, close,
-  }), [route, floating, docked, maximized, show, step, close]);
+    ...route, wide, floating, docked, maximized, setDocked, setMaximized, show, step, close,
+  }), [route, wide, floating, docked, maximized, setDocked, show, step, close]);
 
   const pressed = useRef<EventTarget | null>(null);
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
@@ -118,8 +124,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
 
   const onToggleMaximize = () => setMaximized((now) => !now);
   const shell = { maximized, onToggleMaximize, onClose: close };
-  const source = placeFromHash(base);
-  const supportsPanes = source && ["activity", "board", "conversation", "doc", "manage"].includes(source.kind);
+  const supportsPanes = source && ["activity", "board", "conversation", "doc", "manage", "computers"].includes(source.kind);
   const backLabel = source?.kind === "board" ? "Back to Board"
     : source?.kind === "activity" ? (source.threads ? "Back to Threads" : "Back to Activity") : source?.kind === "conversation" ? `Back to ${source.target}`
     : "Back to Doc";
@@ -130,7 +135,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
     <Conversation key={detail.target} target={detail.target} focusMessage={detail.message} asDetail />
   );
 
-  const workspace = supportsPanes ? (
+  return supportsPanes ? (
     <PaneContext value={context}>
       <div
         data-pane-workspace
@@ -140,7 +145,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
         }}
         onClick={onClick}
       >
-        {source.kind === "conversation" || source.kind === "manage" ? children : (
+        {source.kind === "conversation" || source.kind === "manage" || source.kind === "computers" ? children : (
           <div ref={keepScroll} className={`min-h-0 min-w-0 flex-col ${sidePaneMainClass(open)}`}>{children}</div>
         )}
         {task && (
@@ -157,7 +162,7 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
           >
             {detail.kind === "doc" ? (
               <LazySlot resetKey={detail.ref} label="this Doc">
-                <Doc docRef={detail.ref} section={detail.section} heading={detail.heading} />
+                <Doc docRef={detail.ref} comment={detail.comment} section={detail.section} heading={detail.heading} />
               </LazySlot>
             ) : conversation}
           </DetailPane>
@@ -165,17 +170,13 @@ export function WorkspacePanes({ hash, children }: { readonly hash: string; read
       </div>
     </PaneContext>
   ) : children;
-  return <KeptChatHost hash={hash} pane={context}>{workspace}</KeptChatHost>;
 }
 
-/**
- * A Doc or conversation opened beside the page. Rendered inside `KeptChatHost`, whose context the keep-open button
- * reads. A phone's header keeps back, the title, More and close (T-853), and offers no keep-open (T-870).
- */
+/** A Doc or conversation opened beside the page. A phone puts the full-page link in More. */
 function DetailPane({ title, href, chat, children, ...pane }: {
   readonly title: string;
   readonly href: string;
-  /** The conversation shown, which may be kept open; undefined for a Doc. */
+  /** The target of a conversation, including a Doc discussion. */
   readonly chat: string | undefined;
   readonly backHref: string;
   readonly backLabel: string;
@@ -192,7 +193,7 @@ function DetailPane({ title, href, chat, children, ...pane }: {
       maximizeLabel={`Maximize ${title}`} restoreLabel={`Restore ${title} width`} closeLabel={`Close ${title}`}
       headerExtra={
         <>
-          {!phone && chat !== undefined && <KeepDetailOpen target={chat} />}
+          {chat !== undefined && DOC_REF_PATTERN.test(chat) && <DiscussionDocLink docRef={chat} />}
           {!phone && <a href={href} className={`mr-1 text-xs ${LINK}`}>Open</a>}
         </>
       }

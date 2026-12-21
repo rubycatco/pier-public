@@ -8,6 +8,7 @@
 import type { TaskStatus } from "@pier/shared/protocol";
 
 import type { DisposeDraftStoreOptions, DraftStorage, DraftStoreOptions } from "../messages/drafts.ts";
+import type { CreationDraft } from "./newTask.ts";
 import { readQuestionDrafts, type QuestionDraft } from "./questionCard.ts";
 import { stillSignedIn } from "../session.ts";
 import {
@@ -125,6 +126,8 @@ function serializeTaskDrafts(held: ReadonlyMap<string, TaskFormDraft>): string |
 }
 
 export interface TaskFormDraftStore {
+  /** New Task drafts can include private excerpts. Never copy them to browser storage. */
+  readonly creating: Map<string, CreationDraft>;
   get(taskRef: string): TaskFormDraft;
   /** Opens or collapses (`choice = undefined`) the reply box for `request`, keeping any unsent note written for `request`. */
   chooseDecision(taskRef: string, choice: TaskReplyChoice | undefined, request: string | null): void;
@@ -160,6 +163,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
   };
 
   const held = readStoredMap();
+  const creating = new Map<string, CreationDraft>();
   const listeners = new Map<string, Set<() => void>>();
   let disposed = false;
 
@@ -175,6 +179,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
 
   const detachAfterExternalSignOut = (): void => {
     disposed = true;
+    creating.clear();
     const keys = [...held.keys()];
     held.clear();
     for (const key of keys) notify(key);
@@ -216,6 +221,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
   };
 
   return {
+    creating,
     get: (taskRef) => held.get(keyOf(taskRef)) ?? EMPTY_TASK_FORM_DRAFT,
     chooseDecision(taskRef, choice, request) {
       if (disposed) return;
@@ -302,6 +308,7 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
     },
     dispose({ clearPersisted = true }: DisposeDraftStoreOptions = {}) {
       disposed = true;
+      creating.clear();
       const keys = [...held.keys()];
       held.clear();
       if (clearPersisted && storage !== undefined && storageKey !== undefined) {
@@ -330,7 +337,8 @@ export function activeDecisionFor(
 }
 
 export interface BoardViewState {
-  readonly focus: BoardFocus;
+  /** Decisions is in the address, so Back restores the previous list. */
+  readonly focus: Exclude<BoardFocus, "waiting_on_me">;
   readonly assignee: AssigneeFilterValue;
   readonly home: HomeFilterValue;
 }
@@ -342,7 +350,7 @@ export const INITIAL_BOARD_VIEW: BoardViewState = {
 };
 
 /**
- * Board filter state when jumping from the global "not listed in this build" count:
+ * Board filter state when jumping from the global "not live yet" count:
  * focuses on `not_in_build` and clears `assignee` and `home` so the Board lists every
  * visible done Task contributing to that count.
  */

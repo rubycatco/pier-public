@@ -3,9 +3,11 @@ import { useId, useRef, useState, type MouseEvent } from "react";
 
 import {
   BackLink,
+  CHIP,
   CHOSEN_OPTION_BUTTON,
   COUNT_BUTTON,
   DANGER_BUTTON,
+  Disclosure,
   FIELD,
   FIELD_HELP,
   FIELD_LABEL,
@@ -15,24 +17,36 @@ import {
   Icon,
   ICON_BUTTON,
   ICON_BUTTON_SM,
+  ICON_TOGGLE_BUTTON,
   INLINE_QUIET_BUTTON,
   LINK,
   OPTION_BUTTON,
   OptionLabel,
   OUTLINE_BUTTON,
   PAGE_TITLE,
-  PlaceLinks,
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   ReturningBackLink,
   SEGMENT_GROUP,
   segmentClass,
+  TONE,
 } from "../ui/bits.tsx";
 import { ICONS, type IconName } from "../ui/icons.ts";
-import { ModalDialog, Select, SuggestInput, Tip } from "../ui/kit.tsx";
+import { ModalDialog, PlaceLinks, Select, SuggestInput, Tip } from "../ui/kit.tsx";
 import { Segmented } from "../ui/Segmented.tsx";
 import type { KitSection } from "./KitSamples.tsx";
+
+function IconToggleSample() {
+  const [on, setOn] = useState(false);
+  return (
+    <Tip label="Channel details">
+      <button type="button" className={ICON_TOGGLE_BUTTON} aria-label="Channel details" aria-pressed={on} onClick={() => setOn(!on)}>
+        <Icon name="info" />
+      </button>
+    </Tip>
+  );
+}
 
 function PressedSample() {
   const [on, setOn] = useState(false);
@@ -264,7 +278,7 @@ function SegmentLinksSample() {
 }
 
 function PlaceLinksSample() {
-  const places = [["runs", "Runs"], ["manage", "Manage"], ["settings", "Settings"]] as const;
+  const places = [["runs", "Runs"], ["computers", "Computers"], ["usage", "Token usage"], ["manage", "Manage"], ["settings", "Settings"]] as const;
   const [current, setCurrent] = useState<string>("manage");
   return (
     <div
@@ -281,6 +295,7 @@ function PlaceLinksSample() {
         label="Workspace"
         links={places.map(([id, label]) => ({
           href: `#PlaceLinks-${id}`,
+          icon: id,
           label,
           current: id === current,
           count: id === "runs" ? { value: 3, label: "3 at work" } : undefined,
@@ -514,15 +529,22 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         ),
       },
       {
+        name: "ICON_TOGGLE_BUTTON",
+        from: "ui/bits.tsx",
+        use: "Show whether an icon button is on with aria-pressed. Give it an accessible name and a Tip.",
+        code: `<button type="button" className={ICON_TOGGLE_BUTTON} aria-label="Channel details" aria-pressed={on} onClick={toggle}><Icon name="info" /></button>`,
+        sample: <IconToggleSample />,
+      },
+      {
         name: "ICON_BUTTON_SM",
         from: "ui/bits.tsx",
-        use: "The tighter icon button inside a field, a quote card or a message's toolbar. Not ICON_BUTTON with size-6.",
+        use: "Use this compact button inside a chip, field, quote card or message toolbar.",
         code: `<button type="button" aria-label="Remove" className={ICON_BUTTON_SM}><Icon name="close" className="size-3.5" /></button>`,
         sample: (
-          <span className="inline-flex items-center gap-1 rounded-md bg-ink-100 py-0.5 pr-0.5 pl-2 text-xs dark:bg-ink-800">
-            report.pdf
-            <Tip label="Remove report.pdf">
-              <button type="button" aria-label="Remove report.pdf" className={ICON_BUTTON_SM}>
+          <span className={`${CHIP} ${TONE.neutral} gap-1`}>
+            outcome=D-4
+            <Tip label="Remove the label outcome=D-4">
+              <button type="button" aria-label="Remove the label outcome=D-4" className={ICON_BUTTON_SM}>
                 <Icon name="close" className="size-3.5" />
               </button>
             </Tip>
@@ -575,6 +597,17 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         use: "A sentence under a field on what it is for or what it accepts.",
         code: `<p className={FIELD_HELP}>Shown beside your messages.</p>`,
         sample: <LabeledField help />,
+      },
+      {
+        name: "Disclosure",
+        from: "ui/bits.tsx",
+        use: "Expand a list row in place. Its optional detail stays visible while the row is closed.",
+        code: `<Disclosure label="Members" detail="1 watching">Ari is watching.</Disclosure>`,
+        sample: (
+          <div className="w-full">
+            <Disclosure label="Members" detail="1 watching">Ari is watching.</Disclosure>
+          </div>
+        ),
       },
       {
         name: "GROUP_LABEL",
@@ -633,9 +666,9 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       },
       {
         name: "PlaceLinks",
-        from: "ui/bits.tsx",
-        use: "A few places side by side, every name shown, each link an equal share of the row; the current one underlined. A count, such as Runs at work, sits beside its name and is left out at zero.",
-        code: `<PlaceLinks\n  label="Workspace"\n  links={[{ href: RUNS_HASH, label: "Runs", current: false, count: { value: 3, label: "3 at work" } }, …]}\n/>`,
+        from: "ui/kit.tsx",
+        use: "Icon links share a row. Hover or focus a link for its name. The current place is underlined. Omit the count at zero.",
+        code: `<PlaceLinks\n  label="Workspace"\n  links={[{ href: RUNS_HASH, icon: "runs", label: "Runs", current: false, count: { value: 3, label: "3 at work" } }, …]}\n/>`,
         sample: <PlaceLinksSample />,
       },
     ],

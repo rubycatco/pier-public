@@ -5,25 +5,27 @@
  * card over a reference tag reads it (`RefPreviewCard.tsx`), and shares that card's cache.
  */
 
+import { useQuery } from "@tanstack/react-query";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { parseRef, type LinkPrDto, type MessageDto, type TaskStatus } from "@pier/shared/protocol";
 
-import { landDocSection, sectionLandingNote } from "../docs/sectionLanding.ts";
-import { extractDocOutline } from "../docs/toc.ts";
 import { Markdown } from "../messages/Markdown.tsx";
-import { REF_PREVIEW_UNAVAILABLE, type PreviewMessage } from "../messages/refPreview.ts";
+import { previewedMessage, REF_PREVIEW_UNAVAILABLE, type PreviewMessage } from "../messages/refPreview.ts";
 import { hashForDoc, hashForRef, hashForTarget } from "../routeHash.ts";
 import { statusLabel } from "../tasks/board.ts";
-import { sectionText, type CitedItem } from "../tasks/decisionContext.ts";
-import { Avatar, CHIP, Icon, LINK, TONE } from "./bits.tsx";
+import { citedDocBody, type CitedItem } from "../tasks/decisionContext.ts";
+import { matchesExcerpt, type DecisionExcerpt } from "../tasks/decisionExcerpts.ts";
+import { Avatar, CHIP, Icon, INLINE_QUIET_BUTTON, LINK, TONE } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useActors, useDoc, useSession, useTask } from "./session.ts";
+import { useMediaQuery } from "./useMediaQuery.ts";
 import { Who, WhoText } from "./Who.tsx";
 
 export const MUTED = "text-ink-500 dark:text-ink-400";
 export const SECTION_TITLE = "text-[11px] font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300";
-const CARD = "min-w-0 rounded-xl bg-white px-3.5 py-3 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-700";
+const CARD_FRAME = "min-w-0 rounded-xl bg-white px-3.5 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-700";
+const CARD = `${CARD_FRAME} py-3`;
 const DOC_STATUS = { working: "Working", settled: "Settled", archived: "Archived" } as const;
 
 /** The same query the card over a reference tag makes, so opening one fills the other. */
@@ -174,35 +176,38 @@ export function CitedTaskCard({ item }: { readonly item: Extract<CitedItem, { ki
 
 export function CitedDocCard({ item, full = false }: { readonly full?: boolean; readonly item: Extract<CitedItem, { kind: "doc" }> }) {
   const doc = useDoc(item.ref);
-  const content = doc.data?.content;
-  const { section, note } = useMemo(() => {
-    if (content === undefined || item.section === undefined) return { section: undefined, note: undefined };
-    const { headings } = extractDocOutline(content);
-    const landing = landDocSection(headings, content, item.section, item.heading);
-    // A section that moved or went: say so, as the card over a reference does, rather than show another as cited.
-    return {
-      section: landing === undefined || landing.kind === "lost" ? undefined : sectionText(content, headings, landing.heading),
-      note: sectionLandingNote(landing),
-    };
-  }, [content, item.section, item.heading]);
+  const phone = useMediaQuery("(width < 40rem)");
+  const [expanded, setExpanded] = useState(false);
+  const body = useMemo(() => {
+    if (!doc.data || (!full && !item.section)) return undefined;
+    return citedDocBody(doc.data.content, doc.data.doc.title, item.section, item.heading);
+  }, [doc.data, full, item.section, item.heading]);
   if (doc.isPending) return <Loading label={item.label} />;
   if (doc.data === undefined) return <Missing label={item.label} />;
   const info = doc.data.doc;
-  const text = full && item.section === undefined ? content : section;
+  const fold = full && phone && body?.preview !== undefined;
+  const folded = fold && !expanded;
   return (
     <div className={CARD} data-cited={item.label}>
       <CardHead label={item.label} href={hashForDoc(info.ref, item.section, item.heading)}>
         <span className={MUTED}>{DOC_STATUS[info.status]} · v{info.version}</span>
+        {fold && (
+          <button type="button" className={`ml-auto ${INLINE_QUIET_BUTTON}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            {expanded ? "Show less" : item.section ? "Show full section" : "Show full Doc"}
+          </button>
+        )}
       </CardHead>
-      <p className="mt-1 text-sm font-semibold break-words">{info.title}</p>
-      {note !== undefined && (
+      {(folded || !body?.repeatsTitle) && <p className="mt-1 text-sm font-semibold break-words">{info.title}</p>}
+      {body?.note !== undefined && (
         <p data-cited-section-note="" className="mt-1.5 text-sm break-words text-amber-800 dark:text-amber-200">
-          {note}
+          {body.note}
         </p>
       )}
-      {text !== undefined && (
+      {folded ? (
+        <p className="request-prose mt-1.5 line-clamp-2">{body.preview}</p>
+      ) : body?.text !== undefined && (
         <div className={full ? "request-prose mt-1.5" : "request-prose mt-1.5 max-h-80 overflow-y-auto rounded-lg bg-ink-50 px-3 py-2 text-[13px] dark:bg-ink-950/50"}>
-          <Markdown text={text} htmlBlocks />
+          <Markdown text={body.text} htmlBlocks />
         </div>
       )}
     </div>
@@ -219,7 +224,7 @@ export function CitedPrCard({ item, known }: { readonly item: Extract<CitedItem,
       {known !== undefined && (
         <span className={`${CHIP} ${known.state === "merged" ? TONE.emerald : TONE.sea}`}>
           {known.state}
-          {known.deployed === undefined ? "" : known.deployed ? " · live" : " · not deployed"}
+          {known.deployed === undefined ? "" : known.deployed ? " · live" : " · not live yet"}
         </span>
       )}
     </div>
@@ -236,4 +241,76 @@ export function CitedOtherCard({ item, prs }: { readonly item: Exclude<CitedItem
     case "pr":
       return <CitedPrCard item={item} known={prs.get(item.key)} />;
   }
+}
+
+/** A quote is the asker's text, not a substitute for reading its source as the current viewer. */
+function ExcerptCard({ excerpt, href, markdown, pending }: {
+  readonly excerpt: DecisionExcerpt;
+  readonly href: string | undefined;
+  readonly markdown: string | undefined;
+  readonly pending: boolean;
+}) {
+  const { source, text } = excerpt;
+  const matches = useMemo(() => markdown !== undefined && matchesExcerpt(text, markdown), [text, markdown]);
+  const differs = markdown !== undefined && !matches;
+  // A new revision that differs must open even if the reader collapsed an earlier one.
+  const [toggle, setToggle] = useState<{ source: string; open: boolean }>();
+  const expanded = markdown !== undefined && (toggle?.source === markdown ? toggle.open : differs);
+  const label = pending ? "Checking…" : matches ? "Matches" : differs ? "Differs" : "Unverified";
+  return (
+    <article className={`${CARD_FRAME} py-2 ${expanded ? "col-span-full" : ""}`} data-excerpt={source.label}>
+      <CardHead label={source.label} href={href}>
+        <span className="w-18">
+          <span className={`${CHIP} ${pending ? TONE.neutral : matches ? TONE.emerald : TONE.amber}`}>{label}</span>
+        </span>
+        <button
+          type="button"
+          className={`ml-auto ${INLINE_QUIET_BUTTON}`}
+          disabled={markdown === undefined}
+          aria-expanded={expanded}
+          onClick={() => markdown !== undefined && setToggle({ source: markdown, open: !expanded })}
+        >
+          {expanded ? "Hide source" : "Show source"}
+        </button>
+      </CardHead>
+      <p className="mt-1 text-sm break-words">{text}</p>
+      {!pending && !matches && (
+        <p className="mt-1 text-xs text-amber-800 dark:text-amber-200">
+          {differs ? "The requester’s wording differs from the source." : "Could not check this passage against its source."}
+        </p>
+      )}
+      {expanded && (
+        <div className="request-prose mt-2 max-h-80 overflow-y-auto border-t border-ink-200 pt-2 dark:border-ink-700" tabIndex={0}>
+          <Markdown text={markdown} chat={source.kind === "message"} htmlBlocks={source.kind === "doc"} />
+        </div>
+      )}
+    </article>
+  );
+}
+
+function MessageExcerpt({ excerpt, item }: { readonly excerpt: DecisionExcerpt; readonly item: Extract<CitedItem, { kind: "message" }> }) {
+  const { api, me } = useSession();
+  const read = useQuery(messageQuery(api, item.message));
+  const message = read.isError ? undefined : previewedMessage(read.data?.messages, item.message.seq);
+  const ref = parseRef(item.label);
+  return <ExcerptCard excerpt={excerpt} href={ref && hashForRef(ref, me.handle)} markdown={message?.content} pending={read.isPending} />;
+}
+
+function DocExcerpt({ excerpt, item }: { readonly excerpt: DecisionExcerpt; readonly item: Extract<CitedItem, { kind: "doc" }> }) {
+  const doc = useDoc(item.ref);
+  const body = useMemo(() => doc.data && citedDocBody(doc.data.content, doc.data.doc.title, item.section, item.heading),
+    [doc.data, item.section, item.heading]);
+  return <ExcerptCard excerpt={excerpt} href={hashForDoc(item.ref, item.section, item.heading)}
+    markdown={doc.isError || body?.note ? undefined : body?.text} pending={doc.isPending} />;
+}
+
+export function ExcerptCards({ excerpts }: { readonly excerpts: readonly DecisionExcerpt[] }) {
+  if (!excerpts.length) return null;
+  return (
+    <section aria-label="Excerpts" className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,18rem),1fr))] items-start gap-2">
+      {excerpts.map((excerpt) => excerpt.source.kind === "message"
+        ? <MessageExcerpt key={excerpt.key} excerpt={excerpt} item={excerpt.source} />
+        : <DocExcerpt key={excerpt.key} excerpt={excerpt} item={excerpt.source} />)}
+    </section>
+  );
 }

@@ -346,16 +346,16 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         await installRuntimeUsageMocks(page);
         await signIn(page);
 
-        // 1. Manage: limit badge, Account limits (RuntimeUsage), slot cards, agent rows, and both runtime pickers
-        await page.goto(`${server.url}/#/manage`, { waitUntil: "networkidle" });
+        // 1. Computers and Manage: limit badge, Account limits (RuntimeUsage), slot cards, agent rows, and both runtime pickers
+        await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
         // This wait timed out once in CI and the cause is not known (T-224): say where the page was, should it again.
-        await page.waitForSelector('h1:has-text("Manage")').catch((error: unknown) => {
+        await page.waitForSelector('h1:has-text("Computers")').catch((error: unknown) => {
           if (error instanceof Error) error.message = `${error.message}\nThe page was at ${page.url()}.`;
           throw error;
         });
 
         const computersSection = page.locator("section#manage-computers");
-        await assertCodexThemeVariant(computersSection, scheme, `Manage limit badge (${scheme})`);
+        await assertCodexThemeVariant(computersSection, scheme, `Computer limit badge (${scheme})`);
 
         // Account limits (RuntimeUsage cards)
         await computersSection.locator('button[aria-label^="Account limits on "]').first().click();
@@ -373,7 +373,12 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         await assertCodexThemeVariant(panel, scheme, `Slot cards (${scheme})`);
         await assertSingleBrandLoaded(panel, "antigravity", `Slot cards (${scheme})`);
         await panel.locator('[data-runtime-icon="scripted"][data-runtime-icon-kind="fallback"]').first().waitFor();
+        // Escape uses history.back(). Let it finish before leaving Computers.
         await page.keyboard.press("Escape");
+        await panel.waitFor({ state: "detached" });
+        await page.waitForURL("**/#/computers");
+        await page.getByRole("navigation", { name: "Workspace tools" }).getByRole("link", { name: "Manage" }).click();
+        await page.waitForURL("**/#/manage");
 
         // Agent rows: known brands, unknown fallback with original label, and No runtime without icon
         const agentsSection = page.locator("section#manage-agents");
@@ -420,9 +425,11 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         const createPopup = await openSelect(page, createRuntimeTrigger);
         await assertSingleBrandLoaded(createPopup.getByRole("option", { name: "Claude Code", exact: true }), "claude", `Create option (${scheme})`);
         await assertCodexThemeVariant(createPopup.getByRole("option", { name: "Codex", exact: true }), scheme, `Create option (${scheme})`);
-        await assertSingleBrandLoaded(createPopup.getByRole("option", { name: "Antigravity", exact: true }), "antigravity", `Create option (${scheme})`);
-        // Keyboard selection preserves plain-text typeahead / arrow navigation
+        const antigravity = createPopup.getByRole("option", { name: "Antigravity", exact: true });
+        await assertSingleBrandLoaded(antigravity, "antigravity", `Create option (${scheme})`);
+        // Typeahead can move focus on the next frame. Enter selects the option that has focus.
         await page.keyboard.type("ant");
+        await expect.poll(() => antigravity.evaluate((option) => option.matches(":focus"))).toBe(true);
         await page.keyboard.press("Enter");
         await createPopup.waitFor({ state: "hidden" });
         await assertSingleBrandLoaded(createRuntimeTrigger, "antigravity", `Create-agent keyboard typeahead (${scheme})`);
@@ -471,7 +478,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         // 4. Channel Roster (#/c/team?details=1)
         await page.goto(`${server.url}/#/c/team?details=1`, { waitUntil: "networkidle" });
         const channelAside = page.locator("#channel-details");
-        await channelAside.waitFor();
+        await channelAside.getByRole("region", { name: "Members" }).locator("summary").click();
         await assertSingleBrandLoaded(channelAside, "claude", `ChannelRoster (${scheme})`);
         await assertCodexThemeVariant(channelAside, scheme, `ChannelRoster (${scheme})`);
         await assertSingleBrandLoaded(channelAside, "antigravity", `ChannelRoster (${scheme})`);

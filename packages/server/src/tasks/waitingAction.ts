@@ -46,18 +46,14 @@
  * This is no boundary between Runs on one machine: it keeps an agent from spending its owner's limits or ending Runs
  * before an owner has seen the values.
  *
- * Two kinds are not an admin agent's: the agent that has the Task asks them from the Task's own Run: `grant_mcp`
- * (mcp/grants.ts), for itself, and `publish_docs` (docs/publishRequest.ts), to publish Docs' public preview drafts,
- * which only the owner's web session approves and whose note names no Doc. Each kind is checked for who may ask it,
- * both when it is asked and when it is carried out.
+ * One kind is not an admin agent's: `grant_mcp` (mcp/grants.ts), which the agent that has the Task asks from the
+ * Task's own Run, for itself. Each kind is checked for who may ask it, both when it is asked and when it is carried out.
  */
 
 import { and, asc, eq, inArray, or } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
-  type MessageDto,
-  type PublishAck,
   RUNNER_PAUSE_BY,
   RUNNER_PAUSE_LIMITS,
   TASK_WAITING_ACTION_KINDS,
@@ -77,16 +73,6 @@ import { actors, conversationMembers, conversations, messages, runners, runs } f
 import { AgentNotFoundError, ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "../errors.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import { approveMcpGrantText, describeMcpGrant, giveMcpGrant, holdMcpGrant, McpGrantNotGiven, type HeldMcpGrant, type McpAskContext } from "../mcp/grants.ts";
-import {
-  approvePublishDocsText,
-  describePublishDocs,
-  holdPublishDocs,
-  publishHeldDocs,
-  PublishNotDone,
-  type HeldPublishDocs,
-  type PublishAskContext,
-} from "../docs/publishRequest.ts";
-import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
 import { liftPause, readPause, setPause, type PauseChange } from "../runs/runnerPause.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
 import { actorNamed, refuseTakenHandle, renameAgent } from "../actors/handles.ts";
@@ -132,11 +118,10 @@ export type HeldAction =
       readonly runner: Named;
       readonly pause: { readonly id: string; readonly by: RunnerPauseDto["by"]; readonly reason: string; readonly since: string };
     }
-  | HeldMcpGrant
-  | HeldPublishDocs;
+  | HeldMcpGrant;
 
-/** Whether a kind is an admin agent's to ask. The others say themselves who may ask them. */
-export const isAdminAction = (kind: TaskWaitingActionKind): boolean => kind !== "grant_mcp" && kind !== "publish_docs";
+/** Whether a kind is an admin agent's to ask. The other says itself who may ask it. */
+export const isAdminAction = (kind: TaskWaitingActionKind): boolean => kind !== "grant_mcp";
 
 /** A request ready to be asked: what it holds, its note, and what tapping approve or decline says. */
 export interface PreparedAction {
@@ -150,18 +135,17 @@ export async function prepareAction(
   tx: DbTx,
   actor: Actor,
   asked: TaskWaitingActionRequest,
-  context?: McpAskContext & Pick<PublishAskContext, "preview">,
+  context?: McpAskContext,
 ): Promise<PreparedAction> {
   if (isAdminAction(asked.kind)) requireAdminAgent(actor);
   let held: HeldAction;
-  if (asked.kind !== "grant_mcp" && asked.kind !== "publish_docs") held = await hold(tx, actor, asked);
+  if (asked.kind !== "grant_mcp") held = await hold(tx, actor, asked);
   else if (context === undefined) throw new InvalidRequestError("This is asked for in a Task.");
-  else if (asked.kind === "publish_docs") held = await holdPublishDocs(tx, actor, asked, context);
   else held = await holdMcpGrant(tx, actor, asked, context);
   return { held, note: describe(held, actor.handle), options: [{ text: approveText(held), decision: "approved" }, { text: "Don't", decision: "declined" }] };
 }
 
-async function hold(tx: DbTx, actor: Pick<Actor, "id">, asked: Exclude<TaskWaitingActionRequest, { kind: "grant_mcp" | "publish_docs" }>): Promise<HeldAction> {
+async function hold(tx: DbTx, actor: Pick<Actor, "id">, asked: Exclude<TaskWaitingActionRequest, { kind: "grant_mcp" }>): Promise<HeldAction> {
   switch (asked.kind) {
     case "create_agent": {
       if (asked.channels !== undefined) await refuseChannelsUnfit(tx, actor, asked.channels);
@@ -277,8 +261,6 @@ function approveText(held: HeldAction): string {
       return `Resume ${held.runner.name}`;
     case "grant_mcp":
       return approveMcpGrantText(held);
-    case "publish_docs":
-      return approvePublishDocsText(held);
   }
 }
 
@@ -321,7 +303,7 @@ export function describe(held: HeldAction, askedBy: string): string {
         `- agents on it: ${listed(held.agents.map((handle) => `@${handle}`), "none")}. None of their Runs ends: one at work finishes its turn, and none starts a turn on ${held.runner.name} until it is resumed.`,
         `- Runs on it now: ${listed(held.runs, "none")}`,
         ...(held.agents.includes(askedBy)
-          ? [`- @${askedBy}, which asks, is on it too: it goes on only once ${held.runner.name} is resumed. An owner can resume it on the Manage page at any time.`]
+          ? [`- @${askedBy}, which asks, is on it too: it goes on only once ${held.runner.name} is resumed. An owner can resume it on the Computers page at any time.`]
           : []),
       ].join("\n");
     case "resume_runner":
@@ -331,8 +313,6 @@ export function describe(held: HeldAction, askedBy: string): string {
       ].join("\n");
     case "grant_mcp":
       return describeMcpGrant(held);
-    case "publish_docs":
-      return describePublishDocs(held);
   }
 }
 
@@ -404,16 +384,12 @@ export type CarriedOut =
       readonly said: string;
       readonly endedRuns: readonly EndedRun[];
       readonly pause?: PauseChange | undefined;
-      /** Events written elsewhere than the workroom, such as each published Doc's, for the caller to tell of. */
-      readonly events?: readonly MessageDto[] | undefined;
       /** Who is called what changed: open pages refetch their lists of people and agents. */
       readonly actorsChanged?: boolean | undefined;
     }
   | {
       readonly done: false;
       readonly said: string;
-      /** What the workroom's record of the decision keeps besides, such as what blocked publishing Docs (docs/publishBlocks.ts). */
-      readonly record?: Readonly<Record<string, unknown>> | undefined;
     };
 
 interface ApprovalContext {
@@ -426,8 +402,6 @@ interface ApprovalContext {
   /** The owner's decision being carried out, which a grant names. */
   readonly decisionId: string;
   readonly mcp?: McpConnections | undefined;
-  /** For `publish_docs`: what the owner saw of each Doc, the Task's workroom, and preflight's settings. */
-  readonly publish?: { readonly ack: readonly PublishAck[]; readonly workroomConversationId: string; readonly preview?: PublicPreviewOptions | undefined } | undefined;
 }
 
 /**
@@ -444,7 +418,6 @@ export async function carryOut(
   try {
     return await tx.transaction((savepoint) => doIt(savepoint, held, context));
   } catch (error) {
-    if (error instanceof PublishNotDone) return { done: false, said: error.message, record: error.record };
     if (error instanceof NotDone || error instanceof McpGrantNotGiven) return { done: false, said: error.message };
     if (error instanceof InvalidRequestError || error instanceof ForbiddenError || error instanceof RunnerNotFoundError || error instanceof AgentNotFoundError) {
       return { done: false, said: error.message };
@@ -539,11 +512,6 @@ async function doIt(
     case "grant_mcp": {
       const given = await giveMcpGrant(tx, held, { mcp: context.mcp ?? NO_MCP_CONNECTIONS, decisionId: context.decisionId, approvedBy: context.approvedBy, now: context.now });
       return { done: true, said: given.said, endedRuns: [] };
-    }
-    case "publish_docs": {
-      if (context.publish === undefined) throw new NotDone("What you saw of each Doc was not sent: approve it on the Task's page.");
-      const published = await publishHeldDocs(tx, held, { approvedBy: context.approvedBy, ...context.publish });
-      return { done: true, said: published.said, endedRuns: [], events: published.events };
     }
   }
 }

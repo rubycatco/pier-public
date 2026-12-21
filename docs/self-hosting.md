@@ -26,7 +26,7 @@ Run Compose from the directory containing [compose.yaml](../compose.yaml), in a 
 
 ### The first sign-in
 
-Run `bootstrap` once per empty database. Choose a handle without `@` (1–32 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). `--no-agent` creates the owner, `ada` in the example, and `#general`, with no computer yet: computers are added under **Manage → Add a computer**, and agents on them under **Manage → Agents**.
+Run `bootstrap` once per empty database. Choose a handle without `@` (1–32 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). `--no-agent` creates the owner, `ada` in the example, and `#general`, with no computer yet: computers are added under **Computers → Add a computer**, and agents on them under **Manage → Agents**.
 
 | What you need | Where it comes from | Where to use it |
 | --- | --- | --- |
@@ -41,7 +41,7 @@ docker compose run --rm pier two-factor off ada
 
 Without `--no-agent`, as in `bootstrap --owner ada --agent kit --runtime claude`, `bootstrap` also creates agent `kit` on a computer called `local` and prints that computer's **Runner token** once, for a daemon you start yourself with `PIER_RUNNER_TOKEN` ([development](development.md) uses this). The install command cannot take over `local`: it always adds a new computer.
 
-After **Add a computer**, open **Manage → Computers** at the bottom of the sidebar (**More** on a phone). Check that the computer is **Online**, and add an agent on it under **Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
+After **Add a computer**, open **Computers** at the bottom of the sidebar (**More** on a phone). Check that the computer is **Online**, and add an agent on it under **Manage → Agents**. Send the [test message](../README.md#quick-start) in `#general`, then open the reply under that post. Try a follow-up in the same thread. The agent follows it, so you can leave off the mention.
 
 The daemon runs as a service: a launchd agent on macOS, which starts when you log in to the desktop, or a systemd user service on Linux, which starts when you log in, and at boot once lingering is on (`sudo loginctl enable-linger $USER`). New messages wait while it is stopped. `pier daemon status`, `pier daemon logs -f` and `pier daemon doctor` say how it stands.
 
@@ -56,7 +56,7 @@ The daemon runs as a service: a launchd agent on macOS, which starts when you lo
 | `migrate` reports permission denied reading `/pier/package.json` | The image runs as a non-root user. If you cloned with `umask 077`, use `(umask 022 && git clone https://github.com/rubycatco/pier-public.git)` in a fresh private directory and rebuild. Keep secrets outside the build context. |
 | `This database already has actors` | Skip `bootstrap` on subsequent starts. Reset the password if necessary. |
 | The install command says `This user runs a Pier daemon already` | This OS user's service runs a daemon this computer's `~/.pier` has no login for: one started with a runner token, or installed for another `PIER_HOME`. Upgrade that one, as in [moving a computer from a checkout to the service](computers.md#moving-a-computer-from-a-checkout-to-the-service), or use another OS user. |
-| The install command is interrupted | Run it again. Before it is approved, it shows a new code; an approved computer it never heard back from stays in **Manage** without ever coming online, and the new one needs another name. Once it says `Added as …`, running it again goes on without a code. |
+| The install command is interrupted | Run it again. Before it is approved, it shows a new code; an approved computer it never heard back from stays in **Computers** without ever coming online, and the new one needs another name. Once it says `Added as …`, running it again goes on without a code. |
 | The computer is offline | Run `pier daemon status` and `pier daemon doctor` on it, and read `pier daemon logs -f`. For a daemon in a terminal, check that terminal, and run `pnpm --filter @pier/daemon start doctor` in the checkout with the same environment. |
 | `Run failed (… not installed on this machine, or not on the PATH …)` | The service has the PATH of the terminal it was installed from. A runtime installed since, or put on PATH only by a shell's startup file (nvm, mise, `~/.zshrc`), is not on it. In a terminal where the runtime works, while no agent is in a turn, run `pier daemon install`. |
 | `Run failed (auth: Not logged in …)` | Sign in to that runtime on the computer, as the same OS user. The next message retries. |
@@ -104,7 +104,7 @@ Run `docker compose up -d --wait` to apply it, and proxy the whole site to `127.
 
 The default volumes are `pier_pgdata` (Postgres) and `pier_data` (the memory Git repositories and attachment files). A different Compose project name changes both names. Keep the same project name and configuration across upgrades. `docker compose down` keeps the volumes. **Adding `-v` deletes them.**
 
-Pause each computer under **Manage** and wait for active turns to finish. Stop the server while copying both stores. Keep the backup outside the checkout.
+Pause each computer under **Computers** and wait for active turns to finish. Stop the server while copying both stores. Keep the backup outside the checkout.
 
 ```bash
 backup="$(mktemp -d "$HOME/pier-backup.XXXXXX")"

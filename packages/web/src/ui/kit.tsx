@@ -11,6 +11,7 @@ import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
 import { useEffect, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
 
+import type { IconName } from "./icons.ts";
 import { Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
 /** Every popup's surface: paper on paper, lifted by a hairline and a soft shadow. */
@@ -66,6 +67,7 @@ export function Select<Value>({
   /** For the trigger: its width and size. */
   readonly className?: string;
 }) {
+  const typing = useRef(false);
   const chosen = options.findIndex((option) => Object.is(option.value, value));
   const chosenOption = chosen === -1 ? undefined : options[chosen];
   return (
@@ -73,13 +75,30 @@ export function Select<Value>({
       items={options.map((option, index) => ({ value: index, label: option.label }))}
       value={chosen === -1 ? null : chosen}
       disabled={disabled}
-      onValueChange={(index) => {
+      onValueChange={(index, details) => {
+        // Base UI can reset a stale index as the options shrink. Only closed-trigger typeahead
+        // also commits without a native event, synchronously inside the trigger's keydown.
+        if (details.reason === "none" && details.event.target === null && !typing.current) return;
         const option = index === null ? undefined : options[index];
         if (option !== undefined) onChange(option.value);
       }}
     >
       <BaseSelect.Trigger
         aria-label={label}
+        render={(props, state) => (
+          <button
+            type="button"
+            {...props}
+            onKeyDown={(event) => {
+              typing.current = !state.open;
+              try {
+                props.onKeyDown?.(event);
+              } finally {
+                typing.current = false;
+              }
+            }}
+          />
+        )}
         className={`inline-flex min-w-0 items-center justify-between gap-1.5 rounded-lg border text-left transition-colors select-none data-disabled:opacity-60 data-popup-open:border-ink-400 data-popup-open:outline-none ${className}`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
@@ -168,12 +187,12 @@ export function SuggestInput({
 }
 
 /** A label shown on hover or focus, for a control whose icon says it already: it repeats its aria-label. */
-export function Tip({ label, children }: { readonly label: string; readonly children: ReactElement }) {
+export function Tip({ label, children, sideOffset = 6 }: { readonly label: string; readonly children: ReactElement; readonly sideOffset?: number | undefined }) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger render={children} />
       <Tooltip.Portal>
-        <Tooltip.Positioner sideOffset={6} className="z-50">
+        <Tooltip.Positioner sideOffset={sideOffset} className="z-50">
           <Tooltip.Popup
             className={`${POP} max-w-[calc(100vw-1rem)] rounded-md bg-ink-900 px-2 py-1 text-xs font-medium break-words text-ink-50 shadow-sm dark:bg-ink-100 dark:text-ink-900`}
           >
@@ -182,6 +201,49 @@ export function Tip({ label, children }: { readonly label: string; readonly chil
         </Tooltip.Positioner>
       </Tooltip.Portal>
     </Tooltip.Root>
+  );
+}
+
+/** The icon's label names the link and its tip. The count's label explains the number, e.g. "3 at work". */
+export interface PlaceLink {
+  readonly href: string;
+  readonly label: string;
+  readonly icon: IconName;
+  readonly current: boolean;
+  readonly count?: { readonly value: number; readonly label: string } | undefined;
+}
+
+/** One equal share per destination in a 36px row. A theme may decorate the links and their current underline. */
+export function PlaceLinks({ label: groupLabel, links, className = "", tipOffset }: {
+  readonly label: string;
+  readonly links: readonly PlaceLink[];
+  readonly className?: string;
+  readonly tipOffset?: number;
+}) {
+  return (
+    <nav aria-label={groupLabel} className={`grid h-[36px] shrink-0 auto-cols-fr grid-flow-col px-1.5 ${className}`}>
+      {links.map(({ href, label, icon, current, count }) => {
+        const name = count ? `${label}, ${count.label}` : label;
+        return (
+          <Tip key={href} label={name} sideOffset={tipOffset}>
+            <a
+              href={href}
+              aria-current={current ? "page" : undefined}
+              aria-label={name}
+              className="group/place relative flex min-w-0 items-center justify-center text-ink-700 outline-none hover:text-signal-700 focus-visible:text-signal-700 aria-[current=page]:text-signal-700 dark:text-ink-200 dark:hover:text-signal-300 dark:focus-visible:text-signal-300 dark:aria-[current=page]:text-signal-300"
+            >
+              <span
+                data-place-name=""
+                className="relative flex h-6 items-center gap-0.5 rounded-xs px-0.5 outline-signal-500 group-focus-visible/place:outline-2 group-focus-visible/place:outline-offset-2 group-focus-visible/place:outline-solid group-aria-[current=page]/place:after:absolute group-aria-[current=page]/place:after:inset-x-0 group-aria-[current=page]/place:after:-bottom-px group-aria-[current=page]/place:after:h-0.5 group-aria-[current=page]/place:after:bg-current"
+              >
+                <Icon name={icon} />
+                {count && <span className="text-[11px] leading-4 font-semibold tabular-nums">{count.value}</span>}
+              </span>
+            </a>
+          </Tip>
+        );
+      })}
+    </nav>
   );
 }
 

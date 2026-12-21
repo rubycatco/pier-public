@@ -1,5 +1,5 @@
 /**
- * The list and details panel share the same memory and disk readings on Manage.
+ * The computer list and details panel share the same memory and disk readings.
  *
  * Memory is counted in units of 1024³ bytes and disk in units of 10⁹, each called GB, as Activity Monitor and Finder
  * show them on a Mac: a 16 GB Mac reads 16 GB, a 500 GB disk about 494 GB.

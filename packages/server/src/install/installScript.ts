@@ -25,7 +25,7 @@ export function installUnavailable(target: RunnerPackage | undefined): string | 
   if (!target.metadata.installScript) {
     return (
       `This Pier server offers runner package ${target.metadata.version}, which this script cannot install. ` +
-      "Install it by hand, as Manage, Add a computer shows."
+      "Install it by hand, as Computers, Add a computer shows."
     );
   }
   return undefined;

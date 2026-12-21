@@ -30,8 +30,7 @@ const CONTENT_SECURITY_POLICY = [
   "default-src 'self'",
   // blob: is how attached images are shown: the page fetches them with its token and only it makes such URLs.
   "img-src 'self' data: blob:",
-  // data: lets the owner's sandbox="" public-preview iframe resolve in-page #sec-... ToC jumps without hitting frame-ancestors 'none'.
-  "frame-src 'self' data:",
+  "frame-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   "object-src 'none'",
   "base-uri 'none'",
@@ -39,7 +38,10 @@ const CONTENT_SECURITY_POLICY = [
   "form-action 'none'",
 ].join("; ");
 
-/** A path the page's own router handles: no file extension (even before trailing slashes), and not the API's, git's, public preview's or a probe's. */
+/**
+ * A path the page's own router handles: no file extension (even before trailing slashes), and not the API's, git's or
+ * a probe's. `/p` was the retired public pages' (T-1361): its old links get the server's 404, not the sign-in page.
+ */
 const isPagePath = (path: string): boolean => {
   const trimmed = path.replace(/\/+$/, "");
   return !/^\/(api|git|healthz|readyz|p)(\/|$)/.test(path) && trimmed !== "/robots.txt" && !/\.[a-z0-9]+$/i.test(trimmed);
@@ -260,7 +262,7 @@ export function serveWebPage<E extends object>(app: Hono<E>, webRoot: string): v
 
   app.use("*", async (c, next) => {
     await next();
-    if (/^\/(api|p)(\/|$)/.test(c.req.path) || c.req.path === "/robots.txt") return;
+    if (/^\/api(\/|$)/.test(c.req.path) || c.req.path === "/robots.txt") return;
     c.header("Content-Security-Policy", CONTENT_SECURITY_POLICY);
     c.header("X-Content-Type-Options", "nosniff");
     c.header("Referrer-Policy", "no-referrer");
@@ -273,4 +275,17 @@ export function serveWebPage<E extends object>(app: Hono<E>, webRoot: string): v
   app.get("*", (c, next) => serveTarget(c, next));
   // Any other page path is the page itself, which decides what to show for it.
   app.get("*", (c, next) => (isPagePath(c.req.path) ? serveTarget(c, next, "index.html") : next()));
+}
+
+/** Asks crawlers to keep out of every route that is not the page: nothing here is meant to be indexed. */
+const ROBOTS_TXT = ["User-agent: *", "Disallow: /api/", "Disallow: /auth/", "Disallow: /git/", "Disallow: /ws/", ""].join("\n");
+
+/** `/robots.txt`, before the sign-in and whether or not the page is served. */
+export function serveRobotsTxt<E extends object>(app: Hono<E>): void {
+  app.get("/robots.txt", (c) =>
+    new Response(c.req.method === "HEAD" ? null : ROBOTS_TXT, {
+      status: 200,
+      headers: { "content-type": "text/plain; charset=utf-8", "cache-control": "no-cache", "x-content-type-options": "nosniff" },
+    }),
+  );
 }

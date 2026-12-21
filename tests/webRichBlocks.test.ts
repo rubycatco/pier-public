@@ -60,9 +60,12 @@ describeWeb("Diagrams and Task views wherever Markdown is shown (T-1177)", () =>
   it("keeps a block opened in a list row above the row's link, so its own controls work there (T-1177:12)", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace: { owner, agent } },
   }) => {
-    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Choose the order", assignee: agent.handle });
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Order", content: "# Order" });
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Choose the order", assignee: agent.handle, labels: { outcome: doc.ref },
+    });
     await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
-    // With options to pick, a Board card shows the whole request, blocks included.
+    // With options to pick, a card in a single Doc's list shows the whole request, blocks included.
     await api("PATCH", `/api/tasks/${task.ref}`, {
       status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: `Which order?\n\n${WIDE}\n\n${VIEW}`,
       waiting_options: [{ text: "As drawn" }, { text: "Another" }],
@@ -96,23 +99,35 @@ describeWeb("Diagrams and Task views wherever Markdown is shown (T-1177)", () =>
       await desk.context.close();
     }
 
-    // A Board card: the view's Source and the diagram's zoom work, and the card stays closed.
+    // By work opens the request in Decisions. A single Doc still has cards with an overlaid Task link.
     const phone = await open(true);
     try {
       const { page, stays } = phone;
       await page.goto(`${server.url}/#/board?by=work`);
+      const title = page.locator(`[data-task-card="${task.ref}"]`).first();
+      await title.click();
+      const note = page.locator(`[data-decision="${task.ref}"] .decision-note`);
+      await note.locator("[data-task-view-block] [data-task-card]").first().waitFor();
+      await note.locator('.diagram-frame[data-drawn="true"]').waitFor();
+      await note.frameLocator(".diagram-frame iframe").getByRole("button", { name: "Zoom in" }).click();
+      await stays("#/board?view=decisions&by=work");
+      await page.getByRole("link", { name: "Back to Overview" }).click();
+      await page.waitForURL("**/#/board?by=work");
+
+      const list = `#/board?outcome=${doc.ref}`;
+      await page.goto(`${server.url}/${list}`);
       // The card around its title link: the first one, before the view inside it shows the same Task again.
-      const card = page.locator(`[data-task-card="${task.ref}"]`).first().locator("xpath=ancestor::li[1]");
+      const card = title.locator("xpath=ancestor::li[1]");
       await card.getByRole("button", { name: "Show Task view" }).click();
       const view = card.locator("[data-task-view-block]");
       await view.locator("[data-task-card]").first().waitFor();
       await view.getByRole("button", { name: "Source", exact: true }).click();
       await view.locator("pre code").getByText("group: status").waitFor();
-      await stays("#/board?by=work");
+      await stays(list);
       await card.getByRole("button", { name: "Show diagram" }).click();
       await card.locator('.diagram-frame[data-drawn="true"]').waitFor();
       await card.frameLocator(".diagram-frame iframe").getByRole("button", { name: "Zoom in" }).click();
-      await stays("#/board?by=work");
+      await stays(list);
     } finally {
       await phone.context.close();
     }

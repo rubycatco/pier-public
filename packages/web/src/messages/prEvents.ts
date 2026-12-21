@@ -12,8 +12,11 @@ export type PrEvent =
   | { readonly kind: "review"; readonly pr: string; readonly head: string; readonly review: string; readonly outcome: string; readonly found: boolean }
   | { readonly kind: "merged"; readonly pr: string; readonly commit: string }
   | { readonly kind: "closed"; readonly pr: string; readonly head: string }
-  /** A build went live with these pull requests of the Task, named by number only (server `tasks/announceRelease.ts`). */
-  | { readonly kind: "live"; readonly numbers: readonly number[]; readonly build: string };
+  /**
+   * A build went live with these pull requests of the Task, named by number only (server `tasks/announceRelease.ts`):
+   * the server's own, or a deployment of `repo` (server `tasks/releaseWatch.ts`, T-1305).
+   */
+  | { readonly kind: "live"; readonly numbers: readonly number[]; readonly build: string; readonly repo?: string };
 
 const PR = String.raw`([\w.-]+\/[\w.-]+#\d+)`;
 const SHA = "([0-9a-f]{7,40})";
@@ -29,6 +32,8 @@ const MERGED = new RegExp(`^(?:sees )?${PR} merged as ${SHA}`);
 const CLOSED = new RegExp(`^(?:sees )?${PR} closed without (?:being merged|merging), at ${SHA}`);
 // `v161 (2fa718c)` says its commit too, which is what the row shows.
 const LIVE = /^is live at (?:v\d[\w.+-]* \(([0-9a-f]{7})\)|([0-9a-f]{7})), with PRs? (#\d+(?:, #\d+)*) of this Task\.$/;
+// Another repository's deployment: `sees acme/shop live at 3b90c62 (production), with PR #12 of this Task.`
+const LIVE_ELSEWHERE = /^sees ([\w.-]+\/[\w.-]+) live at ([0-9a-f]{7}) \([\w.-]+\), with PRs? (#\d+(?:, #\d+)*) of this Task\.$/;
 
 const short = (sha: string): string => sha.slice(0, 7);
 
@@ -50,6 +55,9 @@ export function parsePrEvent(content: string): PrEvent | undefined {
   if ((match = CLOSED.exec(content))) return { kind: "closed", pr: match[1]!, head: short(match[2]!) };
   if ((match = LIVE.exec(content))) {
     return { kind: "live", numbers: match[3]!.split(", ").map((each) => Number(each.slice(1))), build: match[1] ?? match[2]! };
+  }
+  if ((match = LIVE_ELSEWHERE.exec(content))) {
+    return { kind: "live", numbers: match[3]!.split(", ").map((each) => Number(each.slice(1))), build: match[2]!, repo: match[1]! };
   }
   return undefined;
 }
@@ -84,24 +92,35 @@ type Review = Extract<PrEvent, { kind: "review" }>;
 const SLOTS = ["checks", "codex", "end", "live"] as const;
 type Slots = Partial<Record<(typeof SLOTS)[number], PrPart>>;
 
+/** The repositories whose deployments the server read (T-1305): none of them is the server's own. */
+const deployedElsewhere = (events: readonly PrEvent[]): Set<string> =>
+  new Set(events.flatMap((event) => (event.kind === "live" && event.repo !== undefined ? [event.repo.toLowerCase()] : [])));
+
 /**
  * The pull request a live build's `#n` is: the one of that number seen so far, or one known by its number alone when
- * none or several are (the announcement does not say the repository, so two repositories' `#n` stay apart from it).
+ * none or several are (the server's announcement does not say the repository, so two repositories' `#n` stay apart
+ * from it). The server's own build is never one of a repository it read deployments of (`elsewhere`), whichever is
+ * said first. A deployment of another repository names its repository, so only that one's `#n` is it.
  */
-function liveKey(number: number, known: Iterable<string>): string {
-  const matches = [...known].filter((pr) => pr.includes("/") && pr.endsWith(`#${number}`));
+function liveKey(number: number, known: Iterable<string>, elsewhere: ReadonlySet<string>, repo?: string): string {
+  if (repo !== undefined) {
+    const named = `${repo}#${number}`.toLowerCase();
+    return [...known].find((pr) => pr.toLowerCase() === named) ?? `${repo}#${number}`;
+  }
+  const matches = [...known].filter((pr) => pr.includes("/") && pr.endsWith(`#${number}`) && !elsewhere.has(pr.split("#")[0]!.toLowerCase()));
   return matches.length === 1 ? matches[0]! : `#${number}`;
 }
 
 /**
  * Each pull request's events, in the order the pull requests first appear; a live build counts for each it names.
- * `known` are pull requests seen before these events, for a live build's number.
+ * `known` are pull requests seen before these events, for a live build's number; `elsewhere`, as `deployedElsewhere`
+ * of the whole timeline.
  */
-function eventsByPr(events: readonly PrEvent[], known: Iterable<string> = []): Map<string, PrEvent[]> {
+function eventsByPr(events: readonly PrEvent[], known: Iterable<string> = [], elsewhere = deployedElsewhere(events)): Map<string, PrEvent[]> {
   const byPr = new Map<string, PrEvent[]>();
   const seen = new Set(known);
   for (const event of events) {
-    const keys = event.kind === "live" ? event.numbers.map((number) => liveKey(number, seen)) : [event.pr];
+    const keys = event.kind === "live" ? event.numbers.map((number) => liveKey(number, seen, elsewhere, event.repo)) : [event.pr];
     for (const key of keys) seen.add(key);
     for (const key of keys) byPr.set(key, [...(byPr.get(key) ?? []), event]);
   }
@@ -149,17 +168,22 @@ const partsOf = (slots: Slots): PrPart[] => SLOTS.flatMap((slot) => (slots[slot]
  * Where each pull request of `events` stands after them, in the order they first appear there: the checks last said
  * (with their head when an older one's), Codex's reviews of the latest head, merged or closed, and the build it went
  * live with. `before` are the events of the same timeline shown in earlier rows: a pull request seen there says only
- * what changed since. `repos` are all the repositories the timeline names, so a label stays the same in each row.
+ * what changed since. `timeline` is all of them, so a label stays the same in each row: a pull request names its
+ * repository when the timeline names more than one, or when the server's own build is said beside a deployment of it.
  */
-export function prStates(events: readonly PrEvent[], options: { readonly before?: readonly PrEvent[]; readonly repos?: ReadonlySet<string> } = {}): PrState[] {
+export function prStates(events: readonly PrEvent[], options: { readonly before?: readonly PrEvent[]; readonly timeline?: readonly PrEvent[] } = {}): PrState[] {
   const earlier = options.before ?? [];
-  const had = eventsByPr(earlier);
-  const now = eventsByPr([...earlier, ...events]);
-  const mine = new Set(eventsByPr(events, had.keys()).keys());
+  const timeline = options.timeline ?? [...earlier, ...events];
+  const elsewhere = deployedElsewhere(timeline);
+  const had = eventsByPr(earlier, [], elsewhere);
+  const now = eventsByPr([...earlier, ...events], [], elsewhere);
+  const mine = new Set(eventsByPr(events, had.keys(), elsewhere).keys());
   const shown = [...now.keys()].filter((pr) => mine.has(pr));
-  const repos = options.repos ?? new Set([...now.keys()].filter((pr) => pr.includes("/")).map((pr) => pr.split("#")[0]));
+  const repos = prRepos(timeline);
+  const ownLive = timeline.some((event) => event.kind === "live" && event.repo === undefined);
   return shown.map((pr) => {
-    const label = repos.size > 1 && pr.includes("/") ? pr : `PR #${pr.split("#")[1]}`;
+    const repo = pr.includes("/") ? pr.split("#")[0]!.toLowerCase() : undefined;
+    const label = repo !== undefined && (repos.size > 1 || (ownLive && elsewhere.has(repo))) ? pr : `PR #${pr.split("#")[1]}`;
     const after = slotsOf(now.get(pr)!);
     const previous = had.get(pr);
     if (previous === undefined) return { label, parts: fallback(partsOf(after)) };
@@ -172,8 +196,8 @@ export function prStates(events: readonly PrEvent[], options: { readonly before?
 const fallback = (parts: PrPart[]): PrPart[] => (parts.length > 0 ? parts : [{ text: "watched", tone: "plain" }]);
 
 /** The repositories pull request events name, for `prStates`' labels. */
-export const prRepos = (events: readonly PrEvent[]): Set<string> =>
-  new Set(events.flatMap((event) => (event.kind === "live" ? [] : [event.pr.split("#")[0]!])));
+const prRepos = (events: readonly PrEvent[]): Set<string> =>
+  new Set(events.flatMap((event) => (event.kind === "live" ? (event.repo === undefined ? [] : [event.repo]) : [event.pr.split("#")[0]!]).map((repo) => repo.toLowerCase())));
 
 /** The same as one line of text, for the folded row's accessible name and tests. */
 export function describePrStates(states: readonly PrState[]): string {

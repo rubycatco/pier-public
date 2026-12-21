@@ -2,6 +2,7 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 
 import type { SavedItem } from "@pier/shared/protocol";
 
+import { messageText } from "../messages/docReview.ts";
 import { SAVED_LIST_KEY, savedExcerpt, savedItemHref, savedPlaceLabel } from "../saved/saved.ts";
 import { ALERT, BackLink, CHIP, formatTime, HEADER, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, TONE, PAGE_TITLE, EMPTY_LIST } from "./bits.tsx";
 import { LIST } from "./ManageShared.tsx";
@@ -39,7 +40,7 @@ function SavedRow({ item, onRemove }: { readonly item: SavedItem; readonly onRem
             </time>
           </span>
           <span className="mt-1.5 line-clamp-3 whitespace-pre-line text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">
-            {savedExcerpt(message.content)}
+            {savedExcerpt(messageText(message))}
           </span>
           {replies > 0 && (
             <span className="mt-1 inline-flex items-center gap-1 text-xs text-ink-500 dark:text-ink-400">

@@ -7,7 +7,7 @@ import { HARBOR_MIN_HEIGHT, harborShown, loadSidebarWidth, saveSidebarWidth, sid
 describe("desktop sidebar size", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  it("leaves room for a kept chat and the default floating panel at the split breakpoint", () => {
+  it("scales the default from 240 to 288 pixels with the workspace", () => {
     expect(sidebarSize(768)).toEqual({ width: 240, max: 256 });
     expect(sidebarSize(1024)).toEqual({ width: 256, max: 341 });
     expect(sidebarSize(1152)).toEqual({ width: 288, max: 384 });

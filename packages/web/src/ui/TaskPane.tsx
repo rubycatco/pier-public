@@ -16,6 +16,7 @@ import { messageOf, useActors, useCompactViewport, useRuns, useSession } from ".
 import { SidePane } from "./SidePane.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
+import { TaskRequestScope } from "./TaskUpdates.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
 import { Wakes } from "./Wakes.tsx";
 import { WhoText } from "./Who.tsx";
@@ -153,15 +154,17 @@ export function TaskPane({
   more.push({ label: `Open ${upperRef} as a full page`, onSelect: () => navigateHash(hashForTarget(upperRef)) });
 
   return (
-    <SidePane
+    <TaskRequestScope><SidePane
       ariaLabel={`Task ${upperRef}`}
       title={upperRef}
       subtitle={
         task !== undefined ? (
           <>
-            <span className={`${CHIP} min-w-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
-              <WhoText text={statusLabel(task)} className="min-w-0 truncate" />
-            </span>
+            {!(mayDecide || answerable) && (
+              <span className={`${CHIP} min-w-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}>
+                <WhoText text={statusLabel(task)} className="min-w-0 truncate" />
+              </span>
+            )}
             <ReferencesChip refText={task.ref} compact enabled={!phone} />
             <ConversationUsageBadge conversationId={phone ? undefined : conversationId} />
           </>
@@ -263,6 +266,6 @@ export function TaskPane({
           </div>
         )}
       </TaskSidebarContext>
-    </SidePane>
+    </SidePane></TaskRequestScope>
   );
 }

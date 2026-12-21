@@ -5,7 +5,7 @@ import type { ActorDto, ChannelsResponse, DocDto, InboxEntry } from "@pier/share
 
 import { sidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
-import { boardWithRequests } from "../messages/ownerRequests.ts";
+import type { BoardLink } from "../tasks/boardNavigation.ts";
 import {
   BOARD_HASH,
   DOCS_HASH,
@@ -299,7 +299,7 @@ export function AccountMenuItems({
           className={`${MENU_ITEM} ${item.open ? "font-medium text-ink-900 dark:text-white" : ""}`}
         >
           <Icon
-            name={item.sigil}
+            name={item.kind}
             className={`size-4 ${item.open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`}
           />
           <span className="truncate">{item.label}</span>
@@ -383,6 +383,7 @@ export function AccountMenuItems({
 }
 
 export interface SidebarProps {
+  readonly boardLink: BoardLink;
   /** What is shown next to the list, if anything. */
   readonly place: Place | undefined;
   /** True on `< 768px` while resolving the smart initial landing for `/`. */
@@ -396,6 +397,7 @@ export interface SidebarProps {
 }
 
 export function Sidebar({
+  boardLink,
   place,
   resolvingMobileLanding = false,
   liveness,
@@ -446,7 +448,6 @@ export function Sidebar({
   const threadsOpen = place?.kind === "activity" && place.threads === true;
   const boardOpen = place?.kind === "board" && channelView === undefined;
   const docsOpen = (place?.kind === "docs" && channelView === undefined) || (place?.kind === "doc" && !openPinnedDoc);
-  const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: boardOpen });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, { open: place?.kind === "docs" || place?.kind === "doc" });
   const atWork = useRuns().data?.runs.filter((run) => run.status !== "idle") ?? [];
   const footerPlaces = useMemo(
@@ -607,7 +608,7 @@ export function Sidebar({
               href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
               unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
             />
-            <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" action={boardAction} />
+            <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" {...boardLink} />
           </ul>
           <ul className="mt-1 flex items-stretch justify-between px-0.5 @max-[17rem]:*:flex-1">
             <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />

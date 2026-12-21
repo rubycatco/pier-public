@@ -38,13 +38,33 @@ const MAX_STORED_SIDE_PANE_WIDTH = 10_000;
  */
 export const sidePaneMainClass = (open: boolean): string => (!open ? "flex flex-1" : "hidden lg:flex lg:flex-1");
 
-/** Desktop panels float by default. Only a deliberate split takes space from the main column. */
+const LAYOUT_KEY = "pier.sidePaneLayout";
+
+/** No choice yet means the layout can follow the window as it resizes. */
+export function loadSidePaneDocked(): boolean | undefined {
+  try {
+    const saved = localStorage.getItem(LAYOUT_KEY);
+    return saved === "docked" ? true : saved === "floating" ? false : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function saveSidePaneDocked(docked: boolean): void {
+  try {
+    localStorage.setItem(LAYOUT_KEY, docked ? "docked" : "floating");
+  } catch {
+    // The choice still lasts for this visit if storage is unavailable.
+  }
+}
+
+/** Only a split takes space from the main column. */
 export function sidePaneSectionClass({
-  docked = false,
+  docked,
   maximized,
   hasCustomWidth,
 }: {
-  readonly docked?: boolean;
+  readonly docked: boolean;
   readonly maximized: boolean;
   readonly hasCustomWidth: boolean;
 }): string {
@@ -87,7 +107,7 @@ export function clampSidePaneWidth(width: number, containerWidth: number): numbe
 }
 
 /** Floating panels have more room for long replies. A split keeps the original compact default. */
-export function defaultSidePaneWidth(containerWidth: number, docked = false): number {
+export function defaultSidePaneWidth(containerWidth: number, docked: boolean): number {
   const cap = docked ? DEFAULT_MAX_SIDE_PANE_WIDTH : FLOATING_CAP;
   if (!Number.isFinite(containerWidth) || containerWidth <= 0) return cap;
   const target = Math.min(cap, Math.round(containerWidth * (docked ? DEFAULT_SIDE_PANE_RATIO : FLOATING_RATIO)));
@@ -97,12 +117,12 @@ export function defaultSidePaneWidth(containerWidth: number, docked = false): nu
 /** Effective rendered pixel width of `SidePane` on wide screens (`>= lg`). */
 export function resolveSidePaneWidth({
   customWidth,
-  docked = false,
+  docked,
   maximized,
   containerWidth,
 }: {
   readonly customWidth: number | undefined;
-  readonly docked?: boolean;
+  readonly docked: boolean;
   readonly maximized: boolean;
   readonly containerWidth: number;
 }): number {

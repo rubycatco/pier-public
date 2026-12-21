@@ -148,7 +148,7 @@ export function taskStage(task: TaskDto, options: { readonly now: number; readon
       steps.push({
         key: "live",
         state: "open",
-        label: allUnlisted ? "Not listed in this build" : `${unlisted.map(name).join(" ")} not listed in this build`,
+        label: allUnlisted ? "Not live yet" : `${unlisted.map(name).join(" ")} not live yet`,
         links: allUnlisted ? undefined : unlisted.map((pr) => ({ name: name(pr), url: pr.url })),
       });
     }

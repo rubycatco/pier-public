@@ -57,10 +57,9 @@ it("writes one line per refusal or failure with the route template, code and cal
     // A runner's daemon refused.
     expect(await call("/api/runner/pause", { method: "POST", body: "{" }, owner.token)).toBe(401);
 
-    // Unexpected failures: the API's 500, and a public link's own static 500.
+    // An unexpected failure: the API's 500.
     vi.spyOn(db, "select").mockImplementation(() => { throw databaseFailure("PRIVATE-DRAFT-TEXT"); });
     expect(await call("/api/tasks/T-1", {}, agent.token)).toBe(500);
-    expect(await call("/p/PRIVATE-PUBLIC-TOKEN-0123456789abcdef.txt")).toBe(500);
     vi.mocked(db.select).mockRestore();
   } finally {
     await server.close();
@@ -79,13 +78,9 @@ it("writes one line per refusal or failure with the route template, code and cal
       event: "failed", commit, method: "GET", route: "/api/tasks/:ref", status: 500, code: "INTERNAL", caller: "token",
       error: "DrizzleQueryError", sqlstate: "23505", constraint: "messages_pkey", at: expect.any(Array), ...durations,
     },
-    {
-      event: "failed", commit, method: "GET", route: "/p/:token", status: 500, code: null, caller: "none",
-      error: "DrizzleQueryError", sqlstate: "23505", constraint: "messages_pkey", at: expect.any(Array), ...durations,
-    },
   ]));
   // The anonymous 401 and the probe are not logged; every other request is, once.
-  expect(requests).toHaveLength(7);
+  expect(requests).toHaveLength(6);
   for (const frame of requests.flatMap((line) => (line.at as string[] | undefined) ?? [])) expect(frame).toMatch(/^server\/src\/[\w./-]+\.ts:\d+$/);
   expect(JSON.stringify(requests)).not.toContain("PRIVATE");
   expect(JSON.stringify(requests)).not.toContain(channelName);

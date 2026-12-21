@@ -97,7 +97,6 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
   let answerTaskRef = "";
   let approvalTaskRef = "";
   let touchTaskRef = "";
-  let docRef = "";
 
   it.beforeAll(async ({ web }) => {
     const { api, database, server, tempRoot, workspace } = web;
@@ -201,12 +200,6 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       waiting_note: "Confirm touch keyboard behavior?",
     });
 
-    const createdDoc = await api<{ doc: { ref: string } }>("POST", "/api/docs", {
-      title: "Keyboard Shortcuts Spec",
-      content: "## Overview\nInitial Doc body.",
-      home: channel,
-    });
-    docRef = createdDoc.doc.ref;
   }, 60_000);
 
   it.afterAll(async () => {
@@ -374,7 +367,9 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.keyboard.press("?");
       const shortcutsDialog = page.getByRole("dialog", { name: "Keyboard shortcuts" });
       await shortcutsDialog.waitFor();
+      await shortcutsDialog.getByText("Decisions on the Board, across all work.").waitFor();
       const shortcutsText = await shortcutsDialog.textContent();
+      expect(shortcutsText).toContain("Threads (press G, then T).");
       expect(shortcutsText).toContain("Board");
       expect(shortcutsText).toContain("H");
       expect(shortcutsText).toContain("Tab");
@@ -390,7 +385,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       const accountButton = page
         .locator('nav[aria-label="Conversations"]')
         .getByRole("button", { name: `@${workspace.owner.handle}` });
-      await page.locator('nav[aria-label="Runs, Manage and Settings"]').getByRole("link", { name: "Settings" }).focus();
+      await page.locator('nav[aria-label="Workspace tools"]').getByRole("link", { name: "Settings" }).focus();
       await page.keyboard.press("Enter");
       await page.getByRole("button", { name: "Change avatar" }).focus();
       await page.keyboard.press("Enter");
@@ -436,33 +431,6 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.keyboard.press("Escape");
       await expect.poll(() => agentDetails.count()).toBe(0);
       expect(await activeElementText(page)).toBe("Details");
-
-      // 6. Doc Public preview closes on Esc while preserving unsaved title/byline/body edits across reopen.
-      await page.goto(`${server.url}/#/d/${docRef}`, { waitUntil: "networkidle" });
-      await page.getByRole("button", { name: `More actions for ${docRef}` }).click();
-      await page.getByRole("menuitem", { name: "Public preview" }).click();
-      // The closing menu can still restore focus to its trigger and intercept Escape in WebKit.
-      await page.locator('[role="menu"]').waitFor({ state: "detached" });
-      const publicTitle = page.locator('input[aria-label="Public title"]');
-      const publicByline = page.locator('input[aria-label="Public byline"]');
-      const publicBody = page.locator('textarea[aria-label="Public Markdown body"]');
-      await publicBody.waitFor();
-      await publicTitle.fill("Unsaved External Title");
-      await publicByline.fill("Pier Web Team");
-      await publicBody.fill("## Overview\nUnsaved public body before Escape.");
-      await publicBody.focus();
-
-      await page.keyboard.press("Escape");
-      expect(await publicBody.count()).toBe(0);
-      expect(await page.evaluate("document.activeElement?.getAttribute('aria-label')")).toBe(`More actions for ${docRef}`);
-
-      // Reopen Public preview: unsaved edits are still there.
-      await page.keyboard.press("Enter");
-      await page.getByRole("menuitem", { name: "Public preview" }).click();
-      await publicBody.waitFor();
-      expect(await publicTitle.inputValue()).toBe("Unsaved External Title");
-      expect(await publicByline.inputValue()).toBe("Pier Web Team");
-      expect(await publicBody.inputValue()).toBe("## Overview\nUnsaved public body before Escape.");
     } finally {
       await context.close();
     }
@@ -550,7 +518,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
 
       // 3. Approval box: holding Enter (`event.repeat === true`) must NOT auto-approve an empty note; a fresh Enter press approves.
       await page.goto(`${server.url}/#/t/${approvalTaskRef}`, { waitUntil: "networkidle" });
-      const approveButton = page.getByRole("button", { name: "Approve…" });
+      const approveButton = page.getByRole("button", { name: "With note…" });
       await approveButton.waitFor();
       await approveButton.click();
 
@@ -637,7 +605,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
 
       const taskPane = page.locator(`section[aria-label="Task ${createdForBoard.task.ref}"]`);
       await taskPane.waitFor();
-      await taskPane.getByRole("button", { name: "Show side by side" }).click();
+      expect(await taskPane.getAttribute("data-side-pane")).toBe("docked");
       expect(await page.locator('input[aria-label="Title of the new Task"]').count()).toBe(0);
 
       // 1. Clicking "New Task" opens the dialog and focuses the title input; Esc closes only the dialog and returns focus to "New Task".
@@ -679,7 +647,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.keyboard.press("Enter");
       const alert = dialog.getByRole("alert");
       await alert.waitFor();
-      expect((await alert.textContent()) ?? "").toContain("Not added: Simulated transient failure");
+      expect((await alert.textContent()) ?? "").toContain("Could not confirm creation: Simulated transient failure");
       expect(await titleInput.inputValue()).toBe("First dialog Task");
       await expect.poll(async () => activeElementAttr(page, "aria-label")).toBe("Title of the new Task");
 

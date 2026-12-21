@@ -1,14 +1,10 @@
-/**
- * The Runs page's `Discussions and reviews` (T-1231): each model of a multi-model discussion or a Task review still at
- * work (`RunsResponse.panels`, T-1229), where it is, and, for the owner, its transcript and a way to stop it. A stopped
- * model is said as stopped on the card; the confirmation says whether that ends the review or discussion.
- */
+/** Live models on the Runs page, with transcripts and stop controls for the owner. */
 
 import { useState } from "react";
 
 import type { LivePanelRunDto } from "@pier/shared/protocol";
 
-import { byPanel, panelRuntimeName, stopNote } from "../panels/livePanels.ts";
+import { byPanel, livePanelHeading, panelRunName, panelRuntimeName, stopNote } from "../panels/livePanels.ts";
 import { hashForConversation } from "../routes.ts";
 import { CHIP, formatTime, INLINE_QUIET_BUTTON, LINK, LIST_PANEL, RuntimeIcon, TONE, Working } from "./bits.tsx";
 import { Transcript } from "./RunTranscript.tsx";
@@ -18,10 +14,11 @@ import { PlaceLink } from "./TaskLink.tsx";
 
 export function PanelRunsSection({ runs }: { readonly runs: readonly LivePanelRunDto[] }) {
   if (runs.length === 0) return null;
+  const heading = livePanelHeading(runs);
   return (
-    <section aria-label="Discussions and reviews">
+    <section aria-label={heading}>
       <div className="flex items-center gap-2">
-        <h2 className="text-[15px] font-semibold">Discussions and reviews</h2>
+        <h2 className="text-[15px] font-semibold">{heading}</h2>
         <span className={`${CHIP} ${TONE.neutral}`}>{runs.length}</span>
       </div>
       <ul className={`mt-2 ${LIST_PANEL}`}>
@@ -38,14 +35,14 @@ function PanelRunRow({ run, live }: { readonly run: LivePanelRunDto; readonly li
   const owner = me.kind === "human" && me.role === "owner";
   const [open, setOpen] = useState(false);
   const name = panelRuntimeName(run.runtime);
-  const what = run.kind === "discuss" ? "Discussion" : run.trigger === "pr" ? "Pull request review" : "Review";
+  const what = panelRunName(run);
   const main = (
     <>
       <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm break-words">
         <RuntimeIcon runtime={run.runtime} className="size-3.5" />
         <span className="font-semibold text-ink-900 dark:text-ink-100">{name}</span>
         {run.model !== null && <span className="font-mono text-[11px] text-ink-500 dark:text-ink-400">{run.model}</span>}
-        <Working label={`${name} is at work on a ${what.toLowerCase()}`} />
+        <Working label={run.kind === "consult" ? `${name} is answering a consult` : `${name} is at work on a ${what.toLowerCase()}`} />
         <span className={`${CHIP} ${TONE.sea}`}>{what}</span>
         {run.conversation === null ? (
           <span className="text-ink-500 dark:text-ink-400">in a conversation you cannot see</span>

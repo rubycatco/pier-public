@@ -16,7 +16,7 @@
   text-decoration: none;
 }
 .channel-phone-tabs a[aria-current] {
-  color: var(--color-signal-600);
+  color: light-dark(var(--color-signal-600), var(--color-signal-300));
   font-weight: var(--font-weight-bold);
 }
 .channel-phone-tabs a[aria-current]::after {
@@ -29,9 +29,6 @@
 }
 @media (width < 23rem) {
   .channel-phone-tabs a { padding-inline: 6px; }
-}
-@media (prefers-color-scheme: dark) {
-  .channel-phone-tabs a[aria-current] { color: var(--color-signal-300); }
 }
 
 /* Keep “canceled” in view even with a long handle or dates on both times. Expanding shows every word. */
@@ -66,7 +63,7 @@
     padding: 9px clamp(10px, 5vw - 10px, 12px) 8px;
     border-radius: 12px;
   }
-  [data-thread-tone="read"] { background: var(--color-ink-50); }
+  [data-thread-tone="read"] { background: light-dark(var(--color-ink-50), var(--color-ink-800)); }
   [data-reply-count] {
     flex-shrink: 1;
     font-weight: var(--font-weight-semibold);
@@ -80,7 +77,4 @@
     white-space: normal;
     overflow-wrap: anywhere;
   }
-}
-@media (prefers-color-scheme: dark) {
-  [data-phone-topic] [data-thread-tone="read"] { background: var(--color-ink-800); }
 }

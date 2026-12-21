@@ -8,7 +8,7 @@ import { and, desc, eq, inArray, or, sql, type SQL } from "drizzle-orm";
 import { parseRef, type ConversationKind, type LinkPrDto, type LinkReportDto, type PierRef, type TaskDto } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { annotateMergedPrs, type RuntimeRelease } from "../release.ts";
+import { annotateMergedPrs, type LiveReleases } from "../release.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, docs, messages, taskDependencies, tasks } from "../db/schema.ts";
@@ -205,8 +205,8 @@ export async function resolveNames(
 }
 
 /** A Task's pull requests: those merged (when it was done, or seen merged since), and those Pier watches now. */
-export function prsOf(task: TaskDto, release?: RuntimeRelease): LinkPrDto[] {
-  const merged = annotateMergedPrs(task.merged_prs ?? [], release).map((pr): LinkPrDto => ({
+export function prsOf(task: TaskDto, releases?: LiveReleases): LinkPrDto[] {
+  const merged = annotateMergedPrs(task.merged_prs ?? [], releases).map((pr): LinkPrDto => ({
     pr: `${pr.repo}#${pr.number}`,
     url: pr.url,
     state: "merged",

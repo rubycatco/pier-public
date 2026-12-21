@@ -48,10 +48,11 @@ export interface DeskProps {
   readonly requestNote: string | undefined;
   /** The Board's live work as the desk arranges it (`arrangeDesk`). */
   readonly desk: Desk;
-  /** A focus shows one part alone: what waits on the person, or what closed and is not in this build. */
+  /** A focus shows one part alone: what waits on the person, or what closed and is not live yet. */
   readonly only?: "requests" | "closed" | undefined;
   /** By work: the desk's lines grouped by the Doc of their work, in place of Nobody on it and Other work. */
   readonly work?: readonly WorkGroup[] | undefined;
+  readonly filtered: boolean;
   readonly outcomeView?: {
     readonly doc: string;
     readonly dependencies: Dependencies | undefined;
@@ -68,7 +69,7 @@ export interface DeskProps {
   readonly pulledOut: readonly BoardColumn[];
   /** The folded ones, offered as buttons under the work where the toolbar has no tabs for them (narrow screens). */
   readonly folded: readonly BoardColumn[];
-  /** Folds a pulled-out list back into its tab; left out where nothing folds (one Doc's work, Not in this build). */
+  /** Folds a pulled-out list back into its tab; left out where nothing folds (one Doc's work, Not live yet). */
   onToggle?: ((id: BookmarkColumnId) => void) | undefined;
   readonly closedNote?: string | undefined;
   /** What to say when no open Task shows, when filters or folded columns are why. */
@@ -130,7 +131,7 @@ const ICON: Record<BallKind, IconName> = {
  * The desk lays itself out by its own width (`@container/desk`), not the window's: a Task shown side by side takes
  * much of it (T-1049).
  */
-const GRID = "@xl/desk:grid-cols-[1rem_minmax(0,1.42fr)_minmax(0,1.02fr)_minmax(5.5rem,0.38fr)_minmax(0,0.66fr)_6rem] @xl/desk:gap-x-3";
+const GRID = "@3xl/desk:grid-cols-[1rem_minmax(0,1.42fr)_minmax(0,1.02fr)_minmax(5.5rem,0.38fr)_minmax(0,0.66fr)_6rem] @3xl/desk:gap-x-3";
 
 const LIST =
   "max-sm:-mx-3 max-sm:rounded-none max-sm:border-x-0 divide-y divide-ink-200/75 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900";
@@ -247,27 +248,27 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
   return (
     <li data-ball={ball.kind} className={row}>
       <div data-task-live-state={LIVE_STATE[ball.kind]} className={`grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 ${GRID}`}>
-        <span className="col-start-1 row-start-1 inline-flex justify-center self-center @xl/desk:col-start-auto @xl/desk:row-start-auto">
+        <span className="col-start-1 row-start-1 inline-flex justify-center self-center @3xl/desk:col-start-auto @3xl/desk:row-start-auto">
           {ball.kind === "working" && icon === undefined ? working : (
             <BoardIcon name={icon ?? ICON[ball.kind]} className={`size-3.5 ${TONE[ball.kind]}`} />
           )}
         </span>
-        <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 @xl/desk:col-start-auto @xl/desk:row-start-auto">
+        <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 @3xl/desk:col-start-auto @3xl/desk:row-start-auto">
           {link}
           {badge}
         </span>
-        <span className="col-span-2 col-start-2 row-start-2 min-w-0 truncate text-xs text-ink-600 @xl/desk:col-span-1 @xl/desk:col-start-auto @xl/desk:row-start-auto dark:text-ink-300" title={ball.next}>
+        <span className="col-span-2 col-start-2 row-start-2 min-w-0 truncate text-xs text-ink-600 @3xl/desk:col-span-1 @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-300" title={ball.next}>
           {next}
         </span>
-        <span className="col-span-2 col-start-2 row-start-3 min-w-0 truncate text-xs text-ink-600 @xl/desk:col-span-1 @xl/desk:col-start-auto @xl/desk:row-start-auto dark:text-ink-300">
+        <span className="col-span-2 col-start-2 row-start-3 min-w-0 truncate text-xs text-ink-600 @3xl/desk:col-span-1 @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-300">
           {who}
-          <span className="@xl/desk:hidden">
+          <span className="@3xl/desk:hidden">
             {" · "}
             <span className={`font-medium ${TONE[ball.kind]}`}>{waits}</span>
           </span>
         </span>
-        <span className={`hidden min-w-0 truncate text-xs font-medium @xl/desk:inline ${TONE[ball.kind]}`} title={ball.waitingOn}>{ball.waitingOn}</span>
-        <span className="col-start-3 row-start-1 text-right font-mono text-[11px] whitespace-nowrap text-ink-500 tabular-nums @xl/desk:col-start-auto @xl/desk:row-start-auto dark:text-ink-400">
+        <span className={`hidden min-w-0 truncate text-xs font-medium @3xl/desk:inline ${TONE[ball.kind]}`} title={ball.waitingOn}>{ball.waitingOn}</span>
+        <span className="col-start-3 row-start-1 text-right font-mono text-[11px] whitespace-nowrap text-ink-500 tabular-nums @3xl/desk:col-start-auto @3xl/desk:row-start-auto dark:text-ink-400">
           {ball.age !== undefined && <span className="mr-1.5 font-sans">{ball.age}</span>}
           {task.ref}
         </span>
@@ -349,7 +350,7 @@ function EmptyRequests({ overview, hero, note }: {
 
 function Heads() {
   return (
-    <div aria-hidden="true" className={`hidden px-3 pb-1 @xl/desk:grid text-[11px] font-medium tracking-wide text-ink-500 uppercase dark:text-ink-400 ${GRID}`}>
+    <div aria-hidden="true" className={`hidden px-3 pb-1 @3xl/desk:grid text-[11px] font-medium tracking-wide text-ink-500 uppercase dark:text-ink-400 ${GRID}`}>
       <span />
       <span>Task</span>
       <span>Next</span>
@@ -374,7 +375,8 @@ export function BoardDesk(props: DeskProps) {
   const { desk, work, only, ballFor, pulledOut, folded, onToggle, closedNote, emptyNote, scrollerRef, now, runs, agents, displayTimeZone, selectedTaskRef } = props;
   const noAgents = useMemo(() => new Set<string>(), []);
   const workRows = useMemo(() => (work ?? []).flatMap(({ row }) => (row === undefined ? [] : [row])), [work]);
-  const done = useDoneCounts(workRows);
+  // A whole Doc’s done count cannot be combined with a filtered subset of its open Tasks.
+  const done = useDoneCounts(props.filtered ? [] : workRows);
   const docs = useMemo(() => new Map((props.docs ?? []).map((doc) => [doc.ref, doc])), [props.docs]);
   const line = ({ card, ball }: DeskRow, icon?: IconName) => (
     <WorkLine
@@ -403,8 +405,19 @@ export function BoardDesk(props: DeskProps) {
       <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
-            <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty} />
-            {emptyNote && props.overview.every(({ rows, messages }) => !rows.length && !messages.length) && (
+            <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>
+              {work?.map(({ row, lines }) => (
+                <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "Other work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className="@container/desk flex flex-col gap-1.5">
+                  {row === undefined ? (
+                    <h2 className="px-1 text-sm font-semibold text-ink-900 dark:text-ink-50">Other work</h2>
+                  ) : (
+                    <WorkHeading row={row} doc={docs.get(row.doc)} done={done.get(row.doc)} home={props.home} />
+                  )}
+                  <ul className={LIST}>{lines.map((each) => line(each))}</ul>
+                </section>
+              ))}
+            </BoardOverview>
+            {emptyNote && !work?.length && props.overview.every(({ rows, messages }) => !rows.length && !messages.length) && (
               <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote}</p>
             )}
           </>
@@ -432,7 +445,7 @@ export function BoardDesk(props: DeskProps) {
             {only !== "closed" && (
               <Section
                 id="requests"
-                title="Waiting on you"
+                title="Decisions"
                 count={count}
                 requestColumns={!props.phone && count > 0}
               >
@@ -473,70 +486,51 @@ export function BoardDesk(props: DeskProps) {
             )}
             {only === undefined && (
               <>
-                {work !== undefined ? (
-                  work.length === 0 ? (
-                    <p className="px-1 text-sm text-ink-500 dark:text-ink-400">Nothing else is open.</p>
-                  ) : (
-                    work.map(({ row, lines }) => (
-                      <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "Other work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className="flex flex-col gap-1.5">
-                        {row === undefined ? (
-                          <h2 className="px-1 text-sm font-semibold text-ink-900 dark:text-ink-50">Other work</h2>
-                        ) : (
-                          <WorkHeading row={row} doc={docs.get(row.doc)} done={done.get(row.doc)} home={props.home} />
-                        )}
-                        <ul className={LIST}>{lines.map((each) => line(each))}</ul>
-                      </section>
-                    ))
-                  )
-                ) : (
-                  <>
-                  {!dependencies && desk.nobody.length > 0 && (
-                    <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
-                      <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
-                    </Section>
-                  )}
-                  <Section
-                    id="work"
-                    title={dependencies && count > 0 ? "Open Tasks" : "Other work"}
-                    count={dependencies?.nodes.length ?? desk.work.length}
-                    tools={outcomeView && (
-                      <>
-                        <Segmented
-                          label="Work view"
-                          options={["list", "dependencies"] as const}
-                          labels={{ list: "List", dependencies: "Dependencies" }}
-                          value={dependencies ? "dependencies" : "list"}
-                          onChange={(view) => outcomeView.toggle(view === "dependencies")}
-                        />
-                        {dependencies && <DependencySummary data={dependencies} />}
-                      </>
-                    )}
-                  >
-                    {dependencies && outcomeView ? (
-                      <BoardDependencies
-                        data={dependencies}
-                        doc={outcomeView.doc}
-                        incomplete={outcomeView.incomplete}
-                        home={props.home}
-                        selected={selectedTaskRef}
-                        register={props.onRegisterCard}
-                      />
-                    ) : nothingElse ? (
-                      <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote ?? "Nothing else is open."}</p>
-                    ) : (
-                      <>
-                        {desk.work.length > 0 && (
-                          <>
-                            {!props.phone && <Heads />}
-                            <ul className={LIST}>{desk.work.map((row) => line(row))}</ul>
-                          </>
-                        )}
-                        <BackLaterFold cards={desk.backLater.map(({ card }) => card)} background={props.background} now={now} displayTimeZone={displayTimeZone} onSelectCard={props.onSelectCard} />
-                      </>
-                    )}
+                {!dependencies && desk.nobody.length > 0 && (
+                  <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
+                    <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
                   </Section>
-                  </>
                 )}
+                <Section
+                  id="work"
+                  title={dependencies && count > 0 ? "Open Tasks" : "Other work"}
+                  count={dependencies?.nodes.length ?? desk.work.length}
+                  tools={outcomeView && (
+                    <>
+                      <Segmented
+                        label="Work view"
+                        options={["list", "dependencies"] as const}
+                        labels={{ list: "List", dependencies: "Dependencies" }}
+                        value={dependencies ? "dependencies" : "list"}
+                        onChange={(view) => outcomeView.toggle(view === "dependencies")}
+                      />
+                      {dependencies && <DependencySummary data={dependencies} />}
+                    </>
+                  )}
+                >
+                  {dependencies && outcomeView ? (
+                    <BoardDependencies
+                      data={dependencies}
+                      doc={outcomeView.doc}
+                      incomplete={outcomeView.incomplete}
+                      home={props.home}
+                      selected={selectedTaskRef}
+                      register={props.onRegisterCard}
+                    />
+                  ) : nothingElse ? (
+                    <p className="px-1 text-sm text-ink-500 dark:text-ink-400">{emptyNote ?? "Nothing else is open."}</p>
+                  ) : (
+                    <>
+                      {desk.work.length > 0 && (
+                        <>
+                          {!props.phone && <Heads />}
+                          <ul className={LIST}>{desk.work.map((row) => line(row))}</ul>
+                        </>
+                      )}
+                      <BackLaterFold cards={desk.backLater.map(({ card }) => card)} background={props.background} now={now} displayTimeZone={displayTimeZone} onSelectCard={props.onSelectCard} />
+                    </>
+                  )}
+                </Section>
               </>
             )}
           </>

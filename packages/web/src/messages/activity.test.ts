@@ -146,9 +146,9 @@ describe("release labels", () => {
     expect(releaseLabel(done([merged]))).toBeUndefined();
     expect(releaseLabel(done([live, merged]))).toBeUndefined();
     expect(releaseLabel(done([live]))).toBe("Live");
-    expect(releaseLabel(done([absent]))).toBe("Not listed in this build");
-    expect(releaseLabel(done([absent, live]))).toBe("1 PR not listed in this build");
-    expect(releaseLabel(done([absent, merged]))).toBe("1 PR not listed in this build");
+    expect(releaseLabel(done([absent]))).toBe("Not live yet");
+    expect(releaseLabel(done([absent, live]))).toBe("1 PR not live yet");
+    expect(releaseLabel(done([absent, merged]))).toBe("1 PR not live yet");
     expect(releaseLabel({ ...done([live]), status: "todo" })).toBeUndefined();
     expect(originTaskChips([done([live])], "marlow")[0]?.statusText).toBe("Done · Live");
   });
@@ -812,6 +812,33 @@ describe("one short row per pull request (T-919)", () => {
   it("names the repository only when the timeline has more than one", () => {
     const other = "acme/lib#9: checks pass at 1234567 (2/2).";
     expect(rows(t909([T909[4]!, "chat: hi", other]))).toEqual(["rubycatco/pier#502 · checks 4/4 ✓", "chat", "acme/lib#9 · checks 2/2 ✓"]);
+  });
+
+  it("puts another repository's deployment on that repository's pull request, though another has the same number (T-1305)", () => {
+    expect(rows(t909([
+      "watches rubycatco/pier#502 for T-909 (https://github.com/rubycatco/pier/pull/502): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.",
+      "watches acme/shop#502 for T-909 (https://github.com/acme/shop/pull/502): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.",
+      "acme/shop#502 merged as 3b90c62. If that was all of T-909's work: pier task done T-909 \"…\"",
+      "chat: 等上线",
+      "sees acme/shop live at 3b90c62 (production), with PR #502 of this Task.",
+    ]))).toEqual(["rubycatco/pier#502 · watched; acme/shop#502 · merged 3b90c62", "chat", "acme/shop#502 · live 3b90c62"]);
+    // Alone, it names its repository's pull request, not a bare number.
+    expect(rows(t909(["sees Acme/Shop live at 3b90c62 (production), with PRs #7, #9 of this Task."]))).toEqual(["PR #7 · live 3b90c62; PR #9 · live 3b90c62"]);
+  });
+
+  it("keeps the server's own build off another repository's pull request of the same number, whichever is said first (T-1305)", () => {
+    const elsewhere = "sees acme/shop live at 3b90c62 (production), with PR #502 of this Task.";
+    const own = "is live at v161 (2fa718c), with PR #502 of this Task.";
+    expect(rows(t909([elsewhere, own]))).toEqual(["acme/shop#502 · live 3b90c62; PR #502 · live 2fa718c"]);
+    expect(rows(t909([own, elsewhere]))).toEqual(["PR #502 · live 2fa718c; acme/shop#502 · live 3b90c62"]);
+    // In rows apart, and with the server's own pull request watched: each build stays on its own.
+    const watched = "watches rubycatco/pier#502 for T-909 (https://github.com/rubycatco/pier/pull/502): checks, Codex reviews and merge or close are posted here and wake whoever has the Task. No pier wake needed.";
+    expect(rows(t909([elsewhere, "chat: 两边都上了吗", own]))).toEqual(["acme/shop#502 · live 3b90c62", "chat", "PR #502 · live 2fa718c"]);
+    expect(rows(t909([watched, elsewhere, "chat: 两边都上了吗", own]))).toEqual([
+      "rubycatco/pier#502 · watched; acme/shop#502 · live 3b90c62",
+      "chat",
+      "rubycatco/pier#502 · live 2fa718c",
+    ]);
   });
 
   it("reads the wording said before T-706 the same way", () => {

@@ -23,8 +23,7 @@ export function whereToLook(command: string, args: readonly string[]): string | 
   const [verb, ...rest] = args;
   const lists = verb === undefined || verb.startsWith("-");
   switch (command) {
-    case "send":
-    case "discuss": {
+    case "send": {
       const target = args.find((argument) => !argument.startsWith("-"));
       return target === undefined ? null : `pier read '${conversationTarget(target)}'`;
     }
@@ -37,16 +36,11 @@ export function whereToLook(command: string, args: readonly string[]): string | 
       return task === undefined ? null : `pier task show ${task}`;
     }
     case "doc": {
-      if (verb === "list" || verb === "show" || verb === "comments" || verb === "preview") return undefined;
+      if (verb === "list" || verb === "show" || verb === "comments") return undefined;
       if (verb === "create") return "pier doc list";
-      if (verb === "publish") {
-        const task = optionValue(rest, "task");
-        return task === undefined ? null : `pier task show ${task}`;
-      }
       const doc = rest.find((argument) => DOC.test(argument));
       if (doc === undefined) return null;
       if (verb === "comment" || verb === "review" || verb === "resolve") return `pier doc comments ${doc}`;
-      if (verb === "preview-draft") return `pier doc preview ${doc}`;
       return `pier doc show ${doc}`;
     }
     case "agents":
@@ -66,6 +60,7 @@ export function whereToLook(command: string, args: readonly string[]): string | 
       return verb === "stop" ? "pier runs" : verb === "ask" ? null : undefined;
     case "watch":
     case "attach":
+    case "consult":
       return null;
     default:
       return undefined;

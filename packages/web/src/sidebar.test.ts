@@ -257,7 +257,7 @@ describe("channelBareName", () => {
 });
 
 describe("sidebarFooterPlaces", () => {
-  it("shows Runs and Manage with live work counts and active state", () => {
+  it("marks only the current workspace destination and counts live Runs", () => {
     const items = sidebarFooterPlaces({
       place: { kind: "runs" },
       atWorkCount: 3,
@@ -266,28 +266,25 @@ describe("sidebarFooterPlaces", () => {
       {
         kind: "runs",
         href: "#/runs",
-        sigil: "runs",
         label: "Runs",
         open: true,
         working: "3 at work",
         workingCount: 3,
       },
-      {
-        kind: "manage",
-        href: "#/manage",
-        sigil: "manage",
-        label: "Manage",
-        open: false,
-      },
-      { kind: "settings", href: "#/settings", sigil: "settings", label: "Settings", open: false },
+      { kind: "computers", href: "#/computers", label: "Computers", open: false },
+      { kind: "usage", href: "#/usage", label: "Token usage", open: false },
+      { kind: "manage", href: "#/manage", label: "Manage", open: false },
+      { kind: "settings", href: "#/settings", label: "Settings", open: false },
     ]);
     expect(activeSidebarFooterPlace(items)?.label).toBe("Runs");
 
     const usageItems = sidebarFooterPlaces({
-      place: { kind: "manage_usage", filters: {} },
+      place: { kind: "usage", filters: {} },
       atWorkCount: 0,
     });
-    expect(activeSidebarFooterPlace(usageItems)?.label).toBe("Manage");
+    expect(usageItems.filter((item) => item.open).map((item) => item.label)).toEqual(["Token usage"]);
+    const pairing = sidebarFooterPlaces({ place: { kind: "computers", pairCode: "ABCD-EFGH" }, atWorkCount: 0 });
+    expect(activeSidebarFooterPlace(pairing)?.label).toBe("Computers");
 
     const convItems = sidebarFooterPlaces({
       place: { kind: "conversation", target: "#dev" },
@@ -643,7 +640,8 @@ describe("mobile default landing and bottom single-handed navigation helpers", (
     expect(mobileNavActiveTab({ kind: "runs" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "settings" })).toBe("more");
     expect(mobileNavActiveTab({ kind: "manage" })).toBe("more");
-    expect(mobileNavActiveTab({ kind: "manage_usage", filters: {} })).toBe("more");
+    expect(mobileNavActiveTab({ kind: "computers" })).toBe("more");
+    expect(mobileNavActiveTab({ kind: "usage", filters: {} })).toBe("more");
   });
 
   it("summarizes unread counts, @mentions, and active Runs across channels and DMs while suppressing the open conversation", () => {

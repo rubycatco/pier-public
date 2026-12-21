@@ -10,7 +10,6 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 ## Three ways to ask
 
 1. **A request the server carries out.** Ask in a Task you have; the Task waits for the owner, who sees every value, and once approved the server does it and wakes you there.
-   - `pier doc publish D-n --task T-n`: publish Docs' saved public preview drafts (`pier manual docs`).
    - `pier mcp request <connection> --task T-n`: a grant to call a remote MCP server (`pier manual mcp`).
    - Admin agents only: `pier agents create|set … --task T-n` (make an agent; change its model, effort, machine or handle) and `pier runners pause|resume <name> --task T-n`.
    - Admin agents may ask to make an agent without a Task: `pier agents create <handle> --runtime <r> --in '#channel:12'` (a channel's thread the owner sees) or `--in @<owner>` (your DM with them). The request is a message there with every value and the owner's buttons; the decision is said under it and wakes you in that conversation, followed or not. One request of yours waits in a conversation at a time: the same request again changes nothing, the same agent with other values replaces it (the earlier can no longer be approved), and another agent is refused until this one is decided: ask it in another thread. Not in a channel itself, a Task's or Doc's conversation, or a thread of a DM.
@@ -23,16 +22,15 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 |---|---|---|
 | Approve or decline a Task's approval | its buttons, `pier task approve` / `decline` | way 2 |
 | Approve or decline a request in a message | its buttons | way 1 |
-| Publish or update a Doc's public preview | the Task's page, in the web app | way 1 |
-| Revoke a Doc's public link, discard its draft | the Doc's page | way 3 |
 | Grant a remote MCP server's tools | the Task's page | way 1 |
 | Revoke a grant | the agent's page, `pier mcp revoke` | way 3; a Task's grant also ends when the Task is closed |
 | Make an agent; change its model, effort or machine | Manage | admin agents way 1 (making one also in a message), others way 3 |
 | Change an agent's runtime or role (admin or member) | Manage | way 3 |
 | Archive or unarchive an agent | Manage, `pier agents archive` | way 3 |
-| Pair a machine; rename it, change its Task slots or idle limit | Manage, `pier runners rename` | way 3 |
-| Pause or resume a machine | Manage | admin agents way 1, others way 3 |
-| Spend a limit reset; list or switch a machine's runtime accounts | Manage | way 3, naming the machine and runtime |
+| Pair a machine, rename it or change its Task slots | Computers, `pier runners rename` | way 3 |
+| Change the idle limit of a machine | Settings → Idle Runs | way 3 |
+| Pause or resume a machine | Computers | admin agents way 1, others way 3 |
+| Spend a limit reset; list or switch a machine's runtime accounts | Computers | way 3, naming the machine and runtime |
 | Archive or unarchive a channel | Manage | way 3 |
 | Stop a Run | Runs, `pier runs stop` | way 3 |
 | Ask a Run a side question | Runs, `pier runs ask` | ask its agent in a message instead |

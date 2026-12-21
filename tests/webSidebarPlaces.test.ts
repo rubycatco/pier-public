@@ -1,5 +1,5 @@
 /**
- * Runs, Manage and Settings in a row between the desktop sidebar's list and the account (T-1325). While the harbor shows
+ * Five workspace icons in a row between the desktop sidebar's list and the account (T-1325). While the harbor shows
  * above it, the row sits on the harbor's water and a boat floats over one link at most: the one with keyboard focus,
  * else the one under the pointer, else the current page. With no room for the harbor it is a plain 36px row whose
  * current link is underlined, and it reaches no higher than its own top.
@@ -9,7 +9,7 @@ import { expect } from "vitest";
 import type { RunsResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
-const PLACES = 'nav[aria-label="Runs, Manage and Settings"]';
+const PLACES = 'nav[aria-label="Workspace tools"]';
 // WebKit on a Mac moves focus to links only with Option held, as Safari does.
 const NEXT = process.platform === "darwin" ? "Alt+Tab" : "Tab";
 
@@ -55,19 +55,31 @@ describeWeb("Desktop sidebar places", () => {
 
       await expect.poll(() => places.getAttribute("class")).toContain("sidebar-wharf");
       expect((await places.boundingBox())?.height).toBe(42);
-      expect(await places.getByRole("link").allInnerTexts()).toEqual(["Runs", "Manage", "Settings"]);
+      expect(await places.locator("[data-pier-icon]").evaluateAll((icons) => icons.map((icon) => icon.getAttribute("data-pier-icon"))))
+        .toEqual(["runs", "computers", "usage", "manage", "settings"]);
+      expect(await places.getByRole("link").allInnerTexts()).toEqual(["", "", "", "", ""]);
+      for (const label of ["Runs", "Computers", "Token usage", "Manage", "Settings"]) {
+        expect(await places.getByRole("link", { name: label, exact: true }).count()).toBe(1);
+      }
       expect(await boats()).toEqual([]);
 
       // A count of Runs at work shows only above zero, two digits included.
       runs = Array.from({ length: 12 }, (_, index) => run(index + 1, workspace.agent.handle, workspace.runnerId));
       await page.reload();
       await expect.poll(() => places.getByRole("link", { name: "Runs, 12 at work" }).count()).toBe(1);
-      expect(await link("Runs").innerText()).toBe("Runs\n12");
+      expect(await link("Runs").innerText()).toBe("12");
 
       // The pointer brings the boat; keyboard focus takes it away from the pointer.
       await link("Settings").hover();
+      await page.getByText("Settings", { exact: true }).waitFor();
       expect(await boats()).toEqual(["settings"]);
       await link("Runs").focus();
+      await page.keyboard.press(NEXT);
+      await expect.poll(boats).toEqual(["computers"]);
+      await page.getByText("Computers", { exact: true }).waitFor();
+      await page.keyboard.press(NEXT);
+      await expect.poll(boats).toEqual(["usage"]);
+      await page.getByText("Token usage", { exact: true }).waitFor();
       await page.keyboard.press(NEXT);
       await expect.poll(boats).toEqual(["manage"]);
       await page.mouse.move(900, 400);
@@ -80,12 +92,16 @@ describeWeb("Desktop sidebar places", () => {
       await page.evaluate("document.activeElement.blur()");
       await expect.poll(read).toEqual([
         { name: "runs", current: false, boat: false, underline: false },
+        { name: "computers", current: false, boat: false, underline: false },
+        { name: "usage", current: false, boat: false, underline: false },
         { name: "manage", current: true, boat: true, underline: false },
         { name: "settings", current: false, boat: false, underline: false },
       ]);
       await link("Settings").hover();
       expect(await read()).toEqual([
         { name: "runs", current: false, boat: false, underline: false },
+        { name: "computers", current: false, boat: false, underline: false },
+        { name: "usage", current: false, boat: false, underline: false },
         { name: "manage", current: true, boat: false, underline: true },
         { name: "settings", current: false, boat: true, underline: false },
       ]);
@@ -98,7 +114,7 @@ describeWeb("Desktop sidebar places", () => {
       const menu = page.getByRole("menu");
       await menu.waitFor();
       expect(await menu.getByRole("menuitem").allInnerTexts()).toEqual(expect.arrayContaining(["Download CLI", "Sign out"]));
-      expect(await menu.getByRole("menuitem", { name: /^(Runs|Manage|Settings)\b/ }).count()).toBe(0);
+      expect(await menu.getByRole("menuitem", { name: /^(Runs|Computers|Token usage|Manage|Settings)\b/ }).count()).toBe(0);
       expect(await page.evaluate("document.querySelector('[role=menu]').firstElementChild?.getAttribute('role')")).not.toBe("separator");
       await page.keyboard.press("Escape");
       await menu.waitFor({ state: "detached" });
@@ -122,22 +138,24 @@ describeWeb("Desktop sidebar places", () => {
       await link("Settings").hover();
       expect(await read()).toEqual([
         { name: "runs", current: false, boat: false, underline: false },
+        { name: "computers", current: false, boat: false, underline: false },
+        { name: "usage", current: false, boat: false, underline: false },
         { name: "manage", current: true, boat: false, underline: true },
         { name: "settings", current: false, boat: false, underline: false },
       ]);
       const above = `document.elementFromPoint(${box.x + box.width / 2}, ${box.y - 4})?.closest('${PLACES}') === null`;
       expect(await page.evaluate(above)).toBe(true);
 
-      // The narrowest sidebar keeps every name and the count on one line.
+      // The narrowest sidebar keeps every icon and the count on one line.
       await page.setViewportSize({ width: 1366, height: 900 });
       await page.evaluate("localStorage.setItem('pier.sidebarWidth', '200')");
       await page.reload();
       await expect.poll(() => places.getAttribute("class")).toContain("sidebar-wharf");
       const fits = `[...document.querySelectorAll("${PLACES.replaceAll('"', '\\"')} > a")].map((a) => {
         const name = a.querySelector("[data-place-name]");
-        return [getComputedStyle(a).fontSize, name.getBoundingClientRect().width <= a.getBoundingClientRect().width, name.getBoundingClientRect().height];
+        return name.getBoundingClientRect().width <= a.getBoundingClientRect().width && name.scrollWidth <= a.clientWidth;
       })`;
-      expect(await page.evaluate(fits)).toEqual([["12px", true, 23], ["12px", true, 23], ["12px", true, 23]]);
+      expect(await page.evaluate(fits)).toEqual([true, true, true, true, true]);
     } finally {
       await context.close();
     }

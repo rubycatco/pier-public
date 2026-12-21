@@ -1,24 +1,13 @@
 /* One link per conversation. A phone puts the source beside the time and gives the title its own line.
    On desktop the source and status sit below the title and the preview moves alongside it when there is room. */
 .activity {
-  --paper: white;
-  --muted: var(--color-ink-500);
-  --title: var(--color-ink-950);
-  --sub: var(--color-ink-700);
-  --rule: var(--color-ink-100);
-  --tint: var(--color-ink-50);
-  --active: var(--color-signal-700);
-}
-@media (prefers-color-scheme: dark) {
-  .activity {
-    --paper: var(--color-ink-950);
-    --muted: var(--color-ink-400);
-    --title: var(--color-ink-50);
-    --sub: var(--color-ink-200);
-    --rule: var(--color-ink-800);
-    --tint: var(--color-ink-900);
-    --active: var(--color-signal-300);
-  }
+  --paper: light-dark(white, var(--color-ink-950));
+  --muted: light-dark(var(--color-ink-500), var(--color-ink-400));
+  --title: light-dark(var(--color-ink-950), var(--color-ink-50));
+  --sub: light-dark(var(--color-ink-700), var(--color-ink-200));
+  --rule: light-dark(var(--color-ink-100), var(--color-ink-800));
+  --tint: light-dark(var(--color-ink-50), var(--color-ink-900));
+  --active: light-dark(var(--color-signal-700), var(--color-signal-300));
 }
 
 .activity-row { color: var(--muted); font-size: 12px; line-height: 18px; }

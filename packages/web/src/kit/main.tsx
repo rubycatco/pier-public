@@ -10,19 +10,21 @@ import { createRoot } from "react-dom/client";
 import "@fontsource/dm-mono/400.css";
 import "@fontsource/dm-mono/500.css";
 
+import { installAppearance } from "../appearance.ts";
 import "../index.css";
 import "../pixel/theme.css";
 import { KitProvider } from "../ui/kit.tsx";
 import { KitFrames } from "./KitFrames.tsx";
 import { KitSamples } from "./KitSamples.tsx";
 
+const frame = new URLSearchParams(location.search).get("frame");
+installAppearance(frame === "dark" || frame === "light" ? frame : "system");
+
 const root = document.getElementById("root");
 if (root === null) throw new Error("kit.html has no #root element.");
 
-const inFrame = new URLSearchParams(location.search).has("frame");
-
 createRoot(root).render(
   <StrictMode>
-    <KitProvider>{inFrame ? <KitSamples /> : <KitFrames />}</KitProvider>
+    <KitProvider>{frame !== null ? <KitSamples /> : <KitFrames />}</KitProvider>
   </StrictMode>,
 );

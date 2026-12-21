@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { discussLine } from "@pier/shared/protocol";
 
-import { handoffExcerpt, pairHandoffs, requestSettled, roughSpan } from "./handoff.ts";
+import { handoffExcerpt, pairHandoffs, repeatsPinnedRequest, requestSettled, roughSpan } from "./handoff.ts";
 import { parseTaskWait } from "./taskWait.ts";
 
 const row = (seq: number, handle: string, content: string) => ({ seq, handle, at: `2026-12-14T10:${String(seq).padStart(2, "0")}:00Z`, wait: parseTaskWait(content), content });
@@ -158,5 +158,18 @@ describe("requestSettled", () => {
     expect(requestSettled(pairs.get(4))).toBe(false);
     // A request whose answer is off the page is not known to be settled.
     expect(requestSettled(undefined)).toBe(false);
+  });
+});
+
+describe("the request pinned above a Task conversation", () => {
+  it("only folds the exact open event when all its text is on the card", () => {
+    const pinned = { id: "live", text: "May I ship?" };
+    const wait = parseTaskWait("waits for a person's approval from @ada: May I ship?")!;
+    const open = { open: true } as const;
+    expect(repeatsPinnedRequest(pinned, "live", wait, open)).toBe(true);
+    expect(repeatsPinnedRequest(pinned, "old", wait, open)).toBe(false);
+    expect(repeatsPinnedRequest(undefined, "live", wait, open)).toBe(false);
+    expect(repeatsPinnedRequest(pinned, "live", wait, undefined)).toBe(false);
+    expect(repeatsPinnedRequest(pinned, "live", { ...wait, text: "May I ship?\n\nUrgent: Today" }, open)).toBe(false);
   });
 });

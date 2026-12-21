@@ -1,11 +1,9 @@
-/** Validation of the Docs' requests (docs/DESIGN.md §4.3, §4.6); `@pier/shared/core` exports it with the rest. */
+/** Validation of the Docs' requests (docs/DESIGN.md §4.3); `@pier/shared/core` exports it with the rest. */
 
 import { z } from "zod";
 
 import {
-  DOC_REF_PATTERN,
   DOC_STATUSES,
-  MAX_PUBLISH_DOCS,
   MAX_DOC_COMMENT_LENGTH,
   MAX_DOC_CONTENT_LENGTH,
   MAX_DOC_EDITS,
@@ -13,17 +11,12 @@ import {
   MAX_DOC_LINES,
   MAX_DOC_SUMMARY_LENGTH,
   MAX_DOC_TITLE_LENGTH,
-  MAX_PUBLICATION_BYLINE_LENGTH,
   normalizeDocFolder,
-  PUBLICATION_SHA256_PATTERN,
-  UUID_PATTERN,
   withinDocLines,
   type CreateDocBody,
   type CreateDocCommentBody,
   type EditDocBody,
   type MarkDocReadBody,
-  type PublishDocBody,
-  type SaveDocPublicationDraftBody,
   type SubmitDocBody,
   type UpdateDocBody,
   type UpdateDocCommentBody,
@@ -120,43 +113,3 @@ export const markDocReadBodySchema: z.ZodType<MarkDocReadBody> = z.strictObject(
   status: z.enum(DOC_STATUSES).optional(),
   comment_seq: z.number().int().min(0).nullable().optional(),
 });
-
-export const saveDocPublicationDraftBodySchema: z.ZodType<SaveDocPublicationDraftBody> = z.strictObject({
-  title: z.string().trim().min(1, "Give the public preview a title.").max(MAX_DOC_TITLE_LENGTH),
-  content: docContent,
-  byline: z.string().trim().max(MAX_PUBLICATION_BYLINE_LENGTH).nullable().optional(),
-  source_version: z.number().int().min(1).optional(),
-  expected_revision: z.number().int().min(0),
-});
-
-export const publishDocBodySchema: z.ZodType<PublishDocBody> = z.strictObject({
-  draft_revision: z.number().int().min(1),
-  content_sha256: z.string().regex(PUBLICATION_SHA256_PATTERN, "content_sha256 must be a 64-character hex digest."),
-  approval_nonce: z.uuid("approval_nonce must be the UUID from the reviewed draft."),
-  acknowledged_warnings_sha256: z
-    .string()
-    .regex(PUBLICATION_SHA256_PATTERN, "acknowledged_warnings_sha256 must be a 64-character hex digest.")
-    .nullable()
-    .optional(),
-});
-
-/** An agent's request that an owner approve publishing these Docs' drafts (`waiting_action`, tasks/waitingAction.ts). */
-export const publishDocsAction = z.strictObject({
-  kind: z.literal("publish_docs"),
-  docs: z
-    .array(z.string().regex(DOC_REF_PATTERN, "Name each Doc as D-<number>."))
-    .min(1)
-    .max(MAX_PUBLISH_DOCS)
-    .refine((refs) => new Set(refs.map((ref) => ref.toUpperCase())).size === refs.length, { message: "Name each Doc once." }),
-});
-
-/** What the owner saw of each Doc before approving that request. */
-export const publishAck = z
-  .array(
-    z.strictObject({
-      doc_id: z.string().regex(UUID_PATTERN, "doc_id is a Doc's id"),
-      warnings_sha256: z.string().regex(PUBLICATION_SHA256_PATTERN, "warnings_sha256 must be a 64-character hex digest.").nullable(),
-    }),
-  )
-  .min(1)
-  .max(MAX_PUBLISH_DOCS);

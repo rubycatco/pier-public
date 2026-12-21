@@ -16,6 +16,7 @@ describe("web bundle precache filtering", () => {
     const included = [
       "/index.html",
       "/manifest.webmanifest",
+      "/appearance.js",
       "/favicon.svg",
       "/icon-192.png",
       "/apple-touch-icon.png",
@@ -59,6 +60,7 @@ describe("web bundle precache filtering", () => {
       "/index.html",
       "/sw.js",
       "/manifest.webmanifest",
+      "/appearance.js",
       "/favicon.svg",
       "/assets/index-Abc123.js",
       "/assets/index-Ghi789.css",
@@ -112,6 +114,7 @@ describe("vendor chunk classification", () => {
 
   it("identifies cross-route shared app UI modules without capturing entry-only or page-only modules", () => {
     expect(isSharedAppUiModule("/repo/packages/web/src/mobileSidebar.ts")).toBe(true);
+    expect(isSharedAppUiModule("/repo/packages/web/src/messages/repoPullLine.ts")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/sync/queryRefresh.ts")).toBe(false);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/SidePane.tsx")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/LazySlot.tsx")).toBe(true);

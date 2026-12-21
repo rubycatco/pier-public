@@ -8,6 +8,7 @@ import { PreviewCard } from "@base-ui/react/preview-card";
 import { useQuery } from "@tanstack/react-query";
 import { useContext, useMemo, useState, type ReactNode } from "react";
 
+import { messageText } from "../messages/docReview.ts";
 import { landDocSection, sectionLandingNote, sectionNumberOf } from "../docs/sectionLanding.ts";
 import { extractDocOutline } from "../docs/toc.ts";
 import {
@@ -111,7 +112,7 @@ function MessagePreview({ message }: { readonly message: PreviewMessage }) {
       <span className="text-ink-500 dark:text-ink-400">
         {message.reply ? `Reply ${message.seq}` : `Message ${message.seq}`} · <Who handle={found.sender_handle} />:
       </span>{" "}
-      {previewLine(found.content)}
+      {previewLine(messageText(found))}
     </p>
   );
 }

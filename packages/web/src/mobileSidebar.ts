@@ -13,6 +13,7 @@ import type {
   RunDto,
 } from "@pier/shared/protocol";
 
+import { messageText } from "./messages/docReview.ts";
 import type { ThreadUnreadMark } from "./messages/threadInbox.ts";
 import { dmParentOfThread, isDmThreadConversation } from "./routes.ts";
 import { channelBareName, COLLAPSED_UNREAD_CAP, type PinnedSidebarEntry, type SidebarCollapsedState } from "./sidebar.ts";
@@ -202,7 +203,7 @@ export function mobilePreviewOf({ conversation, messages }: Pick<ReadMessagesRes
   const id = conversation.id;
   if (message === undefined || conversation.archived_at != null) return { id };
   const preview = formatMobileConversationPreview(
-    { ...message, text: summarizeThreadTopic(message.content, 100) ?? "" },
+    { ...message, text: summarizeThreadTopic(messageText(message), 100) ?? "" },
     { dmHandle: conversation.kind === "dm" ? conversation.target.slice(1) : undefined },
   );
   return { id, preview, at: message.created_at };

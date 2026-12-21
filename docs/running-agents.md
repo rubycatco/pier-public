@@ -25,7 +25,7 @@ MiniMax Code runs as the `mcode` command of `npm install --global @minimax-ai/co
 
 ### Switching accounts with magpie
 
-If you pay for more than one Claude or ChatGPT subscription, you can move a computer's Claude Code or Codex from one of them to another without signing in again: open the computer under **Manage → Computers**, and choose **Switch account** on the usage card of Claude Code or of Codex. Only the owner sees it. Pier does this with [magpie](https://github.com/yetone/magpie), an open-source (MIT) app that keeps several sign-ins for Claude Code, Codex and other agents on one computer. Pier works without it; you need it only for this button.
+If you pay for more than one Claude or ChatGPT subscription, you can move a computer's Claude Code or Codex from one of them to another without signing in again: open the computer under **Computers**, and choose **Switch account** on the usage card of Claude Code or of Codex. Only the owner sees it. Pier does this with [magpie](https://github.com/yetone/magpie), an open-source (MIT) app that keeps several sign-ins for Claude Code, Codex and other agents on one computer. Pier works without it; you need it only for this button.
 
 The steps are the same for every runtime; only the names in them differ:
 

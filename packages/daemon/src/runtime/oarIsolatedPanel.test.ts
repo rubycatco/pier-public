@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 import {
   CLAUDE_ISOLATED_PANEL_SINCE,
   CODEX_ISOLATED_PANEL_SINCE,
-  executeIsolatedPanel,
+  extractAnswerText,
   extractStructuredPanelOutput,
   isolatedPanelCapability,
   parseSemverTuple,
@@ -16,6 +16,7 @@ import {
   verifyCodexIsolationReadback,
   versionAtLeast,
 } from "./oarIsolatedPanel.ts";
+import { executeIsolatedPanel } from "./oarIsolatedSession.ts";
 
 const rawFrame = (type: string, native: Record<string, unknown>): RawEvent => ({
   kind: "frame",
@@ -53,24 +54,44 @@ describe("isolated panel version and readback verification", () => {
         mcp_servers: [],
       }),
     ];
-    expect(verifyClaudeIsolationReadback(clean, null)).toBeUndefined();
+    expect(verifyClaudeIsolationReadback(clean, null, true)).toBeUndefined();
+    expect(verifyClaudeIsolationReadback(clean, null, false)).toBeUndefined();
 
-    expect(verifyClaudeIsolationReadback([], null)).toContain("did not report a system/init frame");
-    expect(verifyClaudeIsolationReadback(clean, "/Users/test/.claude/projects/session.jsonl")).toContain(
+    expect(verifyClaudeIsolationReadback([], null, true)).toContain("did not report a system/init frame");
+    expect(verifyClaudeIsolationReadback(clean, "/Users/test/.claude/projects/session.jsonl", true)).toContain(
       "persisted session file",
     );
-    expect(
-      verifyClaudeIsolationReadback(
-        [rawFrame("system/init", { type: "system", subtype: "init", tools: ["Bash"], mcp_servers: [] })],
-        null,
-      ),
-    ).toContain("non-empty tools");
-    expect(
-      verifyClaudeIsolationReadback(
-        [rawFrame("system/init", { type: "system", subtype: "init", tools: [], mcp_servers: [{ name: "sentry" }] })],
-        null,
-      ),
-    ).toContain("non-empty mcp_servers");
+    const initWith = (tools: unknown, mcpServers: unknown = []) => [
+      rawFrame("system/init", { type: "system", subtype: "init", tools, mcp_servers: mcpServers }),
+    ];
+    expect(verifyClaudeIsolationReadback(initWith(["Bash"]), null, true)).toContain(
+      "tools other than the output schema's",
+    );
+    expect(verifyClaudeIsolationReadback(initWith(undefined), null, true)).toContain(
+      "tools other than the output schema's",
+    );
+    expect(verifyClaudeIsolationReadback(initWith([], [{ name: "sentry" }]), null, true)).toContain(
+      "non-empty mcp_servers",
+    );
+  });
+
+  it("accepts only Claude Code's StructuredOutput tool in system/init, and only when an output schema was requested", () => {
+    // Claude Code 2.1.347 with `--tools=` and `--json-schema` reports this exact init (#pier-dogfooding:689:2, T-1371).
+    const schemaOnly = [
+      rawFrame("system/init", { type: "system", subtype: "init", tools: ["StructuredOutput"], mcp_servers: [] }),
+    ];
+    expect(verifyClaudeIsolationReadback(schemaOnly, null, true)).toBeUndefined();
+    expect(verifyClaudeIsolationReadback(schemaOnly, null, false)).toContain("tools other than the output schema's");
+
+    for (const tools of [["StructuredOutput", "Bash"], ["Bash", "StructuredOutput"], ["StructuredOutput", "StructuredOutput"], ["structuredoutput"], ["mcp__x__StructuredOutput"]]) {
+      expect(
+        verifyClaudeIsolationReadback(
+          [rawFrame("system/init", { type: "system", subtype: "init", tools, mcp_servers: [] })],
+          null,
+          true,
+        ),
+      ).toContain("tools other than the output schema's");
+    }
   });
 
   it("verifies Codex thread/start ephemeral=true, path=null, zero host MCP readback and fails closed otherwise", () => {
@@ -128,12 +149,23 @@ describe("isolated panel version and readback verification", () => {
     );
   });
 
+  it("takes a consult answer as plain text: Codex's final answer over its commentary, else the last message", () => {
+    const codex = new Map([
+      ["m1", { text: "Let me think.", phase: "commentary" }],
+      ["m2", { text: "  Ship it.  ", phase: "final_answer" }],
+    ]);
+    expect(extractAnswerText(codex, "")).toBe("Ship it.");
+    expect(extractAnswerText(new Map([["m1", { text: "First." }], ["m2", { text: "Second." }]]), "")).toBe("Second.");
+    expect(extractAnswerText(new Map(), " loose text ")).toBe("loose text");
+    expect(extractAnswerText(new Map([["m1", { text: "  " }]]), "")).toBeUndefined();
+  });
+
   it("explicitly marks unsupported runtimes and old CLI versions unavailable", async () => {
-    const antigravity = {
-      id: "antigravity",
+    const pi = {
+      id: "pi",
       refusedSessionOptions: {},
     } as unknown as Runtime;
-    const unsupported = await isolatedPanelCapability(antigravity, executableInstall("1.9.0"));
+    const unsupported = await isolatedPanelCapability(pi, executableInstall("1.9.0"));
     expect(unsupported.isolated_panel).toBeUndefined();
     expect(unsupported.isolated_panel_reason).toContain("no verified zero-tool ephemeral session channel");
 
@@ -159,7 +191,7 @@ describe("isolated panel version and readback verification", () => {
             let disposed = false;
             return {
               records: () => [
-                rawFrame("system/init", { type: "system", subtype: "init", tools: [], mcp_servers: [] }),
+                rawFrame("system/init", { type: "system", subtype: "init", tools: ["StructuredOutput"], mcp_servers: [] }),
               ],
               nativeSessionFile: async () => null,
               model: () => ({ value: "claude-opus-5-5" }),

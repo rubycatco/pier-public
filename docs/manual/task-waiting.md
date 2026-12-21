@@ -18,7 +18,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 - `--for @handle` names who is asked. Without it, an answer is asked of whoever the Task already waited for (a person, or an agent that does not hold the Task), else of the owner; an approval always of the owner.
 - **Only the owner approves**, the person Pier serves, and only if they can see the Task: `--on approval --for @agent` is refused, and so is a Task whose Home leaves the owner out (ask in a Task they see). An admin agent can ask for an approval, never give one.
 - Only the one asked can answer; others, owners included, get `FORBIDDEN`. An approval is decided by the owner alone.
-- What an admin agent asks the server to do (`pier agents create|set`, `pier runners pause|resume`) the owner approves on the Task's page, which shows the values asked; once approved, the server does it and says so in the Task. Such a request replaces any other the Task waited for, like `block`: one per Task at a time. Publishing Docs (`pier doc publish`, see `pier manual docs`) works the same way, from the Task's own session.
+- What an admin agent asks the server to do (`pier agents create|set`, `pier runners pause|resume`) the owner approves on the Task's page, which shows the values asked; once approved, the server does it and says so in the Task. Such a request replaces any other the Task waited for, like `block`: one per Task at a time.
 
 ## One thing at a time
 
@@ -57,23 +57,28 @@ Add `--urgent "<what waiting costs, or by when>"` when the person must see a req
 
 ## Writing the reason
 
-Write questions and approvals so the reader can decide without opening another page.
+Let the reader decide on the card.
 
 1. Use the **first line** to name the decision, the main cost (effort, money or risk), how to reply and who will do what next. A push preview shows only the start.
 2. Give 2–4 short bullets covering the choices, what each buys or risks, what is outside the request and what happens if the reader declines or defers. Say when a cost is unknown.
 3. End with direct sources. Use a Doc section such as `D-12 §2「Scope」` (the number and heading in `pier doc show D-12 --outline`) or a Markdown link to the PR. Send longer background to `T-n` **before** blocking. Wait for its receipt, `Sent as T-n:5.`, before citing it. Never guess a message number, including in `pier task done`.
 
-For example, this asks for one approval and leaves a larger change for later.
+In `--reason`, quote only text safe to share with the Task and its Home. Start each quote with a message address or Doc section. Separate quotes with blank lines. Use `…` to omit words.
 
 ```
-pier task block T-9 --on approval --reason "May we spend 1–2 days fixing missing CI recovery alerts? Approve and I will open a Task.
+pier task block T-9 --on approval --reason "May I spend a day fixing CI alerts? Approve and I will open a Task.
 
-- Send one alert when a failed check passes again on the same commit.
-- Keep existing permissions and skip the GitHub App.
-- If you decline, we will keep checking reruns by hand.
+- Send one alert when a failed check passes on rerun.
+- If you decline, we will keep checking by hand.
 
-See D-12 §2 and T-9:5."
+> D-12 §2
+> Keep existing permissions.
+
+> T-9:5
+> We missed two reruns."
 ```
+
+Board → Decisions and All context check the wording and expand mismatches. **Ask a follow-up…** keeps the request open and shows replies here.
 
 ## While it waits
 

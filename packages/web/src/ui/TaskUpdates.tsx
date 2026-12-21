@@ -5,9 +5,9 @@ import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 import { groupedRemovals, groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { PrState } from "../messages/prEvents.ts";
-import type { ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
+import { releaseCount, type ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
-import { requestSettled, roughSpan, type Handoff, type HandoffEnd } from "../messages/handoff.ts";
+import { repeatsPinnedRequest, requestSettled, roughSpan, type Handoff, type HandoffEnd } from "../messages/handoff.ts";
 import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
@@ -104,7 +104,8 @@ export function ReleaseRow({
     if (expanded) anchor.current?.scrollIntoView({ block: "nearest" });
   }, [anchor, expanded]);
 
-  const count = release.total === "1" ? "1 PR" : `${release.total} PRs`;
+  const count = releaseCount(release);
+  const said = release.repo === undefined ? `Pier server released ${release.version}` : `Pier server saw ${release.repo} live at ${release.version}`;
   const titles = release.tasks.map((task) => task.title).filter((title) => title !== undefined);
   return (
     <li
@@ -117,7 +118,7 @@ export function ReleaseRow({
         <button
           type="button"
           aria-expanded={expanded}
-          aria-label={`Pier server released ${release.version} with ${count} at ${formatFullDateTime(message.created_at)}. ${expanded ? "Hide" : "Show"} Tasks.`}
+          aria-label={`${said} with ${count} at ${formatFullDateTime(message.created_at)}. ${expanded ? "Hide" : "Show"} Tasks.`}
           onClick={toggle}
           className="@container flex min-h-6 min-w-0 max-w-[55rem] flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
         >
@@ -126,8 +127,17 @@ export function ReleaseRow({
           </span>
           {/* A phone keeps the mark, the build, the first title and the time: the count and the full list are a tap away. */}
           <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-            <span data-release-sender className="hidden font-medium @md:inline">Pier server release</span>
-            <span className="min-w-0 font-mono wrap-anywhere">{release.version}</span>
+            <span data-release-sender className="hidden font-medium @md:inline">{release.repo === undefined ? "Pier server release" : "Live"}</span>
+            {/* Another repository's name goes with its commit, so that it is seen under a run of rows and on a phone;
+                its environment, always the same one, only where there is room. */}
+            {release.repo === undefined ? (
+              <span className="min-w-0 font-mono wrap-anywhere">{release.version}</span>
+            ) : (
+              <span className="min-w-0 font-mono wrap-anywhere">
+                {release.repo} {release.version.split(" ")[0]}
+                <span className="hidden @md:inline"> {release.version.split(" ").slice(1).join(" ")}</span>
+              </span>
+            )}
             <span className="hidden whitespace-nowrap tabular-nums @md:inline">{count}</span>
             <ReleaseTitles titles={titles} expanded={expanded} />
             <span className="ml-auto whitespace-nowrap pl-1"><MessageTime at={message.created_at} /></span>
@@ -606,6 +616,20 @@ function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; r
   );
 }
 
+type PinnedRequest = { id: string; text: string } | undefined;
+export const SetPinnedRequest = createContext<((shown: PinnedRequest) => void) | undefined>(undefined);
+const PinnedRequestContext = createContext<PinnedRequest>(undefined);
+
+/** Each workroom pairs its own mounted request card and timeline, even beside another open Task. */
+export function TaskRequestScope({ children }: { readonly children: ReactNode }) {
+  const [shown, setShown] = useState<PinnedRequest>();
+  return (
+    <SetPinnedRequest value={setShown}>
+      <PinnedRequestContext value={shown}>{children}</PinnedRequestContext>
+    </SetPinnedRequest>
+  );
+}
+
 /** Only the live request above the conversation accepts input. These are its historical events. */
 export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRef, onResize }: {
   readonly wait: TaskWait;
@@ -616,6 +640,8 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
   readonly rowRef: RefObject<HTMLLIElement | null>;
   readonly onResize: () => void;
 }) {
+  const repeated = repeatsPinnedRequest(useContext(PinnedRequestContext), message.id, wait, handoff);
+  const folded = repeated && !expanded;
   const { kind, questions, transition } = wait;
   const request = handoff?.request;
   if (isReplyKind(kind) && request !== undefined) return <AnsweredAbove kind={kind} request={request} message={message} />;
@@ -631,7 +657,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
       <span className={kind === "approved" ? DONE_TEXT : kind === "declined" ? "text-red-700 dark:text-red-300" : kind === "discussed" ? DISCUSS_TEXT : ""}><WhoText text={wait.action} /></span>
     </>
   );
-  const showText = (!questions || expanded) && text !== "";
+  const showText = !folded && (!questions || expanded) && text !== "";
   // Waiting on something outside Pier is a note, not a handoff: it stays a plain row.
   const card = kind !== "external";
   const surface = isReplyKind(kind) ? HANDOFF_SURFACE[kind] : HANDOFF_SURFACE.request;
@@ -647,7 +673,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
     </>
   );
   const hasBody = (answers !== undefined && !(questions && expanded)) || showText || (questions !== undefined && expanded);
-  const outcome = isRequest && (reply !== undefined || handoff?.ended !== undefined || handoff?.open === true)
+  const outcome = !folded && isRequest && (reply !== undefined || handoff?.ended !== undefined || handoff?.open === true)
     ? <ExchangeOutcome askedAt={message.created_at} whom={wait.whom} handoff={handoff} rowRef={rowRef} onResize={onResize} />
     : null;
   return (
@@ -658,7 +684,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
       <div className="@container min-w-0 flex-1 wrap-anywhere">
         <div className="flex items-baseline gap-2 text-[13px] leading-5 @max-[18rem]:text-xs">
           <div className="flex min-w-0 flex-wrap items-baseline gap-x-1.5">
-            {questions ? (
+            {questions || repeated ? (
               <button
                 type="button"
                 aria-expanded={expanded}
@@ -670,7 +696,7 @@ export function TaskWaitUpdate({ wait, handoff, message, expanded, toggle, rowRe
               </button>
             ) : <span>{heading}</span>}
             {transition && (!questions || expanded) && !(isRequest && requestSettled(handoff)) && (
-              <span data-row-transition className="text-xs text-ink-500 dark:text-ink-300">
+              <span data-row-transition className={`text-xs text-ink-500 dark:text-ink-300 ${folded ? "@max-sm:sr-only" : ""}`}>
                 · <span className={transition.to === "waiting" ? "@max-md:sr-only" : "@max-[18rem]:sr-only"}>{transition.from} → </span>{transition.to}
               </span>
             )}

@@ -61,7 +61,7 @@ describeWeb("Later on what waits on you (T-687)", () => {
 
         await page.goto(`${server.url}/#/board`);
         // Signed in with decisions waiting, the Board opened on them (T-1186): its overview lists what is put off.
-        await page.getByRole("group", { name: "Board view" }).getByRole("button", { name: phone ? "All" : "Overview", exact: true }).click();
+        await page.getByRole("group", { name: "Board view" }).getByRole("button", { name: "Overview", exact: true }).click();
         const board = page.locator("#board-column-upcoming-list");
         await expect.poll(() => board.locator("[data-later-target]").count()).toBe(3);
         await shot("3-board");

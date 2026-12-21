@@ -8,6 +8,7 @@ import {
   channelActiveTasks,
   channelActiveThreads,
   channelVisibilityCopy,
+  formatChannelAttentionCounts,
   type ChannelWithAttention,
 } from "../channels/channelDetails.ts";
 import type { ThreadWorkingSummary } from "../messages/threadSignals.ts";
@@ -23,8 +24,11 @@ import {
 import {
   ChannelIcon,
   CHIP,
+  Disclosure,
+  GROUP_LABEL,
   Icon,
   LINK,
+  LIST_PANEL,
   OUTLINE_BUTTON,
   PinIcon,
   PRESSED_BUTTON,
@@ -34,6 +38,8 @@ import {
   UnreadBadge,
   Working,
 } from "./bits.tsx";
+import { ChannelAdvisors } from "./ChannelAdvisors.tsx";
+import { ChannelRepositories } from "./ChannelRepositories.tsx";
 import { ChannelGuideControl, ChannelJoinedRoster, ChannelRename, useChannelSettingsActions } from "./ChannelRoster.tsx";
 import {
   messageOf,
@@ -71,11 +77,7 @@ export interface ChannelDetailsPaneProps {
   onClose(): void;
 }
 
-/**
- * Right-hand floating overlay showing a channel's visibility and Home inheritance,
- * Guide Doc card, active discussion Threads, joined Agents (`Watching` / `On standby`)
- * and People, and the channel's active Tasks and Docs.
- */
+/** Keep the guide in reach and the channel's lists and settings one row each until opened. */
 export function ChannelDetailsPane({
   channel,
   conversationId,
@@ -163,7 +165,7 @@ export function ChannelDetailsPane({
       ariaLabel={`Details of ${channel}`}
       title="Details"
       subtitle={
-        <span className="inline-flex min-w-0 items-center gap-1 text-sm font-medium text-ink-500">
+        <span className="inline-flex min-w-0 flex-1 items-center gap-1 text-sm font-medium text-ink-500" title={channel}>
           <ChannelIcon kind={effectiveKind} className="size-3.5" />
           <span className="truncate">{channelName}</span>
         </span>
@@ -177,27 +179,19 @@ export function ChannelDetailsPane({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
-      <div
-        id={CHANNEL_DETAILS_ID}
-        className="min-h-0 flex-1 divide-y divide-ink-200 overflow-y-auto dark:divide-ink-800"
-      >
-        {/* Top: Channel name & visibility inheritance */}
-        <section className="px-4 py-3.5">
+      <div id={CHANNEL_DETAILS_ID} className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4">
+        <section>
           {renaming ? (
             <ChannelRename channelName={channelName} onDone={() => setRenaming(false)} />
           ) : (
             <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex min-w-0 items-center gap-1.5 text-[15px] font-semibold">
-                <ChannelIcon kind={effectiveKind} className="size-4 text-ink-400 dark:text-ink-500" />
-                <span className="truncate">{channelName}</span>
-              </span>
-              <span className={`${CHIP} ${TONE.neutral}`}>{visibility.label}</span>
+              <h3 className="text-sm font-semibold">{visibility.label} channel</h3>
               {channelId !== undefined && (
                 <span className="ml-auto flex shrink-0 items-center gap-1">
                   <button
                     type="button"
                     onClick={() => setRenaming(true)}
-                    className={`${QUIET_BUTTON} px-1.5 py-0.5 text-xs`}
+                    className={QUIET_BUTTON}
                   >
                     Rename
                   </button>
@@ -221,259 +215,247 @@ export function ChannelDetailsPane({
           <p className="mt-1.5 text-xs leading-relaxed text-ink-600 dark:text-ink-400">{visibility.note}</p>
         </section>
 
-        {/* Guide card */}
-        <section className="px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">Guide</h3>
-            {guide !== null && channelId !== undefined && (
+        <section>
+          <div className="flex items-center gap-2">
+            <h3 className="shrink-0 text-sm font-semibold">Guide</h3>
+            {guide !== null && (
+              <a data-pane-link href={hashForDoc(guide.doc)} title={guide.title} className="flex min-w-0 items-center gap-2">
+                <span className={REF}>{guide.doc}</span>
+                <span className={`truncate text-sm ${LINK}`}>{guide.title}</span>
+                <span className="shrink-0 text-xs text-ink-500 tabular-nums">v{guide.version}</span>
+              </a>
+            )}
+            {channelId !== undefined && (
               <button
                 type="button"
                 aria-expanded={editingGuide}
                 onClick={() => setEditingGuide((open) => !open)}
-                className={`${QUIET_BUTTON} -my-1 px-1.5 py-0.5 text-xs`}
+                className={`${QUIET_BUTTON} ml-auto shrink-0`}
               >
-                {editingGuide ? "Done" : "Change"}
+                {editingGuide ? "Done" : guide === null ? "Set guide" : "Change"}
               </button>
             )}
           </div>
-          {guide !== null && (
-            <a
-              data-pane-link
-              href={hashForDoc(guide.doc)}
-              className="mt-2 flex min-w-0 items-center gap-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2.5 shadow-2xs transition-colors hover:border-ink-300 hover:bg-ink-50 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700 dark:hover:bg-ink-800/50"
-            >
-              <span className={REF}>{guide.doc}</span>
-              <span className="min-w-0 flex-1 truncate text-sm font-medium">{guide.title}</span>
-              <span className="shrink-0 text-xs text-ink-400 tabular-nums">v{guide.version}</span>
-            </a>
-          )}
-          {channelId !== undefined && (guide === null || editingGuide) && (
+          {channelId !== undefined && editingGuide && (
             <div className="mt-2">
               <ChannelGuideControl channel={{ id: channelId, name: channelName }} guide={guide} actions={actions} />
+              <p className="mt-1.5 text-xs leading-relaxed text-ink-500 dark:text-ink-400">
+                Agents see the guide at the start of a session here and get updates on later turns.
+              </p>
             </div>
           )}
-          <p className="mt-1.5 text-xs leading-relaxed text-ink-500 dark:text-ink-400">
-            An agent's new session here is shown the guide, and later what changed in it.
-          </p>
         </section>
 
-        {/* Active & recent discussion Threads in #channel */}
-        <section aria-label="Threads" className="px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">
-              Threads{" "}
-              {activeThreads.items.length > 0 && (
-                <span className="font-normal tabular-nums">({activeThreads.items.length})</span>
-              )}
-            </h3>
-          </div>
-          {threadsLoading && listedThreads === undefined && activeThreads.items.length === 0 ? (
-            <p className="mt-1.5 text-xs text-ink-500">Loading…</p>
-          ) : threadsError !== null && listedThreads === undefined && activeThreads.items.length === 0 ? (
-            <p className="mt-1.5 text-xs text-ink-500">{messageOf(threadsError)}</p>
-          ) : activeThreads.items.length === 0 ? (
-            <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeThreads.emptyNote}</p>
-          ) : (
-            <>
-              <ul className="mt-2 space-y-1.5">
-                {shownThreads.map((item) => {
-                  const href = hashForTarget(threadTarget(channel, item.seq));
-                  const rowTone = item.unread?.mentioned === true
-                    ? "border-red-300/80 bg-red-50/45 hover:border-red-400 dark:border-red-800/70 dark:bg-red-950/25 dark:hover:border-red-700"
-                    : item.unread !== undefined
-                      ? "border-signal-200 bg-signal-50/40 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/20 dark:hover:border-signal-700"
-                      : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
-                  return (
-                    <li key={item.seq}>
-                      <a
-                        href={href}
-                        data-channel-thread-item={item.seq}
-                        onClick={
-                          onOpenThread === undefined
-                            ? undefined
-                            : (event) => {
-                                if (!isPlainLeftClick(event)) return;
-                                event.preventDefault();
-                                onOpenThread(item.seq, event.currentTarget);
-                              }
-                        }
-                        className={`block rounded-xl border px-3 py-2.5 pointer-coarse:min-h-11 transition-colors ${rowTone}`}
-                      >
-                        <div className="flex min-w-0 items-center gap-1.5">
-                          <Icon name="thread" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
-                          <span className="shrink-0 font-mono text-xs font-semibold text-ink-700 tabular-nums dark:text-ink-200">
-                            #{item.seq}
-                          </span>
-                          {item.senderLabel !== null && (
-                            <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400">
-                              {item.senderLabel}
-                            </span>
-                          )}
-                          {item.working !== undefined && <Working label={item.working.label} />}
-                          <span className="ml-auto shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
-                            {item.replyLabel}
-                          </span>
-                          <UnreadBadge unread={item.unread} />
-                        </div>
-                        {item.topic !== null && (
-                          <p className="mt-1 line-clamp-2 text-sm leading-snug font-medium break-words text-ink-900 dark:text-ink-100">
-                            {item.topic}
-                          </p>
-                        )}
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-              {hiddenThreadsCount > 0 && (
-                <button
-                  type="button"
-                  aria-expanded={showAllThreads}
-                  onClick={() => setShowAllThreads((open) => !open)}
-                  className={`${QUIET_BUTTON} mt-1.5 -ml-2 text-xs`}
-                >
-                  {showAllThreads ? "Show fewer threads" : `Show all ${activeThreads.items.length} threads`}
-                </button>
-              )}
-              {activeThreads.truncatedNote !== null && (
-                <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeThreads.truncatedNote}</p>
-              )}
-            </>
-          )}
-        </section>
-
-        {/* Joined: Watching agents, On standby agents, You */}
-        <section className="px-4 py-3.5">
-          <ChannelJoinedRoster
-            channelId={channelId}
-            channelName={channelName}
-            actions={actions}
-          />
-        </section>
-
-        {/* Active Tasks (Home = #channel) */}
-        <section className="px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">
-              Active Tasks{" "}
-              {activeTasks.items.length > 0 && (
-                <span className="font-normal tabular-nums">({activeTasks.items.length})</span>
-              )}
-            </h3>
-            <a
-              href={hashForChannelView(channelTarget, "board")}
-              onClick={(event) => {
-                if (!isPlainLeftClick(event)) return;
-                event.preventDefault();
-                boardView.update(boardViewForChannel(channel));
-                navigateHash(hashForChannelView(channelTarget, "board"), "push");
-              }}
-              className={`text-xs ${LINK}`}
+        <section>
+          <h3 className={`${GROUP_LABEL} mb-2`}>In this channel</h3>
+          <div className={LIST_PANEL}>
+            <Disclosure label="Members" detail={formatChannelAttentionCounts(channelInfo)}>
+              <ChannelJoinedRoster channelId={channelId} channelName={channelName} actions={actions} />
+            </Disclosure>
+            <Disclosure
+              label="Threads"
+              detail={listedThreads !== undefined && <>{activeThreads.items.length}{activeThreads.truncated && "+"}</>}
             >
-              Open in Board
-            </a>
-          </div>
-          {openTasksQuery.data === undefined ? (
-            <p className="mt-1.5 text-xs text-ink-500">
-              {openTasksQuery.error === null ? "Loading…" : messageOf(openTasksQuery.error)}
-            </p>
-          ) : activeTasks.items.length === 0 ? (
-            <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeTasks.emptyNote}</p>
-          ) : (
-            <>
-              <ul className="mt-2 space-y-2">
-                {activeTasks.items.map((item) => {
-                  const borderTone = item.waitsOnMe
-                    ? "border-amber-400 bg-amber-50/40 ring-1 ring-amber-400/30 hover:border-amber-500 dark:border-amber-500/70 dark:bg-amber-950/25 dark:ring-amber-500/30"
-                    : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
-                  return (
-                    <li key={item.task.id}>
-                      <a
-                        href={hashForChannelTask(channel, item.task.ref)}
-                        onClick={(event) => {
-                          if (!isPlainLeftClick(event)) return;
-                          event.preventDefault();
-                          onOpenTask(item.task.ref, event.currentTarget);
-                        }}
-                        className={`block rounded-xl border px-3 py-2.5 transition-colors ${borderTone}`}
-                      >
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <span className={REF}>{item.task.ref}</span>
-                          {item.working && <Working label={`An agent is working on ${item.task.ref}`} />}
-                          <span className={`${CHIP} ${TONE[item.tone]}`}>{item.statusText}</span>
-                          {item.task.assignee !== null && (
-                            <span className="ml-auto truncate text-xs text-ink-500"><Who handle={item.task.assignee} /></span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-              {activeTasks.truncatedNote !== null && (
-                <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeTasks.truncatedNote}</p>
+              {threadsLoading && listedThreads === undefined && activeThreads.items.length === 0 ? (
+                <p className="mt-1.5 text-xs text-ink-500">Loading…</p>
+              ) : threadsError !== null && listedThreads === undefined && activeThreads.items.length === 0 ? (
+                <p className="mt-1.5 text-xs text-ink-500">{messageOf(threadsError)}</p>
+              ) : activeThreads.items.length === 0 ? (
+                <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeThreads.emptyNote}</p>
+              ) : (
+                <>
+                  <ul className="space-y-1.5">
+                    {shownThreads.map((item) => {
+                      const href = hashForTarget(threadTarget(channel, item.seq));
+                      const rowTone = item.unread?.mentioned === true
+                        ? "border-red-300/80 bg-red-50/45 hover:border-red-400 dark:border-red-800/70 dark:bg-red-950/25 dark:hover:border-red-700"
+                        : item.unread !== undefined
+                          ? "border-signal-200 bg-signal-50/40 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/20 dark:hover:border-signal-700"
+                          : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
+                      return (
+                        <li key={item.seq}>
+                          <a
+                            href={href}
+                            data-channel-thread-item={item.seq}
+                            onClick={
+                              onOpenThread === undefined
+                                ? undefined
+                                : (event) => {
+                                    if (!isPlainLeftClick(event)) return;
+                                    event.preventDefault();
+                                    onOpenThread(item.seq, event.currentTarget);
+                                  }
+                            }
+                            className={`block rounded-xl border px-3 py-2.5 pointer-coarse:min-h-11 transition-colors ${rowTone}`}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              <Icon name="thread" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
+                              <span className="shrink-0 font-mono text-xs font-semibold text-ink-700 tabular-nums dark:text-ink-200">
+                                #{item.seq}
+                              </span>
+                              {item.senderLabel !== null && (
+                                <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400">
+                                  {item.senderLabel}
+                                </span>
+                              )}
+                              {item.working !== undefined && <Working label={item.working.label} />}
+                              <span className="ml-auto shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">
+                                {item.replyLabel}
+                              </span>
+                              <UnreadBadge unread={item.unread} />
+                            </div>
+                            {item.topic !== null && (
+                              <p className="mt-1 line-clamp-2 text-sm leading-snug font-medium break-words text-ink-900 dark:text-ink-100">
+                                {item.topic}
+                              </p>
+                            )}
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {hiddenThreadsCount > 0 && (
+                    <button
+                      type="button"
+                      aria-expanded={showAllThreads}
+                      onClick={() => setShowAllThreads((open) => !open)}
+                      className={`${QUIET_BUTTON} mt-1.5 -ml-2`}
+                    >
+                      {showAllThreads ? "Show fewer threads" : `Show all ${activeThreads.items.length} threads`}
+                    </button>
+                  )}
+                  {activeThreads.truncatedNote !== null && (
+                    <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeThreads.truncatedNote}</p>
+                  )}
+                </>
               )}
-            </>
-          )}
+            </Disclosure>
+            <Disclosure
+              label="Active Tasks"
+              detail={openTasksQuery.data !== undefined && <>{activeTasks.items.length}{activeTasks.truncated && "+"}</>}
+            >
+              <a
+                href={hashForChannelView(channelTarget, "board")}
+                onClick={(event) => {
+                  if (!isPlainLeftClick(event)) return;
+                  event.preventDefault();
+                  boardView.update(boardViewForChannel(channel));
+                  navigateHash(hashForChannelView(channelTarget, "board"), "push");
+                }}
+                className={`text-xs ${LINK}`}
+              >
+                Open in Board
+              </a>
+              {openTasksQuery.data === undefined ? (
+                <p className="mt-1.5 text-xs text-ink-500">
+                  {openTasksQuery.error === null ? "Loading…" : messageOf(openTasksQuery.error)}
+                </p>
+              ) : activeTasks.items.length === 0 ? (
+                <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeTasks.emptyNote}</p>
+              ) : (
+                <>
+                  <ul className="mt-2 space-y-2">
+                    {activeTasks.items.map((item) => {
+                      const borderTone = item.waitsOnMe
+                        ? "border-amber-400 bg-amber-50/40 ring-1 ring-amber-400/30 hover:border-amber-500 dark:border-amber-500/70 dark:bg-amber-950/25 dark:ring-amber-500/30"
+                        : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
+                      return (
+                        <li key={item.task.id}>
+                          <a
+                            href={hashForChannelTask(channel, item.task.ref)}
+                            onClick={(event) => {
+                              if (!isPlainLeftClick(event)) return;
+                              event.preventDefault();
+                              onOpenTask(item.task.ref, event.currentTarget);
+                            }}
+                            className={`block rounded-xl border px-3 py-2.5 transition-colors ${borderTone}`}
+                          >
+                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                              <span className={REF}>{item.task.ref}</span>
+                              {item.working && <Working label={`An agent is working on ${item.task.ref}`} />}
+                              <span className={`${CHIP} ${TONE[item.tone]}`}>{item.statusText}</span>
+                              {item.task.assignee !== null && (
+                                <span className="ml-auto truncate text-xs text-ink-500"><Who handle={item.task.assignee} /></span>
+                              )}
+                            </div>
+                            <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {activeTasks.truncatedNote !== null && (
+                    <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeTasks.truncatedNote}</p>
+                  )}
+                </>
+              )}
+            </Disclosure>
+            <Disclosure
+              label="Docs"
+              detail={docsQuery.data !== undefined && <>{activeDocs.items.length}{activeDocs.truncated && "+"}</>}
+            >
+              <a href={hashForChannelView(channelTarget, "docs")} className={`text-xs ${LINK}`}>
+                All Docs
+              </a>
+              {docsQuery.data === undefined ? (
+                <p className="mt-1.5 text-xs text-ink-500">
+                  {docsQuery.error === null ? "Loading…" : messageOf(docsQuery.error)}
+                </p>
+              ) : activeDocs.items.length === 0 ? (
+                <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeDocs.emptyNote}</p>
+              ) : (
+                <>
+                  <ul className="mt-2 space-y-1">
+                    {activeDocs.items.map((doc) => {
+                      const news = inboxByTarget.get(doc.ref);
+                      return (
+                        <li key={doc.id}>
+                          <a
+                            data-pane-link
+                            href={hashForDoc(doc.ref)}
+                            className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-ink-100 dark:hover:bg-ink-800/60"
+                          >
+                            <span className={REF}>{doc.ref}</span>
+                            <span className="min-w-0 flex-1 truncate text-sm font-medium">{doc.title}</span>
+                            {doc.ref === guide?.doc && (
+                              <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>guide</span>
+                            )}
+                            <span className={`${CHIP} shrink-0 ${DOC_STATUS_TONE[doc.status]}`}>{doc.status}</span>
+                            <span className="shrink-0 text-xs text-ink-400 tabular-nums">v{doc.version}</span>
+                            <UnreadBadge
+                              unread={
+                                news === undefined
+                                  ? undefined
+                                  : { count: news.unread, capped: news.unread_capped, mentioned: news.mentioned }
+                              }
+                            />
+                          </a>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                  {activeDocs.truncatedNote !== null && (
+                    <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeDocs.truncatedNote}</p>
+                  )}
+                </>
+              )}
+            </Disclosure>
+          </div>
         </section>
 
-        {/* Docs (Home = #channel) */}
-        <section className="px-4 py-3.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <h3 className="text-[13px] font-semibold text-ink-800 dark:text-ink-200">
-              Docs{" "}
-              {activeDocs.items.length > 0 && (
-                <span className="font-normal tabular-nums">({activeDocs.items.length})</span>
+        {(channelInfo?.advisors !== undefined || channelInfo?.github_repos !== undefined) && (
+          <section>
+            <h3 className={`${GROUP_LABEL} mb-2`}>Settings</h3>
+            <div className={LIST_PANEL}>
+              {channelInfo.advisors !== undefined && (
+                <ChannelAdvisors key={channelInfo.id} channelId={channelInfo.id} advisors={channelInfo.advisors} />
               )}
-            </h3>
-            <a href={hashForChannelView(channelTarget, "docs")} className={`text-xs ${LINK}`}>
-              All Docs
-            </a>
-          </div>
-          {docsQuery.data === undefined ? (
-            <p className="mt-1.5 text-xs text-ink-500">
-              {docsQuery.error === null ? "Loading…" : messageOf(docsQuery.error)}
-            </p>
-          ) : activeDocs.items.length === 0 ? (
-            <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeDocs.emptyNote}</p>
-          ) : (
-            <>
-              <ul className="mt-2 space-y-1">
-                {activeDocs.items.map((doc) => {
-                  const news = inboxByTarget.get(doc.ref);
-                  return (
-                    <li key={doc.id}>
-                      <a
-                        data-pane-link
-                        href={hashForDoc(doc.ref)}
-                        className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 transition-colors hover:bg-ink-100 dark:hover:bg-ink-800/60"
-                      >
-                        <span className={REF}>{doc.ref}</span>
-                        <span className="min-w-0 flex-1 truncate text-sm font-medium">{doc.title}</span>
-                        {doc.ref === guide?.doc && (
-                          <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>guide</span>
-                        )}
-                        <span className={`${CHIP} shrink-0 ${DOC_STATUS_TONE[doc.status]}`}>{doc.status}</span>
-                        <span className="shrink-0 text-xs text-ink-400 tabular-nums">v{doc.version}</span>
-                        <UnreadBadge
-                          unread={
-                            news === undefined
-                              ? undefined
-                              : { count: news.unread, capped: news.unread_capped, mentioned: news.mentioned }
-                          }
-                        />
-                      </a>
-                    </li>
-                  );
-                })}
-              </ul>
-              {activeDocs.truncatedNote !== null && (
-                <p className="mt-2 text-xs text-ink-500 dark:text-ink-400">{activeDocs.truncatedNote}</p>
+              {channelInfo.github_repos !== undefined && (
+                <ChannelRepositories key={channelInfo.id} channelId={channelInfo.id} repos={channelInfo.github_repos} />
               )}
-            </>
-          )}
-        </section>
+            </div>
+          </section>
+        )}
       </div>
     </SidePane>
   );

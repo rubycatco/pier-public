@@ -25,10 +25,16 @@ import { eq, inArray } from "drizzle-orm";
 
 import {
   pullRequestLinks,
+  RELEASE_WATCH_FEATURE,
+  REPO_PULLS_FEATURE,
   TASK_PR_WATCH_FEATURE,
   TASK_PRS_FEATURE,
   TASK_TRANSITIONS,
   taskRef,
+  type ReleaseWatchFrame,
+  type ReleaseWatchRequestFrame,
+  type RepoPullsFrame,
+  type RepoPullsRequestFrame,
   type ServerFrame,
   type TaskMergedPrDto,
   type TaskPrsFrame,
@@ -74,17 +80,27 @@ export interface TaskPrs {
   watch(runnerId: string, request: Omit<TaskPrWatchRequestFrame, "type" | "request_id">): Promise<TaskPrWatchFrame>;
   /** Whether the runner's daemon is connected and answers `watch`. */
   canWatch(runnerId: string): boolean;
+  /** Asks the runner's daemon what is live of other repositories (T-1305, releaseWatch.ts). Rejects as `ask` does. */
+  watchReleases?(runnerId: string, request: Omit<ReleaseWatchRequestFrame, "type" | "request_id">): Promise<ReleaseWatchFrame>;
+  /** The connected daemons that answer `watchReleases`, in a stable order. */
+  releaseWatchers?(): string[];
+  /** Asks the runner's daemon which pull requests were closed in followed repositories (T-1344, repoPulls.ts). */
+  readRepoPulls?(runnerId: string, request: Omit<RepoPullsRequestFrame, "type" | "request_id">): Promise<RepoPullsFrame>;
+  /** The connected daemons that answer `readRepoPulls`, in a stable order. */
+  repoPullsReaders?(): string[];
   /** A daemon's `runner:ready`: what it can be asked. */
   ready(runnerId: string, features: readonly string[] | undefined): void;
-  /** A daemon's `task:prs` or `task:pr_watch`. */
-  answered(runnerId: string, frame: TaskPrsFrame | TaskPrWatchFrame): void;
+  /** A daemon's `task:prs`, `task:pr_watch`, `release:watch` or `repo:pulls`. */
+  answered(runnerId: string, frame: Answered): void;
   disconnected(runnerId: string): void;
 }
 
+type Answered = TaskPrsFrame | TaskPrWatchFrame | ReleaseWatchFrame | RepoPullsFrame;
+
 interface Waiting {
   readonly runnerId: string;
-  readonly type: (TaskPrsFrame | TaskPrWatchFrame)["type"];
-  readonly resolve: (frame: TaskPrsFrame | TaskPrWatchFrame) => void;
+  readonly type: Answered["type"];
+  readonly resolve: (frame: Answered) => void;
   readonly reject: (error: Error) => void;
 }
 
@@ -107,8 +123,10 @@ export function createTaskPrs({
   const waiting = new Map<string, Waiting>();
   const able = new Set<string>();
   const watching = new Set<string>();
+  const releasing = new Set<string>();
+  const pulling = new Set<string>();
 
-  async function request<F extends TaskPrsFrame | TaskPrWatchFrame>(
+  async function request<F extends Answered>(
     runnerId: string,
     type: F["type"],
     frame: (requestId: string) => ServerFrame,
@@ -116,7 +134,7 @@ export function createTaskPrs({
   ): Promise<F> {
     const requestId = randomUUID();
     const answer = new Promise<F>((resolve, reject) => {
-      waiting.set(requestId, { runnerId, type, resolve: resolve as (frame: TaskPrsFrame | TaskPrWatchFrame) => void, reject });
+      waiting.set(requestId, { runnerId, type, resolve: resolve as (frame: Answered) => void, reject });
     });
     const timer = setTimeout(() => waiting.get(requestId)?.reject(new Error("its daemon did not answer in time")), wait);
     try {
@@ -135,11 +153,21 @@ export function createTaskPrs({
     watch: (runnerId, asked) =>
       request<TaskPrWatchFrame>(runnerId, "task:pr_watch", (requestId) => ({ type: "task:pr_watch_request", request_id: requestId, ...asked }), watchTimeoutMs),
     canWatch: (runnerId) => isRunnerOnline(runnerId) && watching.has(runnerId),
+    watchReleases: (runnerId, asked) =>
+      request<ReleaseWatchFrame>(runnerId, "release:watch", (requestId) => ({ type: "release:watch_request", request_id: requestId, ...asked }), watchTimeoutMs),
+    releaseWatchers: () => [...releasing].filter((runnerId) => isRunnerOnline(runnerId)).toSorted(),
+    readRepoPulls: (runnerId, asked) =>
+      request<RepoPullsFrame>(runnerId, "repo:pulls", (requestId) => ({ type: "repo:pulls_request", request_id: requestId, ...asked }), watchTimeoutMs),
+    repoPullsReaders: () => [...pulling].filter((runnerId) => isRunnerOnline(runnerId)).toSorted(),
     ready(runnerId, features) {
       if (features?.includes(TASK_PRS_FEATURE) === true) able.add(runnerId);
       else able.delete(runnerId);
       if (features?.includes(TASK_PR_WATCH_FEATURE) === true) watching.add(runnerId);
       else watching.delete(runnerId);
+      if (features?.includes(RELEASE_WATCH_FEATURE) === true) releasing.add(runnerId);
+      else releasing.delete(runnerId);
+      if (features?.includes(REPO_PULLS_FEATURE) === true) pulling.add(runnerId);
+      else pulling.delete(runnerId);
     },
     answered(runnerId, frame) {
       const asked = waiting.get(frame.request_id);
@@ -149,6 +177,8 @@ export function createTaskPrs({
     disconnected(runnerId) {
       able.delete(runnerId);
       watching.delete(runnerId);
+      releasing.delete(runnerId);
+      pulling.delete(runnerId);
       for (const asked of waiting.values()) {
         if (asked.runnerId === runnerId) asked.reject(new Error("its daemon disconnected before it answered"));
       }
@@ -246,14 +276,21 @@ export async function checkPrsBeforeDone(
  * What a Task keeps of its merged pull requests: those it had, with those found now, once each by repository
  * (in any case) and number. A reading that found fewer, such as after its worktree was removed, takes none away.
  */
-export function withMerged(had: readonly TaskMergedPrDto[], found: readonly TaskMergedPrDto[]): TaskMergedPrDto[] {
-  const all = new Map<string, TaskMergedPrDto>();
-  for (const { repo, number, url, merge_commit } of [...had, ...found]) {
+export function withMerged(had: readonly RecordedMergedPr[], found: readonly TaskMergedPrDto[], recordedAt?: string): RecordedMergedPr[] {
+  const all = new Map<string, RecordedMergedPr>();
+  const at = recordedAt === undefined ? {} : { recorded_at: recordedAt };
+  for (const { repo, number, url, merge_commit, recorded_at } of [...had, ...found.map((pr) => ({ ...pr, ...at }))]) {
     const key = `${repo.toLowerCase()}#${number}`;
-    if (!all.has(key)) all.set(key, { repo, number, url, merge_commit });
+    if (!all.has(key)) all.set(key, { repo, number, url, merge_commit, ...(recorded_at === undefined ? {} : { recorded_at }) });
   }
   return [...all.values()].toSorted((a, b) => a.repo.localeCompare(b.repo) || a.number - b.number);
 }
+
+/**
+ * A merged pull request as a Task keeps it: with when it was recorded, which those recorded before T-1305 lack. A
+ * deployment says only of those recorded before it went live that they went live with it (releaseWatch.ts).
+ */
+export type RecordedMergedPr = TaskMergedPrDto & { readonly recorded_at?: string | undefined };
 
 /** A merged pull request as the record of a change names it: `rubycatco/pier#117 (18c5417)`. */
 export const describeMerged = (pr: TaskMergedPrDto): string => `${pr.repo}#${pr.number} (${pr.merge_commit.slice(0, 7)})`;

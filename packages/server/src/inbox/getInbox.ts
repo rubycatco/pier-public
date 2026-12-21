@@ -20,10 +20,12 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, docComments, docs, messages, readStates, tasks } from "../db/schema.ts";
+import { reviewForWeb } from "../docs/review.ts";
 import { isByServer, notWrittenBy } from "../messages/byServer.ts";
 import { waitingRequests } from "./requests.ts";
 import {
   convLastReadSql,
+  discussionUnreadSql,
   docRead,
   inboxConversationSql,
   isInboxMessageUnreadSql,
@@ -81,15 +83,17 @@ export function parseActivityCursor(text: string): ActivityCursor | undefined {
   return { at, id: id.toLowerCase() };
 }
 
-function buildInboxLastMessage(row: {
+function buildInboxLastMessage(web: boolean | undefined, row: {
   readonly latestSenderHandle: string | null;
   readonly latestMessageKind: MessageKind | null;
   readonly latestMessageContent: string | null;
   readonly latestMessageMetadata: Record<string, unknown> | null;
 }): InboxLastMessage | undefined {
+  const review = web && row.latestMessageKind === "chat" && row.latestMessageContent !== null
+    ? reviewForWeb(row.latestMessageContent, row.latestMessageMetadata?.doc_review) : undefined;
   const previewText =
     row.latestMessageContent !== null
-      ? summarizeThreadTopic(row.latestMessageContent, MAX_LAST_MESSAGE_CHARS)
+      ? summarizeThreadTopic(row.latestMessageContent.slice(0, review?.end), MAX_LAST_MESSAGE_CHARS)
       : undefined;
   if (previewText === undefined || row.latestSenderHandle === null || row.latestMessageKind === null) {
     return undefined;
@@ -107,11 +111,11 @@ function buildInboxLastMessage(row: {
 /** `needs_me` and the message it stands for, from the newest unread message that needs the reader (`needingMessageSql`). */
 function needsMeOf(row: NeedingMessageRow | null): Pick<InboxEntry, "needs_me" | "needs_me_message"> {
   if (row === null) return { needs_me: false };
-  const message = buildInboxLastMessage({
+  const message = buildInboxLastMessage(row.review != null, {
     latestSenderHandle: row.sender_handle,
     latestMessageKind: row.kind as MessageKind,
     latestMessageContent: row.content,
-    latestMessageMetadata: row.by_server ? { by_server: true } : {},
+    latestMessageMetadata: { by_server: row.by_server, doc_review: row.review },
   });
   const needsMeMessage: InboxNeedsMeMessage | undefined =
     message === undefined ? undefined : { ...message, seq: row.seq, created_at: row.at };
@@ -452,7 +456,7 @@ async function getActivityPage(
   const entries: InboxEntry[] = pageRows.map((row) => {
     const topic =
       row.kind === "thread" && row.parentContent !== null ? summarizeThreadTopic(row.parentContent) : undefined;
-    const lastMessage = buildInboxLastMessage(row);
+    const lastMessage = buildInboxLastMessage(actor.webSession, row);
     const task =
       row.kind === "task" && row.taskTitle !== null && row.taskStatus !== null
         ? {
@@ -608,6 +612,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
   }
 
   const includeDocSummary = options.kind === "doc";
+  const discussion = includeDocSummary && actor.webSession ? discussionUnreadSql(isUnread) : undefined;
   const selectUnreadRows = (extraWhere: SQL | undefined, rowLimit: number) =>
     db
       .select({
@@ -625,6 +630,12 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
         mentioned: sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread} AND ${actor.id} = ANY(${messages.mentions}))`,
         needingMessage: needingMessageSql(actor),
         taskReports: unreadTaskReportsSql(actor),
+        discussionUnread: discussion
+          ? sql<number>`(SELECT count(*)::int FROM (SELECT 1 FROM ${messages} WHERE ${discussion} LIMIT ${UNREAD_DISPLAY_CAP + 1}) AS counted)`
+          : sql<number>`0`,
+        discussionMentioned: discussion
+          ? sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${discussion} AND ${actor.id} = ANY(${messages.mentions}))`
+          : sql<boolean>`false`,
         docCommentForMe: includeDocSummary
           ? sql<boolean>`EXISTS (SELECT 1 FROM ${messages} WHERE ${needsMe} AND ${messages.metadata} ? 'doc_review')`
           : sql<boolean>`false`,
@@ -744,7 +755,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
   return {
     entries: allRows.map((row) => {
       const topic = row.kind === "thread" && row.parentContent !== null ? summarizeThreadTopic(row.parentContent) : undefined;
-      const lastMessage = buildInboxLastMessage(row);
+      const lastMessage = buildInboxLastMessage(actor.webSession, row);
       const doc =
         includeDocSummary &&
         row.kind === "doc" &&
@@ -757,6 +768,11 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
               version: row.docVersion,
               open_comments: row.docOpenComments,
               needs_me: row.docCommentForMe,
+              ...(row.discussionUnread > 0 ? { discussion: {
+                unread: Math.min(row.discussionUnread, UNREAD_DISPLAY_CAP),
+                unread_capped: row.discussionUnread > UNREAD_DISPLAY_CAP,
+                mentioned: row.discussionMentioned,
+              } } : {}),
             }
           : undefined;
       return {

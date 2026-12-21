@@ -79,7 +79,7 @@ export interface TaskUpdatedEvent {
 }
 
 /**
- * A Doc was made or changed, or its comments or publication were: `GET /api/docs` and the Doc's own requests
+ * A Doc was made or changed, or its comments were: `GET /api/docs` and the Doc's own requests
  * have the details. With `doc_ref`, only that Doc changed, and only connections whose actor may see it are told
  * (T-700): the page asks again for its lists and for that Doc's own requests. Without it, any Doc may have changed
  * (an actor's pins, who is in a channel), and the page asks again for every Doc it shows.
@@ -136,3 +136,55 @@ export type WebServerFrame =
   | TraceRecordedEvent
   | PingFrame
   | PongFrame;
+
+// --- Why the page reads ---
+
+/** What starts a read on its own (T-1351): see `FETCH_CAUSES`. */
+const FIRST_CAUSES = [
+  // A server event: `task:updated`, `conv:updated`, `conv:receipts`, `channel:renamed`, `run:status`, `doc:updated`,
+  // `actors:updated`, `channels:updated`, `inbox:updated`, `trace:new`.
+  "task",
+  "conv",
+  "receipts",
+  "renamed",
+  "run",
+  "doc",
+  "actors",
+  "channels",
+  "inbox",
+  "trace",
+  // Everything again: the socket said `ready`; the page came back and the socket answered; who is signed in was
+  // confirmed after an outage.
+  "ready",
+  "resume",
+  "verified",
+  // The query library's own: the browser came back online; the page came into view.
+  "reconnect",
+  "focus",
+  // A timer of the page's own.
+  "poll",
+] as const;
+
+/** A cause that starts reads on its own, rather than naming how reads asked for together were made. */
+export type FirstFetchCause = (typeof FIRST_CAUSES)[number];
+
+/**
+ * Why the web page asks the HTTP API again (T-1351). A GET the page makes because of one of these sends its name in
+ * `FETCH_CAUSE_HEADER`, and the server writes it on that request's log line when the request was slow, so the slow
+ * reads can be put down to what started them. Fixed names only, never a target or a query: a read the page cannot put
+ * down to exactly one of them (opening a page, a button, a retry) sends none, and the server drops a name not listed.
+ *
+ * `batch`: one fetch asked for by more than one cause together. A query asked for while a fetch of it is on its way is
+ * fetched once more after that fetch settles: `followup.<cause>` when everything that asked meanwhile had that one
+ * cause, `followup` when the askers had several causes or one not known.
+ */
+export const FETCH_CAUSES: readonly FetchCause[] = /* @__PURE__ */ listFetchCauses();
+
+/** Built by a call marked pure, so that the web bundle, which reads none of the list, leaves it out (T-1351). */
+function listFetchCauses(): readonly FetchCause[] {
+  return [...FIRST_CAUSES, "batch", "followup", ...FIRST_CAUSES.map((cause) => `followup.${cause}` as const)];
+}
+
+export type FetchCause = FirstFetchCause | "batch" | "followup" | `followup.${FirstFetchCause}`;
+
+export const FETCH_CAUSE_HEADER = "x-pier-cause";

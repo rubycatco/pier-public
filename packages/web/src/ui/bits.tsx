@@ -101,10 +101,10 @@ export function UnreadBadge({ unread, className = "", sidebar = false, unit }: {
 /** What waits on the reader on Board or Docs: a count, or a quiet dot for passive unread activity. */
 export function ActionBadge({
   indicator,
-  suffix,
+  label,
 }: {
   readonly indicator: SidebarActionIndicator | undefined;
-  readonly suffix?: "for you";
+  readonly label?: string;
 }) {
   if (indicator === undefined || indicator.kind === "none") return null;
   if (indicator.kind === "dot") {
@@ -114,15 +114,17 @@ export function ActionBadge({
       </span>
     );
   }
+  const amount = `${indicator.count}${indicator.capped ? " or more" : ""}`;
+  const description = label ? `${label}, ${amount}` : `${amount} ${indicator.count === 1 ? "item needs" : "items need"} your attention`;
   return (
     <span
-      className={`action-badge inline-flex shrink-0 items-center gap-1 rounded-md bg-signal-50 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-signal-800 dark:bg-signal-950 dark:text-signal-100 ${suffix ? "ml-auto" : ""}`}
+      className={`action-badge inline-flex shrink-0 items-center gap-1 rounded-md bg-signal-50 px-1.5 py-0.5 text-xs font-semibold tabular-nums text-signal-800 dark:bg-signal-950 dark:text-signal-100 ${label ? "ml-auto" : ""}`}
     >
-      <span aria-label={`${indicator.count}${indicator.capped ? " or more" : ""} ${indicator.count === 1 ? "item needs" : "items need"} your attention`}>
+      {label && <span aria-hidden="true">{label}</span>}
+      <span aria-label={description}>
         {indicator.count}
         {indicator.capped ? "+" : ""}
       </span>
-      {suffix && <span aria-hidden="true">{suffix}</span>}
     </span>
   );
 }
@@ -228,6 +230,8 @@ export function Fact({ name, children }: { readonly name: ReactNode; readonly ch
 /** A square button with only an icon; give it an aria-label. */
 export const ICON_BUTTON =
   "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+/** A square icon button whose pressed state follows `aria-pressed`. */
+export const ICON_TOGGLE_BUTTON = `${ICON_BUTTON} aria-pressed:bg-ink-100 dark:aria-pressed:bg-ink-700`;
 /** Tighter icon button inside inputs, quote cards, or inline message toolbars. */
 export const ICON_BUTTON_SM =
   "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
@@ -309,6 +313,26 @@ export const HEADER =
 export const LIST_PANEL =
   "divide-y divide-ink-200/75 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-2xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70";
 
+/** A full row in a list that expands in place. The browser keeps the contents mounted when closed. */
+export function Disclosure({ label, detail, children }: {
+  readonly label: string;
+  readonly detail?: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <section aria-label={label}>
+      <details className="group/disclosure">
+        <summary className="flex min-h-11 list-none items-center gap-2 px-3 py-2 text-sm font-medium select-none hover:bg-ink-50 focus-visible:-outline-offset-2 dark:hover:bg-ink-800 [&::-webkit-details-marker]:hidden">
+          <Icon name="next" className="size-3.5 text-ink-500 group-open/disclosure:rotate-90" />
+          <span>{label}</span>
+          <span className="ml-auto min-w-0 text-right text-xs font-normal text-ink-600 tabular-nums dark:text-ink-400">{detail}</span>
+        </summary>
+        <div className="px-3 pb-3">{children}</div>
+      </details>
+    </section>
+  );
+}
+
 export const PAGE_TITLE =
   "page-title font-sans text-[17px] leading-tight font-semibold tracking-[-0.01em] max-[360px]:text-[15px] sm:text-lg";
 
@@ -325,48 +349,6 @@ export function segmentClass(active: boolean) {
       ? "bg-white text-ink-950 shadow-xs ring-1 ring-ink-300/60 dark:bg-ink-700 dark:text-white dark:ring-ink-600"
       : "text-ink-600 hover:bg-white/60 hover:text-ink-950 dark:text-ink-300 dark:hover:bg-ink-800 dark:hover:text-white"
   }`;
-}
-
-/** One of `PlaceLinks`. Leave `count` out at zero; its `label` says what it counts to a screen reader. */
-export interface PlaceLink {
-  readonly href: string;
-  readonly label: string;
-  readonly current: boolean;
-  readonly count?: { readonly value: number; readonly label: string } | undefined;
-}
-
-/**
- * A few places side by side in one 36px row, each link an equal share of it with its name always shown. The current
- * place is marked `aria-current="page"` and underlined. Give it only placement. A theme may draw over a link through
- * `[data-place-name]`, the name and its underline (`::after`). The row is 36 CSS pixels whatever the root font size,
- * so a theme can draw it taller in pixels without changing its place in the layout.
- */
-export function PlaceLinks({ label, links, className = "" }: {
-  readonly label: string;
-  readonly links: readonly PlaceLink[];
-  readonly className?: string;
-}) {
-  return (
-    <nav aria-label={label} className={`@container grid h-[36px] shrink-0 auto-cols-fr grid-flow-col px-1.5 ${className}`}>
-      {links.map((link) => (
-        <a
-          key={link.href}
-          href={link.href}
-          aria-current={link.current ? "page" : undefined}
-          aria-label={link.count === undefined ? undefined : `${link.label}, ${link.count.label}`}
-          className="group/place relative flex min-w-0 items-center justify-center text-[13px] font-medium text-ink-700 outline-none hover:text-signal-700 focus-visible:text-signal-700 aria-[current=page]:text-signal-700 @max-[14rem]:text-xs dark:text-ink-200 dark:hover:text-signal-300 dark:focus-visible:text-signal-300 dark:aria-[current=page]:text-signal-300"
-        >
-          <span
-            data-place-name=""
-            className="relative flex items-baseline gap-1 rounded-xs px-0.5 pt-px pb-0.5 leading-5 whitespace-nowrap outline-signal-500 group-focus-visible/place:outline-2 group-focus-visible/place:outline-offset-2 group-focus-visible/place:outline-solid group-aria-[current=page]/place:font-semibold group-aria-[current=page]/place:after:absolute group-aria-[current=page]/place:after:inset-x-0.5 group-aria-[current=page]/place:after:-bottom-px group-aria-[current=page]/place:after:h-0.5 group-aria-[current=page]/place:after:bg-current"
-          >
-            {link.label}
-            {link.count !== undefined && <span className="text-[11px] leading-4 tabular-nums">{link.count.value}</span>}
-          </span>
-        </a>
-      ))}
-    </nav>
-  );
 }
 
 /** Back to the list a screen came from; on a wide window the sidebar is that list, unless `always`. */
@@ -432,7 +414,7 @@ export function ChannelIcon({
 
 /**
  * A runtime's own product icon (`Claude Code`, `Codex`, `Antigravity`), switching standalone
- * light/dark assets via Tailwind's `prefers-color-scheme` `dark:` variant where a brand provides
+ * light/dark assets via Tailwind's `dark:` variant where a brand provides
  * them, and falling back to a neutral terminal mark for any runtime Pier does not know.
  */
 export function RuntimeIcon({

@@ -1,6 +1,6 @@
 /**
  * Pure slot occupancy, queue grouping, and per-agent current-work snapshots for
- * Manage → Computers and Agent details (T-76).
+ * Computers and Agent details (T-76).
  *
  * Slots belong to a `(computer, runtime)` pair: at most `1 + task_slots` Runs may
  * be at work (`starting` or `running`) at once per runtime on a computer, of which

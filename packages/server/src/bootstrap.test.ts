@@ -73,9 +73,9 @@ describe("bootstrapOwner", () => {
     await expect(empty.db.transaction((tx) => bootstrapOwner(tx, "another"))).rejects.toBeInstanceOf(AlreadyBootstrappedError);
     await expect(empty.db.transaction((tx) => bootstrapWorkspace(tx, options))).rejects.toBeInstanceOf(AlreadyBootstrappedError);
 
-    // The first computer is added as any other is (Manage, Add a computer), and the first agent then works on it.
+    // The first computer is added as any other is (Computers, Add a computer), and the first agent then works on it.
     await expect(empty.db.transaction((tx) => createAgent(tx, serverCommand, { handle: "keel", runtime: "claude" }))).rejects.toThrow(
-      "There is no computer yet. Add one in the web page under Manage, Add a computer",
+      "There is no computer yet. Add one in the web page under Computers, Add a computer",
     );
     const started = await api.call<PairingStartResponse>(undefined, "POST", "/pair/start", { body: { machine: "marlow-air" } });
     const approved = await api.call(result.owner.token, "POST", `/api/pairings/${encodeURIComponent(started.body.code)}/approve`, {

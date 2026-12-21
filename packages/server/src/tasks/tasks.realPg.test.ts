@@ -41,6 +41,34 @@ const make = async (title: string) => (await api.createTask(workspace.owner, { t
 const ROUNDS = 15;
 
 describe("two requests at the same moment", () => {
+  it("replays a concurrent create by the same actor without a second workroom, brief or projection", async () => {
+    const { owner, agent, channelName } = workspace;
+    const channel = `#${channelName}`;
+    const key = randomUUID();
+    const root = (await api.send(owner, channel, { content: "Review this", idempotency_key: key })).body.message;
+    const body = {
+      title: "Check it", assignee: agent.handle, brief: "Check both builds.", idempotency_key: key,
+      from_message: { target: channel, seq: root.conv_seq },
+    };
+    const changed: string[] = [];
+    const said: string[] = [];
+    const client = apiClient(createApp({
+      db: database.db, isDraining: () => false,
+      onTaskChanged: ({ task }) => void changed.push(task.ref),
+      onMessageSent: (message) => void said.push(message.kind),
+    }));
+    const results = await Promise.all([client.createTask(owner, body), client.createTask(owner, body)]);
+    const first = results.find(({ status }) => status === 201)?.body.task;
+    if (!first) throw new Error("Neither attempt created the Task.");
+    expect(results.find(({ status }) => status === 200)?.body).toMatchObject({ replayed: true, task: { ref: first.ref } });
+    const edited = await client.createTask(owner, { ...body, title: "Changed on retry", assignee: "unknown" });
+    expect(edited.body).toMatchObject({ replayed: true, task: { ref: first.ref, title: body.title } });
+    expect(changed).toEqual([first.ref]);
+    expect(said).toEqual(["chat", "projection"]);
+    expect((await api.send(owner, first.ref, { content: "Another detail", idempotency_key: key })).status).toBe(201);
+    expect((await api.createTask(agent, { title: "Different creator", idempotency_key: key })).status).toBe(201);
+  });
+
   it("cannot make two Tasks wait for each other", async () => {
     for (let round = 0; round < ROUNDS; round += 1) {
       const [a, b] = [await make("a"), await make("b")];

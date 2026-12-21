@@ -32,7 +32,7 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1055: background processes that ended, and the end of one's log when asked; both live in background/backgroundProcesses.ts.
   // T-1229: passes isolated panel frames (`task:review_material_request`, `panel:start`, `panel:stop`) and `live_panel_run_ids` to panels/panelRunner.ts.
   // T-1258: follows the main checkouts kept from Runs, and checks a settled worktree's repository; the work lives in workspaces/mainCheckouts.ts.
-  "packages/daemon/src/daemon.ts": 954,
+  "packages/daemon/src/daemon.ts": 951,
   // T-217: the kimi and dsh runtimes, and DeepSeek Harness told to upload no session log.
   // T-586: counts an input's parts where the transcript writes it, before it is cut (runs/contextParts.ts).
   // T-603: a transcript's tool entry keeps the MCP server the runtime named.
@@ -66,11 +66,9 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1136: `obligations`, who owes whom a response; writing and settling them live in server/src/obligations/.
   // T-1229: `panels` and `panel_runs` tables and indexes; panel transactions and settlement live in server/src/panels/.
   // T-1259: the guide each delivery came with (`PendingDelivery.guides`); what it moves lives in server/src/docs/versionsShown.ts.
-  "packages/server/src/db/schema.ts": 1578,
-  // T-666: the hooks that draw ```mermaid blocks; drawing and checking them live in server/src/docs/publicDiagram.ts.
-  // T-702: the cases that draw a Doc reference; finding and resolving them live in server/src/docs/publicDocRefs.ts.
-  "packages/server/src/docs/publicMarkdown.ts": 1289,
-  "packages/server/src/docs/publicPreflight.ts": 956,
+  // T-1305: `release_announcements` keeps other repositories' deployments, so it gets an id and a build key of its own.
+  // T-1344: `conversations.github_repos`, the repositories a channel follows; reading and writing them live in server/src/tasks/repoPulls.ts.
+  "packages/server/src/db/schema.ts": 1590,
   // T-217: a Run is started only on the runtime its agent has now.
   // T-239: no Run starts for an agent archived since its need was found.
   // T-263: imports timing for reconcile passes and detaches work queued by HTTP requests.
@@ -91,7 +89,7 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1055: what is said of background processes moved to background.ts.
   // T-1174: `run:logs.context`; the reading's type lives in usage.ts.
   // T-1229: panel frame unions, `PrStatusDto.base_ref`, and `RuntimeCatalogDto.isolated_panel`; panel frames live in panels.ts.
-  "packages/shared/src/protocol/daemonFrames.ts": 831,
+  "packages/shared/src/protocol/daemonFrames.ts": 827,
   "packages/web/src/manage/manageView.ts": 842,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-410: `saved` among the places a phone's "More" menu holds.
@@ -106,7 +104,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1210: the Map went, so the cap came down.
   // T-1270: the masthead's line of facts moved to DocMastheadMeta.tsx, beside the new Changes view, so the cap came down.
   "packages/web/src/ui/DocPage.tsx": 1736,
-  "packages/web/src/ui/DocPublicPreview.tsx": 850,
   // T-217: an agent's Runtime choice in its edit form, and the note on what switching does.
   // T-212: a message menu's reference actions and their provider; the logic lives in References.tsx.
   "packages/web/src/ui/MessageList.tsx": 1979,

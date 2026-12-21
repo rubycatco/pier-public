@@ -8,7 +8,7 @@
 import { useInfiniteQuery } from "@tanstack/react-query";
 import { createContext, useContext, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import type { RefSourceDto } from "@pier/shared/protocol";
+import type { ConversationDto, MessageDto, RefSourceDto } from "@pier/shared/protocol";
 
 import type { RefsView } from "../api/client.ts";
 import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/messageRef.ts";
@@ -16,7 +16,7 @@ import { excerptPieces } from "../messages/refExcerpt.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
 import { ALERT, COUNT_BUTTON, Icon, LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
-import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
+import { messageOf, NewTaskContext, useDisplayTimeZone, useSession } from "./session.ts";
 
 /** How many rows one page lists. */
 export const REFS_PAGE_SIZE = 10;
@@ -328,6 +328,7 @@ export function MessageReferencesDialog({
  * write its reference (`T-12:5`, `#general:12:3`), and how to show what refers to one.
  */
 interface MessageRefScope {
+  readonly taskHome: ConversationDto | undefined;
   readonly target: string | undefined;
   openRefs(ref: string, opener: HTMLElement | null): void;
 }
@@ -335,18 +336,23 @@ interface MessageRefScope {
 const MessageRefScopeContext = createContext<MessageRefScope | undefined>(undefined);
 
 /** Gives a message list's menus their references, and holds the one References dialog of the list. */
-export function MessageRefsProvider({ target, children }: { readonly target: string | undefined; readonly children: ReactNode }) {
+export function MessageRefsProvider({ target, taskHome, children }: {
+  readonly target: string | undefined;
+  readonly taskHome: ConversationDto | undefined;
+  readonly children: ReactNode;
+}) {
   const openerRef = useRef<HTMLElement | null>(null);
   const [shown, setShown] = useState<string | undefined>(undefined);
   const scope = useMemo<MessageRefScope>(
     () => ({
       target,
+      taskHome,
       openRefs: (ref, opener) => {
         openerRef.current = opener;
         setShown(ref);
       },
     }),
-    [target],
+    [target, taskHome],
   );
   return (
     <MessageRefScopeContext value={scope}>
@@ -357,23 +363,30 @@ export function MessageRefsProvider({ target, children }: { readonly target: str
 }
 
 /**
- * A message's "Copy reference" and "Mentioned in" menu actions. `refTarget` is the target of the conversation the
+ * A message's reference, mentions and New Task menu actions. `refTarget` is the target of the conversation the
  * message is in where it differs from the list's (a thread's root message); `copy` puts text on the clipboard.
  */
 export function useReferenceActions(
-  seq: number,
+  message: MessageDto,
   refTarget: string | undefined,
   triggerRef: RefObject<HTMLElement | null>,
   copy: (value: string, successTitle: string, failureTitle: string) => void,
 ): MenuAction[] {
   const { me } = useSession();
+  const open = useContext(NewTaskContext);
   const scope = useContext(MessageRefScopeContext);
   const target = refTarget ?? scope?.target;
   if (target === undefined) return [];
-  const reference = messageRefFor(target, seq, me.handle);
+  const reference = messageRefFor(target, message.conv_seq, me.handle);
   const actions: MenuAction[] = [{ label: "Copy reference", onSelect: () => copy(reference, `Copied ${reference}`, "Could not copy the reference") }];
   if (scope !== undefined) {
     actions.push({ label: "Mentioned in", handsOffFocus: true, onSelect: () => scope.openRefs(reference, triggerRef.current) });
+    const home = scope.taskHome;
+    if (home !== undefined) actions.push({
+      label: "New Task…",
+      handsOffFocus: true,
+      onSelect: () => open({ start: { kind: "message", home, message, reference }, finalFocus: triggerRef }),
+    });
   }
   return actions;
 }

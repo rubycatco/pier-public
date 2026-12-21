@@ -96,7 +96,9 @@ Another paragraph.`);
       expect(Math.min(...before)).toBeGreaterThan(0);
       gate.resolve();
       await expect.poll(() => charts.locator("img").count()).toBe(2);
-      await charts.locator("img").evaluateAll((images) => Promise.all(images.map((image) => image.decode())));
+      // Wait until both have drawn rather than `decode()` them: WebKit rejects a pending decode with "Aborted by source
+      // change" when React gives the image a new object URL meanwhile, which made this test fail at random (T-1391).
+      await expect.poll(() => charts.locator("img").evaluateAll((images) => images.every((image) => image.complete && image.naturalWidth > 0))).toBe(true);
       expect(await heights()).toEqual(before);
     } finally {
       gate.resolve();

@@ -2,8 +2,13 @@
 @media (width < 40rem) {
   header:has(.decision-switch) > div:first-child { column-gap: .25rem; }
 }
-@media (width <= 22.5rem) {
+@media (width < 23.4375rem) {
   header:has(.decision-switch) > div:first-child { padding-inline: .25rem; }
+}
+@media (width < 21rem) {
+  header:has(.decision-switch) > div:first-child { column-gap: 0; }
+}
+@media (width <= 22.5rem) {
   header .decision-switch button { padding-inline: .1875rem; }
 }
 
@@ -425,7 +430,7 @@
 .decision-material {
   grid-column: 1;
   min-width: 0;
-  &:has(.decision-sources [role=group]) [data-cited] > p:first-child a { display: none; }
+  &:has(.decision-sources [role=group] > :nth-child(2)) [data-cited] > p:first-child a { display: none; }
   [data-cited] > p:first-child { font-size: .75rem; color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
 }
 .decision-sources {

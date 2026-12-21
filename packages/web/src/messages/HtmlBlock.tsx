@@ -1,7 +1,7 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 
+import { getScheme, subscribeAppearance } from "../appearance.ts";
 import { segmentClass, SEGMENT_GROUP } from "../ui/bits.tsx";
-import { useMediaQuery } from "../ui/useMediaQuery.ts";
 import { htmlFrameDocument, inertHtml } from "./htmlBlock.ts";
 import { frameTheme } from "./htmlBlockTheme.ts";
 
@@ -16,7 +16,7 @@ import { frameTheme } from "./htmlBlockTheme.ts";
  */
 export function HtmlBlock({ source, code }: { readonly source: string; readonly code: ReactNode }) {
   // The page's tokens are read again when the reader's scheme changes: the frame is written anew in it.
-  const dark = useMediaQuery("(prefers-color-scheme: dark)");
+  const dark = useSyncExternalStore(subscribeAppearance, getScheme) === "dark";
   const page = useMemo(() => {
     const inert = inertHtml(source, document);
     if (inert === undefined) return undefined;

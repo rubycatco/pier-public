@@ -4,6 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 
 
 import { paletteItems, paletteSections, type PaletteActionId, type PaletteItem } from "../commandPalette.ts";
 import { readRecentPlaces, recentKeyForPlace } from "../recentPlaces.ts";
+import { openShortcut } from "../tasks/boardNavigation.ts";
 import { DOCS_HASH, navigateHash, type Place } from "../routes.ts";
 import { ChannelIcon, Icon, GROUP_LABEL } from "./bits.tsx";
 import { Keycap, useCompositionTracker, useShowShortcuts } from "./KeyboardShortcuts.tsx";
@@ -12,12 +13,16 @@ import { leavePageIntent, runPageIntent } from "./pageIntents.ts";
 import { messageOf, useActors, useChannels, useDocs, useSession, useTasks } from "./session.ts";
 
 const PAGE_ICONS: Readonly<Record<string, Parameters<typeof Icon>[0]["name"]>> = {
+  "page:threads": "thread",
+  "page:decisions": "check",
   "page:activity": "activity",
   "page:board": "board",
   "page:docs": "docs",
   "page:saved": "saved",
   "page:search": "search",
   "page:runs": "runs",
+  "page:computers": "computers",
+  "page:usage": "usage",
   "page:manage": "manage",
   "page:settings": "settings",
   "action:new-task": "plus",
@@ -113,7 +118,7 @@ function PaletteBody({
   onNewTask(): void;
   onOpenShortcuts(): void;
 }) {
-  const { api, me } = useSession();
+  const { api, me, boardView } = useSession();
   const queries = useQueryClient();
   // Mounted only while the palette is on screen, so these are read (and kept fresh) only then. They are the Board's,
   // the Docs page's and the sidebar's own queries.
@@ -206,7 +211,7 @@ function PaletteBody({
     if (item === undefined) return;
     if ("go" in item.run) {
       const hash = item.run.go;
-      onClose(false, () => navigateHash(hash, "push"));
+      onClose(false, () => openShortcut(hash, boardView));
       return;
     }
     runAction(item.run.action);

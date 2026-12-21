@@ -28,8 +28,7 @@ export function formatMinute(iso: string): string {
   return `${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC`;
 }
 
-type ShownMessage = Pick<MessageDto, "conv_seq" | "sender_handle" | "kind" | "content" | "created_at" | "by_server"> &
-  Partial<Pick<MessageDto, "publish_blocks">>;
+type ShownMessage = Pick<MessageDto, "conv_seq" | "sender_handle" | "kind" | "content" | "created_at" | "by_server">;
 
 /**
  * How a conversation's messages are numbered when shown: `undefined` for a conversation's own messages; for a
@@ -59,22 +58,7 @@ export function formatMessage(message: ShownMessage, thread?: ThreadOf): string 
     .map((line) => QUOTE_GUTTER + line)
     .join("\n");
   const sender = message.by_server === true ? "Pier server" : `@${message.sender_handle}`;
-  return `[${messageLabel(message.conv_seq, thread)}] ${sender}${kind}  ${formatMinute(message.created_at)}\n${body}${formatPublishBlocks(message.publish_blocks)}`;
-}
-
-/**
- * Under the record of a decision on a request to publish Docs, for the agent that asked only: what preflight blocked
- * in each Doc as the owner saw it then. The excerpts are of the agent's own draft, in the gutter of quoted text.
- */
-function formatPublishBlocks(blocks: MessageDto["publish_blocks"]): string {
-  if (blocks === undefined || blocks.length === 0) return "";
-  const docs = blocks.map((block) => {
-    const findings = block.findings.map(
-      (finding) => `    ${finding.rule}, ${finding.field}${finding.line === null ? "" : ` line ${finding.line}`}: ${finding.message}\n    ${QUOTE_GUTTER}${finding.excerpt}`,
-    );
-    return `  ${block.ref} (Doc ${block.position} of the request, draft revision ${block.draft_revision})\n${findings.join("\n")}`;
-  });
-  return `\n  └ What preflight blocked as the owner saw it, shown only to you, the agent that asked:\n${docs.join("\n")}`;
+  return `[${messageLabel(message.conv_seq, thread)}] ${sender}${kind}  ${formatMinute(message.created_at)}\n${body}`;
 }
 
 /** What a list shows in a message's place: the message, or a run of returns of wakes folded into one item. */

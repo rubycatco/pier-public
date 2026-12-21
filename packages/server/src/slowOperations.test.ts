@@ -4,7 +4,7 @@ import { getRequestListener } from "@hono/node-server";
 import { Hono } from "hono";
 import { afterAll, afterEach, expect, it, vi } from "vitest";
 import { timeClientQueries } from "./db/timedPool.ts";
-import { captureRoute, noteCaller, noteErrorCode, safeFailure, startRequestCounts, timeCheckout, timeRequests, timeTick } from "./slowOperations.ts";
+import { captureRoute, listVariant, noteCaller, noteErrorCode, safeFailure, startRequestCounts, timeCheckout, timeRequests, timeTick } from "./slowOperations.ts";
 
 vi.hoisted(() => vi.stubEnv("PIER_SLOW_OPERATION_MS", "20"));
 afterEach(() => vi.restoreAllMocks());
@@ -213,4 +213,58 @@ it("keeps a longer completed query over concurrent and unfinished calls, compari
     { event: "slow_tick", commit: null, tick: "reconcile", duration_ms: 25, query_count: 3, query_ms: 47,
       query_max_ms: 21, query_max_phase: "commit", checkout_ms: 0, checkout_max_waiting: 0 },
   ]);
+});
+
+it("adds to a slow read which list it is and the page's listed cause, never a parameter's value (T-1351)", async () => {
+  let now = 0;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const log = vi.spyOn(console, "log").mockImplementation(() => {});
+  const app = new Hono();
+  app.use(captureRoute);
+  const slow = () => { now += 21; return new Response("{}"); };
+  app.get("/api/tasks", slow);
+  app.post("/api/tasks", slow);
+  app.get("/api/refs", slow);
+  const server = createServer(timeRequests(getRequestListener(app.fetch)));
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    const origin = "1b4e28ba-2fa1-41d2-883f-0016d3cca427";
+    await (await fetch(`${base}/api/tasks?status=all&origin_message_id=${origin}&limit=200`, { headers: { "x-pier-cause": "task" } })).text();
+    await (await fetch(`${base}/api/tasks?status=done%2Ccanceled&limit=30`, { headers: { "x-pier-cause": "../etc" } })).text();
+    await (await fetch(`${base}/api/tasks`, { method: "POST", headers: { "x-pier-cause": "task" } })).text();
+    await (await fetch(`${base}/api/refs?ref=T-7`, { headers: { "x-pier-cause": "conv" } })).text();
+    const lines = log.mock.calls.map(([line]) => JSON.parse(line) as Record<string, unknown>);
+    expect(lines.map(({ method, route, variant, cause }) => ({ method, route, variant, cause }))).toEqual([
+      { method: "GET", route: "/api/tasks", variant: "origin_message_id", cause: "task" },
+      { method: "GET", route: "/api/tasks", variant: "closed", cause: undefined },
+      { method: "POST", route: "/api/tasks", variant: undefined, cause: undefined },
+      { method: "GET", route: "/api/refs", variant: undefined, cause: "conv" },
+    ]);
+    expect(log.mock.calls.join("\n")).not.toMatch(new RegExp(`${origin}|T-7|etc`));
+  } finally {
+    await new Promise<void>((resolve) => server.close(() => resolve()));
+  }
+});
+
+it("names a Task list or an inbox from its parameters' names and fixed values alone, and ready or undeployed only when true", () => {
+  expect(listVariant("/api/tasks", "/api/tasks?status=backlog%2Ctodo%2Cin_progress%2Cwaiting&limit=200")).toBe("open");
+  expect(listVariant("/api/tasks", "/api/tasks?status=backlog,todo,in_progress,waiting&limit=200&before=T-90")).toBe("open:more");
+  expect(listVariant("/api/tasks", "/api/tasks")).toBe("open");
+  expect(listVariant("/api/tasks", "/api/tasks?status=done%2Ccanceled&limit=30")).toBe("closed");
+  expect(listVariant("/api/tasks", "/api/tasks?status=all&ref=T-40%2CT-41&limit=200")).toBe("ref");
+  expect(listVariant("/api/tasks", "/api/tasks?waiting_for=me&limit=200")).toBe("waiting_for");
+  expect(listVariant("/api/tasks", "/api/tasks?status=done&undeployed=true&limit=200")).toBe("undeployed");
+  expect(listVariant("/api/tasks", "/api/tasks?status=done&undeployed=false&limit=200")).toBe("closed");
+  expect(listVariant("/api/tasks", "/api/tasks?ready=true&status=done")).toBe("ready");
+  expect(listVariant("/api/tasks", "/api/tasks?ready=false")).toBe("open");
+  expect(listVariant("/api/tasks", "/api/tasks?ready=false&undeployed=no&assignee=me")).toBe("assignee");
+  expect(listVariant("/api/tasks", "/api/tasks?label=outcome%3DD-4&status=all")).toBe("label");
+  expect(listVariant("/api/tasks", "/api/tasks?status=all")).toBe("all");
+  expect(listVariant("/api/tasks", "/api/tasks?status=done,todo")).toBe("other");
+  expect(listVariant("/api/inbox", "/api/inbox")).toBe("all");
+  expect(listVariant("/api/inbox", "/api/inbox?kind=thread")).toBe("thread");
+  expect(listVariant("/api/inbox", "/api/inbox?kind=thread&include_read=true&before=x")).toBe("thread:read:more");
+  expect(listVariant("/api/inbox", "/api/inbox?kind=secret")).toBe("other");
+  expect(listVariant("/api/refs", "/api/refs?ref=T-1")).toBeUndefined();
 });

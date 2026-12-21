@@ -1,7 +1,9 @@
 // A request or one execution of a periodic job owns its own query counters, and writes at most one log line:
 // a slow one, a refused request (4xx from a caller the server recognises), or a failure (5xx). One JSON object
 // per line, with extra query and pool detail on slow operations. Weekly and per-release reports read the same lines
-// (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token.
+// (`scripts/request-log.ts`). Never a raw path, message text, target name, handle or token. A slow read of a Task list
+// or the inbox says which list it is (`variant`), and a read the web page made for a listed reason says it (`cause`):
+// both fixed names, so slow reads can be put down to what started them (T-1351).
 //
 // Once a minute one `request_counts` line says how many requests each route template answered and how many of them
 // were slow, which a count of slow lines alone cannot (T-404), and how late the event loop ran callbacks: a query
@@ -11,6 +13,7 @@ import type { RequestListener } from "node:http";
 import { monitorEventLoopDelay, type EventLoopUtilization } from "node:perf_hooks";
 import type { MiddlewareHandler } from "hono";
 import { matchedRoutes } from "hono/route";
+import { CONVERSATION_KINDS, FETCH_CAUSE_HEADER, FETCH_CAUSES, OPEN_TASK_STATUSES, type FetchCause } from "@pier/shared/protocol";
 import type { QueryPhase } from "./db/queryPhase.ts";
 
 type Tick = "reconcile" | "push_delivery" | "side_question_sweep" | "panel_sweep" | "pr_watch" | "web_heartbeat" | "daemon_heartbeat";
@@ -256,6 +259,43 @@ const loggedAnyway = (status: number | null, caller: Caller): boolean =>
 const eventOf = (status: number | null): string =>
   status === null || status < 400 ? "slow_request" : status < 500 ? "rejected" : "failed";
 
+const fetchCauses = new Set<string>(FETCH_CAUSES);
+
+/** Why the web page says it asked (T-1351), when that is one of the fixed names; anything else is dropped. */
+function causeOf(header: string | string[] | undefined): FetchCause | undefined {
+  return typeof header === "string" && fetchCauses.has(header) ? (header as FetchCause) : undefined;
+}
+
+/** A Task list's filters, in the order that names it when it has several; `undeployed` and `ready` filter only when `true`. */
+const TASK_LIST_FILTERS = ["origin_message_id", "ref", "waiting_for", "undeployed", "label", "home", "assignee", "ready"];
+const ONLY_WHEN_TRUE = new Set(["undeployed", "ready"]);
+const openStatuses = new Set<string>(OPEN_TASK_STATUSES);
+const closedStatuses = new Set(["done", "canceled"]);
+const conversationKinds = new Set<string>(CONVERSATION_KINDS);
+
+/**
+ * Which list a `GET /api/tasks` or `GET /api/inbox` is (T-1351), from the names of its parameters and the fixed values
+ * of `status`, `kind` and `include_read` alone: never a target, a reference, a label or an id.
+ */
+export function listVariant(route: string, url: string | undefined): string | undefined {
+  if (route !== "/api/tasks" && route !== "/api/inbox") return undefined;
+  const at = url?.indexOf("?") ?? -1;
+  const query = new URLSearchParams(url === undefined || at < 0 ? "" : url.slice(at + 1));
+  const more = query.has("before") ? ":more" : "";
+  if (route === "/api/inbox") {
+    const kind = query.get("kind");
+    const which = kind === null ? "all" : conversationKinds.has(kind) ? kind : "other";
+    return `${which}${query.get("include_read") === "true" ? ":read" : ""}${more}`;
+  }
+  const filter = TASK_LIST_FILTERS.find((name) => (ONLY_WHEN_TRUE.has(name) ? query.get(name) === "true" : query.has(name)));
+  if (filter !== undefined) return `${filter}${more}`;
+  const statuses = query.get("status")?.split(",") ?? [];
+  const which = statuses.every((status) => openStatuses.has(status))
+    ? "open"
+    : statuses.includes("all") ? "all" : statuses.every((status) => closedStatuses.has(status)) ? "closed" : "other";
+  return `${which}${more}`;
+}
+
 // Hono has matched the route before middleware runs, including when authentication ends the request early.
 export const captureRoute: MiddlewareHandler = (c, next) => {
   const op = operations.getStore();
@@ -272,6 +312,13 @@ export const captureRoute: MiddlewareHandler = (c, next) => {
   };
   return next();
 };
+
+/** What a slow read adds: which list it is, and why the web page says it asked. */
+function listedReads(route: string, url: string | undefined, header: string | string[] | undefined): object {
+  const variant = listVariant(route, url);
+  const cause = causeOf(header);
+  return { ...(variant === undefined ? {} : { variant }), ...(cause === undefined ? {} : { cause }) };
+}
 
 export function timeRequests(listener: RequestListener): RequestListener {
   return (req, res) => {
@@ -292,6 +339,7 @@ export function timeRequests(listener: RequestListener): RequestListener {
         status,
         code: op.code ?? null,
         caller,
+        ...(method === "GET" && listedReads(route, req.url, req.headers[FETCH_CAUSE_HEADER])),
         ...op.failure,
       }), loggedAnyway(status, caller));
       count(`${method} ${route}`, slow);

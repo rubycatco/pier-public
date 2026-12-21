@@ -198,7 +198,6 @@ export function DocIndexRow({
           </span>
           <span className="flex shrink-0 items-center gap-1.5 pt-px empty:hidden @min-[42rem]/docs:pt-0.5">
             {row.hasDraft && <span className={`${CHIP} ${TONE.amber}`}>draft</span>}
-            {doc.public_preview_active === true && <span className={`${CHIP} ${TONE.emerald}`}>public</span>}
             {doc.open_comments > 0 && (
               <span
                 title={`${doc.open_comments} open ${doc.open_comments === 1 ? "comment" : "comments"}`}

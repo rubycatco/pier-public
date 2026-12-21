@@ -1,9 +1,12 @@
-import { QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
+import { focusManager, onlineManager, QueryClient, QueryObserver, type QueryKey } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { FetchCause } from "@pier/shared/protocol";
+
 import type { Api } from "../api/client.ts";
+import { currentFetchCause, withFetchCause } from "../api/fetchCause.ts";
 import type { ChangeEvent } from "./eventSocket.ts";
-import { createQueryRefresher } from "./queryRefresh.ts";
+import { CausedQueryCache, createQueryRefresher } from "./queryRefresh.ts";
 import { createLiveSyncController, LIVE_SYNC_BATCH_MS } from "./useLiveSync.ts";
 
 /** The workrooms the open Tasks on the fake server have, so that a line in one refreshes the open Tasks. */
@@ -18,6 +21,8 @@ const name = (key: QueryKey): string => key.join("/");
 function fakeLists() {
   const versions = new Map<string, number>();
   const started: string[] = [];
+  /** Each fetch as `<key> <the cause it said>` (T-1351). */
+  const said: string[] = [];
   const held: { readonly key: string; release(): void; fail(error: Error): void }[] = [];
   const onTheWay = new Map<string, number>();
   let mostAtOnce = 0;
@@ -25,6 +30,7 @@ function fakeLists() {
   const queryFn = ({ queryKey }: { readonly queryKey: QueryKey }): Promise<{ version: number; tasks: object[] }> => {
     const key = name(queryKey);
     started.push(key);
+    said.push(`${key} ${currentFetchCause() ?? "-"}`);
     const answer = {
       version: versions.get(key) ?? 0,
       tasks: WORKROOMS.map((workroom_conversation_id) => ({ workroom_conversation_id })),
@@ -50,6 +56,7 @@ function fakeLists() {
   return {
     queryFn,
     started,
+    said,
     held,
     /** The most fetches of one list that were on their way at the same time. */
     mostAtOnce: () => mostAtOnce,
@@ -436,5 +443,97 @@ describe("a batch of events on the board", () => {
     await settle();
     expect(shown(queries, ["inbox"])).toBe(1);
     sync.dispose();
+  });
+});
+
+/** A list fetching under `first`, then asked for under each of `meanwhile` in turns of its own before it answers. */
+async function followedUp(first: FetchCause, meanwhile: readonly (FetchCause | undefined)[]): Promise<string[]> {
+  const lists = fakeLists();
+  const queries = new QueryClient();
+  show(queries, lists, ["inbox"]);
+  await settle();
+  lists.said.length = 0;
+  const refresher = createQueryRefresher(queries);
+  lists.hold();
+  void withFetchCause(first, () => refresher.refresh({ queryKey: ["inbox"] }));
+  await settle();
+  for (const cause of meanwhile) {
+    void withFetchCause(cause, () => refresher.refresh({ queryKey: ["inbox"] }));
+    await settle();
+  }
+  await answerAll(lists);
+  return lists.said;
+}
+
+describe("saying why each fetch is made (T-1351)", () => {
+  it("says the event that asked, batch when two events asked for the same list, and which event a follow-up is for", async () => {
+    const { lists, sync } = await board();
+    lists.said.length = 0;
+
+    sync.apply(taskChanged);
+    sync.apply(lineIn("work"));
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    await answerAll(lists);
+    expect(lists.said.toSorted()).toEqual([
+      "inbox batch",
+      "tasks/closed task",
+      "tasks/open batch",
+      "tasks/undeployed/build task",
+      "tasks/waiting on me task",
+      "wakes/all conv",
+    ]);
+
+    lists.said.length = 0;
+    lists.hold();
+    sync.apply(taskChanged);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    sync.apply(lineIn("work"));
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    await answerAll(lists);
+    expect(lists.said.slice(5).toSorted()).toEqual(["inbox followup.conv", "tasks/open followup.conv", "wakes/all conv"]);
+
+    lists.said.length = 0;
+    expect(sync.refresh({ cause: "resume" })).toBe(true);
+    await answerAll(lists);
+    expect(new Set(lists.said.map((line) => line.split(" ").at(-1)))).toEqual(new Set(["resume"]));
+    sync.dispose();
+  });
+
+  it("names the one cause a follow-up was asked under, however often it was asked, and fetches once", async () => {
+    expect(await followedUp("task", ["resume", "resume", "resume"])).toEqual(["inbox task", "inbox followup.resume"]);
+    expect(await followedUp("resume", ["task"])).toEqual(["inbox resume", "inbox followup.task"]);
+  });
+
+  it("keeps a follow-up asked under different causes, or one not known, a plain followup, and fetches once", async () => {
+    expect(await followedUp("task", ["resume", "task"])).toEqual(["inbox task", "inbox followup"]);
+    expect(await followedUp("task", ["task", "conv", "task"])).toEqual(["inbox task", "inbox followup"]);
+    expect(await followedUp("task", [undefined])).toEqual(["inbox task", "inbox followup"]);
+    expect(await followedUp("task", ["conv", undefined])).toEqual(["inbox task", "inbox followup"]);
+  });
+
+  it("says focus and reconnect for the query library's own refetches, and nothing when no cause is known", async () => {
+    const lists = fakeLists();
+    const queries = new QueryClient({ queryCache: new CausedQueryCache() });
+    queries.mount();
+    show(queries, lists, ["inbox"]);
+    await settle();
+    expect(lists.said).toEqual(["inbox -"]);
+
+    try {
+      await vi.advanceTimersByTimeAsync(5_001);
+      focusManager.setFocused(false);
+      focusManager.setFocused(true);
+      await settle();
+      await vi.advanceTimersByTimeAsync(5_001);
+      onlineManager.setOnline(false);
+      onlineManager.setOnline(true);
+      await settle();
+    } finally {
+      focusManager.setFocused(undefined);
+      onlineManager.setOnline(true);
+      queries.unmount();
+    }
+
+    expect(lists.said).toEqual(["inbox -", "inbox focus", "inbox reconnect"]);
   });
 });

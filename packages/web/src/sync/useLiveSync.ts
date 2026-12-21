@@ -1,9 +1,10 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState, type MutableRefObject } from "react";
 
-import { WEB_SOCKET_PATH } from "@pier/shared/protocol";
+import { WEB_SOCKET_PATH, type FetchCause } from "@pier/shared/protocol";
 
 import { ApiError, isUnauthenticatedError, type Api } from "../api/client.ts";
+import { withFetchCause } from "../api/fetchCause.ts";
 import { applyChange, refreshEverything } from "../messages/timelineStore.ts";
 import { installForegroundResume } from "../pwa/connectivity.ts";
 import { connectEvents, RESUME_COALESCE_MS, type ChangeEvent, type Liveness } from "./eventSocket.ts";
@@ -35,6 +36,23 @@ function syncFailureTitle(event: ChangeEvent | undefined): string {
   return "Could not load new messages";
 }
 
+/** What the reads an event starts say on the wire (T-1351). */
+const CAUSE_OF_EVENT: Record<ChangeEvent["type"], FetchCause> = {
+  "task:updated": "task",
+  "conv:updated": "conv",
+  "conv:receipts": "receipts",
+  "channel:renamed": "renamed",
+  "run:status": "run",
+  "doc:updated": "doc",
+  "actors:updated": "actors",
+  "channels:updated": "channels",
+  "inbox:updated": "inbox",
+  "trace:new": "trace",
+};
+
+/** Why everything is asked for again: the socket said `ready`, the page came back, or who is signed in was confirmed. */
+export type RefreshCause = Extract<FetchCause, "ready" | "resume" | "verified">;
+
 /** Events with the same key in one batch are one: so each Doc a batch names keeps its own (T-700). */
 function changeKey(event: ChangeEvent): string {
   if ("conversation_id" in event) return `${event.type}:${event.conversation_id}`;
@@ -57,7 +75,7 @@ export interface LiveSyncControllerOptions {
 }
 
 export interface LiveSyncController {
-  refresh(options?: { readonly skipIfInFlight?: boolean | undefined }): boolean;
+  refresh(options?: { readonly skipIfInFlight?: boolean | undefined; readonly cause?: RefreshCause | undefined }): boolean;
   apply(event: ChangeEvent): void;
   setLiveness(liveness: Liveness): void;
   cancelRetries(): void;
@@ -205,7 +223,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
     dropBatch();
     if (events === undefined || !canSync()) return;
     for (const [key, event] of events) {
-      schedule(key, event, () => applyChange(options.api, options.queries, event, refresher));
+      schedule(key, event, () => withFetchCause(CAUSE_OF_EVENT[event.type], () => applyChange(options.api, options.queries, event, refresher)));
     }
   };
 
@@ -218,7 +236,7 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
       for (const key of jobs.keys()) {
         if (key !== "refresh") dropJob(key);
       }
-      schedule("refresh", undefined, () => refreshEverything(options.api, options.queries, refresher));
+      schedule("refresh", undefined, () => withFetchCause(refreshOptions?.cause, () => refreshEverything(options.api, options.queries, refresher)));
       return true;
     },
     apply(event) {
@@ -276,23 +294,24 @@ export function useLiveSync(api: Api, onUnauthenticated: () => void, options: Li
     });
     controllerRef.current = controller;
     let lastRefreshAt = -Infinity;
-    const triggerRefresh = (refreshOptions?: { readonly skipIfInFlight?: boolean | undefined }): void => {
+    const triggerRefresh = (refreshOptions: { readonly skipIfInFlight?: boolean | undefined; readonly cause: RefreshCause }): void => {
       if (controller.refresh(refreshOptions)) {
         lastRefreshAt = Date.now();
       }
     };
+    const verifiedRefresh = (): void => triggerRefresh({ cause: "verified" });
     if (optionsRef.current.refreshRef !== undefined) {
-      optionsRef.current.refreshRef.current = triggerRefresh;
+      optionsRef.current.refreshRef.current = verifiedRefresh;
     }
 
     const events = connectEvents({
       url: `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}${WEB_SOCKET_PATH}`,
       onReady: () => {
-        triggerRefresh();
+        triggerRefresh({ cause: "ready" });
       },
       onResumed: () => {
         if (Date.now() - lastRefreshAt < RESUME_COALESCE_MS) return;
-        triggerRefresh({ skipIfInFlight: true });
+        triggerRefresh({ skipIfInFlight: true, cause: "resume" });
       },
       onEvent: (event) => {
         controller.apply(event);
@@ -307,7 +326,7 @@ export function useLiveSync(api: Api, onUnauthenticated: () => void, options: Li
     const stopResume = installForegroundResume(() => events.resume());
     return () => {
       stopResume();
-      if (optionsRef.current.refreshRef?.current === triggerRefresh) {
+      if (optionsRef.current.refreshRef?.current === verifiedRefresh) {
         optionsRef.current.refreshRef.current = undefined;
       }
       if (controllerRef.current === controller) {

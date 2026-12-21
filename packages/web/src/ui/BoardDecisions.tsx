@@ -9,7 +9,6 @@ import { requestSources, type Decision, type DecisionCursor } from "../tasks/boa
 import {
   clampDecisionSide, DECISION_SPLIT_STEP, decisionSideStore, decisionSideWidth, maxDecisionSide, minDecisionSide, type DecisionRoom,
 } from "../tasks/decisionSplit.ts";
-import { reviewedOnTaskPage } from "../tasks/waitingOptions.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { linkNamedPullRequests, requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { ICON_BUTTON_SM, LINK, OUTLINE_BUTTON } from "./bits.tsx";
@@ -20,7 +19,7 @@ import { useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
 import { useTaskActions } from "./TaskPanel.tsx";
 import { ResizeHandle } from "./ResizeHandle.tsx";
-import { QUESTION_BOX, TaskWaitingBox } from "./TaskWaitingBox.tsx";
+import { QUESTION_BOX, TaskWaitingBox, useRequestGuard } from "./TaskWaitingBox.tsx";
 import { WaitingRequests } from "./WaitingRequests.tsx";
 import { Who } from "./Who.tsx";
 
@@ -50,7 +49,7 @@ function Reply({ task }: { readonly task: TaskDto }) {
   }
   return (
     <TaskWaitingBox
-      task={task}
+      task={actions.task}
       variant="board"
       asking={actions.asking}
       mayDecide={actions.mayDecide}
@@ -80,14 +79,13 @@ function fitReply(side: HTMLDivElement | null) {
 
 function TaskDecision({ task, children }: { readonly task: TaskDto; readonly children: ReactNode }) {
   const { me } = useSession();
-  const direct = useMemo(() => requestSources(task, me.handle), [task, me.handle]);
-  const hasMaterial = direct.some(({ kind }) => kind !== "pr");
-  const request = <div className="request-prose decision-note"><Markdown chat text={linkNamedPullRequests(task.waiting_note ?? "")} tldr /></div>;
+  const sources = useMemo(() => requestSources(task, me.handle), [task, me.handle]);
+  const request = <div className="request-prose decision-note"><Markdown chat text={linkNamedPullRequests(sources.note)} tldr /></div>;
   const kind = task.waiting_action?.kind;
-  const review = reviewedOnTaskPage(task) || kind === "pause_runner" || kind === "resume_runner";
+  const review = kind === "pause_runner" || kind === "resume_runner";
   return (
     <>
-      <BoardDecisionSources task={task} direct={direct}>{request}</BoardDecisionSources>
+      <BoardDecisionSources task={task} sources={sources}>{request}</BoardDecisionSources>
       <div className="decision-side" ref={fitReply}>
         <div className={`decision-answer ${QUESTION_BOX.person}`}>
           <h3 tabIndex={-1}>
@@ -98,9 +96,9 @@ function TaskDecision({ task, children }: { readonly task: TaskDto; readonly chi
               page?.querySelector<HTMLElement>(".decision-top h2")?.focus({ preventScroll: true });
             }}>Read <ArrowUp size={12} /></button>
           </h3>
-          {hasMaterial && request}
+          {sources.hasPrimary && request}
           {review ? (
-            <TaskLink taskRef={task.ref} className={OUTLINE_BUTTON}>{kind === "publish_docs" ? "Review Docs…" : "Review on Task…"}</TaskLink>
+            <TaskLink taskRef={task.ref} className={OUTLINE_BUTTON}>Review on Task…</TaskLink>
           ) : (
             <Reply task={task} />
           )}
@@ -172,18 +170,18 @@ function DecisionTitle({ id, children }: { readonly id: string; readonly childre
 }
 
 export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps & { readonly now: number; readonly empty: ReactNode }) {
-  const lastPress = useRef<string | undefined>(undefined);
   const side = useSyncExternalStore(subscribeSide, chosenSide);
   const index = cursor?.index ?? 0;
   const active = items[index];
   const previous = items[index - 1];
   const next = items[index + 1];
+  const key = JSON.stringify([active?.id, active?.request]);
+  const guard = useRequestGuard(key);
   if (active === undefined) return <>{empty}</>;
   const card = "card" in active ? active.card : undefined;
   const entry = "message" in active ? active.message : undefined;
   const who = card?.task.waiting_by ?? card?.task.assignee ?? entry?.message.sender_handle;
   const age = card && waitAge(card.task, now);
-  const key = JSON.stringify([active.id, active.request]);
   const queue = items.length > 1 && (
     <nav className="decision-queue" aria-label="Other requests">
       <h3>Other requests <span>J / K</span></h3>
@@ -199,15 +197,7 @@ export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps
   // A message request with nothing else waiting has no reply column: its chosen width waits for the next split.
   const split = card !== undefined || Boolean(queue);
   return (
-    <section className="board-decisions" data-decision={active.id} aria-label="Decisions" onClickCapture={(event) => {
-      // The second click of a double click can land on the next request's button.
-      if (event.detail > 1 && lastPress.current !== key) {
-        event.preventDefault();
-        event.stopPropagation();
-      } else if (event.detail > 0) {
-        lastPress.current = key;
-      }
-    }}>
+    <section className="board-decisions" data-decision={active.id} aria-label="Decisions" {...guard}>
       <div className="decision-top">
         <div className="decision-info">
           {card && <TaskLink taskRef={card.task.ref} className={LINK}>{card.task.ref}</TaskLink>}

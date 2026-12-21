@@ -353,6 +353,63 @@ describe("a settled Doc", () => {
 describe("comments", () => {
   const content = "# Plan\n\nShip on Monday.\n\n## Risks\n\nTests are slow.\n";
 
+  it("ends both browser inbox previews at the comment while keeping the original for API readers", async () => {
+    const { owner, agent } = await inTx((tx) => seedWorkspace(tx, { owner: "ada" }));
+    const web = await api.webLogin(owner);
+    const doc = await make(owner, { content });
+    const body = "@ada check";
+    await api.comment(agent, doc.ref, { body });
+    const browser = (await api.inbox(web, "?kind=doc")).body.entries[0]!;
+    expect(browser.last_message?.text.endsWith(body)).toBe(true);
+    expect(browser.needs_me_message?.text).toBe(browser.last_message?.text);
+    const original = (await api.inbox(owner, "?kind=doc")).body.entries[0]!;
+    expect(original.last_message?.text).toContain("pier doc show");
+    expect(original.needs_me_message?.text).toBe(original.last_message?.text);
+  });
+
+  it("separates a published review from chat even when someone pastes the entire review", async () => {
+    const { owner, agent } = await seed();
+    const web = await api.webLogin(owner);
+    const doc = await make(owner, { content });
+    const inbox = async () => (await api.inbox(web, "?kind=doc")).body.entries.find((entry) => entry.conversation.id === doc.conversation_id);
+    const page = async () => (await api.read(web, doc.ref, "?peek=true")).body.messages;
+    const footer = `pier doc show ${doc.ref} shows them with the text. Answer with pier doc comment ${doc.ref} --reply <number> "...".`;
+    const words = [`@${owner.handle} check [99999]`, `> ${footer}`, "```", footer, "```", "", footer].join("\n");
+    await api.comment(agent, doc.ref, { body: "First draft", draft: true });
+    await api.comment(agent, doc.ref, { body: words, draft: true });
+    const published = (await api.publishReview(agent, doc.ref)).body.comments;
+    await api.comment(agent, doc.ref, { body: "Never published", draft: true });
+
+    expect((await read(owner, doc.ref)).has_discussion).toBe(false);
+    const original = (await api.read(agent, doc.ref, "?peek=true")).body.messages.at(-1)!;
+    expect(original.doc_review).toBeUndefined();
+    expect(original.content.endsWith(words + "\n\n" + footer)).toBe(true);
+    const review = (await page()).at(-1)!;
+    expect(review.content).toBe(original.content);
+    expect(review.mentions).toEqual([owner.id]);
+    expect(review.doc_review).toEqual({
+      ref: doc.ref, end: original.content.length - footer.length - 2, comments: published.map((comment) => comment.number),
+    });
+    expect(review.content.slice(0, review.doc_review?.end).endsWith(words)).toBe(true);
+    expect((await inbox())?.doc?.discussion).toBeUndefined();
+    expect((await inbox())?.doc?.needs_me).toBe(true);
+
+    const colleague = await inTx((tx) => createActor(tx, "human"));
+    expect((await api.send(colleague, doc.ref, original.content)).status).toBe(201);
+    await api.comment(agent, doc.ref, { body: "Later." });
+    expect((await read(owner, doc.ref)).has_discussion).toBe(true);
+    const copied = (await page()).at(-2)!;
+    expect(copied.content).toBe(original.content);
+    expect(copied.doc_review).toBeUndefined();
+    expect((await inbox())?.doc?.discussion).toEqual({ unread: 1, unread_capped: false, mentioned: true });
+    expect((await inbox())?.last_message?.text).not.toContain("pier doc show");
+    await api.comments(owner, doc.ref);
+    expect(await inbox()).toMatchObject({ unread: 1, doc: { needs_me: false, discussion: { unread: 1 } } });
+    await api.read(owner, doc.ref);
+    expect(await inbox()).toBeUndefined();
+    expect((await read(owner, doc.ref)).has_discussion).toBe(true);
+  });
+
   it("quote the text once, answer in threads, follow the quote as the Doc changes, and say when it went away", async () => {
     const { owner, agent } = await seed();
     const doc = await make(agent, { content });

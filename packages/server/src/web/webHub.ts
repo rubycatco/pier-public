@@ -44,7 +44,7 @@ export interface WebHub {
   tasksChanged(): void;
   /** Docs, or personal Doc preferences, changed, and not one Doc's alone: tells that actor's connections, or everyone when omitted. */
   docsChanged(actorId?: string): void;
-  /** One Doc, its text, comments or publication changed: tells, naming it, only connected actors who may see it (T-700). */
+  /** One Doc, its text or comments changed: tells, naming it, only connected actors who may see it (T-700). */
   docChanged(doc: { readonly ref: string; readonly conversationId: string }): void;
   /** An actor's profile or personal DM pins changed: tells that actor's connections, or everyone when omitted. */
   actorsChanged(actorId?: string): void;

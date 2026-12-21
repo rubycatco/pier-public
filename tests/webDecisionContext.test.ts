@@ -40,7 +40,7 @@ describeWeb("All context of a request (T-691)", () => {
       await view.locator(`[data-cited="${other}"]`).getByText("Ship the webhook doorbell").waitFor();
       expect(await view.locator(`[data-decision-request="${ref}"]`).innerText()).toContain(`${other} follows.`);
 
-      await view.getByRole("button", { name: "Approve…" }).click();
+      await view.getByRole("button", { name: "With note…" }).click();
       await view.getByRole("textbox", { name: "Note with the approval" }).fill("Go ahead");
       await view.getByRole("button", { name: "Approve", exact: true }).click();
       await expect.poll(async () => (await api<TaskResponse>("GET", `/api/tasks/${ref}`)).task.status).toBe("in_progress");

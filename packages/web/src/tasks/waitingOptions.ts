@@ -2,21 +2,15 @@
 
 import type { TaskDto, TaskWaitingOption } from "@pier/shared/protocol";
 
-/** Whether approving what the Task waits for needs the review on its own page: no one-tap approval elsewhere. */
-export const reviewedOnTaskPage = (task: Pick<TaskDto, "status" | "waiting_action">): boolean =>
-  task.status === "waiting" && task.waiting_action?.kind === "publish_docs";
-
 /**
  * The ready answers offered with what a Task waits for, as far as the one looking may give them: an answer's
  * for whom it waits (`answerable`), an approval's for whoever may decide it. None otherwise, and none when
  * none were offered.
  */
 export function offeredOptions(
-  task: Pick<TaskDto, "waiting_on" | "waiting_options"> & Partial<Pick<TaskDto, "waiting_action">>,
+  task: Pick<TaskDto, "waiting_on" | "waiting_options">,
   may: { readonly answerable: boolean; readonly mayDecide: boolean },
 ): readonly TaskWaitingOption[] {
-  // A request to publish Docs is approved only on the Task's page, after reading them (tasks/publishReview.ts).
-  if (task.waiting_action?.kind === "publish_docs") return [];
   const options = task.waiting_options ?? [];
   if (task.waiting_on === "answer" && may.answerable) return options.filter((option) => option.decision === undefined);
   // Approving first, then declining, whatever order they were given in: the two never trade places.

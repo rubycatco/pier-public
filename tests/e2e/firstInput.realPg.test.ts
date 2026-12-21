@@ -24,18 +24,19 @@ import { cliEntry, eventually, runCommand, startStack, type Stack } from "./stac
 /**
  * The system prompt and the first input of each, in bytes, as measured after T-1184's second step told only a Task's
  * session how to work on a Task: the system prompt is 5,072 bytes here, and 7,140 in a Task's session. Before the first
- * step, 8,763, 8,946, 9,337 and 8,433; after it, 7,964, 8,147, 8,538 and 7,634. Lower a number when it shrinks; raise
- * one only with a reason in the pull request.
+ * step, 8,763, 8,946, 9,337 and 8,433; after it, 7,964, 8,147, 8,538 and 7,634. T-1386 added 214 bytes to each for
+ * `pier consult`, approved by the owner (T-1386:11). Lower a number when it shrinks; raise one only with a reason in the
+ * pull request.
  */
 const CAPS = {
   /** The owner names the agent in a channel. */
-  mention: 5_735,
+  mention: 5_949,
   /** The owner gives the agent a new Task. */
-  newTask: 7_986,
+  newTask: 8_200,
   /** Another agent's Task asks it, with `--for`. */
-  asked: 6_309,
+  asked: 6_523,
   /** The checks on its Task's pull request pass. */
-  prResult: 7_473,
+  prResult: 7_687,
 } as const;
 type Situation = keyof typeof CAPS;
 

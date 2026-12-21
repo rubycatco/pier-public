@@ -216,10 +216,10 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
         name: "ActionBadge",
         from: "ui/bits.tsx",
         use: "What waits on the reader on Board or Docs: a count, or a quiet dot for activity that asks nothing.",
-        code: `<ActionBadge indicator={{ kind: "count", count: 2, capped: false }} />`,
+        code: `<ActionBadge indicator={{ kind: "count", count: 2, capped: false }} label="Decisions" />`,
         sample: (
           <>
-            <ActionBadge indicator={{ kind: "count", count: 2, capped: false }} />
+            <ActionBadge indicator={{ kind: "count", count: 2, capped: false }} label="Decisions" />
             <ActionBadge indicator={{ kind: "count", count: 9, capped: true }} />
             <ActionBadge indicator={{ kind: "dot" }} />
           </>

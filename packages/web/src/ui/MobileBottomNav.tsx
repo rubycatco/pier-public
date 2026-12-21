@@ -1,5 +1,5 @@
 import { Menu } from "@base-ui/react/menu";
-import { useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEventHandler, type ReactNode, type Ref } from "react";
 
 import { sidebarActionIndicator, type SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { describeThreadUnreadMark, threadsEntryMark } from "../messages/threadInbox.ts";
@@ -16,7 +16,7 @@ import {
 import { savedFooterPlace } from "../saved/saved.ts";
 import { isArchived } from "../agents/archived.ts";
 import type { Liveness } from "../sync/eventSocket.ts";
-import { boardWithRequests } from "../messages/ownerRequests.ts";
+import type { BoardLink } from "../tasks/boardNavigation.ts";
 import { Avatar, Icon } from "./bits.tsx";
 import { MobileCount, MobileUnreadBadge } from "./MobileCount.tsx";
 import { POP, SURFACE } from "./kit.tsx";
@@ -89,6 +89,7 @@ function MobileNavLink({
   label,
   ariaLabel,
   action,
+  onClick,
   open,
   current,
   badge,
@@ -96,8 +97,9 @@ function MobileNavLink({
   readonly navId: "threads" | "channels" | "board" | "docs";
   readonly href: string;
   readonly label: string;
-  readonly ariaLabel?: string;
+  readonly ariaLabel?: string | undefined;
   readonly action?: SidebarActionIndicator;
+  readonly onClick?: MouseEventHandler<HTMLAnchorElement>;
   readonly open: boolean;
   readonly current: boolean;
   readonly badge?: ReactNode;
@@ -106,6 +108,7 @@ function MobileNavLink({
   return (
     <a
       href={href}
+      onClick={onClick}
       data-mobile-nav={navId}
       aria-label={ariaLabel ?? (detail === undefined ? label : `${label}, ${detail}`)}
       aria-current={current ? "page" : undefined}
@@ -119,6 +122,7 @@ function MobileNavLink({
 }
 
 export interface MobileBottomNavProps {
+  readonly boardLink: BoardLink;
   readonly place: Place | undefined;
   readonly liveness: Liveness;
   readonly moreTriggerRef?: Ref<HTMLButtonElement> | undefined;
@@ -131,6 +135,7 @@ export interface MobileBottomNavProps {
  * and hidden automatically while the software keyboard is open (`html[data-keyboard-open="true"]`).
  */
 export function MobileBottomNav({
+  boardLink,
   place,
   liveness,
   moreTriggerRef,
@@ -171,7 +176,6 @@ export function MobileBottomNav({
   const activeTab = mobileNavActiveTab(place);
   // The same count as the desktop sidebar's Threads entry: threads with unread replies, the one open now left out.
   const threadsMark = threadsEntryMark(useThreadInbox().data?.entries, openTarget);
-  const boardAction = sidebarActionIndicator(boardWithRequests(inboxResponse), { open: place?.kind === "board" });
   const docsAction = sidebarActionIndicator(inboxResponse?.docs, {
     open: place?.kind === "docs" || place?.kind === "doc",
   });
@@ -241,9 +245,10 @@ export function MobileBottomNav({
           navId="board"
           href={BOARD_HASH}
           label="Board"
+          ariaLabel={boardLink.action.kind === "count" ? `Board, Decisions, ${boardLink.action.count}${boardLink.action.capped ? " or more" : ""}` : undefined}
           open={activeTab === "board"}
           current={place?.kind === "board" && activeTab === "board"}
-          action={boardAction}
+          {...boardLink}
         />
         <MobileNavLink
           navId="docs"
@@ -253,7 +258,6 @@ export function MobileBottomNav({
           current={place?.kind === "docs" && activeTab === "docs"}
           action={docsAction}
         />
-        <div id="kept-chat-nav" className="contents" />
         <Menu.Root
           open={menuOpen}
           onOpenChange={(nextOpen) => {

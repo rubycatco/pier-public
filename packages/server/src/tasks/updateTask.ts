@@ -64,7 +64,6 @@ import {
 } from "./waitingOptions.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import type { DocChange } from "../docs/changeDoc.ts";
-import type { PublicPreviewOptions } from "../docs/publicPreview.ts";
 import { revokeTaskGrants } from "../mcp/grants.ts";
 import { heldActionOfEvent, isAdminAction, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
@@ -112,8 +111,6 @@ export async function updateTask(
   options: {
     /** What the workroom's record of the change says first, such as an approval. */
     readonly lead?: string;
-    /** What that record keeps besides, shown to some readers only (docs/publishBlocks.ts). */
-    readonly record?: Readonly<Record<string, unknown>> | undefined;
     /**
      * The Task is being reopened, and this is what is asked of it now: said in the workroom after the record
      * of the change. Refused unless the Task is closed.
@@ -131,11 +128,9 @@ export async function updateTask(
     readonly prs?: PrCheck | undefined;
     /** The remote MCP servers this server calls, for a request that asks for a grant (mcp/grants.ts). */
     readonly mcp?: McpConnections | undefined;
-    /** Preflight's settings, for a request to publish Docs (docs/publishRequest.ts). */
-    readonly publicPreview?: PublicPreviewOptions | undefined;
   } = {},
 ): Promise<TaskChange> {
-  const { lead, record, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS, publicPreview } = options;
+  const { lead, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS } = options;
   // The Task's row is locked until commit: two changes to one Task happen one after the other.
   // Not `FOR UPDATE`: that would also keep others from adding a dependency on this Task, whose
   // foreign key only needs the row to stay, and two Tasks made to depend on each other at the
@@ -281,7 +276,7 @@ export async function updateTask(
       const found = check.merged ?? [];
       const known = new Set(mergedPrs.map((pr) => `${pr.repo.toLowerCase()}#${pr.number}`));
       const newlyMerged = found.filter((pr) => !known.has(`${pr.repo.toLowerCase()}#${pr.number}`));
-      mergedPrs = withMerged(mergedPrs, found);
+      mergedPrs = withMerged(mergedPrs, found, new Date().toISOString());
       mergedNow = newlyMerged.length > 0;
       if (newlyMerged.length > 0) changes.push(`merged: ${withMerged([], newlyMerged).map(describeMerged).join(", ")}`);
       if ((check.unread ?? []).length > 0) changes.push(`its merged pull requests were not all recorded: ${(check.unread ?? []).join("; ")}`);
@@ -320,7 +315,6 @@ export async function updateTask(
       mcp,
       task: { id: task.id, number: task.taskNumber, assigneeId },
       runTaskId: callersRun?.taskId,
-      preview: publicPreview,
     });
   }
   const waitingNote =
@@ -541,7 +535,6 @@ export async function updateTask(
     // The Task's own Run knows what it did. Anyone else's change is for whoever has the Task to hear of,
     // unless it is only bookkeeping.
     metadata: {
-      ...record,
       ...(fromItsOwnRun || changes.every((change) => change === LABELS_CHANGED) ? {} : WAKES_ASSIGNEE),
       // What was offered with the question, with the event that asks it.
       ...(asksAnew && waitingOptions.length > 0 ? { [WAITING_OPTIONS_KEY]: waitingOptions } : {}),
