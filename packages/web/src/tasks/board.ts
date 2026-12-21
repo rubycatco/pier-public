@@ -407,9 +407,8 @@ export function arrangeBoard({
     byColumn.get(columnOf(card))?.push(card);
   }
   byColumn.set("closed", lastChangedFirst.filter((task) => !seen.has(task.id)).map(toCard));
-  // What its agent asked as urgent goes first in Decisions, the rest keeping their order (T-699); what the
-  // person put off (T-687) leaves the column for its Later fold.
-  const requests = urgentFirst(byColumn.get("requests") ?? []);
+  // What the person put off (T-687) leaves the column for its Later fold.
+  const requests = byColumn.get("requests") ?? [];
   const later = soonestBackFirst(requests.filter((card) => card.later !== undefined), (card) => card.later);
   byColumn.set("requests", requests.filter((card) => card.later === undefined));
   // What only waits for its own next return folds under Waiting (D-166 ②).
@@ -424,12 +423,6 @@ export function arrangeBoard({
     ...(id === "waiting" ? { backLater } : {}),
   }));
 }
-
-/** True for a card whose Task waits on a request its agent asked as urgent (T-699). */
-export const isUrgent = (card: Pick<TaskCard, "task">): boolean => card.task.status === "waiting" && (card.task.waiting_urgent ?? null) !== null;
-
-/** Urgent cards first; within each part, the order they came in. */
-export const urgentFirst = (cards: readonly TaskCard[]): TaskCard[] => [...cards.filter(isUrgent), ...cards.filter((card) => !isUrgent(card))];
 
 /** Whether a column holds any Task: among its cards, or folded under it (Later, Back later). */
 export const holdsTasks = ({ cards, later, backLater }: Pick<BoardColumn, "cards" | "later" | "backLater">): boolean =>

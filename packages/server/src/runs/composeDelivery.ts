@@ -32,9 +32,10 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversationMembers, conversations, messages, readStates, tasks, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { getInbox } from "../inbox/getInbox.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
-import { firstOwedIn, isOwedTo } from "../obligations/owed.ts";
+import { firstOwedIn, isOwedTo, owesInSql } from "../obligations/owed.ts";
 import { ownWakesStillToCome } from "../wakes/wakes.ts";
 import { composeDocBlock } from "./docBlock.ts";
+import { namedElsewhere } from "./namedElsewhere.ts";
 import { answeredInPassing, askedLine, composeTaskBlock } from "./taskBlock.ts";
 import {
   isOwnEveryWake,
@@ -83,6 +84,8 @@ export interface DeliveryOptions {
    * the agent read meanwhile, with a word on why. Ignored once the Run's turn in flight has been given that far.
    */
   readonly retry?: Retry | undefined;
+  /** In the workroom of a Task the agent has: the messages elsewhere naming it that the turn in flight was listed already. */
+  readonly namedPending?: readonly string[] | undefined;
 }
 
 export interface Delivery {
@@ -335,7 +338,8 @@ export async function composeDelivery(
   const role =
     conversation.watches && (options.firstOfRun || causes.some((row) => row.watchedTopic)) ? await watchNote(db, conversation) : "";
   // A Run for a Task has that Task to attend to: what is unread elsewhere wakes the agent's other Run when it needs it.
-  const elsewhere = options.firstOfRun && !conversation.ownTask ? await unreadElsewhere(db, agent, conversation, everything) : "";
+  const elsewhere =
+    options.firstOfRun && !conversation.ownTask ? await unreadElsewhere(db, agent, conversation, everything, options.wakeDepthLimit) : "";
   const task = options.firstOfRun && conversation.kind === "task" ? await composeTaskBlock(db, agent, conversation.id) : undefined;
   const doc = options.firstOfRun && conversation.kind === "doc" ? await composeDocBlock(db, agent, conversation.id) : undefined;
   // How to answer the question a Task asks the agent: the Task's block says it on a Run's first delivery, and this
@@ -425,6 +429,8 @@ export async function composeDelivery(
 
   // The person a Task of the agent's waits on may answer in a plain message, which ends no wait (T-397).
   const passing = conversation.kind === "task" && conversation.ownTask ? await answeredInPassing(db, conversation.id, fitting) : "";
+  // What a person said of the Task elsewhere, which its session would not hear otherwise (T-1456).
+  const named = conversation.kind === "task" && conversation.ownTask ? await namedElsewhere(db, agent, conversation.id, options.namedPending) : undefined;
   const attributes = conversationAttributes(conversation, (await parentOf(db, agent.id, conversation))?.target);
   const block =
     fitting.length === 0 ? "" : `<pier-messages ${attributes}>\n${fitting.map((row) => shown(row, threadOf(conversation))).join("\n\n")}\n</pier-messages>`;
@@ -436,7 +442,7 @@ export async function composeDelivery(
   return {
     ...result,
     from: after,
-    text: [task?.text ?? doc ?? "", retried, earlier, why, asked, ahead, role, block, passing, more, elsewhere].filter((part) => part !== "").join("\n\n"),
+    text: [task?.text ?? doc ?? "", retried, earlier, why, asked, named?.text ?? "", ahead, role, block, passing, more, elsewhere].filter((part) => part !== "").join("\n\n"),
     seen: [
       {
         ...seenHere(fitting),
@@ -450,6 +456,7 @@ export async function composeDelivery(
       delivered,
       ...(shownInFull && lastFitting !== undefined ? { read: { from: after, to: lastFitting.convSeq } } : {}),
       ...announced,
+      ...(named === undefined || named.ids.length === 0 ? {} : { named: named.ids.map((id) => ({ id, delivery: delivered })) }),
     },
   };
 }
@@ -716,14 +723,19 @@ async function parentOf(
   return parent;
 }
 
-/** One line of fact about what else is unread: a count per conversation, and nothing about what to do with it. */
+/**
+ * One line of fact about what else is unread where the agent owes a response, as its `pier inbox` lists it (T-1262): a
+ * count per conversation, and nothing about what to do with it. Here, all that is unread.
+ */
 async function unreadElsewhere(
   db: DbPool,
   agent: { readonly id: string; readonly handle: string },
   conversation: { readonly id: string; readonly target: string },
   everythingShown: boolean,
+  wakeDepthLimit: number,
 ): Promise<string> {
-  const { entries } = await getInbox(db, { id: agent.id, kind: "agent", handle: agent.handle, role: "member" });
+  const only = or(owesInSql(agent.id, wakeDepthLimit), eq(conversations.id, conversation.id));
+  const { entries } = await getInbox(db, { id: agent.id, kind: "agent", handle: agent.handle, role: "member" }, { only });
   const count = (entry: (typeof entries)[number]): string => `${entry.unread}${entry.unread_capped ? "+" : ""}`;
   const unreadMessages = (entry: (typeof entries)[number]): string =>
     entry.unread_capped ? `${count(entry)} unread messages` : counted(entry.unread, "unread message");
@@ -752,7 +764,8 @@ async function unreadElsewhere(
       .slice(0, MAX_UNREAD_ELSEWHERE_LISTED)
       .map((entry) => `${entry.conversation.kind === "thread" ? "thread " : ""}${entry.conversation.target} ${count(entry)}`);
     const unlisted = others.length - listed.length;
-    lines.push(`Unread elsewhere: ${listed.join(", ")}${unlisted > 0 ? `, and ${counted(unlisted, "more conversation")}` : ""}.`);
+    const more = unlisted > 0 ? `, and ${counted(unlisted, "more conversation")}` : "";
+    lines.push(`Waiting on you elsewhere (unread counts): ${listed.join(", ")}${more}.`);
   }
   return lines.join("\n");
 }

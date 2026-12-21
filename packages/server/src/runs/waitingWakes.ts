@@ -14,6 +14,9 @@
  */
 
 import type { RunnerPauseDto } from "@pier/shared/protocol";
+import type { PendingDeliveries } from "./runLifecycle.ts";
+import type { Wait } from "./wakeTraces.ts";
+import type { Need } from "./wake.ts";
 
 export type WaitCause =
   /** The agent has no runtime or no machine set. */
@@ -24,6 +27,8 @@ export type WaitCause =
   | { readonly reason: "runner_paused"; readonly runnerId: string; readonly by: RunnerPauseDto["by"] }
   /** Its last Run in the conversation failed; it is tried again at `until`. */
   | { readonly reason: "backoff"; readonly until: Date }
+  /** The owner turned off this runtime on the machine. */
+  | { readonly reason: "runtime_disabled"; readonly runnerId: string; readonly runtime: string }
   /** The account of its runtime on its machine waits for a limit. */
   | { readonly reason: "usage_limit"; readonly runnerId: string; readonly runtime: string }
   /** As many Runs as the machine allows for the runtime are at work; for a Task, as many as allowed for Tasks. */
@@ -38,6 +43,60 @@ export interface WaitingWake {
   /** When the oldest message that needs the agent there was sent. */
   readonly since: Date;
   readonly cause: WaitCause;
+}
+
+/** What a wait cause says besides its reason, for the record: `runner_id`, `runtime`, `until`, `run_id`. */
+export function detailOf(cause: WaitCause): Record<string, unknown> {
+  const { reason: _reason, ...rest } = cause;
+  return Object.fromEntries(
+    Object.entries(rest).map(([key, value]) => [key.replaceAll(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`), value instanceof Date ? value.toISOString() : value]),
+  );
+}
+
+/** What waits, one entry per conversation, each since its own oldest message. */
+export function waitingFor(wanted: readonly Need[], cause: WaitCause): WaitingWake[] {
+  const byConversation = Map.groupBy(wanted, (need) => need.conversationId);
+  return [...byConversation.values()].flatMap(([need]) =>
+    need === undefined ? [] : [{ agentId: need.agentId, conversationId: need.conversationId, taskId: need.taskId, since: need.since, cause }],
+  );
+}
+
+interface DeliveredRun {
+  readonly targetConversationId: string;
+  readonly pending: PendingDeliveries;
+}
+
+/**
+ * The messages a need answers: those that need the agent in its conversation and that its Run there was not given
+ * yet (each conversation numbers its own messages, so only the Run's delivery there counts), and for a turn to be
+ * done again, what the failed turn's Run was handed (`handed`, by Run). A reply carried to a Task comes with its event.
+ */
+export function sourcesOf(need: Need, run: DeliveredRun | undefined, handed: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
+  const given = run?.targetConversationId === need.conversationId ? (run.pending[need.conversationId]?.delivered ?? 0) : 0;
+  const unread = need.causes.filter((cause) => cause.convSeq > given).flatMap(({ id, carries }) => (carries === undefined ? [id] : [id, carries]));
+  const failedRun = need.retry?.runId;
+  return failedRun === undefined ? unread : [...new Set([...(handed.get(failedRun) ?? []), ...unread])];
+}
+
+/**
+ * What waits, for the record: one entry per need, with the messages it waits with. A Run named in `detail.run_id`
+ * is the one that holds the need up, and the record names it.
+ */
+export function waitsFor(
+  wanted: readonly Need[],
+  run: DeliveredRun | undefined,
+  handed: ReadonlyMap<string, readonly string[]>,
+  reason: string,
+  detail: Record<string, unknown> = {},
+): Wait[] {
+  return wanted.map((need) => ({
+    agentId: need.agentId,
+    conversationId: need.conversationId,
+    reason,
+    detail: need.retry === undefined ? detail : { ...detail, retry: need.retry.reason },
+    sources: sourcesOf(need, run, handed),
+    ...(typeof detail.run_id === "string" ? { runId: detail.run_id } : {}),
+  }));
 }
 
 export interface WaitingWakesReader {

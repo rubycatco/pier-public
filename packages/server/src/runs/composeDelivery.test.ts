@@ -94,6 +94,12 @@ const TASKS_STILL = "changes to Tasks (giving one, asking with --for, answering,
 const timeless = (text: string | undefined): string | undefined =>
   text?.replaceAll(/\d{4}-\d\d-\d\d \d\d:\d\d UTC/g, "<time>");
 
+/** A channel of the owner's, with the agent in it: on standby there, as an agent is unless it watches. */
+async function standingBy(): Promise<string> {
+  const place = await database.db.transaction((tx) => createConversation(tx, { kind: "channel" }, [workspace.ownerId, workspace.agentId]));
+  return `#${place.name}`;
+}
+
 /** A thread under a new message in the workspace's channel. */
 async function startThread(rootText = "the message the thread hangs from") {
   const rootMessage = await say(channel, rootText);
@@ -622,9 +628,9 @@ describe("how a Task stands, shown to a Run that starts in its workroom", () => 
 
     const delivery = await compose(workspace.channelId, { firstOfRun: true });
 
-    expect(delivery?.text.split("\n").at(-1)).toBe(`Unread elsewhere: ${followed.ref} 1.`);
+    expect(delivery?.text.split("\n").at(-1)).toBe(`Waiting on you elsewhere (unread counts): ${followed.ref} 1.`);
     // And a Task's own Run is told of nothing elsewhere.
-    expect((await compose(own.workroom_conversation_id, { firstOfRun: true }))?.text).not.toContain("Unread elsewhere");
+    expect((await compose(own.workroom_conversation_id, { firstOfRun: true }))?.text).not.toContain("elsewhere");
   });
 });
 
@@ -1240,9 +1246,7 @@ describe("a thread the agent has read, where a new session is woken (T-34)", () 
         `[1:2] ${owner}  <time>`,
         "  │ The second",
         "</pier-messages>",
-        "",
-        // The channel's own message, the one the thread hangs from.
-        `Unread elsewhere: ${channel} 1.`,
+        // The channel's own message, the one the thread hangs from, is unread, but owes the agent nothing (T-1262).
       ].join("\n"),
     );
     // Seen: both; read and given: what woke it, as without the context.
@@ -1477,18 +1481,18 @@ describe("the first delivery of a Run", () => {
     const delivery = await compose(workspace.channelId, { firstOfRun: true });
 
     expect(delivery?.text.split("</pier-messages>\n\n")[1]).toBe(
-      `${channel} has 4 unread messages, the above included.\nUnread elsewhere: thread ${thread.target} 1, ${owner} 2.`,
+      `${channel} has 4 unread messages, the above included.\nWaiting on you elsewhere (unread counts): thread ${thread.target} 1, ${owner} 2.`,
     );
     expect((await compose(workspace.channelId))?.text.endsWith("</pier-messages>")).toBe(true);
   });
 
   it("does not count again a conversation it has just shown in full", async () => {
-    await say(channel, "chatter");
+    await say(channel, `${mention} over here`);
     const direct = await say(mention, "in private");
 
     const delivery = await compose(direct.conversation_id, { firstOfRun: true });
 
-    expect(delivery?.text.split("</pier-messages>\n\n")[1]).toBe(`Unread elsewhere: ${channel} 1.`);
+    expect(delivery?.text.split("</pier-messages>\n\n")[1]).toBe(`Waiting on you elsewhere (unread counts): ${channel} 1.`);
   });
 
   it("adds nothing when nothing else is unread", async () => {
@@ -1506,7 +1510,7 @@ describe("the first delivery of a Run", () => {
         await joinConversation(tx, created.id, workspace.agentId);
         return created;
       });
-      await say(`#${place.name}`, "something new", other);
+      await say(`#${place.name}`, `${mention} something new`, other);
     }
 
     const [here, elsewhere] = (await compose(workspace.channelId, { firstOfRun: true }))?.text.split("</pier-messages>\n\n")[1]?.split("\n") ?? [];
@@ -1514,6 +1518,30 @@ describe("the first delivery of a Run", () => {
     expect(here).toBe(`${channel} has 1 unread message, the above included.`);
     expect(elsewhere?.match(/#channel-\w+ 1/g)).toHaveLength(10);
     expect(elsewhere?.endsWith(", and 2 more conversations.")).toBe(true);
+  });
+
+  it("lists elsewhere only where the agent owes a response, counting all that is unread there (T-1262)", async () => {
+    // Named once among 99 lines of chatter: listed, and the count is of what is unread.
+    for (let line = 0; line < 99; line += 1) await say(channel, `chatter ${line}`);
+    await say(channel, `${mention} this one is for you`);
+    // On standby: named, listed; chatter alone, not.
+    const named = await standingBy();
+    await say(named, `${mention} and here`);
+    await say(await standingBy(), "nothing for the agent");
+    // Watched: a person's new topic is owed (\`watched\`).
+    const watched = await standingBy();
+    expect((await api.watch(workspace.agent, watched, true)).status).toBe(200);
+    await say(watched, "a new topic");
+    // Named too many hops from a person: nothing wakes the agent for it, and nothing lists it.
+    const far = await database.db.transaction((tx) => createConversation(tx, { kind: "channel" }, [workspace.agentId]));
+    await sayAsAgent(far.id, `${mention} your turn`, 4, [workspace.agentId]);
+    const direct = await say(mention, "in private");
+
+    const delivery = await compose(direct.conversation_id, { firstOfRun: true });
+
+    expect(delivery?.text.split("</pier-messages>\n\n")[1]).toBe(
+      `Waiting on you elsewhere (unread counts): ${watched} 1, ${named} 1, ${channel} 99+.`,
+    );
   });
 });
 

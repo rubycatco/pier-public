@@ -345,10 +345,6 @@ describe("describeActivityRow", () => {
   });
 });
 
-/** A request row's own fields, as `describeRequest` gives them. */
-const asked = (urgent: string | null, since: string) =>
-  ({ since, urgent, note: "", age: undefined, asker: "keel", action: "Review", questions: 0, prompt: "", pr: undefined, quick: undefined }) as const;
-
 function sampleRow(
   overrides: Partial<ActivityRowView> & {
     readonly id: string;
@@ -750,17 +746,5 @@ describe("requests in Activity", () => {
       ["Waiting on you", ["T-7", "D-4"]], ["Today", ["D-5", "#general:4", "T-3"]], ["Earlier", ["#general:1"]],
     ]);
     expect(summarizeActivityRows(rows).actionable).toBe(2);
-  });
-
-  it("puts what an agent asked as urgent first, each part keeping its own order (T-699)", () => {
-    const row = (target: string, asking: ReturnType<typeof asked> | undefined) =>
-      sampleRow({ id: target, kind: asking ? "task" : "doc", target, group: "requests", waitsOnMe: asking !== undefined, request: asking });
-    const oldOrdinary = row("T-1", asked(null, "2026-12-08T08:00:00.000Z"));
-    const newOrdinary = row("T-2", asked(null, "2026-12-08T09:00:00.000Z"));
-    const newUrgent = row("T-3", asked("Prod is down", "2026-12-08T10:00:00.000Z"));
-    const oldUrgent = row("T-4", asked("Offer ends Friday", "2026-12-08T07:00:00.000Z"));
-    const review = row("D-1", undefined);
-    const groups = groupActivityRows([review, newOrdinary, newUrgent, oldOrdinary, oldUrgent], new Date("2026-12-08T12:00:00.000Z"), "UTC");
-    expect(groups[0]?.rows.map((each) => each.target)).toEqual(["T-4", "T-3", "T-1", "T-2", "D-1"]);
   });
 });

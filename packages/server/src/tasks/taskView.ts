@@ -36,7 +36,7 @@ import { activePanelsOfTasks } from "../panels/panelView.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
 import { quietSinceOf } from "./quietSince.ts";
 import { waitingActionDto } from "./waitingAction.ts";
-import { waitingOptionsOf, waitingQuestionsOf, waitingUrgentOf } from "./waitingOptions.ts";
+import { waitingOptionsOf, waitingQuestionsOf } from "./waitingOptions.ts";
 
 /** What the server keeps in memory about Runs and what is live (release.ts), shown on a Task beside what is stored. */
 export interface TaskLiveState {
@@ -155,7 +155,6 @@ export async function findTasks(
       waiting_options: waitingOptionsOf(row.waitingEventMetadata),
       waiting_questions: waitingQuestionsOf(row.waitingEventMetadata),
       waiting_action: row.status === "waiting" ? waitingActionDto(row.waitingEventMetadata) : null,
-      waiting_urgent: row.status === "waiting" ? waitingUrgentOf(row.waitingEventMetadata) : null,
       decisions: decisions.get(row.id) ?? [],
       assignee: row.assignee,
       created_by: row.createdBy,

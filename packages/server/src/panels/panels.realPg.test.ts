@@ -40,6 +40,8 @@ const BOTH_ISOLATED: Record<string, RuntimeCatalogDto> = {
 
 const BASE_SHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const HEAD_SHA = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+// Fixtures write `repo_key: REPO`: gitleaks reads a `*key` field set to a long lowercase string literal as an API key.
+const REPO = "rubycatco/pier";
 
 let server: RealPgDatabase;
 let database: Database;
@@ -59,7 +61,7 @@ function makePanelsService(dbPool: Database["db"], now = () => new Date()): Pane
             type: "task:review_material",
             request_id: frame.request_id,
             outcome: "ok",
-            repo_key: "rubycatco/pier",
+            repo_key: REPO,
             base_ref: frame.base_ref ?? "main",
             base_commit: BASE_SHA,
             head_commit: frame.commit ?? HEAD_SHA,

@@ -12,7 +12,7 @@ import { currentPushedFrom } from "../backTo.ts";
 import { unreadThreadHref } from "../messages/threadInbox.ts";
 import { oneLineTopic } from "../messages/threadTopic.ts";
 import { ALL_THREADS_HASH, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, THREADS_HASH } from "../routes.ts";
-import { Icon, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { Icon, ICON_LABEL_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { PaneContext } from "./PaneContext.ts";
 
@@ -42,12 +42,12 @@ export function UnreadThreadsMenu({
         data-header-unread-threads={summary.count}
         aria-label={summary.label}
         title={summary.label}
-        className={`${QUIET_BUTTON} shrink-0`}
+        className={ICON_LABEL_BUTTON}
       >
-        <Icon name="thread" className="size-3.5" />
+        <Icon name="thread" />
         <span className="max-sm:hidden">Threads</span>
         <UnreadBadge unread={{ count: summary.count, capped: false, mentioned: summary.mentioned }} />
-        <Icon name="chevronDown" className="size-3.5 text-ink-400 max-sm:hidden" />
+        <Icon name="chevronDown" className="size-4 max-sm:hidden" />
       </Menu.Trigger>
       <Menu.Portal>
         <Menu.Positioner className="z-50 outline-none" sideOffset={4} align="end">

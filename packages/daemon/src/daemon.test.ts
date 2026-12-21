@@ -662,8 +662,8 @@ onThisPlatform("after a lost connection", () => {
     await untilSent("runner:ready", 2);
 
     expect(sentOf("runner:ready")).toEqual([
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report", "panel_run", "consult_run", "release_watch", "repo_pulls"], protocols: [1] },
-      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "runtime_accounts", "drain_report", "panel_run", "consult_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [], active_panel_run_ids: [], received_through: {}, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "steer", "runtime_accounts", "drain_report", "panel_run", "consult_run", "release_watch", "repo_pulls"], protocols: [1] },
+      { type: "runner:ready", runner_version: "1.2.3", default_idle_stop_minutes: 60, active_run_ids: [RUN_ID], active_panel_run_ids: [], received_through: { [RUN_ID]: 0 }, background: [], background_ended: [], features: ["task_prs", "task_pr_watch", "run_context", "run_mcp", "fresh_session", "mcp_entry", "steer", "runtime_accounts", "drain_report", "panel_run", "consult_run", "release_watch", "repo_pulls"], protocols: [1] },
     ]);
     expect(running.connected).toBe(true);
   });
@@ -1059,7 +1059,7 @@ describe("the machine's memory and disk", () => {
   it("are read once connected and on each interval after, each failed reading sent as null", async () => {
     const runtime = scriptedDriver(() => {});
     const readings = [
-      { memory: { total: 16, available: 7 }, disk: { path: "~/.pier", total: 100, used: 40, free: 60 } },
+      { device: "mac_mini" as const, memory: { total: 16, available: 7 }, disk: { path: "~/.pier", total: 100, used: 40, free: 60 } },
       { memory: null, disk: { path: "~/.pier", total: 100, used: 41, free: 59 } },
     ];
     const asked: string[] = [];
@@ -1616,5 +1616,65 @@ onThisPlatform("a switch of Claude's account, when the server asks for the owner
     server.send({ type: "runtime:limit_reset", request_id: "r-3", runtime: "codex", idempotency_key: "key-3" });
     await untilSent("runtime:limit_reset_result", 3);
     expect(ran.at(-1)).toBe("reset key-3");
+  });
+});
+
+/** The server steers a line into the Run's turn (T-1462). */
+const steerInto = (steerId: string, runId = RUN_ID): void =>
+  server.send({ type: "run:deliver", run_id: runId, mode: "steer", steer_id: steerId, urgent: true, text: "T-7 先别合", seen: [] });
+
+onThisPlatform("a steer (T-1462)", () => {
+  const STEER = "5e000000-0000-4000-8000-0000000000d1";
+  const LATER = "5e000000-0000-4000-8000-0000000000d2";
+
+  it("goes into the turn in flight, whose end names it; at rest it is refused, and no turn begins", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver);
+    start();
+    deliverNumbered(1, "work");
+    const turn = await runtime.untilTurn(1);
+    steerInto(STEER);
+    await vi.waitFor(() => expect(turn.steered).toEqual(["T-7 先别合"]));
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    expect(sentOf("run:turn_end")[0]).toMatchObject({ outcome: "ok", delivered_through: 1, steered: [STEER] });
+
+    steerInto(LATER);
+    await untilSent("run:steer_refused");
+    expect(sentOf("run:steer_refused")).toEqual([{ type: "run:steer_refused", run_id: RUN_ID, steer_id: LATER }]);
+    expect(runtime.turns).toHaveLength(1);
+    expect(sentOf("run:stopped")).toEqual([]);
+    for (const frame of server.frames()) expect(parseWith(daemonFrameSchema, frame).ok).toBe(true);
+  });
+
+  it("for a Run that is not here is answered as any delivery is: the Run is unknown", async () => {
+    await daemon(heldTurns().driver);
+    steerInto(STEER, OTHER_RUN_ID);
+    await untilSent("run:stopped");
+    expect(sentOf("run:stopped")).toEqual([{ type: "run:stopped", run_id: OTHER_RUN_ID, reason: "unknown" }]);
+  });
+
+  it("is named by a turn's end that the next turn's end does not take the place of, until a server has it", async () => {
+    const runtime = heldTurns();
+    await daemon(runtime.driver);
+    start();
+    deliverNumbered(1, "work");
+    const turn = await runtime.untilTurn(1);
+    steerInto(STEER);
+    await vi.waitFor(() => expect(turn.steered).toHaveLength(1));
+    runtime.finishTurn();
+    await untilSent("run:turn_end");
+    deliverNumbered(2, "more");
+    await runtime.untilTurn(2);
+    runtime.finishTurn();
+    await untilSent("run:turn_end", 2);
+
+    server.drop();
+    await untilSent("runner:ready", 2);
+    const replayed = (server.connections[1]?.frames ?? []).flatMap((frame) => (frame.type === "run:turn_end" ? [frame] : []));
+    expect(replayed.map((frame) => [frame.delivered_through, frame.steered ?? []])).toEqual([
+      [1, [STEER]],
+      [2, []],
+    ]);
   });
 });

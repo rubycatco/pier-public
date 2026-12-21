@@ -51,7 +51,8 @@ export function serveRunners(
     const changes = valid(parseWith(updateRunnerBodySchema, await jsonBody(c.req)));
     const runnerId = c.req.param("id").toLowerCase();
     if (!isUuid(runnerId)) throw new RunnerNotFoundError("No such computer.");
-    const updated = await updateRunner(db, c.var.actor, runnerId, changes, liveness);
+    const save = () => updateRunner(db, c.var.actor, runnerId, changes, liveness);
+    const updated = changes.runtime_change && runnerPauses ? await runnerPauses.changeRuntimeInOrder(save) : await save();
     onRunnerChanged?.();
     return c.json(updated);
   });

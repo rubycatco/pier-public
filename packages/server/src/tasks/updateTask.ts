@@ -60,7 +60,6 @@ import {
   sameWaitingQuestions,
   WAITING_OPTIONS_KEY,
   WAITING_QUESTIONS_KEY,
-  WAITING_URGENT_KEY,
 } from "./waitingOptions.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import type { DocChange } from "../docs/changeDoc.ts";
@@ -294,7 +293,6 @@ export async function updateTask(
       body.waiting_note !== undefined ||
       body.waiting_options !== undefined ||
       body.waiting_questions !== undefined ||
-      body.waiting_urgent !== undefined ||
       body.waiting_action !== undefined)
   ) {
     throw new InvalidRequestError("What a Task waits for is said together with status waiting.");
@@ -372,13 +370,12 @@ export async function updateTask(
     }
   }
   // The options and questions belong to the request: kept while it is still asked, none unless given when it is said anew.
-  const earlier = task.status === "waiting" ? await currentWaitingOffer(tx, task.waitingEventId) : { options: [], questions: [], urgent: null };
+  const earlier = task.status === "waiting" ? await currentWaitingOffer(tx, task.waitingEventId) : { options: [], questions: [] };
   const keepsEarlier =
     body.waiting_on === undefined &&
     body.waiting_note === undefined &&
     body.waiting_options === undefined &&
-    body.waiting_questions === undefined &&
-    body.waiting_urgent === undefined;
+    body.waiting_questions === undefined;
   const waitingOptions =
     status !== "waiting"
       ? []
@@ -386,11 +383,6 @@ export async function updateTask(
         ? [...action.options]
         : (body.waiting_options ?? (keepsEarlier ? earlier.options : []));
   const waitingQuestions = status !== "waiting" || action !== undefined ? [] : (body.waiting_questions ?? (keepsEarlier ? earlier.questions : []));
-  // Urgent only as a person's answer or approval, and only while the same request is still asked (T-699).
-  if (body.waiting_urgent !== undefined && (!waitsForSomeone || waitingForKind === "agent")) {
-    throw new InvalidRequestError("Only an answer or approval a person is asked for can be urgent: leave waiting_urgent out.");
-  }
-  const waitingUrgent = status !== "waiting" || !waitsForSomeone || waitingForKind === "agent" ? null : (body.waiting_urgent ?? (keepsEarlier ? earlier.urgent : null));
   // Kept while the same request is still asked; asked anew without one, approving it does nothing but record it.
   const earlierAction = task.status === "waiting" ? (await heldActionOfEvent(tx, task.waitingEventId))?.held : undefined;
   checkWaitingOptions(waitingOn, waitingOptions);
@@ -407,7 +399,6 @@ export async function updateTask(
       assigneeId !== task.assigneeId ||
       !sameWaitingOptions(waitingOptions, earlier.options) ||
       !sameWaitingQuestions(waitingQuestions, earlier.questions) ||
-      waitingUrgent !== earlier.urgent ||
       (action !== undefined && !sameHeldAction(action.held, earlierAction)));
   // A person picks among answers with buttons: a question listing them in its text, with none, is refused (T-697).
   // Not when it is only handed on while it waits: the question is the one asked before.
@@ -423,8 +414,7 @@ export async function updateTask(
     const what = waitingOn === "external" ? "something outside Pier" : waitsForAgent ? `an answer${from}` : `a person's ${waitingOn}${from}`;
     // The questions are said with it, for whoever reads the workroom later rather than the Task (T-473).
     const asked = waitingQuestions.length === 0 ? "" : `\n\nQuestions:\n${waitingQuestionLines(waitingQuestions).join("\n")}`;
-    const urgent = waitingUrgent === null ? "" : `\n\nUrgent: ${waitingUrgent}`;
-    changes.push(`waits for ${what}${waitingNote === null ? "" : `: ${waitingNote}`}${asked}${urgent}`);
+    changes.push(`waits for ${what}${waitingNote === null ? "" : `: ${waitingNote}`}${asked}`);
   }
 
   // --- Its conclusion ---
@@ -539,7 +529,6 @@ export async function updateTask(
       // What was offered with the question, with the event that asks it.
       ...(asksAnew && waitingOptions.length > 0 ? { [WAITING_OPTIONS_KEY]: waitingOptions } : {}),
       ...(asksAnew && waitingQuestions.length > 0 ? { [WAITING_QUESTIONS_KEY]: waitingQuestions } : {}),
-      ...(asksAnew && waitingUrgent !== null ? { [WAITING_URGENT_KEY]: waitingUrgent } : {}),
       // What the server is to do once an owner approves, with the event that asks it (waitingAction.ts).
       ...(asksAnew && action !== undefined ? { [WAITING_ACTION_KEY]: action.held } : {}),
       // Whom the event asks, so that the question is on record as owed by them (obligations/owedBy.ts).

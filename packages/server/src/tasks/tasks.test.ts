@@ -1766,56 +1766,28 @@ describe("where a Task's code is worked on", () => {
   });
 });
 
-describe("a request asked as urgent (T-699)", () => {
+describe("a request from a CLI that still sends --urgent (T-699, withdrawn in T-1463)", () => {
   const urgent = "Prod returns 500 for every sign-in until this merges";
 
-  it("is kept with the event that asks it, said in it, and kept while the same request is asked again", async () => {
-    const { owner, agent } = await seed();
-    const task = await make(owner, { assignee: agent.handle });
-    await change(agent, task.ref, { status: "in_progress" });
-    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?", waiting_urgent: urgent });
-    expect(asked.waiting_urgent).toBe(urgent);
-    expect((await api.task(owner, task.ref)).body.task.waiting_urgent).toBe(urgent);
-    expect((await events(task)).at(-1)?.[1]).toContain(`May I merge PR #9?\n\nUrgent: ${urgent}`);
-
-    // The same request again is the same event, and so is a rename while it waits.
-    const again = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?", waiting_urgent: urgent });
-    expect([again.waiting_event_id, again.waiting_urgent]).toEqual([asked.waiting_event_id, urgent]);
-    const renamed = await change(owner, task.ref, { title: "Fix sign-in" });
-    expect([renamed.waiting_event_id, renamed.waiting_urgent]).toEqual([asked.waiting_event_id, urgent]);
-
-    // Asked anew without it, the request is ordinary, and a decision on the urgent card is refused.
-    const ordinary = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #10 instead?" });
-    expect(ordinary.waiting_event_id).not.toBe(asked.waiting_event_id);
-    expect(ordinary.waiting_urgent).toBeNull();
-    const stale = await api.decideTask(owner, task.ref, "approve", { waiting_event_id: asked.waiting_event_id });
-    expect([stale.status, stale.error?.code]).toEqual([409, "TASK_CONFLICT"]);
-
-    // Marking the same request urgent asks it anew; once answered, nothing is urgent.
-    const marked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #10 instead?", waiting_urgent: urgent });
-    expect(marked.waiting_event_id).not.toBe(ordinary.waiting_event_id);
-    const approved = await api.decideTask(owner, task.ref, "approve", { waiting_event_id: marked.waiting_event_id });
-    expect([approved.status, approved.body.task?.waiting_urgent]).toEqual([200, null]);
-  });
-
-  it("is only for what a person is asked, in one line", async () => {
+  it("goes through as an ordinary request, with nothing of it kept or said", async () => {
     const { owner, agent } = await seed();
     const other = await inTx((tx) => createActor(tx, "agent"));
     const task = await make(owner, { assignee: agent.handle });
     await change(agent, task.ref, { status: "in_progress" });
-    expect(await refused(agent, task.ref, { status: "waiting", waiting_on: "external", waiting_note: "CI", waiting_urgent: urgent })).toEqual([400, "INVALID_REQUEST"]);
-    expect(
-      await refused(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_for: other.handle, waiting_urgent: urgent }),
-    ).toEqual([400, "INVALID_REQUEST"]);
-    expect(await refused(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_urgent: "one\ntwo" })).toEqual([
-      400,
-      "INVALID_REQUEST",
-    ]);
-    expect(await refused(agent, task.ref, { status: "in_progress", waiting_urgent: urgent })).toEqual([400, "INVALID_REQUEST"]);
-    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_urgent: urgent });
-    expect(asked.waiting_urgent).toBe(urgent);
-    // Handed to another agent's answer, it is not urgent any more.
-    const handed = await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_for: other.handle });
-    expect(handed.waiting_urgent).toBeNull();
+    const asked = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?", waiting_urgent: urgent });
+    expect(asked.status).toBe("waiting");
+    expect("waiting_urgent" in asked).toBe(false);
+    expect("waiting_urgent" in (await api.task(owner, task.ref)).body.task).toBe(false);
+    expect((await events(task)).at(-1)?.[1]).not.toContain("Urgent");
+    const [event] = await database.db.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, asked.waiting_event_id ?? ""));
+    expect(event?.metadata).not.toHaveProperty("waiting_urgent");
+
+    // Asked again with it or without it, it is the same request.
+    const again = await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #9?" });
+    expect(again.waiting_event_id).toBe(asked.waiting_event_id);
+
+    // Nor does it refuse what it used to: an agent asked, or a reason on two lines.
+    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_for: other.handle, waiting_urgent: urgent });
+    await change(agent, task.ref, { status: "waiting", waiting_on: "answer", waiting_note: "Which port?", waiting_urgent: "one\ntwo" });
   });
 });

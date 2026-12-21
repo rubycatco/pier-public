@@ -59,6 +59,13 @@ describe("an agent's model and effort", () => {
     expect(effortAfterModelChange(air, "codex", null, "high")).toBe("high");
   });
 
+  it("explains a disabled runtime in both agent forms and preserves a saved model", () => {
+    const disabled = { ...air, disabled_runtimes: ["codex"] };
+    expect(modelChoices(disabled, "codex", null).note).toContain("off on air");
+    expect(values(modelChoices(disabled, "codex", "plain"))).toEqual([null, "plain"]);
+    expect(modelChoices(disabled, "claude", null)).toEqual(modelChoices(air, "claude", null));
+  });
+
   it("say why there is only the default to choose", () => {
     expect(modelChoices(air, "claude", null)).toEqual({ options: [{ value: null, label: "Default" }], note: "It is not logged in on this machine." });
     expect(modelChoices(runner(null), "codex", null).note).toBe("Its models are listed once the daemon on air connects.");

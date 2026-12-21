@@ -7,7 +7,6 @@ import { sidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { threadsEntryMark, threadUnreadByParent, type ThreadUnreadMark } from "../messages/threadInbox.ts";
 import type { BoardLink } from "../tasks/boardNavigation.ts";
 import {
-  BOARD_HASH,
   DOCS_HASH,
   hashForDoc,
   hashForTarget,
@@ -232,7 +231,7 @@ function DirectMessageSidebarItem({
         aria-keyshortcuts={sortable === undefined ? undefined : REORDER_KEYS}
         className={`${CONVERSATION_ROW} ${rowTone(open, hasAttention)}`}
       >
-        <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} />
+        <Avatar handle={actor.handle} agent={isAgent} size={pinned ? "icon" : "tiny"} seed={actor.avatar_seed} runtime={actor.runtime} />
         <span className="truncate" title={`@${actor.handle}`}>{actor.handle}</span>
         {isAgent && <span className="sr-only"> (agent)</span>}
         <ThreadMark mark={threads} open={open} />
@@ -608,7 +607,7 @@ export function Sidebar({
               href={THREADS_HASH} open={threadsOpen} sigil="thread" label="Threads"
               unread={threadsMark === undefined ? undefined : { count: threadsMark.threads, capped: false, mentioned: threadsMark.mentioned }}
             />
-            <NavItem href={BOARD_HASH} open={boardOpen} sigil="board" label="Board" {...boardLink} />
+            <NavItem open={boardOpen} sigil="board" label="Board" {...boardLink} />
           </ul>
           <ul className="mt-1 flex items-stretch justify-between px-0.5 @max-[17rem]:*:flex-1">
             <NavItem href={DOCS_HASH} open={docsOpen} sigil="docs" label="Docs" action={docsAction} />

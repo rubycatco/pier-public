@@ -1215,7 +1215,7 @@ describe("a turn that ends well", () => {
     await turnEnds(run?.id ?? "");
 
     expect(await readStatesOf(database.db, workspace.agentId)).toMatchObject([{ lastDeliveredSeq: 2, lastReadSeq: 2 }]);
-    expect((await api.inbox(workspace.agent)).body.entries).toEqual([]);
+    expect((await api.inbox(workspace.agent, "?all=true")).body.entries).toEqual([]);
   });
 
   it("is priced by the runtime and the price list a Run started with, whatever the agent is set to later", async () => {
@@ -2040,7 +2040,7 @@ describe("an agent at work, told that something is new", () => {
     run = (await allRuns())[0] as { id: string };
     sent = [];
   });
-  it("on standby, gets none for a channel's chatter, which waits in its inbox, and one for a reply in a thread it follows", async () => {
+  it("on standby, gets none for a channel's chatter, which stays unread, and one for a reply in a thread it follows", async () => {
     const rootMessage = await api.send(workspace.owner, channel, { content: "a topic", force: true });
     const thread = `${channel}:${rootMessage.body.message.conv_seq}`;
     expect((await watch(true, workspace.agent, thread)).body).toMatchObject({ target: thread, watching: true });
@@ -2048,7 +2048,10 @@ describe("an agent at work, told that something is new", () => {
 
     await say(channel, "lunch anyone?");
     expect(notices()).toEqual([]);
-    expect((await api.inbox(workspace.agent)).body.entries.find((entry) => entry.conversation.target === channel)?.unread).toBeGreaterThan(0);
+    // Unread, listed by `pier inbox --all`; owing nothing, not by its own inbox (T-1262).
+    const listed = async (query = "") => (await api.inbox(workspace.agent, query)).body.entries.find((entry) => entry.conversation.target === channel);
+    expect((await listed("?all=true"))?.unread).toBeGreaterThan(0);
+    expect(await listed()).toBeUndefined();
 
     await say(thread, "a plain reply");
     expect(notices().map((frame) => [frame.run_id, frame.urgent, frame.text])).toEqual([
@@ -2071,7 +2074,7 @@ describe("an agent at work, told that something is new", () => {
 
     await say(thread, "an agent's plain reply", asRunOf(secondRun?.id ?? ""));
     expect(notices().filter((frame) => frame.run_id === run.id)).toEqual([]);
-    expect((await api.inbox(workspace.agent)).body.entries.find((entry) => entry.conversation.target === thread)?.unread).toBeGreaterThan(0);
+    expect((await api.inbox(workspace.agent, "?all=true")).body.entries.find((entry) => entry.conversation.target === thread)?.unread).toBeGreaterThan(0);
 
     await say(thread, `${mention} a reply that names you`, asRunOf(secondRun?.id ?? ""));
     expect(notices().filter((frame) => frame.run_id === run.id).map((frame) => [frame.urgent, frame.text])).toEqual([
@@ -3849,7 +3852,7 @@ describe("agents that watch a channel, and the others, on standby there (T-59)",
       await say(thread, "said while it did not follow");
       expect(sent).toEqual([]);
       // Out of its inbox, not out of reach: reading the thread shows it.
-      expect((await api.inbox(workspace.agent)).body.entries.find((entry) => entry.conversation.target === thread)).toBeUndefined();
+      expect((await api.inbox(workspace.agent, "?all=true")).body.entries.find((entry) => entry.conversation.target === thread)).toBeUndefined();
       expect((await api.read(workspace.agent, thread, "?peek=true")).body.messages.map((message) => message.content)).toContain(
         "said while it did not follow",
       );
@@ -4309,6 +4312,96 @@ describe("an upgrade that may cut work short (T-737)", () => {
 const pause = (id = "upgrade-1") => orchestrator.pauseRunner(workspace.runnerId, { id, by: "upgrade", reason: "Changing to 0.2.0" });
 const sentTypes = () => sent.map((frame) => frame.type);
 const runnerToken = () => workspace.runnerToken;
+
+const changeRuntime = (runtime: string, enabled: boolean, agents: string[] = [], token = workspace.owner.token) =>
+  api.call(token, "PATCH", `/api/runners/${workspace.runnerId}`, {
+    body: { runtime_change: { runtime, enabled, ...(enabled ? {} : { agents }) } },
+  });
+
+describe("turning off one runtime on one computer", () => {
+  it("requires the owner and a current list, preserves concurrent settings, and leaves the computer available", async () => {
+    await ready();
+    const handles = [workspace.agent.handle];
+    expect((await changeRuntime("claude", false, handles, workspace.agent.token)).status).toBe(403);
+    expect((await changeRuntime("other", false)).status).toBe(400);
+    expect((await changeRuntime("claude", false)).error?.message).toContain("agents on this runtime changed");
+    expect(orchestrator.runtimeEnabled(workspace.runnerId, "claude")).toBe(true);
+
+    const results = await Promise.all([
+      changeRuntime("claude", false, handles),
+      changeRuntime("antigravity", false),
+      api.call(workspace.owner.token, "PATCH", `/api/runners/${workspace.runnerId}`, { body: { task_slots: 2, idle_stop_minutes: 15 } }),
+    ]);
+    expect(results.map((result) => result.status)).toEqual([200, 200, 200]);
+    const list = await api.call<RunnersResponse>(workspace.owner.token, "GET", "/api/runners");
+    expect(list.body.runners[0]).toMatchObject({ task_slots: 2, idle_stop_minutes: 15, accepts_work: true, pause: null });
+    expect(list.body.runners[0]?.disabled_runtimes?.toSorted()).toEqual(["antigravity", "claude"]);
+    expect(orchestrator.runtimeEnabled(workspace.runnerId, "codex")).toBe(true);
+    expect((await changeRuntime("claude", true)).status).toBe(200);
+    expect(orchestrator.runtimeEnabled(workspace.runnerId, "antigravity")).toBe(false);
+  });
+
+  it("starts another runtime on the same machine while the disabled one waits", async () => {
+    const other = await anotherAgent("codex");
+    await ready();
+    expect((await changeRuntime("claude", false, [workspace.agent.handle])).status).toBe(200);
+    await say(channel, `${mention} and @${other.handle} please check`);
+    expect(starts()).toMatchObject([{ runtime: "codex", agent_handle: other.handle }]);
+    expect(await queued()).toMatchObject([{ reason: "runtime_disabled", runtime: "claude" }]);
+  });
+
+  it("keeps an offline choice across catalog refreshes, reconnects, a new server, and a whole-machine pause", async () => {
+    expect((await changeRuntime("claude", false, [workspace.agent.handle])).status).toBe(200);
+    await ready();
+    await say(channel, `${mention} wait until enabled`);
+    expect(await queued()).toMatchObject([{ reason: "runtime_disabled", runtime: "claude" }]);
+    await database.db.update(runners).set({ runtimeModels: { claude: { status: "ok", models: [] } } }).where(eq(runners.id, workspace.runnerId));
+    orchestrator.runnerDisconnected(workspace.runnerId);
+    await ready();
+    await orchestrator.reconcile();
+    expect(starts()).toHaveLength(0);
+    await orchestrator.stop();
+    build();
+    await ready();
+    await pause();
+    await orchestrator.resumeRunner(workspace.runnerId, "any");
+    await orchestrator.reconcile();
+    expect(await queued()).toMatchObject([{ reason: "runtime_disabled" }]);
+    expect(starts()).toHaveLength(0);
+    await pause();
+    expect((await changeRuntime("claude", true)).status).toBe(200);
+    await orchestrator.reconcile();
+    expect(await queued()).toMatchObject([{ reason: "runner_paused" }]);
+    await orchestrator.resumeRunner(workspace.runnerId, "any");
+    await orchestrator.reconcile();
+    expect(starts()).toHaveLength(1);
+    expect(deliveries()[0]?.text).toContain("wait until enabled");
+  });
+
+  it("lets a turn finish without steering it or sending a notice, then holds idle deliveries and new Task Runs", async () => {
+    await ready();
+    await say(channel, `${mention} first`);
+    const id = starts()[0]!.run_id;
+    expect((await changeRuntime("claude", false, [workspace.agent.handle])).status).toBe(200);
+    await say(channel, `${mention} second`);
+    await say(mention, "in private");
+    expect(deliveries()).toHaveLength(1);
+    await turnEnds(id, "ok", { session: "first" });
+    await say(channel, `${mention} third`);
+    await api.createTask(workspace.owner, { title: "Wait for Claude", assignee: workspace.agent.handle });
+    await orchestrator.reconcile();
+    expect(stops()).toHaveLength(0);
+    expect(starts()).toHaveLength(1);
+    expect(deliveries()).toHaveLength(1);
+    expect(await queued()).toContainEqual(expect.objectContaining({ for_task: true, reason: "runtime_disabled" }));
+    expect((await changeRuntime("claude", true)).status).toBe(200);
+    await orchestrator.reconcile();
+    expect(starts()).toHaveLength(2);
+    const resumed = deliveries().filter((delivery) => delivery.run_id === id && delivery.text.includes("second"));
+    expect(resumed).toHaveLength(1);
+    expect(resumed[0]?.text).toContain("third");
+  });
+});
 
 describe("a paused runner", () => {
 

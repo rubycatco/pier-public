@@ -134,8 +134,8 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       expect(detail.x).toBeCloseTo(title.x, 0);
       expect(detail.y).toBeGreaterThanOrEqual(title.y + title.height);
 
-      await page.getByRole("link", { name: `Open Task ${asking.ref}` }).click();
-      await page.getByRole("link", { name: `Open ${asking.ref} as a full page` }).waitFor();
+      await line.click();
+      await page.getByRole("link", { name: `Open ${other.ref} as a full page` }).waitFor();
       const pane = page.locator("[data-side-pane]");
       const paneWidth = async () => Math.round((await pane.boundingBox())!.width);
       const handle = page.getByRole("separator", { name: "Resize side panel" });

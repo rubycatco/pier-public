@@ -1,4 +1,4 @@
-import { isRunAtWork, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto } from "@pier/shared/protocol";
+import { AGENT_RUNTIMES, isRunAtWork, type ManagedAgentDto, type QueuedWakeDto, type RunDto, type RunnerDto } from "@pier/shared/protocol";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import type { ComputerAttention, comparisonRows } from "./computerSummary.ts";
@@ -187,6 +187,26 @@ export function cardRuntimes<Row extends { readonly runtime: string }>(
     .filter((row) => !drawn.some((group) => group.runtime === row.runtime))
     .map((row) => ({ runtime: row.runtime, label: runtimeLabel(row.runtime), agents: [], reading: row }));
   return [...withAgents, ...readingsOnly];
+}
+
+/** Leave installed and explicitly disabled runtimes in reach, even without an agent, slots or a quota reading. */
+export function runtimeRows<Row extends { readonly runtime: string }>(
+  runner: RunnerDto,
+  drawn: readonly MapRuntime[],
+  rows: readonly Row[],
+  expanded: boolean,
+) {
+  const visible = cardRuntimes(drawn, rows);
+  const more = [];
+  if (runner.disabled_runtimes !== undefined) {
+    for (const runtime of AGENT_RUNTIMES) {
+      if (visible.some((row) => row.runtime === runtime)) continue;
+      const row = { runtime, label: runtimeLabel(runtime), agents: [], reading: undefined };
+      if (runner.disabled_runtimes.includes(runtime) || runner.runtimes?.[runtime]?.status === "ok") visible.push(row);
+      else more.push(row);
+    }
+  }
+  return { runtimes: expanded ? [...visible, ...more] : visible, hiddenCount: more.length };
 }
 
 /**

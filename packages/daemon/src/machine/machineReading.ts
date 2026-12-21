@@ -1,15 +1,11 @@
-/**
- * What the daemon tells the server of its machine (`runner:machine`): how much memory new work can still get, and
- * how full the disk holding its state directory is. Each reading fails on its own, as null, and never throws:
- * the server then keeps the last one that did not fail.
- */
+/** Each reading fails independently. The server keeps the last successful reading of each kind. */
 
 import { execFile } from "node:child_process";
 import { readFile, statfs } from "node:fs/promises";
 import { homedir, totalmem } from "node:os";
 import { join, relative, sep } from "node:path";
 
-import { MACHINE_DISK_PATH_LIMIT, type MachineDiskReading, type MachineMemoryReading } from "@pier/shared/protocol";
+import { MACHINE_DISK_PATH_LIMIT, type MachineDevice, type MachineDiskReading, type MachineMemoryReading, type RunnerMachineFrame } from "@pier/shared/protocol";
 
 export interface MachineReadingDeps {
   readonly platform?: NodeJS.Platform;
@@ -17,32 +13,64 @@ export interface MachineReadingDeps {
   readonly readText?: (file: string) => Promise<string | null>;
   /** Runs `vm_stat` and gives its output, null when it cannot. */
   readonly vmStat?: () => Promise<string | null>;
+  readonly macHardware?: () => Promise<string | null>;
   readonly totalMemory?: () => number;
   readonly statfs?: (path: string) => Promise<{ blocks: number; bfree: number; bavail: number; bsize: number; frsize?: number }>;
   readonly home?: string;
 }
 
-export interface MachineReading {
-  readonly memory: MachineMemoryReading | null;
-  readonly disk: MachineDiskReading | null;
-}
+export type MachineReading = Omit<RunnerMachineFrame, "type">;
 
-export async function readMachine(pierHome: string, deps: MachineReadingDeps = {}): Promise<MachineReading> {
-  const [memory, disk] = await Promise.all([
-    readMemory(deps).catch(() => null),
-    readDisk(pierHome, deps).catch(() => null),
-  ]);
-  return { memory, disk };
+/** The daemon reads one report at a time. Retry a failed probe on the next report, then reuse just the category. */
+export function createMachineReader(deps: MachineReadingDeps = {}) {
+  let device: MachineDevice | null | undefined;
+  return async (pierHome: string): Promise<MachineReading> => {
+    const [memory, disk, category] = await Promise.all([
+      readMemory(deps).catch(() => null),
+      readDisk(pierHome, deps).catch(() => null),
+      device === undefined ? readDevice(deps).catch(() => undefined) : device,
+    ]);
+    device = category;
+    return { memory, disk, ...(device === undefined ? {} : { device }) };
+  };
 }
 
 const readTextFile = (file: string): Promise<string | null> => readFile(file, "utf8").catch(() => null);
 
-const runVmStat = (): Promise<string | null> =>
+const readCommand = (file: string, args: string[]): Promise<string | null> =>
   new Promise((resolve) => {
-    execFile("/usr/bin/vm_stat", [], { timeout: 5_000, encoding: "utf8", maxBuffer: 1024 * 1024 }, (error, stdout) =>
+    execFile(file, args, { timeout: 5_000, encoding: "utf8", maxBuffer: 1024 * 1024 }, (error, stdout) =>
       resolve(error === null ? stdout : null),
     );
   });
+
+/** Only the coarse category goes on the wire. Nothing from the profiler is logged or retained. */
+async function readDevice(deps: MachineReadingDeps): Promise<MachineDevice | null | undefined> {
+  const platform = deps.platform ?? process.platform;
+  if (platform === "darwin") {
+    const output = await (deps.macHardware?.() ?? readCommand("/usr/sbin/system_profiler", ["SPHardwareDataType", "-json", "-detailLevel", "mini"]));
+    if (output === null) return undefined;
+    const report = JSON.parse(output) as { SPHardwareDataType?: { machine_name?: unknown; machine_model?: unknown }[] };
+    const item = report.SPHardwareDataType?.[0];
+    if (typeof item?.machine_model === "string" && item.machine_model.startsWith("VirtualMac")) return null;
+    if (typeof item?.machine_name !== "string" || !item.machine_name.trim()) return undefined;
+    switch (item.machine_name.trim()) {
+      case "Mac mini": return "mac_mini";
+      case "MacBook": return "macbook";
+      case "MacBook Air": return "macbook_air";
+      case "MacBook Pro": return "macbook_pro";
+      default: return null;
+    }
+  }
+  if (platform !== "linux") return null;
+
+  // A VM alone tells us nothing about hosting. In particular, local Hyper-V looks like Azure.
+  const read = deps.readText ?? readTextFile;
+  if (/microsoft/i.test((await read("/proc/sys/kernel/osrelease")) ?? "")) return "linux";
+  const [vendor, product] = await Promise.all([read("/sys/class/dmi/id/sys_vendor"), read("/sys/class/dmi/id/product_name")]);
+  const cloud = /^(amazon ec2|digitalocean)$/i.test(vendor?.trim() ?? "") || /^google compute engine$/i.test(product?.trim() ?? "");
+  return cloud ? "linux_cloud" : "linux";
+}
 
 export async function readMemory(deps: MachineReadingDeps = {}): Promise<MachineMemoryReading | null> {
   const platform = deps.platform ?? process.platform;
@@ -54,7 +82,7 @@ export async function readMemory(deps: MachineReadingDeps = {}): Promise<Machine
     return boundByCgroups(host, await readCgroupLimits(read));
   }
   if (platform === "darwin") {
-    const output = await (deps.vmStat ?? runVmStat)();
+    const output = await (deps.vmStat?.() ?? readCommand("/usr/bin/vm_stat", []));
     return output === null ? null : memoryFromVmStat(output, (deps.totalMemory ?? totalmem)());
   }
   return null;

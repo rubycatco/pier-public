@@ -67,7 +67,7 @@ import { answerDebugReport } from "./debugReport.ts";
 import { killRunProcesses } from "./processSweep.ts";
 import { prepareRunDirectory, runEnvironmentChanges, sideQuestionEnvironmentChanges } from "./runDirectory.ts";
 import { RunSession } from "./runSession.ts";
-import type { Delivery, DeliveryResult, RunSessionEvent } from "./runSessionTypes.ts";
+import type { Delivery, DeliveryResult, RunSessionEvent, SteerResult } from "./runSessionTypes.ts";
 import { sessionPlaces, type SessionPlace } from "./sessionPlaces.ts";
 import { pierSystemPrompt } from "./systemPrompt.ts";
 import { openTranscript, pruneTranscripts, type Transcript } from "./transcripts.ts";
@@ -200,6 +200,8 @@ export interface RunSupervisor {
    * text. Answers `closed` for a Run that is not running here.
    */
   deliver(runId: string, delivery: Delivery, shows?: readonly DeliveredMessages[]): Promise<DeliveryResult>;
+  /** Hands `text` into the turn the Run is running now, and nowhere else (`RunSession.steer`, T-1462). */
+  steer(runId: string, text: string, steerId: string): Promise<SteerResult>;
   /**
    * Answers one question from a copy of the Run's conversation, which the runtime discards: the Run is not
    * interrupted, and neither the question nor the answer reaches it. One at a time per Run, and
@@ -656,6 +658,8 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
         },
       });
     },
+
+    steer: (runId, text, steerId) => runs.get(runId)?.session.steer(text, steerId) ?? Promise.resolve("closed"),
 
     activity: () => [...runs].map(([runId, run]) => ({ runId, ...run.session.activity })),
 

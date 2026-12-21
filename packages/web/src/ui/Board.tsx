@@ -15,7 +15,7 @@ import { outcomeLine, outcomeOf, outcomeSummary } from "@pier/shared/protocol";
 
 import { currentPushedFrom, openFrom } from "../backTo.ts";
 import { isEditableTarget, isImeComposing } from "../keyboard.ts";
-import { BOARD_HASH, BY_WORK, hashForBoard, hashForDoc, hashForTarget, navigateHash } from "../routes.ts";
+import { BOARD_HASH, BY_WORK, DECISIONS_HASH, hashForBoard, hashForDoc, hashForTarget, navigateHash } from "../routes.ts";
 import {
   arrangeBoard,
   type TaskCard,
@@ -33,7 +33,6 @@ import { boardDependencies } from "../tasks/boardDependencies.ts";
 import { boardBackground } from "../tasks/boardBackground.ts";
 import { boardHome } from "../tasks/newTask.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
-import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
@@ -96,7 +95,7 @@ export function Board({
   readonly decisions?: boolean | undefined;
   readonly home?: `#${string}` | undefined;
 }) {
-  const { api, me, boardView, taskDrafts } = useSession();
+  const { api, me, boardView } = useSession();
   const queries = useQueryClient();
   const subscribeView = useCallback((notify: () => void) => boardView.subscribe(notify), [boardView]);
   const getViewSnapshot = useCallback(() => boardView.get(), [boardView]);
@@ -403,22 +402,12 @@ export function Board({
     show(hashForTarget(ref), opener ?? cardElements.current.get(ref));
   }, [show]);
 
-  const openCardReply = useCallback(
-    (ref: string, choice: TaskReplyChoice | undefined, request: string | null) => {
-      taskDrafts.chooseDecision(ref, choice, request);
-      openCardFromClick(ref);
-    },
-    [taskDrafts, openCardFromClick],
-  );
-
   const previous = useRef(openTaskRef);
   useLayoutEffect(() => {
     const ref = previous.current;
     previous.current = openTaskRef;
     if (hasRightPane || !ref) return;
-    const opener = boardScroller.current?.querySelector<HTMLElement>(`[data-task-open="${CSS.escape(ref)}"]`);
-    if (opener) opener.focus({ preventScroll: true });
-    else if (!focusCard(ref) && columns) focusBookmark(columnHolding(columns, ref));
+    if (!focusCard(ref) && columns) focusBookmark(columnHolding(columns, ref));
   }, [openTaskRef, hasRightPane, columns, focusCard]);
 
   // Window-level `h`/`j`/`k`/`l` and arrow-key cruising across visible Task cards and columns.
@@ -444,7 +433,8 @@ export function Board({
         return;
       }
       if (isArrowKey) {
-        const isEntryLink = target instanceof Element && target.getAttribute("href") === BOARD_HASH;
+        const href = target instanceof Element ? target.getAttribute("href") : null;
+        const isEntryLink = href === BOARD_HASH || href === DECISIONS_HASH;
         if (
           target !== null &&
           target !== document.body &&
@@ -467,9 +457,8 @@ export function Board({
         return;
       }
 
-      const activeCard =
-        document.activeElement instanceof Element ? document.activeElement.closest("[data-task-card], [data-task-open]") : null;
-      const focusedCardRef = activeCard?.getAttribute("data-task-card") ?? activeCard?.getAttribute("data-task-open") ?? undefined;
+      const activeCard = document.activeElement?.closest("[data-task-card]");
+      const focusedCardRef = activeCard?.getAttribute("data-task-card") ?? undefined;
 
       let nextRef: string | undefined;
       if (focusedCardRef !== undefined) {
@@ -661,7 +650,6 @@ export function Board({
                 selectedTaskRef={openTaskRef}
                 onRegisterCard={registerCard}
                 onSelectCard={openCardFromClick}
-                onOpenReply={openCardReply}
               />
             </TaskSidebarContext>
           ) : failure === null ? (

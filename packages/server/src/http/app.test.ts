@@ -604,6 +604,9 @@ describe("the Freshness Gate", () => {
   });
 });
 
+/** All that is unread for an agent too: by default it is listed only where it owes a response (T-1262). */
+const ALL = "?all=true";
+
 describe("the inbox", () => {
   it("counts what others wrote since the reader's cursor and flags mentions", async () => {
     const { owner, agent, channelId } = await seed();
@@ -612,7 +615,7 @@ describe("the inbox", () => {
     await say(agent, channelId, "on it");
     await inTx((tx) => appendMessage(tx, stored(channelId, agent, { kind: "event", countsUnread: false })));
 
-    const forAgent = await api.inbox(agent);
+    const forAgent = await api.inbox(agent, ALL);
     expect(forAgent.body.entries).toEqual([]);
 
     const forOwner = await api.inbox(owner);
@@ -621,7 +624,7 @@ describe("the inbox", () => {
     ]);
 
     await say(owner, channelId, `thanks @${agent.handle}`, "one more thing");
-    expect((await api.inbox(agent)).body.entries).toMatchObject([{ unread: 2, mentioned: true }]);
+    expect((await api.inbox(agent, ALL)).body.entries).toMatchObject([{ unread: 2, mentioned: true }]);
   });
 
   it("lists joined conversations only, most recent activity first", async () => {
@@ -631,10 +634,12 @@ describe("the inbox", () => {
     const [dm] = await say(owner, `@${agent.handle}`, "in the DM");
 
     expect((await api.inbox(visitor)).body.entries).toEqual([]);
-    expect((await api.inbox(agent)).body.entries.map((entry) => entry.conversation.id)).toEqual([
+    expect((await api.inbox(agent, ALL)).body.entries.map((entry) => entry.conversation.id)).toEqual([
       dm?.conversation_id,
       channelId,
     ]);
+    // Its own: the direct message calls on it, the channel's chatter does not.
+    expect((await api.inbox(agent)).body.entries.map((entry) => entry.conversation.id)).toEqual([dm?.conversation_id]);
   });
 
   it("is not crowded out by conversations where only the reader wrote since it last read", async () => {
@@ -648,7 +653,7 @@ describe("the inbox", () => {
       }
     });
 
-    expect((await api.inbox(agent)).body.entries).toMatchObject([{ conversation: { id: channelId }, unread: 1, mentioned: true }]);
+    expect((await api.inbox(agent, ALL)).body.entries).toMatchObject([{ conversation: { id: channelId }, unread: 1, mentioned: true }]);
   });
 
   it("shows 99 and says there are more beyond that", async () => {
@@ -656,10 +661,10 @@ describe("the inbox", () => {
     await inTx(async (tx) => {
       for (let n = 1; n <= 99; n += 1) await appendMessage(tx, stored(channelId, owner));
     });
-    expect((await api.inbox(agent)).body.entries).toMatchObject([{ unread: 99, unread_capped: false }]);
+    expect((await api.inbox(agent, ALL)).body.entries).toMatchObject([{ unread: 99, unread_capped: false }]);
 
     await say(owner, channelId, "the hundredth");
-    expect((await api.inbox(agent)).body.entries).toMatchObject([{ unread: 99, unread_capped: true }]);
+    expect((await api.inbox(agent, ALL)).body.entries).toMatchObject([{ unread: 99, unread_capped: true }]);
   });
 
   it("puts a thread in the inbox of those who posted in it or were mentioned, not of those who only read it", async () => {
@@ -676,7 +681,7 @@ describe("the inbox", () => {
     await api.read(agent, channelId, "?unread=true");
 
     const threadsOf = async (actor: TestActor) =>
-      (await api.inbox(actor)).body.entries.filter((entry) => entry.conversation.kind === "thread");
+      (await api.inbox(actor, ALL)).body.entries.filter((entry) => entry.conversation.kind === "thread");
 
     expect(await threadsOf(agent)).toMatchObject([{ conversation: { id: thread.id }, unread: 1, mentioned: true }]);
 
@@ -695,13 +700,13 @@ describe("the inbox", () => {
       createConversation(tx, { kind: "thread", parentConversationId: secret.id, parentMessageId: topic?.id }),
     );
     await say(owner, thread.id, `@${agent.handle} for your eyes only`);
-    expect((await api.inbox(agent)).body.entries).toHaveLength(2);
+    expect((await api.inbox(agent, ALL)).body.entries).toHaveLength(2);
 
     await database.db
       .delete(conversationMembers)
       .where(and(eq(conversationMembers.conversationId, secret.id), eq(conversationMembers.actorId, agent.id)));
 
-    expect((await api.inbox(agent)).body.entries).toEqual([]);
+    expect((await api.inbox(agent, ALL)).body.entries).toEqual([]);
   });
 });
 
@@ -1087,7 +1092,7 @@ describe("addresses", () => {
     await say(agent, `@${owner.handle}`, "got it");
 
     const targetsFor = async (actor: TestActor) =>
-      (await api.inbox(actor)).body.entries.map((entry) => entry.conversation.target).toSorted();
+      (await api.inbox(actor, ALL)).body.entries.map((entry) => entry.conversation.target).toSorted();
 
     expect(await targetsFor(agent)).toEqual([`#${channelName}`, `#${channelName}:${topic?.conv_seq}`].toSorted());
     expect(await targetsFor(owner)).toEqual([`@${agent.handle}`]);

@@ -186,10 +186,10 @@ export interface LimitResetResponse {
 
 // --- Wording, shared by the Manage page and `pier runners --usage` (T-407) ---
 
-/** The runtimes on a computer whose usage can be asked: those its daemon last found installed and signed in. */
-export function usageRuntimes(runner: Pick<RunnerDto, "runtimes">): string[] {
+/** The runtimes on a computer whose usage can be asked: enabled ones its daemon last found installed and signed in. */
+export function usageRuntimes(runner: Pick<RunnerDto, "runtimes" | "disabled_runtimes">): string[] {
   return Object.entries(runner.runtimes ?? {})
-    .filter(([, catalog]) => catalog.status === "ok")
+    .filter(([runtime, catalog]) => catalog.status === "ok" && !runner.disabled_runtimes?.includes(runtime))
     .map(([runtime]) => runtime);
 }
 

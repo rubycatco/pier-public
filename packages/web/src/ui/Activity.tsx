@@ -405,7 +405,7 @@ export function Activity({ taskRef }: ActivityProps) {
                   </span>
                 </h2>
                 <span className="ml-auto text-xs text-ink-500 max-[360px]:hidden dark:text-ink-400">
-                  {requests.length > 1 && (requests[0]?.request?.urgent ? "Urgent first" : requests[0]?.request?.age && "Oldest first")}
+                  {requests.length > 1 && requests[0]?.request?.age && "Oldest first"}
                 </span>
                 <button
                   type="button"

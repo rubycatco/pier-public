@@ -222,9 +222,6 @@ function requestRank(row: ActivityRowView): number {
   return isQuestion(row) ? 0 : isMentionRequest(row) ? 2 : 1;
 }
 
-/** True for a request its agent asked as urgent (T-699). */
-export const isUrgentRequest = (row: Pick<ActivityRowView, "request">): boolean => (row.request?.urgent ?? null) !== null;
-
 /** Oldest first within a rank, undated last. An edit time is not the age of a review. */
 function requestStart(row: ActivityRowView): number {
   const at = Date.parse((row.request !== undefined ? row.request.since : row.needing?.at ?? (row.kind === "doc" ? null : row.timestamp)) ?? "");
@@ -238,8 +235,8 @@ function rowTime(row: ActivityRowView): number {
 }
 
 /**
- * What waits on the reader comes first: what its agent asked as urgent (T-699), then questions before Doc comments
- * before mentions and messages, each the oldest on top; then what they put off (Later), the soonest back first;
+ * What waits on the reader comes first: questions before Doc comments before mentions and messages, each the oldest
+ * on top; then what they put off (Later), the soonest back first;
  * everything else follows newest first, by day.
  * A Task's status does not place it: the Board answers where each Task stands (T-547). This order also drives
  * keyboard navigation.
@@ -247,7 +244,7 @@ function rowTime(row: ActivityRowView): number {
 export function groupActivityRows(rows: readonly ActivityRowView[], now: Date, timeZone?: string): readonly ActivityDayGroup[] {
   const requests = rows
     .filter((row) => row.group === "requests")
-    .toSorted((a, b) => Number(isUrgentRequest(b)) - Number(isUrgentRequest(a)) || requestRank(a) - requestRank(b) || requestStart(a) - requestStart(b));
+    .toSorted((a, b) => requestRank(a) - requestRank(b) || requestStart(a) - requestStart(b));
   const later = soonestBackFirst(rows.filter((row) => row.group === "later"), (row) => row.later);
   const timeline = rows.filter((row) => row.group === undefined).toSorted((a, b) => rowTime(b) - rowTime(a));
   return [

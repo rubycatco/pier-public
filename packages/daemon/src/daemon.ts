@@ -29,7 +29,8 @@ import {
   MACHINE_REPORT_INTERVAL_MS,
   RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
   type RunStartFrame, type ServerFrame,
-  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE,
+  STEERS_PER_END,
+  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE,
   CONSULT_RUN_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
   type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
   type TokenUsage, type WorkspaceSettleFrame,
@@ -49,7 +50,7 @@ import { runInThisProcess, startRunProcesses, type RunProcessesOptions } from ".
 import { contextOfRuns } from "./runs/contextParts.ts";
 import { createMcpReader } from "./runs/mcpCalls.ts";
 import { readTranscript } from "./runs/transcripts.ts";
-import { readMachine, type MachineReading } from "./machine/machineReading.ts";
+import { createMachineReader, type MachineReading } from "./machine/machineReading.ts";
 import { DRAIN_STATUS_EVERY_MS, drainReport, removeDrainStatus, writeDrainStatus, type DrainReported } from "./service/drainStatus.ts";
 import { followMainCheckouts } from "./workspaces/mainCheckouts.ts";
 import { watchPullRequests } from "./workspaces/prWatch.ts";
@@ -95,7 +96,7 @@ export interface DaemonOptions {
   readonly watchPrs?: typeof watchPullRequests;
   /** Extracts immutable git commit SHAs and static diffs for `pier task review`; tests may supply a scripted one. */
   readonly readReviewMaterial?: typeof extractReviewMaterial;
-  /** Reads the machine's memory and disk for `runner:machine`; tests give a scripted one. */
+  /** Tests can script what the machine reports. */
   readonly readMachine?: (pierHome: string) => Promise<MachineReading>;
   /** How often the machine's memory and disk are reported while connected. Default `MACHINE_REPORT_INTERVAL_MS`. */
   readonly machineReportMs?: number;
@@ -298,7 +299,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -381,14 +382,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     everyMs: options.runtimeModelsMs ?? RUNTIME_MODELS_INTERVAL_MS,
   });
 
-  /** Reads the machine and tells the server; one reading at a time, and none while disconnected. */
+  const readMachine = options.readMachine ?? createMachineReader();
   let readingMachine = false;
   function sendMachine(): void {
     if (readingMachine || !linked || !link.connected) return;
     readingMachine = true;
-    (options.readMachine ?? readMachine)(options.pierHome)
-      .then(({ memory, disk }) => {
-        if (link.connected) link.send({ type: "runner:machine", memory, disk });
+    readMachine(options.pierHome)
+      .then((reading) => {
+        if (link.connected) link.send({ type: "runner:machine", ...reading });
       })
       .catch((error: unknown) => console.error("Reading the machine's memory and disk failed:", error))
       .finally(() => {
@@ -433,8 +434,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
             context_tokens: event.contextTokens,
             ended_at: new Date(event.endedAt).toISOString(),
             ...(event.accountSwitched === true ? { account_switched: true } : {}),
+            ...(event.steered === undefined ? {} : { steered: event.steered.slice(0, STEERS_PER_END) }),
+            ...(event.steering === undefined ? {} : { steering: event.steering.slice(0, STEERS_PER_END) }),
           },
-          { keep: true, repeatAs: `turn_end ${runId}` },
+          // An end that names steers is kept apart: the next turn's must not take its place before the server has it.
+          { keep: true, repeatAs: event.steered === undefined && event.steering === undefined ? `turn_end ${runId}` : `turn_end ${runId} ${event.turnSeq ?? event.endedAt}` },
         );
         break;
       }
@@ -556,6 +560,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // The server counts these messages as given to the turn. They were not, so the Run must not go on as if they were.
       await supervisor.stop(frame.run_id, "failed");
     }
+  }
+
+  /** Into the turn running now, or nowhere: the server lists a refused one again with a later delivery (T-1462). */
+  async function steer({ run_id: runId, text, steer_id: steerId }: RunDeliverFrame): Promise<void> {
+    if (steerId === undefined) return;
+    const result = await supervisor.steer(runId, text, steerId);
+    if (result === "closed") link.send({ type: "run:stopped", run_id: runId, reason: "unknown" }, { keep: true, repeatAs: `stopped ${runId}` });
+    else if (result === "refused") link.send({ type: "run:steer_refused", run_id: runId, steer_id: steerId }, { keep: true });
   }
 
   async function settle(frame: WorkspaceSettleFrame): Promise<void> {
@@ -811,6 +823,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         inRunOrder(frame.run_id, () => start(frame).finally(() => starting.delete(frame.run_id)), "start_failed");
         break;
       case "run:deliver":
+        if (frame.mode === "steer") {
+          inRunOrder(frame.run_id, () => steer(frame), "delivery_failed");
+          break;
+        }
         if (frame.delivery_seq !== undefined) {
           receivedThrough.set(frame.run_id, Math.max(receivedThrough.get(frame.run_id) ?? 0, frame.delivery_seq));
         }

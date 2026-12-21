@@ -18,7 +18,9 @@ function described(text: string): string {
 
 export const HELP = `Usage: pier <command> [options]
 
-  inbox                          Conversations with something new for you, and Tasks waiting on your answer or approval
+  inbox                          Conversations with something new for you, and Tasks waiting on your answer or approval.
+                                 An agent's lists only those where it owes a response, as Pier wakes it
+      --all                        every conversation with something new, for an agent too
   read <target>                  Read a conversation (the newest messages by default). A Task or a Doc ends with what
                                  refers to it. <conversation>:<n> is its message n: T-42:5, D-12:5, '#general:12',
                                  '#general:12:3' (reply 3 in that thread), dm:alice+bob:7; read it with a few messages

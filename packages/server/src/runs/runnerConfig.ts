@@ -13,10 +13,49 @@
  * defaults. Existing Runs keep their timers (packages/daemon/src/runs/runSupervisor.ts).
  */
 import { and, eq, inArray, sql } from "drizzle-orm";
-import { AT_WORK_RUN_STATUSES, DEFAULT_TASK_SLOTS, MAX_IDLE_STOP_MINUTES } from "@pier/shared/protocol";
+import { AT_WORK_RUN_STATUSES, DEFAULT_TASK_SLOTS, MAX_IDLE_STOP_MINUTES, type UpdateRunnerBody } from "@pier/shared/protocol";
 
-import type { DbPool } from "../db/client.ts";
+import { InvalidRequestError, RunnerNotFoundError } from "../errors.ts";
+import type { DbPool, DbTx } from "../db/client.ts";
 import { actors, runners, runs } from "../db/schema.ts";
+
+/** Machine policy is independent of the catalog. Reconnecting and reporting models never reset it. */
+export function disabledRuntimesOf(config: Readonly<Record<string, unknown>> | undefined): string[] {
+  const list = config?.disabled_runtimes;
+  return Array.isArray(list) ? list.filter((value): value is string => typeof value === "string") : [];
+}
+
+/** Serialize changes to independent switches and preserve all other settings, including unknown ones. */
+export async function runnerSettings(tx: DbTx, runnerId: string, options: UpdateRunnerBody) {
+  const { task_slots, idle_stop_minutes, runtime_change: change } = options;
+  const base = idle_stop_minutes === null ? sql`${runners.config} - 'idle_stop_minutes'` : runners.config;
+  let disabled: string[] | undefined;
+  if (change !== undefined) {
+    const [row] = await tx.select({ config: runners.config }).from(runners).where(eq(runners.id, runnerId)).for("no key update");
+    if (row === undefined) throw new RunnerNotFoundError("No such computer.");
+    disabled = disabledRuntimesOf(row.config).filter((runtime) => runtime !== change.runtime);
+    if (!change.enabled) disabled.push(change.runtime);
+  }
+  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined, disabled_runtimes: disabled });
+  return sql`(${base}) || ${patch}::jsonb`;
+}
+
+/** Check the confirmation against current assignments before committing. Never turn off a newly occupied runtime silently. */
+export async function runnerAgents(tx: DbTx, runnerId: string, change: UpdateRunnerBody["runtime_change"]) {
+  const agents = await tx
+    .select({ handle: actors.handle, runtime: actors.runtime, archivedAt: actors.archivedAt })
+    .from(actors)
+    .where(and(eq(actors.kind, "agent"), eq(actors.defaultRunnerId, runnerId)))
+    .orderBy(actors.handle);
+  if (change?.enabled === false) {
+    const expected = new Set(change.agents);
+    const current = agents.filter((agent) => agent.runtime === change.runtime && agent.archivedAt === null);
+    if (expected.size !== current.length || current.some((agent) => !expected.has(agent.handle))) {
+      throw new InvalidRequestError("The agents on this runtime changed. Check the updated list and try again.");
+    }
+  }
+  return agents.map((agent) => agent.handle);
+}
 
 export function idleStopOfConfig(config: Readonly<Record<string, unknown>> | undefined): number | null {
   const value = config?.idle_stop_minutes;

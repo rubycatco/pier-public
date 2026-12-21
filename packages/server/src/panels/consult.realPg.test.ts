@@ -51,6 +51,7 @@ let workspace: Workspace;
 let service: Panels;
 let api: ApiClient;
 let started: PanelStartFrame[];
+let canDispatch: boolean;
 let clock: Date;
 
 beforeAll(async () => {
@@ -67,6 +68,7 @@ beforeAll(async () => {
     },
     isRunnerOnline: () => true,
     acceptsWork: () => true,
+    runtimeEnabled: () => canDispatch,
     wakeDepthLimit: 4,
     now: () => clock,
     sweepEveryMs: 0,
@@ -81,6 +83,7 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
+  canDispatch = true;
   started = [];
   clock = new Date(clock.getTime() + 60 * 60_000);
 });
@@ -116,8 +119,8 @@ const consultEventsIn = async (conversationId: string) =>
   );
 
 /** The advisor's answer, as the daemon sends it: ended a minute after it was asked unless said otherwise. */
-async function answer(frame: PanelStartFrame, overrides: Partial<PanelAnswerFrame> = {}): Promise<void> {
-  await service.answered(workspace.runnerId, {
+async function answer(frame: PanelStartFrame, overrides: Partial<PanelAnswerFrame> = {}, from = workspace.runnerId): Promise<void> {
+  await service.answered(from, {
     type: "panel:answer",
     panel_run_id: frame.panel_run_id,
     outcome: "completed",
@@ -498,5 +501,92 @@ describe("pier consult on the server (T-1386)", () => {
       .from(panelRuns)
       .where(and(eq(panelRuns.panelId, asked.body.panel.id), inArray(panelRuns.status, ["aborted"])));
     expect(runRows).toHaveLength(1);
+  });
+
+  it("skips the idle Claude computer even for its warm session when turned off, then lets it answer again", async () => {
+    const [row] = await database.db.insert(runners).values({
+      name: "spare", kind: "local_daemon", tokenHash: "spare-not-a-real-hash", ownerActorId: workspace.ownerId, runtimeModels: CATALOG,
+    }).returning({ id: runners.id });
+    const spare = row!.id;
+    await service.ready(spare, [PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE], []);
+    const channel = await channelWithAdvisors();
+    const set = async (id: string, enabled: boolean) => {
+      const agents = id === spare ? [] : [workspace.agent.handle];
+      const change = { runtime: "claude", enabled, ...(enabled ? {} : { agents }) };
+      expect((await api.call(workspace.owner.token, "PATCH", `/api/runners/${id}`, { body: { runtime_change: change } })).status).toBe(200);
+    };
+    const ask = async (expected: string, fresh = false) => {
+      clock = new Date(clock.getTime() + 2 * 60_000);
+      const asked = await api.consult(channel.run, { advisors: ["opus"], question: "Where?", new: fresh });
+      expect(asked.status, JSON.stringify(asked.error)).toBe(202);
+      const frame = started.at(-1)!;
+      const [actual] = await database.db.select({ id: panelRuns.runnerId }).from(panelRuns).where(eq(panelRuns.id, frame.panel_run_id));
+      expect(actual?.id).toBe(expected);
+      expect(frame.consult?.continue_from).toBeNull();
+      await answer(frame, {}, expected);
+    };
+    try {
+      await ask(spare);
+      await set(spare, false);
+      await ask(workspace.runnerId);
+      await ask(workspace.runnerId, true);
+      await set(workspace.runnerId, false);
+      const none = await api.consult(channel.run, { advisors: ["opus"], question: "Anyone?" });
+      expect(none.status).toBe(503);
+      expect(none.error?.message).toContain("claude is turned off on spare");
+      await set(spare, true);
+      await ask(spare, true);
+    } finally {
+      await set(workspace.runnerId, true);
+      service.disconnected(spare);
+      await database.db.update(runners).set({ runtimeModels: null }).where(eq(runners.id, spare));
+    }
+  });
+
+  it("settles without sending if the owner turns off the chosen runtime before dispatch", async () => {
+    const channel = await channelWithAdvisors();
+    canDispatch = false;
+    const asked = await api.consult(channel.run, { question: "Too late?", advisors: ["opus"] });
+    expect(asked.status).toBe(202);
+    expect(started).toEqual([]);
+    const settled = (await api.panel(channel.run, asked.body.panel.id)).body.panel;
+    expect(settled.models[0]?.reason).toContain("stopped taking work");
+  });
+
+  it("passes over a machine whose Claude is not logged in, though it is the least busy (T-1454)", async () => {
+    const NOT_LOGGED_IN: RuntimeCatalogDto = { status: "unavailable", reason: "It is not logged in on this machine." };
+    const [idle] = await database.db
+      .insert(runners)
+      .values({ name: "idle-machine", kind: "local_daemon", tokenHash: "idle-machine-not-a-real-hash", ownerActorId: workspace.ownerId, runtimeModels: CATALOG })
+      .returning({ id: runners.id });
+    await service.ready(idle!.id, [PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE], []);
+    /** Asks opus in a new channel, whose Run keeps the workspace's machine busy, and says which machine it went to. */
+    const machineAsked = async () => {
+      const channel = await channelWithAdvisors();
+      started = [];
+      const asked = await api.consult(channel.run, { question: "Which machine?", advisors: ["opus"] });
+      expect(asked.status, JSON.stringify(asked.error)).toBe(202);
+      const [row] = await database.db.select({ runnerId: panelRuns.runnerId }).from(panelRuns).where(eq(panelRuns.id, started[0]!.panel_run_id));
+      await answer(started[0]!, {}, row!.runnerId!);
+      return row!.runnerId;
+    };
+    try {
+      // Logged in on both: the idle machine answers.
+      expect(await machineAsked()).toBe(idle!.id);
+
+      // Not logged in there, as its daemon now reports: the busy machine that is logged in answers.
+      await database.db.update(runners).set({ runtimeModels: { ...CATALOG, claude: NOT_LOGGED_IN } }).where(eq(runners.id, idle!.id));
+      expect(await machineAsked()).toBe(workspace.runnerId);
+
+      // Logged in nowhere: the asker is told which machine cannot answer, and why.
+      await database.db.update(runners).set({ runtimeModels: { ...CATALOG, claude: NOT_LOGGED_IN } }).where(eq(runners.id, workspace.runnerId));
+      const channel = await channelWithAdvisors();
+      const refused = await api.consult(channel.run, { question: "Anyone?", advisors: ["opus"] });
+      expect(refused.status).toBe(503);
+      expect(refused.error?.message).toContain("claude on idle-machine: It is not logged in on this machine.");
+    } finally {
+      await database.db.update(runners).set({ runtimeModels: null }).where(eq(runners.id, idle!.id));
+      await database.db.update(runners).set({ runtimeModels: CATALOG }).where(eq(runners.id, workspace.runnerId));
+    }
   });
 });

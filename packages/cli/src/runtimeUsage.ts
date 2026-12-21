@@ -64,7 +64,7 @@ export function formatRunnersUsage({ runners }: RunnersUsageResponse, formatRunn
   return runners
     .map(({ runner, usage }) => {
       const lines = [formatRunner(runner)];
-      if (usage.length === 0) lines.push("  No runtime on this machine has said it is installed and signed in.");
+      if (usage.length === 0) lines.push("  No enabled runtime on this machine has reported being installed and signed in.");
       for (const entry of usage) lines.push(...formatEntry(entry, now));
       return lines.join("\n");
     })

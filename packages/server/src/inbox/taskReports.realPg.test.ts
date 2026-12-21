@@ -154,7 +154,8 @@ describe("a Task's reports in the thread it came from (T-1051)", () => {
     await ask(ref, "May I?");
     await api.decideTask(ws.owner, ref, "approve");
     await finish(ref, "Done.");
-    const entry = (await inbox("?kind=thread", agent)).entries.find((each) => each.conversation.target === thread);
+    // All that is unread: the reports owe the agent nothing, so its own inbox leaves the thread out (T-1262).
+    const entry = (await inbox("?kind=thread&all=true", agent)).entries.find((each) => each.conversation.target === thread);
     expect([entry?.unread, entry?.task_reports]).toEqual([3, undefined]);
 
     const dm = `@${ws.agent.handle}`;

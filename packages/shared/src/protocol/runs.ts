@@ -104,6 +104,7 @@ export interface CredentialLimitDto {
  * Why something that needs an agent has no Run working on it yet:
  * - `no_runner`: the agent has no runtime or machine set, and cannot be woken.
  * - `runner_offline`: its machine is not connected, or is shutting down.
+ * - `runtime_disabled`: the owner turned off the agent's runtime on its computer.
  * - `runner_paused`: its machine is connected but paused (`paused_by`), and is given no new work until it is resumed.
  * - `backoff`: its last Run in the conversation failed; it is tried again at `until`.
  * - `usage_limit`: the account of its runtime on its machine waits for a limit (see `limits`).
@@ -111,7 +112,7 @@ export interface CredentialLimitDto {
  * - `no_task_slot`: as many Runs of Tasks as the machine allows are at work (`held_by`); the last slot is kept for what is not a Task.
  * - `busy`: the agent's one Run outside its Tasks is at work in another conversation (`held_by`).
  */
-export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "backoff", "usage_limit", "no_slot", "no_task_slot", "busy"] as const;
+export const WAKE_WAIT_REASONS = ["no_runner", "runner_offline", "runner_paused", "runtime_disabled", "backoff", "usage_limit", "no_slot", "no_task_slot", "busy"] as const;
 export type WakeWaitReason = (typeof WAKE_WAIT_REASONS)[number];
 
 /** Something that needs an agent and got no Run in the server's last pass. */

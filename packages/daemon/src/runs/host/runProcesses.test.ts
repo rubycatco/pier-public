@@ -335,3 +335,33 @@ describe("a daemon taking over a Run's process (T-1138)", () => {
     expect(existsSync(join(home, "runs", RUN_ID))).toBe(false);
   });
 });
+
+/** A process that answers each call `steer` as told: as one from before steers does, with no value (left out of the line), or with one. */
+async function answeringSteers(value?: unknown): Promise<RunProcesses> {
+  await leftBehind((socket) => {
+    socket.write(line(hello([], { atWork: true })));
+    readMessages<ToProcess>(
+      socket,
+      (message) => {
+        if (message.type === "call" && message.call.kind === "steer") socket.write(line({ type: "answer", id: message.id, ok: true, value }));
+      },
+      () => undefined,
+    );
+  });
+  const taken = await takeOver([]);
+  await vi.waitFor(async () => expect(await leftRunIds()).toEqual([RUN_ID]));
+  return taken;
+}
+
+describe("a steer handed to a Run's process (T-1462)", () => {
+  it("counts as refused by a process of a version from before steers, which answers the call with nothing", async () => {
+    const taken = await answeringSteers();
+    expect(await taken.steer(RUN_ID, "T-7 先别合", "5e000000-0000-4000-8000-0000000000e1")).toBe("refused");
+  });
+
+  it("is what a process that steers says became of it", async () => {
+    const taken = await answeringSteers("steered");
+    expect(await taken.steer(RUN_ID, "T-7 先别合", "5e000000-0000-4000-8000-0000000000e1")).toBe("steered");
+    expect(await taken.steer(NEXT_RUN_ID, "T-7 先别合", "5e000000-0000-4000-8000-0000000000e2")).toBe("closed");
+  });
+});

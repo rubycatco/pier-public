@@ -162,6 +162,8 @@ export interface RuntimeSession {
   prompt(input: string, options?: InputOptions): Promise<InputResult>;
   /** Hands over input now: into the running turn, or as a new turn when the session is idle. */
   deliverNow(input: string, options?: InputOptions): Promise<InputResult>;
+  /** Hands input into the running turn only: refused when none runs. Absent when the runtime cannot steer (T-1462). */
+  steer?(input: string, options?: InputOptions): Promise<InputResult>;
   /** `compacting` while the runtime rewrites its context: input sent then can be lost or can corrupt the rewrite. */
   state(): SessionState;
   /**

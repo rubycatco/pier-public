@@ -27,6 +27,7 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 | Make an agent; change its model, effort or machine | Manage | admin agents way 1 (making one also in a message), others way 3 |
 | Change an agent's runtime or role (admin or member) | Manage | way 3 |
 | Archive or unarchive an agent | Manage, `pier agents archive` | way 3 |
+| Turn a runtime on or off on one computer | Computers → the runtime on its card | way 3 |
 | Pair a machine, rename it or change its Task slots | Computers, `pier runners rename` | way 3 |
 | Change the idle limit of a machine | Settings → Idle Runs | way 3 |
 | Pause or resume a machine | Computers | admin agents way 1, others way 3 |

@@ -119,7 +119,6 @@ function Groups({ view, tasks, truncated }: { readonly view: TaskView; readonly 
                   selected={false}
                   onRegisterCard={() => undefined}
                   onSelectCard={(ref) => open(ref)}
-                  onOpenReply={(ref) => open(ref)}
                   inView={view.show}
                 />
               ))}

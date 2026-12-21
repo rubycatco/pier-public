@@ -152,6 +152,7 @@ const MESSAGES: Readonly<Record<LimitResetOutcome, (name: string) => string>> = 
 export function createRuntimeUsage({
   db,
   send,
+  runtimeEnabled = () => true,
   isRunnerOnline,
   isRunnerHeld = () => false,
   onAccountFreed,
@@ -161,6 +162,7 @@ export function createRuntimeUsage({
   resetWaitMs = RUNTIME_USAGE_TIMING.resetTimeoutMs + 10_000,
 }: {
   readonly db: DbPool;
+  readonly runtimeEnabled?: (runnerId: string, runtime: string) => boolean;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly isRunnerOnline: (runnerId: string) => boolean;
   /** Whether the runner takes no work now (paused, shutting down, not yet ready): no reset is spent on it then. */
@@ -252,6 +254,10 @@ export function createRuntimeUsage({
     // wait for the daemon begins when the request is sent.
     const ask = (): Promise<RuntimeUsageDto> =>
       new Promise<RuntimeUsageDto>((resolve, reject) => {
+        if (isRunnerOnline(runner.id) && !runtimeEnabled(runner.id, runtime)) {
+          reject(new RunnerUnavailableError(`${nameOf(runtime)} is not taking work on ${runner.name}.`));
+          return;
+        }
         usageRequests.set(requestId, { runnerId: runner.id, resolve, reject });
         const timer = setTimeout(
           () =>
@@ -415,7 +421,10 @@ export function createRuntimeUsage({
         idempotency_key: key,
         ...(resetId === undefined ? {} : { reset_id: resetId }),
       } as const;
-      if (isRunnerHeld(runner.id)) {
+      if (!runtimeEnabled(runner.id, attempt.runtime)) {
+        settle(attempt, "not_attempted", `${nameOf(attempt.runtime)} is not taking work on ${runner.name}.`);
+        attempt.wake();
+      } else if (isRunnerHeld(runner.id)) {
         settle(attempt, "not_attempted", `${runner.name} takes no work now, such as while its daemon changes version. Nothing was spent; try again once it does.`);
         attempt.wake();
       } else if (!send(runner.id, frame)) {

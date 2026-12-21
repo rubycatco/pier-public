@@ -5,7 +5,7 @@
  */
 
 import type { AgentPortrait } from "./avatar.ts";
-import type { DrainBusyKind, MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
+import type { DrainBusyKind, MachineDevice, MachineDiskDto, MachineMemoryDto, RunnerPauseDto, RuntimeCatalogDto } from "./daemonFrames.ts";
 import type { RuntimeUsageWindowDto } from "./runtimeUsage.ts";
 import type { CredentialLimitDto } from "./index.ts";
 
@@ -94,6 +94,8 @@ export interface RunnerDto {
   readonly created_at: string;
   /** The agents whose Runs start on it, by handle. */
   readonly agents: readonly string[];
+  /** Runtimes the owner turned off on this computer. Older servers omit this field. */
+  readonly disabled_runtimes?: readonly string[];
   /** What each runtime on it offered when its daemon last asked; null when it never has. */
   readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>> | null;
   /** The version its daemon said it is when it last connected; null when it never has. */
@@ -128,6 +130,8 @@ export interface RunnerDto {
    * daemon never read, such as from a daemon too old to report them.
    */
   readonly machine: {
+    /** Absent if never reported. A generic computer has no specific device. */
+    readonly device?: MachineDevice | null | undefined;
     readonly memory: MachineMemoryDto | null;
     readonly disk: MachineDiskDto | null;
   };
@@ -151,10 +155,15 @@ export interface RunnersResponse {
 }
 
 /**
- * `PATCH /api/runners/:id`, owners only: changes this computer's name, Task slots or idle timer.
+ * `PATCH /api/runners/:id`, owners only: changes this computer's name, Task slots, idle timer or use of one runtime.
  * At least one is given. The name follows the rules it had when paired, and no other computer may have it.
  */
 export interface UpdateRunnerBody {
+  /** Turning one off requires the list of non-archived agents the owner saw on it. */
+  readonly runtime_change?:
+    | { readonly runtime: AgentRuntime; readonly enabled: true }
+    | { readonly runtime: AgentRuntime; readonly enabled: false; readonly agents: readonly string[] }
+    | undefined;
   readonly name?: string | undefined;
   readonly task_slots?: number | undefined;
   /** Whole minutes. Zero disables the timer and null restores the machine's default. */

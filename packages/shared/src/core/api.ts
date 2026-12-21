@@ -31,10 +31,15 @@ export const messageKindSchema = z.enum(MESSAGE_KINDS);
 export const taskWaitingOnSchema = z.enum(TASK_WAITING_ON);
 export const docStatusSchema = z.enum(DOC_STATUSES);
 
-/** `GET /api/inbox`: optional `kind` filters entries by conversation kind; `include_read=true` lists participated threads, Tasks, and Docs (only threads with `kind=thread`) with keyset pagination. */
+/**
+ * `GET /api/inbox`: optional `kind` filters entries by conversation kind; `include_read=true` lists participated threads,
+ * Tasks, and Docs (only threads with `kind=thread`) with keyset pagination. An agent's unread entries are those where it
+ * owes a response unless `all=true`.
+ */
 export const inboxQuerySchema = z.strictObject({
   kind: conversationKindSchema.optional(),
   include_read: z.enum(["true", "false"]).optional(),
+  all: z.enum(["true", "false"]).optional(),
   before: z.string().trim().min(1).max(120).optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
 });

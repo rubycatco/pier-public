@@ -955,7 +955,7 @@ function ChatRow({
         className: `shrink-0 cursor-pointer self-start ${agent ? "rounded-lg" : "rounded-full"} outline-signal-500 transition-opacity hover:opacity-85 focus-visible:outline-offset-2`,
       }}
     >
-      <Avatar handle={message.sender_handle} agent={agent} size={phoneChannel ? "small" : "normal"} seed={sender?.avatar_seed} />
+      <Avatar handle={message.sender_handle} agent={agent} size={phoneChannel ? "small" : "normal"} seed={sender?.avatar_seed} runtime={sender?.runtime} />
     </MemberFingerPopover>
   );
 

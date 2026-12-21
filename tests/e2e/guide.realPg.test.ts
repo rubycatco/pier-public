@@ -71,9 +71,10 @@ describe("a channel's guide", () => {
       agent: async (agent) => {
         inputs.push(agent.turn.input);
         const shows = /show-whole (D-\d+)/.exec(agent.turn.input)?.[1];
-        if (shows !== undefined) inboxes.push((await agent.pier("inbox")).stdout);
+        // All that is unread: the Docs owe the agent nothing, so its own inbox leaves them out (T-1262).
+        if (shows !== undefined) inboxes.push((await agent.pier("inbox", "--all")).stdout);
         if (shows !== undefined) expect((await agent.pier("doc", "show", shows)).code).toBe(0);
-        if (/list-inbox/.test(agent.turn.input)) inboxes.push((await agent.pier("inbox")).stdout);
+        if (/list-inbox/.test(agent.turn.input)) inboxes.push((await agent.pier("inbox", "--all")).stdout);
       },
     });
     const { channel, workspace } = stack;
@@ -100,11 +101,11 @@ describe("a channel's guide", () => {
     await editTimes(guide, 3);
     await editTimes(other, 2);
 
-    // The first turn in the channel is shown the guide, and told its versions are unread as they stand.
+    // The first turn in the channel is shown the guide. Its versions are unread, but owe the agent nothing (T-1262).
     await stack.asOwner("send", channel, `@${workspace.agent.handle} first`);
     await untilGiven(inputs, 1);
     expect(inputs[0]).toContain(`<channel-guide channel="${channel}" doc="${guide}" version="4"`);
-    expect(inputs[0]).toMatch(new RegExp(`Unread elsewhere: [^\\n]*\\b${guide} 3\\b`));
+    expect(inputs[0]).not.toContain("Waiting on you elsewhere");
 
     // That turn ended well: none of the versions is unread now. A comment on the guide, and a word in its conversation, are.
     expect((await stack.asOwner("doc", "comment", guide, "Whole Doc: shorter, please.")).code).toBe(0);

@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import {
@@ -77,6 +77,8 @@ const CLAUDE_ONLY_ISOLATED: Record<string, RuntimeCatalogDto> = {
 const BASE_SHA = "1111111111111111111111111111111111111111";
 const HEAD_SHA_1 = "2222222222222222222222222222222222222222";
 const HEAD_SHA_2 = "3333333333333333333333333333333333333333";
+// Fixtures write `repo_key: REPO`: gitleaks reads a `*key` field set to a long lowercase string literal as an API key.
+const REPO = "rubycatco/pier";
 const SAMPLE_USAGE = { input: 1_500, input_new: 500, cache_read: 1_000, cache_write: 0, output: 250 } as const;
 
 let database: Database;
@@ -120,7 +122,7 @@ beforeEach(async () => {
   watchedPrsByRunner = new Map();
   materialHandler = (_runnerId, req) => ({
     outcome: "ok",
-    repo_key: "rubycatco/pier",
+    repo_key: REPO,
     base_ref: req.base_ref ?? "main",
     base_commit: BASE_SHA,
     head_commit: req.commit ?? HEAD_SHA_1,
@@ -398,9 +400,9 @@ describe("pier task review bare defaults, permissions, and heterogeneous model s
     expect(multiRepo.error?.message).toContain("multiple git workspaces");
 
     // 3. Dirty worktree or 0 commits -> 409 TASK_CONFLICT.
-    materialHandler = () => ({ outcome: "dirty_worktree", repo_key: "rubycatco/pier", reason: "Uncommitted changes." });
+    materialHandler = () => ({ outcome: "dirty_worktree", repo_key: REPO, reason: "Uncommitted changes." });
     expect((await api.reviewTask(taskRun.asRun, task.ref, { repo: "pier" })).status).toBe(409);
-    materialHandler = () => ({ outcome: "no_commits", repo_key: "rubycatco/pier", reason: "No commits ahead of main." });
+    materialHandler = () => ({ outcome: "no_commits", repo_key: REPO, reason: "No commits ahead of main." });
     expect((await api.reviewTask(taskRun.asRun, task.ref, { repo: "pier" })).status).toBe(409);
 
     // 4. No heterogeneous isolated model (assignee is claude, only claude is isolated-capable) -> 503 RUNNER_UNAVAILABLE (never self-family!).
@@ -410,7 +412,7 @@ describe("pier task review bare defaults, permissions, and heterogeneous model s
       .where(eq(runners.id, workspace.runnerId));
     materialHandler = () => ({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: "main",
       base_commit: BASE_SHA,
       head_commit: HEAD_SHA_1,
@@ -426,6 +428,12 @@ describe("pier task review bare defaults, permissions, and heterogeneous model s
       .update(runners)
       .set({ runtimeModels: BOTH_ISOLATED })
       .where(eq(runners.id, workspace.runnerId));
+    await database.db.update(runners).set({ config: { disabled_runtimes: ["codex"] } }).where(eq(runners.id, workspace.runnerId));
+    const off = await api.reviewTask(taskRun.asRun, task.ref, { repo: "pier" });
+    expect(off.status).toBe(503);
+    expect(off.error?.message).toContain("codex is turned off");
+    expect(startedFrames).toHaveLength(0);
+    await database.db.update(runners).set({ config: {} }).where(eq(runners.id, workspace.runnerId));
     const okReview = await api.reviewTask(taskRun.asRun, task.ref, { repo: "pier" });
     expect(okReview.status).toBe(202);
     expect(startedFrames).toHaveLength(1);
@@ -532,7 +540,7 @@ describe("automatic review=pr deduplication, base_ref locking, and at-most-once 
       capturedBaseRef = req.base_ref;
       return {
         outcome: "ok",
-        repo_key: "rubycatco/pier",
+        repo_key: REPO,
         base_ref: req.base_ref ?? "main",
         base_commit: BASE_SHA,
         head_commit: req.commit ?? HEAD_SHA_1,
@@ -577,8 +585,15 @@ describe("automatic review=pr deduplication, base_ref locking, and at-most-once 
     expect(startedFrames).toHaveLength(0);
 
     pausedRunners.clear();
+    // Neither can run Codex. Enable only the busier machine and check where the next round sends it.
+    await database.db.update(runners).set({ config: { disabled_runtimes: ["codex"] } })
+      .where(inArray(runners.id, [workspace.runnerId, runner2Id]));
     await runWatchRound();
-    expect(startedFrames).toHaveLength(1);
+    expect(startedFrames).toHaveLength(0);
+    await database.db.update(runners).set({ config: {} }).where(eq(runners.id, workspace.runnerId));
+    await runWatchRound();
+    expect(startedFrames).toMatchObject([{ runnerId: workspace.runnerId, frame: { runtime: "codex" } }]);
+    await database.db.update(runners).set({ config: {} }).where(eq(runners.id, runner2Id));
     expect(capturedBaseRef).toBe("release/2026-12");
 
     // Simulate runtime timeout/failure on this dispatched auto-review.
@@ -611,7 +626,7 @@ describe("automatic review=pr deduplication, base_ref locking, and at-most-once 
     const advancedBaseSha = "9".repeat(40);
     materialHandler = (_runnerId, req) => ({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: req.base_ref ?? "main",
       base_commit: advancedBaseSha,
       head_commit: req.commit ?? HEAD_SHA_1,
@@ -671,7 +686,7 @@ describe("automatic review=pr deduplication, base_ref locking, and at-most-once 
       }
       return {
         outcome: "ok",
-        repo_key: "rubycatco/pier",
+        repo_key: REPO,
         base_ref: req.base_ref ?? "main",
         base_commit: advancedBaseSha,
         head_commit: HEAD_SHA_1,
@@ -938,7 +953,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
     startedFrames = [];
     materialHandler = () => ({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: "main",
       base_commit: BASE_SHA,
       head_commit: HEAD_SHA_2,
@@ -968,7 +983,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
     startedFrames = [];
     materialHandler = () => ({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: "main",
       base_commit: BASE_SHA,
       head_commit: HEAD_SHA_1,
@@ -987,7 +1002,7 @@ describe("carry-forward (T-881:20 seed 13326), plan vs code resolution, deadline
     startedFrames = [];
     materialHandler = () => ({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: "main",
       base_commit: BASE_SHA,
       head_commit: HEAD_SHA_2,

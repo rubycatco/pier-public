@@ -219,8 +219,8 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await signIn(page);
       await page.goto(`${server.url}/#/board`, { waitUntil: "networkidle" });
 
-      const cardSelector = `a[data-task-open="${answerTaskRef}"]`;
-      const card = page.locator(cardSelector);
+      await page.locator(`a[data-task-card="${answerTaskRef}"]`).press("Enter");
+      const card = page.locator(`[data-decision="${answerTaskRef}"] .decision-info a[href="#/t/${answerTaskRef}"]`);
       await card.waitFor();
       await card.focus();
       await page.keyboard.press("Enter");
@@ -269,7 +269,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       // The second Escape goes back through browser history before restoring focus to the Board card.
       await page.keyboard.press("Escape");
       await expect.poll(() => taskPane.count()).toBe(0);
-      expect(await activeElementAttr(page, "data-task-open")).toBe(answerTaskRef);
+      expect(await activeElementAttr(page, "href")).toBe(`#/t/${answerTaskRef}`);
 
       // Reopen from the focused card with Enter, then open Answer… -> draft is intact.
       await page.keyboard.press("Enter");
@@ -286,7 +286,7 @@ describeWeb("web keyboard shortcuts in WebKit", () => {
       await page.locator('header h1:has-text("Board")').click();
       await page.keyboard.press("Escape");
       await expect.poll(() => taskPane.count()).toBe(0);
-      expect(await activeElementAttr(page, "data-task-open")).toBe(answerTaskRef);
+      expect(await activeElementAttr(page, "href")).toBe(`#/t/${answerTaskRef}`);
 
       // Reopen once more to confirm Ask draft also survived closing and reopening the Task sidebar.
       await page.keyboard.press("Enter");

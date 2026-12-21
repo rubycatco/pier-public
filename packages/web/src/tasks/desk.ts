@@ -17,7 +17,7 @@ export interface DeskRow {
 }
 
 export interface Desk {
-  /** What waits on the person and was not put off, urgent first. */
+  /** What waits on the person and was not put off. */
   readonly requests: readonly TaskCard[];
   /**
    * What agents asked the person in messages (T-1027): it waits on them as the Tasks above do, so the desk says

@@ -12,7 +12,7 @@ export type Decision = {
   readonly title: string;
 } & ({ readonly card: TaskCard } | { readonly message: InboxRequest });
 
-/** Use the existing request order, including message approvals and urgent Tasks. */
+/** Use the existing request order, including message approvals. */
 export function boardDecisions({ messages, requests }: Pick<Desk, "messages" | "requests">): Decision[] {
   return [
     ...messages.map((entry) => ({ id: entry.message.id, request: entry.message.id, title: requestHeadline(entry.message), message: entry })),
@@ -45,7 +45,7 @@ export function decisionCursor(items: readonly Decision[], before: DecisionCurso
 export function requestSources(task: TaskDto, viewer: string) {
   const questions = task.waiting_questions ?? [];
   const { note, excerpts } = decisionExcerpts(task.waiting_note ?? "", task.ref, viewer);
-  const prompt = [note, task.waiting_urgent, ...questions.map((q) => q.text)].join("\n");
+  const prompt = [note, ...questions.map((q) => q.text)].join("\n");
   const direct = otherCitations(citedItems(prompt, task.ref, viewer), excerpts);
   const details = [
     ...questions.flatMap((q) => [q.detail, ...q.options.flatMap((o) => [o.text, o.detail])]),

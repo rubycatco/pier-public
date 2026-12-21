@@ -14,7 +14,7 @@ import type { RefsView } from "../api/client.ts";
 import { hashForRefSource, messageRefFor, nextRefsOffset } from "../messages/messageRef.ts";
 import { excerptPieces } from "../messages/refExcerpt.ts";
 import { formatCompactSidebarTime, formatFullDateTime } from "../time.ts";
-import { ALERT, COUNT_BUTTON, Icon, LINK, OUTLINE_BUTTON } from "./bits.tsx";
+import { ALERT, COUNT_BUTTON, Icon, ICON_LABEL_BUTTON, LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { type MenuAction, ModalDialog, Tip } from "./kit.tsx";
 import { messageOf, NewTaskContext, useDisplayTimeZone, useSession } from "./session.ts";
 
@@ -230,18 +230,17 @@ const placesLabel = (total: number) => `Mentioned in ${placesCount(total)}`;
 
 /**
  * Where a page shows, without scrolling, how many places refer to `refText` (T-236): a button that opens them in a
- * dialog. Nothing is shown while nothing refers to it. `compact` shows only the icon and the count, for a pane's fixed
- * header; `enabled: false` asks nothing, such as for another two's direct conversation, whose
- * references the viewer may not list.
+ * dialog. Nothing is shown while nothing refers to it. Both short variants show only the icon and count. Use
+ * `toolbar` beside icon buttons. Set `enabled` to false to skip the request, e.g. for another two actors' conversation.
  */
 export function ReferencesChip({
   refText,
-  compact = false,
+  variant = "full",
   enabled = true,
   className = "",
 }: {
   readonly refText: string;
-  readonly compact?: boolean | undefined;
+  readonly variant?: "full" | "compact" | "toolbar";
   readonly enabled?: boolean | undefined;
   readonly className?: string | undefined;
 }) {
@@ -250,6 +249,7 @@ export function ReferencesChip({
   const [open, setOpen] = useState(false);
   if (!enabled || total === undefined || total === 0) return null;
   const label = placesLabel(total);
+  const compact = variant !== "full";
   const button = (
     <button
       ref={buttonRef}
@@ -258,9 +258,9 @@ export function ReferencesChip({
       aria-haspopup="dialog"
       aria-label={compact ? label : undefined}
       onClick={() => setOpen(true)}
-      className={`${COUNT_BUTTON} ${className}`}
+      className={`${variant === "toolbar" ? ICON_LABEL_BUTTON : COUNT_BUTTON} ${className}`}
     >
-      <Icon name="backlink" className="size-3.5" />
+      <Icon name="backlink" className={variant === "toolbar" ? "size-4" : "size-3.5"} />
       <span>{compact ? total : label}</span>
     </button>
   );

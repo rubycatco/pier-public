@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 
 import { daemonFrameSchema } from "@pier/shared/core";
 
-import { boundByCgroups, memoryFromVmStat, parseMeminfo, readCgroupLimits, readDisk, readMachine, readMemory } from "./machineReading.ts";
+import { boundByCgroups, memoryFromVmStat, parseMeminfo, readCgroupLimits, readDisk, createMachineReader, readMemory } from "./machineReading.ts";
 
 const GIB = 1024 ** 3;
 
@@ -101,14 +101,74 @@ describe("disk", () => {
   });
 
   it("is no reading when the disk cannot be read", async () => {
-    const reading = await readMachine("/nowhere/at/all", { platform: "darwin", vmStat: async () => null });
+    const readMachine = createMachineReader({ platform: "darwin", vmStat: async () => null, macHardware: async () => null });
+    const reading = await readMachine("/nowhere/at/all");
     expect(reading).toEqual({ memory: null, disk: null });
+  });
+});
+
+const hardware = (machine_name: string, machine_model = "Mac16,10") => JSON.stringify({ SPHardwareDataType: [{ machine_name, machine_model }] });
+
+describe("device category", () => {
+  const mac = { platform: "darwin", statfs: smallDisk, vmStat: async () => null } as const;
+
+  it.each([
+    ["Mac mini", "mac_mini"], ["MacBook", "macbook"], ["MacBook Air", "macbook_air"], ["MacBook Pro", "macbook_pro"],
+    ["iMac", null], ["Mac Studio", null], ["Mac Pro", null],
+  ] as const)("reports only the category for %s on the first report", async (name, device) => {
+    const read = createMachineReader({ ...mac, macHardware: async () => hardware(name) });
+    expect(await read("/pier")).toEqual({ device, memory: null, disk: expect.any(Object) });
+  });
+
+  it("does not identify a virtual Mac as the host", async () => {
+    const read = createMachineReader({ ...mac, macHardware: async () => hardware("Mac mini", "VirtualMac2,1") });
+    expect((await read("/pier")).device).toBeNull();
+  });
+
+  it("retries only failed probes and keeps fresh readings independent of the probe", async () => {
+    const outputs = [null, "invalid", "{}", hardware("Mac mini"), hardware("MacBook Air")];
+    const read = createMachineReader({ ...mac, macHardware: async () => outputs.shift() ?? null });
+    for (let i = 0; i < 3; i++) expect(await read("/pier")).toEqual({ memory: null, disk: expect.any(Object) });
+    for (let i = 0; i < 2; i++) expect((await read("/pier")).device).toBe("mac_mini");
+    expect(outputs).toHaveLength(1);
+  });
+
+  it.each([
+    ["Google", "Google Compute Engine", "linux_cloud"], ["Amazon EC2", "m6i.large", "linux_cloud"],
+    ["DigitalOcean", "Droplet", "linux_cloud"], ["Google", "Chromebook", "linux"],
+    ["Microsoft Corporation", "Virtual Machine", "linux"], ["QEMU", "KVM", "linux"],
+    ["VMware", "Virtual Machine", "linux"], ["innotek", "VirtualBox", "linux"], ["Xen", "HVM domU", "linux"],
+    ["", "", "linux"],
+  ] as const)("classifies Linux on %s / %s using only public fields", async (vendor, product, device) => {
+    const paths: string[] = [];
+    const readText = files({
+      "/sys/class/dmi/id/sys_vendor": vendor + "\n",
+      "/sys/class/dmi/id/product_name": product + "\n",
+      "/sys/class/dmi/id/chassis_type": "1",
+    });
+    const read = createMachineReader({
+      platform: "linux",
+      statfs: smallDisk,
+      readText: (file) => {
+        if (file.startsWith("/sys/")) paths.push(file);
+        return readText(file);
+      },
+    });
+    expect((await read("/pier")).device).toBe(device);
+    expect(paths).toEqual(["/sys/class/dmi/id/sys_vendor", "/sys/class/dmi/id/product_name"]);
+  });
+
+  it("reports Linux on WSL even when the host looks like a cloud VM", async () => {
+    const read = createMachineReader({ platform: "linux", statfs: smallDisk, readText: files({
+      "/proc/sys/kernel/osrelease": "5.15.153.1-microsoft-standard-WSL2", "/sys/class/dmi/id/sys_vendor": "Amazon EC2",
+    }) });
+    expect((await read("/pier")).device).toBe("linux");
   });
 });
 
 describe("on this machine", () => {
   it("reads what the server accepts", async () => {
-    const reading = await readMachine(join(homedir()));
+    const reading = await createMachineReader()(join(homedir()));
     if (process.platform === "darwin" || process.platform === "linux") expect(reading.memory).not.toBeNull();
     expect(reading.disk).not.toBeNull();
     expect(daemonFrameSchema.safeParse({ type: "runner:machine", ...reading }).success).toBe(true);

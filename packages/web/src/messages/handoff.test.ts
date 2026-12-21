@@ -170,6 +170,6 @@ describe("the request pinned above a Task conversation", () => {
     expect(repeatsPinnedRequest(pinned, "old", wait, open)).toBe(false);
     expect(repeatsPinnedRequest(undefined, "live", wait, open)).toBe(false);
     expect(repeatsPinnedRequest(pinned, "live", wait, undefined)).toBe(false);
-    expect(repeatsPinnedRequest(pinned, "live", { ...wait, text: "May I ship?\n\nUrgent: Today" }, open)).toBe(false);
+    expect(repeatsPinnedRequest(pinned, "live", { ...wait, text: "May I ship?\n\nQuestions:\n1. Which day?" }, open)).toBe(false);
   });
 });

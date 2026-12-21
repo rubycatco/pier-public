@@ -115,6 +115,7 @@ export const WAKE_WAIT_LABEL: Record<WakeWaitReason, string> = {
   no_runner: "No machine set",
   runner_offline: "Machine offline",
   runner_paused: "Machine paused",
+  runtime_disabled: "Runtime off",
   backoff: "Retrying after a failure",
   usage_limit: "Usage limit",
   no_slot: "Waiting for a slot",

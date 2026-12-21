@@ -54,6 +54,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, runners, runs, sideQuestions } from "../db/schema.ts";
 import { ForbiddenError, InvalidRequestError, RunNotFoundError, RunnerUnavailableError, SideQuestionNotFoundError, SideQuestionUnavailableError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
+import { disabledRuntimesOf } from "./runnerConfig.ts";
 import { isLive } from "./liveRun.ts";
 
 /** How long past the machine's own time limit a question may stay pending before the server gives up on it. */
@@ -66,6 +67,7 @@ export interface SideQuestionRun {
   readonly runnerHeld?: boolean | undefined;
   /** The agent's runtime, as the Run was started with. */
   readonly runtime: string | null;
+  readonly config?: Readonly<Record<string, unknown>>;
   /** What each runtime on the Run's machine offers, as its daemon last said. */
   readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>> | null;
 }
@@ -74,6 +76,7 @@ export interface SideQuestionRun {
  * Whether `actor` can ask the Run's agent a side question now. Only the person Pier serves, as for its transcript:
  * each question is paid from the account of the Run's machine, so never an agent.
  */
+const TURNED_OFF = "The owner turned off this runtime on the Run’s computer.";
 const PAUSED = "The machine the Run is on takes no work now, such as while its daemon changes version. Ask once it does.";
 const no = (reason: string, allowed = true): SideQuestionAvailability => ({ available: false, allowed, reason });
 
@@ -86,6 +89,7 @@ export function sideQuestionAvailability(actor: Actor, run: SideQuestionRun): Si
   const forbidden = whyNotAllowed(actor);
   if (forbidden !== undefined) return no(forbidden, false);
   if (!isLive(run.status)) return no("The Run has ended. Its transcript is still there to read.");
+  if (run.runtime !== null && disabledRuntimesOf(run.config).includes(run.runtime)) return no(TURNED_OFF);
   const catalog = run.runtime === null ? undefined : run.runtimes?.[run.runtime];
   if (catalog?.status !== "ok" || catalog.side_question !== true) {
     return no(
@@ -145,12 +149,14 @@ const FAILED_REASON: Readonly<Record<string, string>> = {
 export function createSideQuestions({
   db,
   send,
+  runtimeEnabled = () => true,
   isRunnerOnline,
   isRunnerHeld = () => false,
   now = () => Date.now(),
   sweepEveryMs = 30_000,
 }: {
   readonly db: DbPool;
+  readonly runtimeEnabled?: (runnerId: string, runtime: string) => boolean;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly isRunnerOnline: (runnerId: string) => boolean;
   /** Whether the runner takes no work now (paused, shutting down, not yet ready): it is asked nothing then. */
@@ -343,6 +349,7 @@ export function createSideQuestions({
           status: runs.status,
           agentId: runs.agentId,
           runnerId: runs.runnerId,
+          config: runners.config,
           runtimes: runners.runtimeModels,
           runtime: actors.runtime,
           model: actors.model,
@@ -370,9 +377,10 @@ export function createSideQuestions({
         .values({ id, runId: run.id, agentId: run.agentId, runnerId: run.runnerId, askedBy: actor.id, runtime: run.runtime, model: run.model, askedAt: new Date(now()) })
         .returning();
       // Looked at again with nothing awaited before the frame goes: paused meanwhile, the machine is asked nothing.
-      if (isRunnerHeld(run.runnerId)) {
+      const held = isRunnerHeld(run.runnerId);
+      if (held || (run.runtime !== null && !runtimeEnabled(run.runnerId, run.runtime))) {
         await end(id, "failed", "not_running");
-        throw new SideQuestionUnavailableError(PAUSED);
+        throw new SideQuestionUnavailableError(held ? PAUSED : TURNED_OFF);
       }
       if (!send(run.runnerId, { type: "run:side_question", request_id: id, run_id: run.id, question })) {
         await end(id, "failed", "not_running");

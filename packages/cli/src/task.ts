@@ -119,11 +119,6 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --approve-option <text>      with --on approval: what tapping approve says, such as "Merge now"
       --decline-option <text>      with --on approval: what tapping decline says, such as "Not yet".
                                    Either one goes with the decision as its note
-      --urgent <text>              asking a person: mark it urgent, saying in one line what handling it later
-                                   costs or by when, such as "Prod returns 500 for every sign-in until this merges"
-                                   or "The offer expires Friday 17:00". Their lists show it first and larger, with
-                                   this line. Only for what is not plain from the Task: what it holds up and how long
-                                   it has waited show by themselves. Without it the request is ordinary
   answer <T-n> <answer...>       When a Task waits for your answer: give it. It is recorded in the workroom,
                                  and the Task goes back to whoever has it. Anything you say there with
                                  pier send is a question back, and the Task keeps waiting
@@ -419,7 +414,6 @@ function block(context: TaskContext, args: string[]): Promise<number> {
       detail: { type: "string", multiple: true },
       "approve-option": { type: "string" },
       "decline-option": { type: "string" },
-      urgent: { type: "string" },
     },
   });
   atMost(1, positionals, 'Name one Task, and say what you ask with --reason: pier task block T-<n> --reason "...".');
@@ -433,12 +427,6 @@ function block(context: TaskContext, args: string[]): Promise<number> {
   }
   if (values.on !== "approval" && (approving !== undefined || declining !== undefined)) {
     throw new UsageError("--approve-option and --decline-option go with --on approval. To offer answers, use --option.");
-  }
-  if (values.urgent !== undefined && values.on === "external") {
-    throw new UsageError("--urgent marks what a person is asked: nobody in Pier hurries something outside it.");
-  }
-  if (values.urgent !== undefined && values.urgent.trim() === "") {
-    throw new UsageError('Say with --urgent what handling it later costs, or by when: --urgent "...".');
   }
   const offer = waitingOfferOf(tokens);
   const waitingOptions: TaskWaitingOption[] = [
@@ -460,7 +448,6 @@ function block(context: TaskContext, args: string[]): Promise<number> {
     ...(values.for === undefined ? {} : { waiting_for: values.for }),
     ...(waitingOptions.length === 0 ? {} : { waiting_options: waitingOptions }),
     ...(offer.questions.length === 0 ? {} : { waiting_questions: offer.questions }),
-    ...(values.urgent === undefined ? {} : { waiting_urgent: values.urgent }),
   });
 }
 

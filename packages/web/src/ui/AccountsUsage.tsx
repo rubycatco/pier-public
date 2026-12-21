@@ -72,7 +72,9 @@ export function AccountsUsageDialog({ onClose }: { onClose(): void }) {
                 {!runner.online && <span className={`ml-2 ${CHIP} ${TONE.neutral}`}>Offline</span>}
               </h3>
               <div className="mt-2 space-y-3">
-                {SWITCHABLE_RUNTIMES.map((runtime) => (
+                {SWITCHABLE_RUNTIMES.map((runtime) => runner.disabled_runtimes?.includes(runtime) ? (
+                  <p className={NOTE} key={runtime}>{runtimeName(runtime)} is turned off on this computer.</p>
+                ) : (
                   <RuntimeBlock key={runtime} runner={runner} runtime={runtime} round={round} />
                 ))}
               </div>

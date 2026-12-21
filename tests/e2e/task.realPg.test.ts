@@ -59,7 +59,7 @@ describe("a Task given to an agent", () => {
     expect(inputs).toHaveLength(1);
     expect(inputs[0]).toContain(`<pier-task ref="${ref}" status="todo" assignee="@${agentHandle}" home="${channel}">`);
     expect(inputs[0]).toContain(`From message [1] in ${channel} by @${workspace.owner.handle}:\n  │ the build is red again`);
-    expect(inputs[0]).not.toContain("Unread elsewhere");
+    expect(inputs[0]).not.toContain("Waiting on you elsewhere");
     const channelProjections = async () =>
       (await messagesOf(stack.database.db, workspace.channelId)).filter((message) => message.kind === "projection");
     const reports = async () => {

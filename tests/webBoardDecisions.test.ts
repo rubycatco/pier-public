@@ -367,7 +367,10 @@ describeWeb("Board decisions (T-1100)", () => {
       const page = await context.newPage();
       await signIn(page);
       await page.goto(`${server.url}/#/board`);
-      await page.locator(`[data-waiting-request="${one.message.id}"] .overview-subject a`).click();
+      const messageLink = page.locator(`[data-waiting-request="${one.message.id}"] .overview-subject a`);
+      await messageLink.waitFor();
+      expect(await page.locator('a[data-sidebar-row][href^="#/board"]').getAttribute("href")).toBe("#/board?view=decisions");
+      await messageLink.click();
       const active = page.locator(`[data-decision="${one.message.id}"]`);
       const request = active.locator("[data-waiting-request]");
       await active.getByRole("heading", { name: "Decisions in messages" }).waitFor();

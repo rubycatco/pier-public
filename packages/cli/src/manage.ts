@@ -314,6 +314,7 @@ function formatRunners({ runners }: RunnersResponse): string {
 function formatRunner(runner: RunnerDto): string {
   const state = runner.pause !== null ? `paused by ${runner.pause.by} since ${runner.pause.since}${runner.pause.reason === "" ? "" : `: ${runner.pause.reason}`}` : runner.online ? "online" : "offline";
   const agents = runner.agents.length === 0 ? "no agents" : runner.agents.map((handle) => `@${handle}`).join(", ");
-  const runtimes = runner.runtimes === null ? "" : `; runtimes ${Object.keys(runner.runtimes).join(", ")}`;
+  const names = new Set([...Object.keys(runner.runtimes ?? {}), ...(runner.disabled_runtimes ?? [])]);
+  const runtimes = names.size === 0 ? "" : `; runtimes ${[...names].map((name) => runner.disabled_runtimes?.includes(name) ? `${name} (off)` : name).join(", ")}`;
   return `${runner.name}  ${state}; ${agents}${runtimes}`;
 }

@@ -25,6 +25,10 @@ interface Read {
 export const REQUEST_FOR_KEY = "request_for";
 export const REQUEST_DECISION_KEY = "request_decision";
 
+/** True for a message, as stored, that is a request (`isRequest` for one in hand). */
+export const isRequestMessage = (message: { readonly kind: string; readonly metadata: Readonly<Record<string, unknown>> }): boolean =>
+  message.kind === "chat" && Object.hasOwn(message.metadata, WAITING_ACTION_KEY);
+
 /** True for a request in scope as `messages` (the partial index `idx_messages_requests` has this predicate). */
 export const isRequest: SQL = sql`(${messages.kind} = 'chat' AND ${messages.metadata} ? ${sql.raw(`'${WAITING_ACTION_KEY}'`)})`;
 

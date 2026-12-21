@@ -47,8 +47,6 @@ export function describeRequest(task: TaskDto, me: string, now: number) {
     asker: task.waiting_by ?? task.assignee,
     action: task.waiting_on === "approval" ? "Review" : options.length && !questions ? "Choose" : "Answer",
     questions, prompt, pr, quick,
-    /** Why the asking agent marked it urgent (T-699): shown under it, and it goes first. */
-    urgent: task.waiting_urgent ?? null,
   };
 }
 

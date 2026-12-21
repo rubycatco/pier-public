@@ -9,7 +9,6 @@ import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts
 import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
-import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -27,7 +26,6 @@ import { Card } from "./BoardCard.tsx";
 import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
 import { Who } from "./Who.tsx";
 import { useDoneCounts, WorkHeading } from "./BoardByWork.tsx";
-import { WaitingRequests } from "./WaitingRequests.tsx";
 
 const BoardDecisions = createLazyComponent(async () => (await import("./BoardDecisions.tsx")).BoardDecisions);
 const BoardReview = createLazyComponent(async () => (await import("./BoardReview.tsx")).BoardReview);
@@ -83,7 +81,6 @@ export interface DeskProps {
   readonly selectedTaskRef: string | undefined;
   onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
   onSelectCard(ref: string): void;
-  onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
 }
 
 const TONE: Record<BallKind, string> = {
@@ -300,10 +297,7 @@ function Section({ id, title, count, tone, aside, tools, onFold, requestColumns,
         </h2>
         {tools}
         {requestColumns && (
-          <>
-            <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Request</span>
-            <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Your reply</span>
-          </>
+          <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Request</span>
         )}
         {aside !== undefined && <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400">{aside}</span>}
         {onFold && (
@@ -429,7 +423,6 @@ export function BoardDesk(props: DeskProps) {
                 selectedTaskRef,
                 onSelectCard: props.onSelectCard,
                 onRegisterCard: props.onRegisterCard,
-                onDecisions: () => props.decisions.select(props.decisions.items[0]?.id ?? ""),
                 requestNote: props.requestNote,
               }}
             />
@@ -449,7 +442,6 @@ export function BoardDesk(props: DeskProps) {
                 count={count}
                 requestColumns={!props.phone && count > 0}
               >
-                <WaitingRequests requests={desk.messages} desktopRow={!props.phone} className={props.phone && desk.requests.length > 0 ? "mb-3" : ""} />
                 {desk.requests.length > 0 && (
                   <ul className={props.phone
                     ? "grid gap-2 *:overflow-hidden *:rounded-lg *:border *:border-signal-200 *:bg-white *:shadow-sm dark:*:border-signal-900 dark:*:bg-ink-900"
@@ -467,7 +459,6 @@ export function BoardDesk(props: DeskProps) {
                         selected={selectedTaskRef === card.task.ref}
                         onRegisterCard={props.onRegisterCard}
                         onSelectCard={props.onSelectCard}
-                        onOpenReply={props.onOpenReply}
                       />
                     ))}
                   </ul>

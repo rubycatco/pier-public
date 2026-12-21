@@ -447,7 +447,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       await sidebarNav.waitFor();
       expect(await mobileNav.locator('a[data-mobile-nav="channels"]').getAttribute("aria-current")).toBe("page");
       expect(await sidebarNav.locator('a[href="#/activity"]').isVisible()).toBe(false);
-      expect(await sidebarNav.locator('a[href="#/board"]').isVisible()).toBe(false);
+      expect(await sidebarNav.locator('a[href^="#/board"]').isVisible()).toBe(false);
       expect(await sidebarNav.locator('a[href="#/docs"]').isVisible()).toBe(false);
       expect(await sidebarNav.getByRole("button", { name: `@${workspace.owner.handle}` }).isVisible()).toBe(false);
       await assertNoHorizontalOverflowAndValidInputs("Mobile conversations list (#/)");
@@ -3185,7 +3185,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       // The desktop sidebar has no Activity row (T-1206): what its badge summed shows on Threads, Board and Docs.
       expect(await nav.locator('a[href="#/activity"]').count()).toBe(0);
       const threadsNav = nav.locator('a[href="#/threads"]');
-      const boardNav = nav.locator('a[href="#/board"]');
+      const boardNav = nav.locator('a[href^="#/board"]');
       const docsNav = nav.locator('a[href="#/docs"]');
       const openActivity = () => page.evaluate('location.hash = "#/activity"');
 

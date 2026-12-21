@@ -41,6 +41,7 @@ describe("choosing a model for isolated work", () => {
       computer({ status: "unavailable", reason: "Offline." }),
       computer({ status: "ok", models: [{ id: "old" }] }),
       computer({ status: "ok", isolated_panel: true, models: [{ id: "paused" }] }, false),
+      { ...models("disabled"), disabled_runtimes: ["claude"] },
       models("-bad", "a b", "a".repeat(201), "provider/model:v1"),
     ];
     expect(panelModelChoices(isolatedCatalogs(computers, "claude"), null).options).toEqual([usual, { value: "provider/model:v1", label: "provider/model:v1" }]);

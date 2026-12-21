@@ -127,6 +127,22 @@ describe("threads in what pier prints", () => {
   });
 });
 
+describe("what an agent's pier inbox says when nothing unread waits on it (T-1262)", () => {
+  const asking = { ref: "T-9", title: "Pick a port", waiting_on: "answer", waiting_note: "Which port?" } as TaskDto;
+
+  it("says nothing unread waits on it, not that nothing is new, and where the rest is", () => {
+    const rest = "`pier inbox --all` lists every one with something new.";
+    expect(formatInbox({ entries: [] }, { owed: true })).toBe(`No unread conversation waits on you. ${rest}`);
+    expect(formatInbox({ entries: [], waiting_on_you: [asking] }, { owed: true }).split("\n\n")).toEqual([
+      "Waiting on you:\n  T-9  an answer  Which port?",
+      `No other unread conversation waits on you. ${rest}`,
+    ]);
+    // All of it, or a person's: as before.
+    expect(formatInbox({ entries: [] })).toBe("Nothing new.");
+    expect(formatInbox({ entries: [], waiting_on_you: [asking] }).endsWith("\n\nNothing else new.")).toBe(true);
+  });
+});
+
 /** The last paragraph of a page of #dev: what it says about going on. */
 const readOnAt = (messages: MessageDto[], lastSeq: number, lastReadSeq: number, wentOn = true): string =>
   formatMessages({ ...page(DEV, messages), last_seq: lastSeq, last_read_seq: lastReadSeq }, wentOn).split("\n\n").at(-1) ?? "";

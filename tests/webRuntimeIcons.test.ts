@@ -331,6 +331,41 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
     });
   }, 60_000);
 
+  it("updates the same agent's avatar badge in messages, the sidebar and details when the runtime changes", async ({
+    web: { api, browser, signIn, workspace, server },
+    onTestFinished,
+  }) => {
+    const { agent, owner } = workspace;
+    await api("POST", `/api/conversations/%40${owner.handle}/messages`, { content: "Ready.", force: true }, agent.token);
+    await api("POST", `/api/conversations/%40${agent.handle}/messages`, { content: "Thanks.", force: true });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    onTestFinished(() => context.close());
+    const page = await context.newPage();
+    await signIn(page);
+    await page.goto(`${server.url}/#/dm/${agent.handle}?details=1`, { waitUntil: "networkidle" });
+    const faces = [
+      page.locator(`[data-finger-avatar-trigger="${agent.handle}"]`),
+      page.locator(`nav [data-sidebar-row][href="#/dm/${agent.handle}"]`),
+      page.locator("#agent-details"),
+    ];
+    const expectBadge = async (runtime: string, name: string) => {
+      for (const face of faces) {
+        await face.locator(`[data-portrait] [title="${name}"] [data-runtime-icon="${runtime}"]`).waitFor();
+      }
+    };
+    await expectBadge("claude", "Claude Code");
+    const person = page.locator(`[data-finger-avatar-trigger="${owner.handle}"] [data-portrait]`);
+    await person.waitFor();
+    expect(await person.locator("[data-runtime-icon]").count()).toBe(0);
+
+    await api("PATCH", `/api/agents/${agent.handle}`, { runtime: "codex" });
+    await expectBadge("codex", "Codex");
+    await page.setViewportSize({ width: 390, height: 812 });
+    await page.goto(`${server.url}/#/`);
+    await page.locator('[data-sidebar-section="dms"]').click();
+    await page.locator(`[data-mobile-dm-tile="${agent.handle}"] [data-portrait] [data-runtime-icon="codex"]`).waitFor();
+  }, 45_000);
+
   for (const scheme of ["light", "dark"] as const) {
     it(`renders brand and fallback runtime icons across all desktop surfaces in ${scheme} theme`, async ({
       web: { browser, server, signIn },
@@ -491,7 +526,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         await page.goto(`${server.url}/#/dm/${codexAgent.handle}?details=1`, { waitUntil: "networkidle" });
         const agentAside = page.locator("#agent-details");
         await agentAside.waitFor();
-        await assertCodexThemeVariant(agentAside, scheme, `AgentDetails Codex Overview (${scheme})`);
+        await assertCodexThemeVariant(agentAside.locator("dt", { hasText: "Runtime" }).locator("+ dd"), scheme, `AgentDetails Codex Overview (${scheme})`);
 
         // Switch to Runs tab inside AgentDetails and verify usage rows (with and without model) carry Codex icon
         await page.locator("#agent-tab-runs").click();
@@ -502,8 +537,9 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
 
         // Unknown runtime in AgentDetails: fallback mark + original label, no redundant code pill
         await page.goto(`${server.url}/#/dm/${customAgent.handle}?details=1`, { waitUntil: "networkidle" });
-        await agentAside.locator('[data-runtime-icon="scripted"][data-runtime-icon-kind="fallback"]').first().waitFor();
+        await agentAside.locator('[data-portrait] [title="scripted"] [data-runtime-icon-kind="fallback"]').waitFor();
         const runtimeDd = agentAside.locator("dt", { hasText: "Runtime" }).locator("+ dd");
+        await runtimeDd.locator('[data-runtime-icon="scripted"][data-runtime-icon-kind="fallback"]').waitFor();
         expect((await runtimeDd.textContent()) ?? "").toContain("scripted");
         expect(await runtimeDd.locator("code").count()).toBe(0);
 
@@ -512,6 +548,7 @@ describeWeb("Runtime product icons across Web UI surfaces (T-168)", () => {
         const unsetRuntimeDd = agentAside.locator("dt", { hasText: "Runtime" }).locator("+ dd");
         expect((await unsetRuntimeDd.textContent()) ?? "").toContain("None set");
         expect(await unsetRuntimeDd.locator("[data-runtime-icon]").count()).toBe(0);
+        expect(await agentAside.locator("[data-portrait] [data-runtime-icon]").count()).toBe(0);
       } finally {
         // A poll may still be inside a `route.fetch()` handler: closing the context under it is an unhandled error (T-372).
         await page.unrouteAll({ behavior: "ignoreErrors" });

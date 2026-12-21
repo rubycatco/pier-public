@@ -47,7 +47,7 @@ Otherwise a new session starts, and `pier consult` says why. `--new` starts one 
 
 `pier consult` waits until every advisor asked has answered, failed or run out of time, up to about 9 minutes, and prints each one's line and answer. Give your shell command that long. If it is cut off anyway, the consult goes on: wait for it with `pier consult --panel <id>`, the id it printed when it started. While one consult of yours runs in a conversation, another there is refused.
 
-It exits 0 when at least one advisor answered. An advisor no computer can run now (offline, paused, at a usage limit) is reported with the reason, and the others still answer.
+It exits 0 when at least one advisor answered. An advisor no computer can run now (offline, paused, runtime turned off, at a usage limit) is reported with the reason, and the others still answer.
 
 ## Setting advisors
 

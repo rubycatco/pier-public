@@ -174,6 +174,13 @@ describe("asking a Run's agent a side question", () => {
     await expect(questions.read(owner, "not-an-id", 0)).rejects.toBeInstanceOf(SideQuestionNotFoundError);
   });
 
+  it("refuses a new side question when the owner turned off this Run's runtime", async () => {
+    const { questions, sent } = questionsWith();
+    await database.db.update(runners).set({ config: { disabled_runtimes: ["claude"] } }).where(eq(runners.id, workspace.runnerId));
+    await expect(questions.ask(owner, runId, "Hi?")).rejects.toThrow(/turned off/);
+    expect(sent).toEqual([]);
+  });
+
   it("is refused, with the reason, for a runtime or a machine that cannot answer, and for an ended Run", async () => {
     const { questions, sent } = questionsWith();
 

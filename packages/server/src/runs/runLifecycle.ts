@@ -18,7 +18,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
-import { readStates, runs, runTurnUsage, type PendingDelivery, type SessionStart } from "../db/schema.ts";
+import { readStates, runs, runTurnUsage, type NamedListing, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { markVersionsShown } from "../docs/versionsShown.ts";
 import { markReadThrough, type ReceiptChanges } from "../messages/receipts.ts";
 import { settleGiven } from "../obligations/settle.ts";
@@ -37,12 +37,14 @@ export function addPending(earlier: PendingDelivery | undefined, next: PendingDe
   const shown = [...(earlier.shown ?? []), ...(next.shown ?? [])];
   const announced = [...(earlier.announced ?? []), ...(next.announced ?? [])];
   const guides = [...(earlier.guides ?? []), ...(next.guides ?? [])];
+  const named = [...(earlier.named ?? []), ...(next.named ?? [])];
   return {
     delivered: Math.max(earlier.delivered, next.delivered),
     ...(read === undefined ? {} : { read }),
     ...(shown.length === 0 ? {} : { shown }),
     ...(announced.length === 0 ? {} : { announced }),
     ...(guides.length === 0 ? {} : { guides }),
+    ...(named.length === 0 ? {} : { named }),
   };
 }
 
@@ -83,35 +85,61 @@ export const deliverySeqOf = (delivery: PendingDelivery): number => delivery.del
 export const lastDeliverySeq = (pending: PendingDeliveries): number =>
   Math.max(0, ...Object.values(pending).map(deliverySeqOf));
 
+/** What a turn's end says of the steers (T-1462): settled, left for a turn begun after it, and whether it is a report repeated. */
+export interface SteersEnded {
+  readonly steered?: readonly string[] | undefined;
+  readonly steering?: readonly string[] | undefined;
+  readonly repeated?: boolean;
+}
+
+const steerOf = (listing: NamedListing): string | undefined => ("steer" in listing ? listing.steer : undefined);
+const withNamed = (named: readonly NamedListing[]) => (named.length === 0 ? {} : { named });
+
 /**
  * Divides what was recorded as given to a turn at the delivery numbered `through`: `given` is what the
  * deliveries up to that one handed over, and `toCome` is the record as it stands when a later one is in it.
  * `toCome` still covers what `given` does. That is harmless: acknowledging the same messages twice changes nothing.
+ * What a steer listed is given only once its end names it settled, and comes on while a later turn is to run it; a
+ * steer the end does not name reached no turn that ended well, and is let go to be listed again, unless the report is repeated.
+ * `later` is the part of `toCome` that a later delivery began a turn for, without what only steers left.
  */
 export function splitPending(
   pending: PendingDeliveries,
   through: number,
-): { readonly given: PendingDeliveries; readonly toCome: PendingDeliveries } {
+  { steered = [], steering = [], repeated = false }: SteersEnded = {},
+): { readonly given: PendingDeliveries; readonly toCome: PendingDeliveries; readonly later: PendingDeliveries } {
   const given: Record<string, PendingDelivery> = {};
   const toCome: Record<string, PendingDelivery> = {};
+  const later: Record<string, PendingDelivery> = {};
   for (const [conversationId, delivery] of Object.entries(pending)) {
-    if (deliverySeqOf(delivery) > through) toCome[conversationId] = delivery;
+    const listed = delivery.named ?? [];
+    const steerLeft = (steer: string): boolean => steering.includes(steer) || (repeated && !steered.includes(steer));
+    const goesOn = listed.filter((listing) => {
+      const steer = steerOf(listing);
+      return steer === undefined || steerLeft(steer);
+    });
+    const { named: _named, ...rest } = delivery;
+    if (deliverySeqOf(delivery) > through) toCome[conversationId] = later[conversationId] = { ...rest, ...withNamed(goesOn) };
+    else if (goesOn.some((listing) => steerOf(listing) !== undefined)) toCome[conversationId] = { delivered: delivery.delivered, named: goesOn.filter((listing) => steerOf(listing) !== undefined) };
+    const steeredHere = listed.filter((listing) => steered.includes(steerOf(listing) ?? ""));
     const delivered = Math.min(delivery.delivered, through);
-    if (delivered <= 0) continue;
+    if (delivered <= 0 && steeredHere.length === 0) continue;
     // A stretch read in full ends where its delivery did, so cutting it at a delivery's number cuts between deliveries.
     const { read } = delivery;
     const shown = (delivery.shown ?? []).filter((message) => message.delivery <= through);
     const announced = (delivery.announced ?? []).filter((message) => message.delivery <= through);
     const guides = (delivery.guides ?? []).filter((guide) => guide.delivery <= through);
+    const named = [...listed.filter((listing) => "delivery" in listing && listing.delivery <= through), ...steeredHere];
     given[conversationId] = {
-      delivered,
+      delivered: Math.max(delivered, 0),
       ...(read === undefined || read.from >= through ? {} : { read: { from: read.from, to: Math.min(read.to, through) } }),
       ...(shown.length === 0 ? {} : { shown }),
       ...(announced.length === 0 ? {} : { announced }),
       ...(guides.length === 0 ? {} : { guides }),
+      ...(named.length === 0 ? {} : { named }),
     };
   }
-  return { given, toCome };
+  return { given, toCome, later };
 }
 
 /**
@@ -169,6 +197,8 @@ export async function acknowledgeDeliveries(
     const readStretch = options.markRead ? read : undefined;
     const guide = options.markRead ? guideShown(given) : undefined;
     if (guide !== undefined) await markVersionsShown(tx, agentId, guide.id, guide.through);
+    // The messages elsewhere naming the Task count as given only to a turn that ended well; else they are listed again.
+    const named = options.markRead ? [...new Set((given.named ?? []).map((message) => message.id))] : [];
     const [state] = await tx
       .insert(readStates)
       .values({
@@ -177,11 +207,15 @@ export async function acknowledgeDeliveries(
         targetId: conversationId,
         lastDeliveredSeq: delivered,
         lastReadSeq: readStretch !== undefined && readStretch.from === 0 ? readStretch.to : 0,
+        namedGiven: named,
       })
       .onConflictDoUpdate({
         target: [readStates.actorId, readStates.targetKind, readStates.targetId],
         set: {
           lastDeliveredSeq: sql`GREATEST(${readStates.lastDeliveredSeq}, excluded.last_delivered_seq)`,
+          ...(named.length === 0
+            ? {}
+            : { namedGiven: sql`ARRAY(SELECT DISTINCT unnest(${readStates.namedGiven} || excluded.named_given))` }),
           ...(readStretch === undefined
             ? {}
             : {
@@ -310,9 +344,9 @@ const greater = (column: AnyColumn, value: number) => sql`GREATEST(coalesce(${co
  * was not reported is kept unknown (null); an older daemon's are kept as it sent them. A turn's running total is kept
  * once, however often its report is repeated.
  */
-export async function recordUsage(tx: DbTx, runId: string, report: UsageReport, runtimeSessionId?: string, now = new Date()): Promise<void> {
+export async function recordUsage(tx: DbTx, runId: string, report: UsageReport, runtimeSessionId?: string, now = new Date()): Promise<{ readonly repeated: boolean }> {
   const { usage, byModel, model, turnSeq } = report;
-  if (usage === undefined && runtimeSessionId === undefined && model === undefined) return;
+  if (usage === undefined && runtimeSessionId === undefined && model === undefined) return { repeated: false };
   const counts = usage === undefined ? undefined : countsOfReport(usage);
   const parts = byModel === undefined ? undefined : modelTokensOfReport(byModel);
   await tx
@@ -367,7 +401,10 @@ export async function recordUsage(tx: DbTx, runId: string, report: UsageReport, 
         .delete(runTurnUsage)
         .where(and(eq(runTurnUsage.runId, runId), sql`${runTurnUsage.turnSeq} <= (${latest}) - ${RUN_TURNS_KEPT}`));
     }
+    // That turn's end was recorded before: this report of it is repeated, as after a reconnection.
+    return { repeated: kept.length === 0 };
   }
+  return { repeated: false };
 }
 
 /**

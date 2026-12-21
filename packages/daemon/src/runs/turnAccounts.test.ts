@@ -246,3 +246,50 @@ describe("the deliveries a turn's end settles", () => {
     expect(given).toEqual([1, 2]);
   });
 });
+
+describe("a steer (T-1462)", () => {
+  it("is kept though unnumbered, named once by the end that settles it, and never holds up `through`", () => {
+    const accounts = new TurnAccounts();
+    accounts.took(7, "seven", "new_turn");
+    accounts.began();
+    accounts.took(0, "s", "running_turn", { steerId: "s" });
+    expect(accounts.holdingDelivery).toBe(true);
+    accounts.ended(["seven", "s"]);
+
+    expect(accounts.takeSteers()).toEqual({ steered: ["s"], steering: [] });
+    expect(accounts.takeSteers()).toEqual({ steered: [], steering: [] });
+    expect(accounts.through).toBe(7);
+    expect(accounts.inSession).toBe(false);
+  });
+
+  it("is unsure like a delivery handed into the turn, and left for the next turn when the runtime went on", () => {
+    const accounts = new TurnAccounts();
+    accounts.took(7, "seven", "new_turn");
+    accounts.began();
+    accounts.took(0, "s", "running_turn", { steerId: "s" });
+    accounts.ended(undefined);
+    expect(accounts.unsure).toBe(true);
+    accounts.resolveUnsure("next");
+    expect(accounts.takeSteers()).toEqual({ steered: [], steering: ["s"] });
+    expect(accounts.through).toBe(7);
+
+    accounts.began();
+    accounts.ended(undefined);
+    expect(accounts.takeSteers()).toEqual({ steered: ["s"], steering: [] });
+  });
+
+  it("is named neither settled nor still to run once it is gone with a failed turn or a closed session", () => {
+    const failed = new TurnAccounts();
+    failed.took(7, "seven", "new_turn");
+    failed.began();
+    failed.took(0, "s", "running_turn", { steerId: "s" });
+    failed.ended(["seven", "s"], false);
+    expect(failed.takeSteers()).toEqual({ steered: [], steering: [] });
+
+    const closed = new TurnAccounts();
+    closed.took(0, "s", "running_turn", { steerId: "s" });
+    closed.dropped();
+    expect(closed.takeSteers()).toEqual({ steered: [], steering: [] });
+    expect(closed.holdingDelivery).toBe(false);
+  });
+});

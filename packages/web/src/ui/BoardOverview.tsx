@@ -11,7 +11,7 @@ import { waitText, type WaitingFigure } from "../tasks/boardMetrics.ts";
 import { ActionBadge, CHIP, LIST_PANEL, TONE, UnreadBadge } from "./bits.tsx";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import type { DeskProps } from "./BoardDesk.tsx";
-import { LaterBackSlot, LaterMenuSlot } from "./LazyLater.tsx";
+import { LaterBackSlot } from "./LazyLater.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
 import { GTD_NAME } from "../tasks/gtdWords.ts";
@@ -53,11 +53,8 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
   return (
     <li data-ball={ball.kind} data-later-target={later ? ref : undefined}>
       <div className="overview-line" data-task-live-state={LIVE_STATE[ball.kind]} data-active={selected ? "" : undefined} data-noted={note ? "" : undefined} onClick={openFromCell}>
-        {answer ? (
-          <PlaceLink data-task-open={ref} className="overview-ref" href={hashForTarget(ref)} aria-label={`Open Task ${ref}`}>{ref}</PlaceLink>
-        ) : <span className="overview-ref">{ref}</span>}
+        <span className="overview-ref">{ref}</span>
         <div className={answer ? "overview-subject overview-secondary" : "overview-subject"}>
-          {task.waiting_urgent && <strong className="text-amber-700 dark:text-amber-300" title={task.waiting_urgent}>Urgent</strong>}
           <a href={hashForTarget(ref)} data-task-card={ref} title={task.title}
             aria-current={selected ? "true" : undefined}
             className={inbox?.unread ? "font-medium" : undefined}
@@ -91,7 +88,6 @@ function TaskLine({ row, section, settings }: { readonly row: OverviewRow; reado
               {upcoming ? row.sinceTitle ?? since : <>{section === "running" && <span className="overview-since-label">Run time </span>}{since}</>}
             </span>
           )}
-          {answer && <LaterMenuSlot name={ref} iconOnly target={{ conversationId: task.workroom_conversation_id, waitingEventId: task.waiting_event_id, seq: inbox?.needs_me_message?.seq }} />}
           {answer && <ChevronRight aria-hidden="true" size={14} />}
         </span>
         {background && <ProcessHint row={background} taskRef={ref} />}

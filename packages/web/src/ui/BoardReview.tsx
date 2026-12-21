@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronRight } from "lucide-react";
 import { useCallback, useState, useSyncExternalStore, type MouseEvent } from "react";
 
 import { MAX_TASK_RESULT_LENGTH } from "@pier/shared/protocol";
@@ -17,8 +16,6 @@ export interface ReviewSettings {
   readonly selectedTaskRef: string | undefined;
   onSelectCard(ref: string): void;
   onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
-  /** Opens Decisions, where what waits on the reader is answered. */
-  onDecisions(): void;
   /** Why no request may show though some wait (a filter, still loading, missing data), as the desk says it. */
   readonly requestNote: string | undefined;
 }
@@ -174,11 +171,6 @@ export function BoardReview({ review, settings }: { readonly review: Review; rea
             ? (settings.requestNote ?? "Nothing waits on you.")
             : `${review.decisions === 1 ? "1 decision waits" : `${review.decisions} decisions wait`} on you.`}
           {review.later > 0 && <span className="text-[13px] text-ink-500 dark:text-ink-400">{review.later} put off for later.</span>}
-          {review.decisions > 0 && (
-            <button type="button" className={OUTLINE_BUTTON} onClick={settings.onDecisions}>
-              Open Decisions <ChevronRight aria-hidden="true" size={14} />
-            </button>
-          )}
         </p>
       </section>
       {steps.map((step) => (

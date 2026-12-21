@@ -7,7 +7,6 @@ import { withMessage } from "../routeHash.ts";
 import { paneHref, paneRoute, samePaneSource } from "../paneRoute.ts";
 import { currentPushedFrom } from "../backTo.ts";
 import { hashForDoc, hashForTarget, isPlainLeftClick, navigateHash, placeFromHash, threadOf } from "../routes.ts";
-import { LINK } from "./bits.tsx";
 import type { MenuAction } from "./kit.tsx";
 import { DiscussionDocLink } from "./DiscussionDocLink.tsx";
 import { Conversation } from "./Conversation.tsx";
@@ -15,7 +14,7 @@ import { LazyTaskPaneSlot } from "./LazyPanels.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PaneContext, splitPaneLayout, subscribePaneLayout, subscribeSplitLayout, widePaneLayout } from "./PaneContext.ts";
 import { useCompactViewport } from "./session.ts";
-import { SidePane, sidePaneMainClass } from "./SidePane.tsx";
+import { PanePageLink, SidePane, sidePaneMainClass } from "./SidePane.tsx";
 import { useKeepScroll } from "./useKeepScroll.ts";
 
 const Doc = createLazyComponent(async () => (await import("./DocPage.tsx")).DocPage);
@@ -186,7 +185,8 @@ function DetailPane({ title, href, chat, children, ...pane }: {
   readonly children: ReactNode;
 }) {
   const phone = useCompactViewport();
-  const more: MenuAction[] = [{ label: `Open ${title} as a full page`, onSelect: () => navigateHash(href) }];
+  const openLabel = `Open ${title} as a full page`;
+  const more: MenuAction[] = [{ label: openLabel, onSelect: () => navigateHash(href) }];
   return (
     <SidePane
       ariaLabel={`Details of ${title}`} title={title}
@@ -194,7 +194,7 @@ function DetailPane({ title, href, chat, children, ...pane }: {
       headerExtra={
         <>
           {chat !== undefined && DOC_REF_PATTERN.test(chat) && <DiscussionDocLink docRef={chat} />}
-          {!phone && <a href={href} className={`mr-1 text-xs ${LINK}`}>Open</a>}
+          {!phone && <PanePageLink href={href} label={openLabel} />}
         </>
       }
       more={phone ? more : undefined}

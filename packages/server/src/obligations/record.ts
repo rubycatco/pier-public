@@ -2,29 +2,91 @@
  * Writes who a message calls on (owedBy.ts), in the transaction that stores it (messages/appendMessage.ts). The
  * facts the rules need are read here, as that transaction sees them: what a later change decides (a reply passed to
  * a Task, a question asked anew) settles the rows it made obsolete (settle.ts) rather than waiting to be read.
+ *
+ * What needs a person beyond a Task's question (`Owed.shadow`, T-1254) is written in a savepoint of its own, with what a
+ * request's decision or a newer request settles: until the inbox and Web Push read it, a failure there is logged
+ * (`person_rows_failed`) and the message is stored without it. Every other row is stored with the message, or neither.
  */
 
-import { and, eq, sql, type SQL } from "drizzle-orm";
+import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
 
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbTx } from "../db/client.ts";
-import { actors, conversationMembers, conversations, obligations, readStates, tasks } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, obligations, readStates, tasks } from "../db/schema.ts";
+import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/comments.ts";
 import type { Message } from "../messages/appendMessage.ts";
+import { isRequest, isRequestMessage, REQUEST_DECISION_KEY, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { ASKS_KEY, owedBy, type Candidate, type CallingPlace } from "./owedBy.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const inList = (ids: readonly string[]): SQL => sql.join(ids.map((id) => sql`${id}`), sql`, `);
 
+type Row = typeof obligations.$inferInsert;
+
 /** Records whom the just-stored message calls on. Call it in the transaction that stored it. */
 export async function recordObligations(tx: DbTx, message: Message): Promise<void> {
   const rows = await owedRowsFor(tx, message);
-  if (rows.length === 0) return;
-  await tx.insert(obligations).values(rows).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
+  const recorded = rows.filter((row) => !row.shadow).map(({ row }) => row);
+  if (recorded.length > 0) await tx.insert(obligations).values(recorded).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
+  await recordForPeople(tx, message, rows.filter((row) => row.shadow).map(({ row }) => row));
 }
 
-/** The rows for whom the message calls on, and why (`owedBy`), as things stand now. */
-export async function owedRowsFor(tx: DbTx, message: Message): Promise<(typeof obligations.$inferInsert)[]> {
+/**
+ * What needs a person beyond a Task's question, and what the message settles of it: a request's decision settles the
+ * request; a newer request from the same asker there settles the ones before it, as `stillWaits` reads them. In a
+ * savepoint, so that a failure costs the comparison a row and never the message (T-1254:10).
+ */
+async function recordForPeople(tx: DbTx, message: Message, rows: readonly Row[]): Promise<void> {
+  const metadata = (message.metadata ?? {}) as Readonly<Record<string, unknown>>;
+  const decided = message.kind === "event" ? requestIdOf(metadata[REQUEST_DECISION_KEY]) : undefined;
+  const asksAgain = isRequestMessage({ kind: message.kind, metadata });
+  if (rows.length === 0 && decided === undefined && !asksAgain) return;
+  try {
+    await tx.transaction(async (savepoint) => {
+      if (rows.length > 0) await savepoint.insert(obligations).values([...rows]).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
+      if (decided !== undefined) await settleRequest(savepoint, sql`${obligations.causeId} = ${decided}`, "answered");
+      if (asksAgain) {
+        await settleRequest(
+          savepoint,
+          sql`${obligations.causeId} IN (SELECT ${messages.id} FROM ${messages} WHERE ${messages.conversationId} = ${message.conversationId}
+            AND ${messages.convSeq} < ${message.convSeq} AND ${messages.senderId} = ${message.senderId} AND ${isRequest})`,
+          "replaced",
+        );
+      }
+    });
+  } catch (error) {
+    console.error(JSON.stringify({ event: "person_rows_failed", message_id: message.id, code: codeOf(error) }));
+  }
+}
+
+/** A request's open row, for whom it waits, settled as `how`. */
+async function settleRequest(tx: DbTx, cause: SQL, how: "answered" | "replaced"): Promise<void> {
+  await tx
+    .update(obligations)
+    .set({ settledAt: sql`now()`, settledHow: how })
+    .where(and(cause, eq(obligations.kind, "answer"), isNull(obligations.taskId), isNull(obligations.settledAt)));
+}
+
+const requestIdOf = (decision: unknown): string | undefined => {
+  if (typeof decision !== "object" || decision === null) return undefined;
+  const id = (decision as Record<string, unknown>)["request_id"];
+  return typeof id === "string" && UUID.test(id) ? id : undefined;
+};
+
+/** A database error's code, or its name: never its words, which may quote what was written. */
+const codeOf = (error: unknown): string => {
+  if (typeof error === "object" && error !== null) {
+    const { code, cause } = error as { code?: unknown; cause?: unknown };
+    if (typeof code === "string") return code;
+    if (cause !== undefined && cause !== error) return codeOf(cause);
+    if (error instanceof Error) return error.name;
+  }
+  return "unknown";
+};
+
+/** The rows for whom the message calls on, and why (`owedBy`), as things stand now; `shadow` as `Owed.shadow`. */
+export async function owedRowsFor(tx: DbTx, message: Message): Promise<{ readonly row: Row; readonly shadow: boolean }[]> {
   const [found] = await tx
     .select({
       kind: conversations.kind,
@@ -48,7 +110,10 @@ export async function owedRowsFor(tx: DbTx, message: Message): Promise<(typeof o
   };
   const metadata = (message.metadata ?? {}) as Readonly<Record<string, unknown>>;
   const asked = metadata[ASKS_KEY];
-  const named = [...new Set([...message.mentions, message.senderId, ...(typeof asked === "string" && UUID.test(asked) ? [asked] : [])])];
+  const requestFor = metadata[REQUEST_FOR_KEY];
+  const directFor = metadata[DOC_REVIEW_DIRECT_FOR_KEY];
+  const ids = [asked, requestFor, ...(Array.isArray(directFor) ? directFor : [])].filter((id): id is string => typeof id === "string" && UUID.test(id));
+  const named = [...new Set([...message.mentions, message.senderId, ...ids])];
   const candidates = await candidatesFor(tx, message, found.kind, named);
   const owed = owedBy(
     {
@@ -65,14 +130,17 @@ export async function owedRowsFor(tx: DbTx, message: Message): Promise<(typeof o
     candidates,
   );
   return owed.map((each) => ({
-    debtorId: each.debtorId,
-    conversationId: message.conversationId,
-    taskId: each.taskId,
-    causeId: message.id,
-    causeSeq: message.convSeq,
-    kind: each.kind,
-    reason: each.reason,
-    depth: message.wakeDepth,
+    row: {
+      debtorId: each.debtorId,
+      conversationId: message.conversationId,
+      taskId: each.taskId,
+      causeId: message.id,
+      causeSeq: message.convSeq,
+      kind: each.kind,
+      reason: each.reason,
+      depth: message.wakeDepth,
+    },
+    shadow: each.shadow,
   }));
 }
 

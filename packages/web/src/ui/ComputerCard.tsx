@@ -1,5 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { AGENT_RUNTIMES } from "@pier/shared/protocol";
 import type {
+  AgentRuntime,
   CachedRuntimeUsageDto,
   CredentialLimitDto,
   ManagedAgentDto,
@@ -8,16 +10,18 @@ import type {
   RunnerDto,
 } from "@pier/shared/protocol";
 import { Clock as ClockIcon } from "lucide-react";
-import { buildComputerMap, cardMarks, cardRuntimes, placeAttention, type MapAgent, type MapRuntime } from "../manage/computerMap.ts";
+import { assignedAgents, buildComputerMap, cardMarks, runtimeRows, placeAttention, type MapAgent, type MapRuntime } from "../manage/computerMap.ts";
+import { runtimeName } from "../agents/agentDetails.ts";
+import { computerDevice } from "../manage/computerDevice.ts";
 import { describeComputerMachine, type ComputerMachineView } from "../manage/computerMachine.ts";
 import { comparisonRows, computerAttention, type ComputerAttention } from "../manage/computerSummary.ts";
 import { describeComputerStatus, drainWaitingFor, summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { managePaneHash } from "../paneRoute.ts";
 import { buildComputerRuntimeSlots } from "../runs/slots.ts";
-import { Avatar, CHIP, formatTime, Icon, LINK, OUTLINE_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { Avatar, CHIP, ComputerIcon, formatTime, Icon, INLINE_QUIET_BUTTON, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
 import { useAgentChanges } from "./ComputerPane.tsx";
 import { Warning } from "./ComputerAttention.tsx";
-import { reportFailure } from "./kit.tsx";
+import { ModalDialog, reportFailure } from "./kit.tsx";
 import { useRefresh } from "./ManageShared.tsx";
 import { usePane } from "./PaneContext.ts";
 import { messageOf, useActors, useSession } from "./session.ts";
@@ -113,7 +117,9 @@ function ComputerCard({
   const slots = summarizeComputerSlotGroups(slotGroups);
   const rows = comparisonRows(runner, slotGroups, usage, nowMs);
   const machine = describeComputerMachine(runner, new Date(nowMs), (iso) => formatTime(iso));
-  const runtimes = cardRuntimes(drawn, rows);
+  const [expanded, setExpanded] = useState(false);
+  const { runtimes, hiddenCount } = runtimeRows(runner, drawn, rows, expanded);
+  const assigned = agents === undefined ? undefined : assignedAgents(runner, agents);
   const marks = cardMarks(placeAttention({
     online: runner.online,
     items: computerAttention({ online: runner.online, rows, machine: machine?.items ?? [], daemonChanges: changes.length }),
@@ -122,7 +128,7 @@ function ComputerCard({
     drawn: runtimes.map((group) => group.runtime),
     formatWhen: (iso) => formatTime(iso),
   }));
-  const online = status.dotTone === "emerald";
+  const device = computerDevice(runner.machine.device);
   const detailHref = managePaneHash(pane.base, "computer", runner.id);
   const limitsHref = managePaneHash(pane.base, "limits", runner.id);
   const selected = pane.manage?.id === runner.id && (pane.manage.kind === "computer" || pane.manage.kind === "limits");
@@ -132,54 +138,59 @@ function ComputerCard({
     <li className={`computer-card ${runner.online ? "" : "offline"} ${selected ? "selected" : ""}`}>
       <div className="card-computer">
         <div className="card-head">
-          <h3 className="card-name">
-            <button
-              type="button"
-              aria-label={`Details of ${runner.name}`}
-              aria-description={status.detail}
-              aria-expanded={selected && pane.manage?.kind === "computer"}
-              title={status.detail}
-              onClick={(event) => pane.show(detailHref, event.currentTarget)}
-            >
-              <span aria-hidden="true" className={`card-status ${online ? "online" : status.dotTone === "amber" ? "amber" : ""}`} />
-              <span className="min-w-0 wrap-anywhere">{runner.name}</span>
-              <Icon name="next" className="size-4 shrink-0 text-ink-400" />
-            </button>
-          </h3>
-          <span className="card-activity">
-            {!online ? (
-              <strong className="warning"><Warning />{status.label}</strong>
-            ) : atWork > 0 ? (
-              <strong className="at-work">{atWork} at work</strong>
-            ) : (
-              <span>{runs === undefined ? status.label : "Idle"}</span>
-            )}
-          </span>
-        </div>
-        <div className="card-sub">
-          {agentCount !== undefined && agentCount > 0 ? (
-            <button type="button" onClick={onFilterAgents} aria-label={`Filter agents on ${runner.name} (${agentCount})`} className={LINK}>
-              {agentCount} {agentCount === 1 ? "agent" : "agents"}
-            </button>
-          ) : (
-            agentCount === 0 && <span>No agents</span>
-          )}
-          {slots.queuedCount > 0 && <span className="waiting-count">{slots.queuedCount} waiting</span>}
+          <ComputerIcon src={device.src} tone={status.dotTone} className="card-device" />
+          <div className="card-identity min-w-0">
+            <div className="card-title">
+              <h3 className="card-name">
+                <button
+                  type="button"
+                  aria-label={`Details of ${runner.name}`}
+                  aria-description={status.detail}
+                  aria-expanded={selected && pane.manage?.kind === "computer"}
+                  title={status.detail}
+                  onClick={(event) => pane.show(detailHref, event.currentTarget)}
+                >
+                  <span className="min-w-0 wrap-anywhere">{runner.name}</span>
+                  <Icon name="next" className="size-4 shrink-0 text-ink-400" />
+                </button>
+              </h3>
+              <Marks name={runner.name} items={marks.computer} className="card-marks" />
+            </div>
+            <div className="card-sub">
+              {device.label && <span>{device.label}</span>}
+              {agentCount !== undefined && agentCount > 0 ? (
+                <button type="button" onClick={onFilterAgents} aria-label={`Filter agents on ${runner.name} (${agentCount})`} className={LINK}>
+                  {agentCount} {agentCount === 1 ? "agent" : "agents"}
+                </button>
+              ) : (
+                agentCount === 0 && <span>No agents</span>
+              )}
+              {status.dotTone !== "emerald" ? (
+                <strong className="warning"><Warning />{status.label}</strong>
+              ) : atWork > 0 ? (
+                <strong className="at-work">{atWork} at work</strong>
+              ) : (
+                <span>{runs === undefined ? status.label : "Idle"}</span>
+              )}
+              {slots.queuedCount > 0 && <span className="waiting-count">{slots.queuedCount} waiting</span>}
+            </div>
+          </div>
           {runner.runtimes !== null && (
             <button
               type="button"
-              className="card-limits"
+              className={`${INLINE_QUIET_BUTTON} ml-auto shrink-0`}
               aria-label={`Account limits on ${runner.name}`}
               aria-expanded={selected && pane.manage?.kind === "limits"}
               title={`Account limits on ${runner.name}`}
               onClick={(event) => pane.show(limitsHref, event.currentTarget)}
             >
-              Account limits<Icon name="next" className="size-3.5" />
+              <span className="card-account">Account limits</span>
+              <span className="card-compact-limits">Limits</span>
+              <Icon name="next" className="card-limits-arrow size-3.5" />
             </button>
           )}
         </div>
         {note !== null && <p className="card-note">{note}</p>}
-        <Marks name={runner.name} items={marks.computer} className="card-marks" />
         <Readings machine={machine} />
       </div>
       {runtimes.length > 0 && (
@@ -191,6 +202,8 @@ function ComputerCard({
               label={label}
               agents={placed}
               reading={reading}
+              runner={runner}
+              assigned={assigned}
               marks={marks.runtimes.get(runtime) ?? []}
               online={runner.online}
               seeds={seeds}
@@ -198,12 +211,25 @@ function ComputerCard({
           ))}
         </div>
       )}
+      {hiddenCount > 0 && (
+        <div className="mb-1">
+          <button
+            type="button"
+            className={INLINE_QUIET_BUTTON}
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <Icon name="next" className={`size-3.5 ${expanded ? "-rotate-90" : "rotate-90"}`} />
+            {expanded ? "Show fewer runtimes" : `${hiddenCount} more ${hiddenCount === 1 ? "runtime" : "runtimes"}`}
+          </button>
+        </div>
+      )}
       {runner.pause !== null && <Paused runner={runner} runs={runs} />}
     </li>
   );
 }
 
-/** Memory and disk as two lines with a meter each; a low one turns amber here rather than in a second chip. */
+/** Each reading has its own meter. A low reading turns amber here. */
 function Readings({ machine }: { readonly machine: ComputerMachineView | null }) {
   if (machine === null) return <p className="card-note">No memory or disk readings</p>;
   return (
@@ -211,8 +237,8 @@ function Readings({ machine }: { readonly machine: ComputerMachineView | null })
       {machine.items.map((item) => (
         <div key={item.kind} className={`card-line ${item.low ? "warning" : ""}`} title={item.title}>
           <span className="card-label">{item.low && <Warning />}{item.label}</span>
-          <Meter ratio={item.usedRatio} tone={item.low ? "low" : ""} />
           <span className="card-value">{item.value}</span>
+          <Meter ratio={item.usedRatio} tone={item.low ? "low" : ""} />
         </div>
       ))}
       {machine.items.some((item) => !item.current) && (
@@ -240,6 +266,8 @@ function RuntimeBlock({
   label,
   agents,
   reading,
+  runner,
+  assigned,
   marks,
   online,
   seeds,
@@ -248,10 +276,14 @@ function RuntimeBlock({
   readonly label: string;
   readonly agents: readonly MapAgent[];
   readonly reading: Reading | undefined;
+  readonly runner?: RunnerDto;
+  readonly assigned?: ReturnType<typeof assignedAgents> | undefined;
   readonly marks: readonly ComputerAttention[];
   readonly online: boolean;
   readonly seeds: Seeds;
 }) {
+  const known = AGENT_RUNTIMES.find((entry) => entry === runtime);
+  const off = known !== undefined && runner?.disabled_runtimes?.includes(known);
   const slots = reading?.slots;
   const quota = reading?.quota;
   const warn = quota !== undefined && quota.level !== "normal" && online;
@@ -259,36 +291,48 @@ function RuntimeBlock({
   const age = reading !== undefined && (reading.failed || (reading.stale && reading.age)) ? reading.age : undefined;
   return (
     <div role="group" className={`card-runtime ${agents.length === 0 ? "quiet" : ""}`} aria-label={label}>
-      <div className="card-line">
-        <span className="card-label runtime-name">
-          {runtime !== null && <RuntimeIcon runtime={runtime} className="size-4" />}
-          <span className="min-w-0 wrap-anywhere">{label}</span>
-        </span>
-        {slots && (
-          <span className={`card-value slot-count ${slots.full ? "warning" : slots.used ? "at-work" : ""}`} title="Task slots in use of this computer's cap">
-            <span className="sr-only">Task slots </span><b>{slots.used}</b> / {slots.cap}
-            <span aria-hidden="true"> slots</span>
+      <div className="card-runtime-info">
+        <div className="card-line">
+          <span className="card-label runtime-name">
+            {runtime !== null && <RuntimeIcon runtime={runtime} className="size-4" />}
+            <span className="min-w-0 wrap-anywhere">{label}</span>
           </span>
+          {off && <span className={`${CHIP} ${TONE.neutral}`}>Off</span>}
+          {slots && (!off || slots.used > 0) && (
+            <span className={`card-value slot-count ${slots.full ? "warning" : slots.used ? "at-work" : ""}`} title="Task slots in use of this computer's cap">
+              <span className="sr-only">Task slots </span><b>{slots.used}</b> / {slots.cap}
+              <span aria-hidden="true"> slots</span>
+            </span>
+          )}
+        </div>
+        {!off && known && runner && agents.length === 0 && reading === undefined && runner.runtimes?.[known]?.status !== "ok" && (
+          <span className="card-note">{runner.runtimes?.[known]?.reason ?? "Not reported"}</span>
+        )}
+        {(quota !== undefined || gap !== undefined || age !== undefined) && (
+          <p className={`card-quota ${warn ? `warning ${quota.level}` : reading?.stale ? "stale" : ""}`}>
+            {quota !== undefined ? (
+              <>
+                {warn && <Warning />}
+                <span className="quota-left"><span className="sr-only">Weekly quota </span>{quota.remaining} left</span>
+                <span>this week</span>
+                {quota.reset !== "—" && (
+                  <span className="card-reset" title={quota.resetAt && formatTime(quota.resetAt)}>· resets in {quota.reset}</span>
+                )}
+              </>
+            ) : gap !== undefined ? (
+              <span><span className="sr-only">Weekly quota: </span>{gap}</span>
+            ) : null}
+            {age !== undefined && (
+              <span className="quota-age">
+                <Clock />
+                {reading?.failed ? `Refresh failed · read ${age}` : <span><span className="read-label">Read </span>{age}</span>}
+              </span>
+            )}
+          </p>
         )}
       </div>
-      {(quota !== undefined || gap !== undefined || age !== undefined) && (
-        <p className={`card-quota ${warn ? `warning ${quota.level}` : reading?.stale ? "stale" : ""}`}>
-          {quota !== undefined ? (
-            <>
-              {warn && <Warning />}
-              <span className="quota-left"><span className="sr-only">Weekly quota </span>{quota.remaining} left</span>
-              <span>this week</span>
-              {quota.reset !== "—" && (
-                <span className="card-reset" title={quota.resetAt && formatTime(quota.resetAt)}>· resets in {quota.reset}</span>
-              )}
-            </>
-          ) : gap !== undefined ? (
-            <span><span className="sr-only">Weekly quota: </span>{gap}</span>
-          ) : null}
-          {age !== undefined && (
-            <span className="quota-age"><Clock />{reading?.failed ? `Refresh failed · read ${age}` : `Read ${age}`}</span>
-          )}
-        </p>
+      {runner?.disabled_runtimes !== undefined && known !== undefined && (
+        <RuntimeControl runner={runner} runtime={known} off={!!off} assigned={assigned} />
       )}
       <Marks name={label} items={marks} className="card-marks" />
       {agents.length > 0 && (
@@ -297,6 +341,75 @@ function RuntimeBlock({
         </ul>
       )}
     </div>
+  );
+}
+
+function RuntimeControl({ runner, runtime, off, assigned }: {
+  readonly runner: RunnerDto;
+  readonly runtime: AgentRuntime;
+  readonly off: boolean;
+  readonly assigned: ReturnType<typeof assignedAgents> | undefined;
+}) {
+  const { api, me } = useSession();
+  const refresh = useRefresh();
+  const [confirm, setConfirm] = useState<readonly string[]>();
+  const [saving, setSaving] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  if (me.kind !== "human" || me.role !== "owner") return null;
+  const name = runtimeName(runtime);
+  const change = async (agents?: readonly string[]) => {
+    setSaving(true);
+    try {
+      await api.updateRunner(runner.id, {
+        runtime_change: agents === undefined ? { runtime, enabled: true } : { runtime, enabled: false, agents },
+      });
+    } catch (error) {
+      reportFailure(`Could not change ${name} on ${runner.name}`, messageOf(error));
+    } finally {
+      setSaving(false);
+      setConfirm(undefined);
+      refresh();
+    }
+  };
+
+  return (
+    <>
+      <button
+        ref={trigger}
+        type="button"
+        className={`${INLINE_QUIET_BUTTON} shrink-0`}
+        aria-label={`Turn ${off ? "on" : "off"} ${name} on ${runner.name}`}
+        disabled={saving || (!off && assigned === undefined)}
+        onClick={() => off ? void change() : setConfirm(assigned?.filter((agent) => agent.runtime === runtime).map((agent) => agent.handle))}
+      >
+        {saving ? "Saving…" : off ? "Turn on" : "Turn off"}
+      </button>
+      {confirm !== undefined && (
+        <ModalDialog
+          open
+          title={`Turn off ${name} on ${runner.name}?`}
+          onClose={() => { if (!saving) setConfirm(undefined); }}
+          finalFocus={trigger}
+          footer={
+            <div className="flex justify-end gap-2 px-4 pb-3">
+              <button type="button" className={QUIET_BUTTON} disabled={saving} onClick={() => setConfirm(undefined)}>Cancel</button>
+              <button type="button" className={PRIMARY_BUTTON} disabled={saving} onClick={() => void change(confirm)}>
+                {saving ? "Turning off…" : "Turn off"}
+              </button>
+            </div>
+          }
+        >
+          <div className="space-y-2 px-4 py-3 text-sm wrap-anywhere">
+            {confirm.length === 0 ? <p>No agents use this runtime here.</p> : (
+              <p>
+                New messages for <strong>{confirm.map((handle) => `@${handle}`).join(", ")}</strong> will wait until you turn {name} back on or move {confirm.length === 1 ? "this agent" : "these agents"}.
+              </p>
+            )}
+            <p>Work already sent can finish. Pier will send no new work to {name} here, including consults, reviews and side questions.</p>
+          </div>
+        </ModalDialog>
+      )}
+    </>
   );
 }
 

@@ -303,7 +303,7 @@ export function createApp({
 
   serveManual(app, { release });
   serveActors(app, { db, smallBody, onActorsChanged, memoryRoot, now });
-  serveInbox(app, { db });
+  serveInbox(app, { db, wakeDepthLimit: wakeLimits.depthLimit });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
   serveChannels(app, { db, now, panels, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });

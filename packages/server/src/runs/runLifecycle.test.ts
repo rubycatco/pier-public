@@ -58,6 +58,18 @@ describe("the guide a turn was shown, over several deliveries (T-1259)", () => {
   });
 });
 
+describe("the messages elsewhere naming the Task a turn was listed, over several deliveries (T-1456)", () => {
+  it("are those of every delivery, and of only the deliveries the turn ran when a later one began a turn of its own", () => {
+    const both = addPending({ delivered: 3, named: [{ id: "a", delivery: 3 }] }, { delivered: 5, named: [{ id: "b", delivery: 5 }] });
+    expect(both.named).toEqual([{ id: "a", delivery: 3 }, { id: "b", delivery: 5 }]);
+    const { given, toCome } = splitPending({ c: both }, 3);
+    expect(given.c?.named).toEqual([{ id: "a", delivery: 3 }]);
+    expect(toCome.c?.named).toEqual(both.named);
+    expect(splitPending({ c: both }, 2).given.c).not.toHaveProperty("named");
+    expect(addPending({ delivered: 3 }, { delivered: 5 })).not.toHaveProperty("named");
+  });
+});
+
 describe("an agent's position after a turn", () => {
   let database: Database;
   let workspace: Workspace;

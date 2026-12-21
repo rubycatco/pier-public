@@ -8,7 +8,7 @@ import { useMediaQuery } from "./useMediaQuery.ts";
 
 /**
  * Phones keep room for the queue and the page actions. On narrow screens, More holds Review until it is selected,
- * then Decisions takes its place there. The review itself also links to Decisions.
+ * then Decisions takes its place there.
  */
 const TAP_AREA = "relative max-sm:after:absolute max-sm:after:inset-x-0 max-sm:after:-inset-y-2.5";
 const PHONE_TARGET = `max-[360px]:gap-1 max-[360px]:px-1.5 ${TAP_AREA}`;

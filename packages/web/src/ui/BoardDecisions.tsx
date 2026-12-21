@@ -20,7 +20,7 @@ import { TaskLink } from "./TaskLink.tsx";
 import { useTaskActions } from "./TaskPanel.tsx";
 import { ResizeHandle } from "./ResizeHandle.tsx";
 import { QUESTION_BOX, TaskWaitingBox, useRequestGuard } from "./TaskWaitingBox.tsx";
-import { WaitingRequests } from "./WaitingRequests.tsx";
+import { WaitingRequest } from "./WaitingRequests.tsx";
 import { Who } from "./Who.tsx";
 
 export interface QueueProps {
@@ -219,13 +219,12 @@ export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps
           <button type="button" className={ICON_BUTTON_SM} aria-label="Next request" title="Next request (J)" disabled={!next} onClick={() => next && select(next.id)}><ChevronRight size={16} /></button>
         </nav>
         <DecisionTitle id={key}>{active.title}</DecisionTitle>
-        {card?.task.waiting_urgent && <strong className="col-span-full text-sm text-amber-700 dark:text-amber-300">Urgent · {card.task.waiting_urgent}</strong>}
       </div>
       <div className="decision-layout" key={key} style={split && side !== undefined ? { "--decision-side": `${side}px` } as CSSProperties : undefined}>
         {card && <TaskDecision task={card.task}>{queue}</TaskDecision>}
         {entry && (
           <>
-            <WaitingRequests requests={[entry]} className="min-w-0" />
+            <WaitingRequest entry={entry} />
             {queue}
           </>
         )}

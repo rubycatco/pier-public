@@ -32,7 +32,10 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1055: background processes that ended, and the end of one's log when asked; both live in background/backgroundProcesses.ts.
   // T-1229: passes isolated panel frames (`task:review_material_request`, `panel:start`, `panel:stop`) and `live_panel_run_ids` to panels/panelRunner.ts.
   // T-1258: follows the main checkouts kept from Runs, and checks a settled worktree's repository; the work lives in workspaces/mainCheckouts.ts.
-  "packages/daemon/src/daemon.ts": 951,
+  // T-1462: says `steer`, hands a `steer` delivery to its Run and answers a refusal (`run:steer_refused`), and keeps a turn end that names steers apart on reconnect.
+  "packages/daemon/src/daemon.ts": 967,
+  // T-1462: `steer`, into the turn running now only, with its `steer_id` carried to the turn's accounts (runs/turnAccounts.ts).
+  "packages/daemon/src/runs/runSession.ts": 811,
   // T-217: the kimi and dsh runtimes, and DeepSeek Harness told to upload no session log.
   // T-586: counts an input's parts where the transcript writes it, before it is cut (runs/contextParts.ts).
   // T-603: a transcript's tool entry keeps the MCP server the runtime named.
@@ -40,7 +43,9 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1138: a Run's runtime starts in a sandbox that keeps its signals in (#590); with T-1174's context popup (#589), each within 902 alone.
   // T-1180: which events are a session's own, and what they mean to Pier, moved to runtime/oarEvents.ts.
   // T-1229: wires `isolatedPanel` and `isolated_panel` catalog fields; isolation and verification live in runtime/oarIsolatedPanel.ts.
-  "packages/daemon/src/runtime/oarAdapter.ts": 887,
+  // T-1454: Claude's model list is asked only once `claude auth status` does not say it is logged in nowhere (runtime/claudeLogin.ts).
+  // T-1462: a session's `steer`, passed through only where OAR has one.
+  "packages/daemon/src/runtime/oarAdapter.ts": 891,
   // T-217: setAgentRuntime, sharing moveAgent's locking and refusal of an agent at work.
   // T-239: `archived_at` in the owner's list of agents; archiving lives in actors/agentArchive.ts.
   // T-402: refusing the reserved handle `all`; what it means lives in shared protocol/mentions.ts.
@@ -89,7 +94,8 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1055: what is said of background processes moved to background.ts.
   // T-1174: `run:logs.context`; the reading's type lives in usage.ts.
   // T-1229: panel frame unions, `PrStatusDto.base_ref`, and `RuntimeCatalogDto.isolated_panel`; panel frames live in panels.ts.
-  "packages/shared/src/protocol/daemonFrames.ts": 827,
+  // T-1462: `run:deliver` in `mode: "steer"`, `run:steer_refused`, `steered`/`steering` on `run:turn_end`, and `STEER_FEATURE`.
+  "packages/shared/src/protocol/daemonFrames.ts": 846,
   "packages/web/src/manage/manageView.ts": 842,
   // T-247: the search page's mobile tab; the page lives in Search.tsx.
   // T-410: `saved` among the places a phone's "More" menu holds.

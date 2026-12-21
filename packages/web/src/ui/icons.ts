@@ -40,10 +40,12 @@ import {
   Settings,
   Shuffle,
   SlidersHorizontal,
+  SquareArrowOutUpRight,
   SquareCheckBig,
   SquareKanban,
   Terminal,
   TextAlignStart,
+  TextSearch,
   Undo2,
   Users,
   Workflow,
@@ -95,6 +97,8 @@ export const ICONS = {
   backlink: Undo2,
   /** A window with a panel on its right. */
   sidebar: PanelRight,
+  open: SquareArrowOutUpRight,
+  locate: TextSearch,
   /** Boxes joined by a line: a Mermaid diagram not drawn yet. */
   diagram: Workflow,
 } as const satisfies Record<string, LucideIcon>;

@@ -24,6 +24,7 @@ import { databaseWebhookSecretStore, githubWebhookKeys } from "./github/webhookK
 import { createBackgroundRegistry } from "./background/backgroundRegistry.ts";
 import { createLiveReleases, hasTrackedRelease, loadRelease, type RuntimeRelease } from "./release.ts";
 import type { RunnerPackage } from "./http/runnerPackage.ts";
+import { startPeopleShadow } from "./obligations/peopleShadow.ts";
 import { startPushDelivery } from "./push/delivery.ts";
 import { createApp } from "./http/app.ts";
 import { routeUpgrades, type UpgradeHandler } from "./http/upgrades.ts";
@@ -50,6 +51,11 @@ export interface ServerOptions {
   readonly port: number;
   readonly hostname: string;
   readonly orchestrator?: Partial<OrchestratorConfig>;
+  /**
+   * Compare what needs people on the record of who owes a response with what needs them by the inbox's rules, and log
+   * how they differ (obligations/peopleShadow.ts, T-1254): `main.ts` sets it, tests do not.
+   */
+  readonly comparePeople?: boolean;
   /** How far ahead a wake may be set, and how many an agent may have still to come. How many hops is the orchestrator's `wakeDepthLimit` (four times that for changes to Tasks). */
   readonly wakes?: Partial<Pick<WakeLimits, "maxDelayMs" | "maxTaskDelayMs" | "maxPending">>;
   /** How often daemon and browser connections are pinged. */
@@ -222,13 +228,16 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
   const taskPrs = createTaskPrs({ send: (runnerId, frame) => daemons.send(runnerId, frame), isRunnerOnline: (runnerId) => daemons.isConnected(runnerId) });
   // Neither a side question nor a limit reset goes to a runner that takes no work, such as one paused for an upgrade.
   const isRunnerHeld = (runnerId: string): boolean => !orchestrator.acceptsWork(runnerId);
+  const runtimeEnabled = (runnerId: string, runtime: string) => orchestrator.runtimeEnabled(runnerId, runtime);
   const sideQuestions = createSideQuestions({
+    runtimeEnabled,
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
     isRunnerHeld,
   });
   const runtimeUsage = createRuntimeUsage({
+    runtimeEnabled,
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
@@ -243,6 +252,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
   // The owner switched a machine's account of a runtime: the old account's waits end in order with the daemon's
   // frames, and what was read of it is not shown again. A switch and a limit reset of one runtime keep apart.
   const runtimeAccounts: RuntimeAccounts = createRuntimeAccounts({
+    runtimeEnabled,
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     // Also when the switch could not be checked: the usage shown, and the resets it offers, may be another account's.
@@ -282,6 +292,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     ...(options.orchestrator === undefined ? {} : { config: options.orchestrator }),
   });
   const panels = createPanels({
+    runtimeEnabled,
     db: options.db,
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     isRunnerOnline: (runnerId) => daemons.isConnected(runnerId),
@@ -406,6 +417,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     { hostname: options.hostname },
   );
   let stopPush: (() => Promise<void>) | undefined;
+  let stopPeopleShadow: (() => Promise<void>) | undefined;
   let announcement: { stop(): Promise<void> } | undefined;
 
   return {
@@ -417,6 +429,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       stopPush = startPushDelivery(options.db, {
         onLaterReturned: (actorIds) => { for (const actorId of actorIds) browsers.inboxChanged(actorId); browsers.tasksChanged(); },
       });
+      if (options.comparePeople === true) stopPeopleShadow = startPeopleShadow(options.db);
       // Which Tasks' pull requests went live with this build, said where they are once it serves.
       announcement = startReleaseAnnouncement({
         db: options.db,
@@ -452,6 +465,7 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
       await announcement?.stop();
       await prWatch.stop();
       await stopPush?.();
+      await stopPeopleShadow?.();
       sideQuestions.close();
       panels.close();
       runtimeAccounts.close();

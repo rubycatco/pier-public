@@ -184,6 +184,50 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
     }
   }, 45_000);
 
+  it("confirms affected agents on a computer, remembers the switch and explains it in both agent forms", async ({ web: { browser, server, signIn, workspace, api } }) => {
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
+      const card = page.locator("li.computer-card").filter({ has: page.getByRole("button", { name: `Details of @${adminAgent.handle}, 1 at work` }) });
+      const turnOff = card.getByRole("button", { name: /^Turn off Claude Code on / });
+      const turnOn = card.getByRole("button", { name: /^Turn on Claude Code on / });
+      await turnOff.click();
+      const dialog = page.getByRole("dialog", { name: /^Turn off Claude Code on / });
+      const text = await dialog.textContent();
+      expect(text).toContain(`@${workspace.agent.handle}`);
+      expect(text).toContain(`@${adminAgent.handle}`);
+      expect(text).not.toContain(`@${uiAgent.handle}`);
+      await dialog.getByRole("button", { name: "Cancel" }).click();
+      await dialog.waitFor({ state: "hidden" });
+      await turnOff.click();
+      await dialog.getByRole("button", { name: "Turn off", exact: true }).click();
+      await turnOn.waitFor();
+      await page.reload({ waitUntil: "networkidle" });
+      await turnOn.waitFor();
+      expect(await card.getByText("Off", { exact: true }).count()).toBe(1);
+      await card.getByRole("button", { name: /more runtimes/ }).click();
+      await card.getByRole("button", { name: /^Turn off Antigravity on / }).waitFor();
+      expect((await page.evaluate(INSPECT_HORIZONTAL_OVERFLOW) as { overflowing: string[] }).overflowing).toEqual([]);
+
+      await page.goto(`${server.url}/#/manage`);
+      await page.getByRole("button", { name: `Edit @${adminAgent.handle}` }).click();
+      const settings = page.getByRole("form", { name: `Settings of @${adminAgent.handle}` });
+      await settings.getByText(/This runtime is off/).waitFor();
+      await settings.getByRole("button", { name: "Cancel" }).click();
+      await page.getByRole("button", { name: "Add an agent" }).click();
+      await page.getByRole("form", { name: "Add an agent" }).getByText(/This runtime is off/).waitFor();
+
+      await page.goto(`${server.url}/#/computers`);
+      await turnOn.click();
+      await turnOff.waitFor();
+    } finally {
+      await context.close();
+      await api("PATCH", `/api/runners/${workspace.runnerId}`, { runtime_change: { runtime: "claude", enabled: true } });
+    }
+  }, 45_000);
+
   it("keeps the computer and the active agent in the shared panel history", async ({ web: { browser, server, signIn } }) => {
     const context = await browser.newContext({ viewport: { width: 1366, height: 830 }, serviceWorkers: "block" });
     const page = await context.newPage();
@@ -248,6 +292,45 @@ describeWeb("Manage layered first screen, folded details, and filters in WebKit 
       await panel.waitFor({ state: "detached" });
       await computer.getByRole("button", { name: /^Details of [^@]/ }).click();
       await panel.locator('input[aria-label^="Task slots per runtime on "]').waitFor();
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
+
+  it("fits two computer cards across a wide list and keeps their devices and readings together on phones", async ({ web: { browser, server, signIn } }) => {
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      const disk = { path: "~/.pier", total: 100e9, used: 95e9, free: 5e9, read_at: new Date().toISOString() };
+      await page.route((url) => url.pathname === "/api/runners", async (route) => {
+        const { runners } = (await (await route.fetch()).json()) as RunnersResponse;
+        const base = { ...runners[0], online: true, accepts_work: true, speaks: true };
+        await route.fulfill({ json: { runners: [
+          { ...base, name: "renamed-workstation", machine: { device: "mac_mini", memory: null, disk } },
+          { ...base, id: runners[1]!.id, name: "mac-mini", machine: { device: "linux", memory: null, disk: { ...disk, read_at: "2025-01-01T00:00:00Z" } } },
+          { ...base, id: "33333333-3333-4333-8333-333333333333", name: "linux-cloud", machine: { memory: null, disk: null } },
+        ] } });
+      });
+      await page.goto(`${server.url}/#/computers`, { waitUntil: "networkidle" });
+      const cards = page.locator("li.computer-card");
+      const mini = cards.nth(0);
+      const linux = cards.nth(1);
+      const legacy = cards.nth(2);
+      await mini.getByText("Mac mini", { exact: true }).waitFor();
+      await linux.getByText("Linux", { exact: true }).waitFor();
+      await legacy.getByText("No memory or disk readings").waitFor();
+      expect(await legacy.getByText("Linux cloud").count()).toBe(0);
+      const icons = await cards.locator(".card-device img").evaluateAll((nodes) => nodes.map((image) => image.getAttribute("src")));
+      expect(new Set(icons).size).toBe(3);
+      expect((await mini.boundingBox())!.y).toBe((await linux.boundingBox())!.y);
+      expect((await legacy.boundingBox())!.y).toBeGreaterThan((await mini.boundingBox())!.y);
+      await page.setViewportSize({ width: 320, height: 720 });
+      expect((await linux.boundingBox())!.y).toBeGreaterThan((await mini.boundingBox())!.y);
+      await mini.locator(".card-line.warning").getByText("Disk 95%").waitFor();
+      expect(await linux.locator(".card-line.warning").count()).toBe(0);
+      await linux.getByText(/^Updated /).waitFor();
+      expect(await cards.evaluateAll((items) => items.every((item) => item.scrollWidth <= item.clientWidth))).toBe(true);
     } finally {
       await context.close();
     }

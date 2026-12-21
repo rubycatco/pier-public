@@ -36,6 +36,7 @@ import {
 
 import { summarizeToolCall, type ActivityContext } from "../runs/activitySummary.ts";
 import { inputParts } from "../runs/contextParts.ts";
+import { saysWhetherClaudeIsLoggedIn } from "./claudeLogin.ts";
 import { deniedTools } from "./deniedTools.ts";
 import { isAdapterQueued, isRootEvent, observeCarriedDispatches, runtimeEvent } from "./oarEvents.ts";
 import { borrowPiPackages, PI_PACKAGES_MISSING } from "./piPackages.ts";
@@ -67,7 +68,7 @@ import {
 export async function loadRuntimeDriver(kind: RuntimeKind): Promise<RuntimeDriver> {
   switch (kind) {
     case "claude":
-      return oarDriver((await import("@botiverse/oar/runtimes/claude")).claudeRuntime);
+      return oarDriver(saysWhetherClaudeIsLoggedIn((await import("@botiverse/oar/runtimes/claude")).claudeRuntime));
     case "codex":
       return oarDriver((await import("@botiverse/oar/runtimes/codex")).codexRuntime);
     case "antigravity":
@@ -136,8 +137,8 @@ const refused = (code: RejectionCode, reason: string): InputResult => ({
   reopenMayHelp: !REJECTED_FOR_THE_INPUT.has(code),
 });
 
-const promptResult = (outcome: ControlOutcome): InputResult =>
-  outcome.kind === "rejected" ? refused(outcome.code, outcome.reason) : { accepted: true, landed: "new_turn" };
+const controlResult = (outcome: ControlOutcome, landed: "new_turn" | "running_turn"): InputResult =>
+  outcome.kind === "rejected" ? refused(outcome.code, outcome.reason) : { accepted: true, landed };
 
 const LANDED = { prompted: "new_turn", steered: "running_turn", queued: "queued" } as const;
 
@@ -856,6 +857,7 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
         );
       }
       // A prompt is recorded by `turn_started`; input steered into a turn or queued behind it has no event of its own.
+      const steer = session.steer?.bind(session);
       const logSteered = (input: string, result: InputResult): InputResult => {
         if (result.accepted && result.landed !== "new_turn") onLog?.({ at: new Date().toISOString(), kind: "input", text: clip(input), parts: inputParts(input) });
         return result;
@@ -863,8 +865,10 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
 
       return {
         id: session.id,
-        prompt: async (input, given) => promptResult(await session.prompt(input, given)),
+        prompt: async (input, given) => controlResult(await session.prompt(input, given), "new_turn"),
         deliverNow: async (input, given) => logSteered(input, deliverResult(await session.deliver(input, { when: "now", ...given }))),
+        // Only into a turn running now: OAR refuses `no_active_turn` rather than begin one (T-1462).
+        ...(steer === undefined ? {} : { steer: async (input: string, given?: { readonly inputId?: string }) => logSteered(input, controlResult(await steer(input, given), "running_turn")) }),
         state() {
           const status = session.status().value;
           return status.kind === "idle" ? "idle" : status.phase === "compacting" ? "compacting" : "running";

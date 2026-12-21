@@ -210,8 +210,12 @@ export interface RunDeliverFrame {
    * `inline` carries the messages themselves and always reaches the agent.
    * `notice` only says that something is new; the daemon drops it while the
    * agent has an earlier notice it has not acted on, unless it is `urgent`.
+   * `steer` (T-1462, only to a `steer` daemon, with `steer_id`) goes only into the turn running now, never begins one:
+   * refused, it is answered with `run:steer_refused`; run by a turn that ended well, that turn's end lists it in `steered`.
    */
-  readonly mode: "inline" | "notice";
+  readonly mode: "inline" | "notice" | "steer";
+  /** Names a `steer` delivery; the runtime's input carries it too. */
+  readonly steer_id?: string | undefined;
   readonly urgent: boolean;
   /** What the agent is given, ready to be handed to the runtime. */
   readonly text: string;
@@ -446,6 +450,11 @@ export const FRESH_SESSION_FEATURE = "fresh_session";
 /** A daemon that says this in `runner:ready` heeds `mcp` on `run:deliver` (T-602). */
 export const MCP_ENTRY_FEATURE = "mcp_entry";
 
+/** A daemon that says this in `runner:ready` takes `run:deliver` in `mode: "steer"` (T-1462). */
+export const STEER_FEATURE = "steer";
+/** The most `steered` or `steering` one `run:turn_end` lists; more are left out, to be listed again by a later delivery. */
+export const STEERS_PER_END = 100;
+
 /** A daemon that says this in `runner:ready` sends `runner:drain` while it is paused (T-737). */
 export const DRAIN_REPORT_FEATURE = "drain_report";
 
@@ -543,6 +552,17 @@ export interface RunTurnEndFrame {
   readonly ended_at?: string | undefined;
   /** Its session was opened before a switch to another account (runtimeAccounts.ts): its limit or success is that account's. */
   readonly account_switched?: true | undefined;
+  /** The `steer_id`s this end settles: a turn that ended well ran them. */
+  readonly steered?: readonly string[] | undefined;
+  /** Those the runtime took and left for a turn it began after this one (T-1180), whose end settles them, or fails the Run. */
+  readonly steering?: readonly string[] | undefined;
+}
+
+/** A `steer` delivery reached no turn: none was running, or the runtime would not take it. Nothing of it reached the agent. */
+export interface RunSteerRefusedFrame {
+  readonly type: "run:steer_refused";
+  readonly run_id: string;
+  readonly steer_id: string;
 }
 
 /** The Run's processes are gone. */
@@ -760,12 +780,14 @@ export const MACHINE_DISK_PATH_LIMIT = 1_000;
 export type MachineMemoryDto = MachineMemoryReading & { readonly read_at: string };
 export type MachineDiskDto = MachineDiskReading & { readonly read_at: string };
 
-/**
- * The machine's memory and disk, sent once connected and every `MACHINE_REPORT_INTERVAL_MS` after. A reading that
- * failed is null: the server keeps the last one that did not.
- */
+export const MACHINE_DEVICES = ["mac_mini", "macbook", "macbook_air", "macbook_pro", "linux", "linux_cloud"] as const;
+export type MachineDevice = (typeof MACHINE_DEVICES)[number];
+
+/** Sent on connection and every `MACHINE_REPORT_INTERVAL_MS`. Failed readings leave the last good ones in place. */
 export interface RunnerMachineFrame {
   readonly type: "runner:machine";
+  /** Omitted on failure and by older daemons. Null means a known generic computer. */
+  readonly device?: MachineDevice | null | undefined;
   readonly memory: MachineMemoryReading | null;
   readonly disk: MachineDiskReading | null;
 }
@@ -801,6 +823,7 @@ export type DaemonFrame =
   | RunTurnStartFrame
   | RunReceivedFrame
   | RunTurnEndFrame
+  | RunSteerRefusedFrame
   | RunStoppedFrame
   | WorkspaceSettledFrame
   | TaskPrsFrame

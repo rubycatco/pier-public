@@ -28,7 +28,7 @@ export function TaskPhoneStrip({ taskRef }: { readonly taskRef: string }) {
           <p title={task.title} className="min-w-0 flex-1 truncate text-xs font-medium text-ink-700 dark:text-ink-300">
             {task.title}
           </p>
-          <ReferencesChip refText={task.ref} compact />
+          <ReferencesChip refText={task.ref} variant="compact" />
         </div>
       )}
       {showWaiting && (

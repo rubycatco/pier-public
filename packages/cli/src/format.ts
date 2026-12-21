@@ -204,12 +204,19 @@ export function formatSearch({ results, truncated, docs, docs_truncated: docsTru
 }
 
 /** `pier inbox`: conversations with something unread, and the Tasks that wait for the caller's answer or approval. */
-export function formatInbox(response: Pick<InboxResponse, "entries"> & { readonly waiting_on_you?: readonly TaskDto[] }): string {
+/** `owed`: the entries are an agent's, only those where it owes a response (T-1262), so none does not mean nothing is new. */
+export function formatInbox(
+  response: Pick<InboxResponse, "entries"> & { readonly waiting_on_you?: readonly TaskDto[] },
+  { owed = false }: { readonly owed?: boolean } = {},
+): string {
   const waiting = response.waiting_on_you ?? [];
   const asked =
     waiting.length === 0
       ? ""
       : `Waiting on you:\n${table(waiting.map((task) => [`  ${task.ref}`, WAITING_FOR[task.waiting_on ?? "answer"], task.waiting_note ?? task.title]))}\n\n`;
+  if (response.entries.length === 0 && owed) {
+    return `${asked}No ${asked === "" ? "" : "other "}unread conversation waits on you. \`pier inbox --all\` lists every one with something new.`;
+  }
   if (response.entries.length === 0) return `${asked}${asked === "" ? "Nothing new." : "Nothing else new."}`;
   return asked + table(
     response.entries.map((entry) => [
@@ -508,7 +515,6 @@ export function formatTask(task: TaskDto, now: Date = new Date()): string {
       ? []
       : [`  options     ${(task.waiting_options ?? []).map((option) => `"${option.text}"${option.decision === undefined ? "" : ` (${option.decision === "approved" ? "approves" : "declines"})`}`).join(", ")}`]),
     ...((task.waiting_questions ?? []).length === 0 ? [] : ["  questions", ...waitingQuestionLines(task.waiting_questions ?? []).map((line) => `    ${line}`)]),
-    ...(task.waiting_urgent == null ? [] : [`  urgent      ${task.waiting_urgent}`]),
     ...(task.waiting_since === null ? [] : [`  asked       ${minute(task.waiting_since)}`]),
     ...(task.waiting_later_until == null || task.waiting_for === null
       ? []

@@ -24,6 +24,7 @@ import {
 import type { DbPool, DbTx } from "../db/client.ts";
 import { credentialLimits, panelRuns, runners, runs } from "../db/schema.ts";
 import { InvalidRequestError, RunnerUnavailableError } from "../errors.ts";
+import { disabledRuntimesOf } from "../runs/runnerConfig.ts";
 import { credentialKeyOf } from "../runs/credentialLimits.ts";
 
 export type SelectedPanelSlot =
@@ -65,6 +66,7 @@ export async function inspectPanelRuntimes(
     .select({
       id: runners.id,
       name: runners.name,
+      config: runners.config,
       runtimeModels: runners.runtimeModels,
     })
     .from(runners)
@@ -112,6 +114,10 @@ export async function inspectPanelRuntimes(
       }
       if (!env.acceptsWork(runner.id)) {
         reasons.push(`${runner.name} is paused`);
+        continue;
+      }
+      if (disabledRuntimesOf(runner.config).includes(runtime)) {
+        reasons.push(`${runtime} is turned off on ${runner.name}`);
         continue;
       }
       if (!env.supportsPanels(runner.id)) {

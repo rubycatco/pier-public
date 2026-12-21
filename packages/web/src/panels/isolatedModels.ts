@@ -2,13 +2,13 @@ import { PANEL_MODEL_PATTERN, RUNTIME_CATALOG_LIMITS, type IsolatedPanelRuntime,
 
 import type { Choice, Choices } from "../agents/modelChoices.ts";
 
-type Computer = Pick<RunnerDto, "accepts_work" | "runtimes">;
+type Computer = Pick<RunnerDto, "accepts_work" | "runtimes" | "disabled_runtimes">;
 const modelName = new RegExp(PANEL_MODEL_PATTERN);
 
 export function isolatedCatalogs(computers: readonly Computer[], runtime: IsolatedPanelRuntime) {
   return computers.flatMap((computer) => {
     const catalog = computer.runtimes?.[runtime];
-    return computer.accepts_work && catalog?.status === "ok" && catalog.isolated_panel === true ? [catalog.models] : [];
+    return computer.accepts_work && !computer.disabled_runtimes?.includes(runtime) && catalog?.status === "ok" && catalog.isolated_panel === true ? [catalog.models] : [];
   });
 }
 

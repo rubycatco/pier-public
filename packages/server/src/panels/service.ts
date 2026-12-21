@@ -101,6 +101,7 @@ export interface CreatePanelsOptions {
   readonly db: DbPool;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly isRunnerOnline: (runnerId: string) => boolean;
+  readonly runtimeEnabled?: (runnerId: string, runtime: string) => boolean;
   readonly acceptsWork: (runnerId: string) => boolean;
   readonly taskPrs?: TaskPrs | undefined;
   readonly wakeDepthLimit: number;
@@ -215,7 +216,9 @@ export function createPanels(options: CreatePanelsOptions): Panels {
   ): Promise<void> {
     options.onRunsChanged?.();
     for (const item of dispatches) {
-      if (!send(item.runnerId, item.frame)) {
+      // Selection and creation ran in a transaction. The owner may have turned this runtime off since.
+      const turnedOff = options.runtimeEnabled?.(item.runnerId, item.frame.runtime) === false;
+      if (turnedOff || !send(item.runnerId, item.frame)) {
         const failedAt = now();
         // oxlint-disable-next-line no-await-in-loop -- Bounded to at most 2 invited models.
         const recorded = await recordPanelRunAnswer(
@@ -225,7 +228,7 @@ export function createPanels(options: CreatePanelsOptions): Panels {
             type: "panel:answer",
             panel_run_id: item.frame.panel_run_id,
             outcome: "failed",
-            reason: "The runner disconnected before starting the isolated panel run.",
+            reason: turnedOff ? `${item.frame.runtime} stopped taking work before the panel started.` : "The runner disconnected before starting the isolated panel run.",
             ended_at: failedAt.toISOString(),
           },
           limitPolicy,

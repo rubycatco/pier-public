@@ -93,12 +93,14 @@ interface Pending {
 export function createRuntimeAccounts({
   db,
   send,
+  runtimeEnabled = () => true,
   onSwitched,
   onMoved = () => undefined,
   resetBeingSpent = () => false,
   waitMs = RUNTIME_ACCOUNT_TIMING.serverWaitMs,
 }: {
   readonly db: DbPool;
+  readonly runtimeEnabled?: (runnerId: string, runtime: string) => boolean;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   /**
    * The machine's runtime is signed in to another account now: the waits its old account left end, queued behind the
@@ -149,6 +151,7 @@ export function createRuntimeAccounts({
 
   const ask = (runner: Runner, runtime: string, switchTo: string | undefined): Promise<RuntimeAccountResultFrame> =>
     new Promise((resolve) => {
+      if (!runtimeEnabled(runner.id, runtime)) throw new RunnerUnavailableError(`${nameOf(runtime)} is not taking work on ${runner.name}.`);
       const requestId = randomUUID();
       const gaveUp = (outcome: RuntimeAccountOutcome, reason: string): void => {
         pending.delete(requestId);

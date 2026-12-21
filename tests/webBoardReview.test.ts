@@ -86,6 +86,7 @@ describeWeb("Board Review in WebKit (T-1236)", () => {
           expect.arrayContaining([someday.ref, dropped.ref]),
         );
         await expect.poll(() => section(page, "clear").innerText()).toContain("1 decision waits on you.");
+        expect(await section(page, "clear").getByRole("button").count()).toBe(0);
         // On a phone the buttons go under the line, inside the screen.
         const nudge = line(page, "stuck", left.ref).getByRole("button", { name: "Nudge" });
         const box = (await nudge.boundingBox())!;
@@ -103,7 +104,11 @@ describeWeb("Board Review in WebKit (T-1236)", () => {
         await confirm.waitFor({ state: "detached" });
         expect((await api<TaskResponse>("GET", `/api/tasks/${dropped.ref}`)).task.status).toBe("backlog");
 
-        if (width === 1280) {
+        if (mobile) {
+          await page.getByRole("button", { name: "More Board actions" }).click();
+          await page.getByRole("menuitem", { name: "Decisions (1)" }).click();
+          await page.locator(`[data-decision="${asked.ref}"]`).waitFor();
+        } else {
           // Nudge opens the Task with its message box addressed to whoever has the move, and sends nothing.
           await nudge.click();
           const pane = page.locator("[data-side-pane]");

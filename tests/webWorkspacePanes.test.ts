@@ -6,8 +6,9 @@ import { describeWeb, webTest as it } from "./web/harness.ts";
 describeWeb("Workspace detail panels", () => {
   it("splits Board and Activity by default, replaces list choices and remembers the layout on close", async ({ web }) => {
     const { api, browser, server, signIn, workspace: { agent, owner } } = web;
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The announcement", content: "# The announcement" });
     for (const title of ["Choose the headline", "Choose the layout"]) {
-      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, assignee: agent.handle });
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, assignee: agent.handle, labels: { outcome: doc.ref } });
       const path = `/api/tasks/${task.ref}`;
       await api("PATCH", path, { status: "in_progress" }, agent.token);
       await api("PATCH", path, {
@@ -20,7 +21,7 @@ describeWeb("Workspace detail panels", () => {
       await signIn(page);
       const panel = page.locator("[data-side-pane]");
       const mainWidth = () => page.locator("main header").first().evaluate((element) => element.clientWidth);
-      for (const [path, attribute] of [["board", "data-task-open"], ["activity", "data-activity-target"]] as const) {
+      for (const [path, attribute] of [[`board?outcome=${doc.ref}`, "data-task-card"], ["activity", "data-activity-target"]] as const) {
         const base = `${server.url}/#/${path}`;
         await page.goto(base);
         const options = page.locator(`a[${attribute}^="T-"]`);

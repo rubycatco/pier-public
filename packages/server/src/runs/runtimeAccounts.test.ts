@@ -26,7 +26,7 @@ beforeEach(async () => {
 });
 
 /** Accounts whose daemon keeps what it is sent; the test answers for it. */
-function accountsWith({ waitMs = 1_000 } = {}) {
+function accountsWith({ waitMs = 1_000, enabled = true } = {}) {
   const sent: RuntimeAccountRequestFrame[] = [];
   const switched: string[] = [];
   const moved: string[] = [];
@@ -34,6 +34,7 @@ function accountsWith({ waitMs = 1_000 } = {}) {
   const spending = { now: false };
   let finishSwitch: (() => void) | undefined;
   const accounts = createRuntimeAccounts({
+    runtimeEnabled: () => enabled,
     db: database.db,
     send: (_runnerId, frame: ServerFrame) => {
       if (frame.type === "runtime:account_request") sent.push(frame);
@@ -66,6 +67,13 @@ function accountsWith({ waitMs = 1_000 } = {}) {
 }
 
 describe("a computer's Claude accounts (T-649)", () => {
+  it("never starts an account check or switch on a disabled runtime", async () => {
+    const { accounts, owner, sent } = accountsWith({ enabled: false });
+    await expect(accounts.list(owner, workspace.runnerId, "claude")).rejects.toThrow(/not taking work/);
+    await expect(accounts.switchTo(owner, workspace.runnerId, "claude", { account: "bob@example.com" })).rejects.toThrow(/not taking work/);
+    expect(sent).toEqual([]);
+  });
+
   it("are listed and switched for the owner only, of the runtimes Pier switches only, on a daemon that understands it", async () => {
     const { accounts, owner } = accountsWith();
     await expect(accounts.list(person(workspace.ownerId, "member"), workspace.runnerId, "claude")).rejects.toBeInstanceOf(ForbiddenError);

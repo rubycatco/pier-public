@@ -46,7 +46,7 @@ beforeEach(async () => {
  * Runtime usage whose daemons are `connected`, on a clock the test moves. Requests sent to daemons are kept; with
  * `answer` set, a daemon answers each one at once, as a later turn of the event loop.
  */
-function usageWith({ connected = [workspace.runnerId], readWaitMs = 1_000, resetWaitMs = 1_000, held = (_runnerId: string): boolean => false } = {}) {
+function usageWith({ enabled = true, connected = [workspace.runnerId], readWaitMs = 1_000, resetWaitMs = 1_000, held = (_runnerId: string): boolean => false } = {}) {
   const sent: { runnerId: string; frame: ServerFrame }[] = [];
   const clock = { now: Date.parse("2026-12-07T10:00:00.000Z") };
   const freed: number[] = [];
@@ -57,6 +57,7 @@ function usageWith({ connected = [workspace.runnerId], readWaitMs = 1_000, reset
   /** Set by a test while the computer's runtime is being switched to another account. */
   const switching = { now: false };
   const usage = createRuntimeUsage({
+    runtimeEnabled: () => enabled,
     db: database.db,
     send: (runnerId, frame) => {
       if (!connected.includes(runnerId)) return false;
@@ -85,6 +86,13 @@ function usageWith({ connected = [workspace.runnerId], readWaitMs = 1_000, reset
 }
 
 describe("reading a runtime's usage on a computer", () => {
+  it("starts no read or reset on a disabled runtime", async () => {
+    const { usage, sent } = usageWith({ enabled: false });
+    await expect(usage.read(owner, workspace.runnerId, "codex", { refresh: true })).rejects.toThrow(/not taking work/);
+    expect((await usage.redeem(owner, workspace.runnerId, "codex", { idempotency_key: randomUUID() })).outcome).toBe("not_attempted");
+    expect(sent).toEqual([]);
+  });
+
   it("asks the computer's daemon the first time, and then shows that read, however old, until someone asks for another", async () => {
     const { usage, requests, clock } = usageWith();
 

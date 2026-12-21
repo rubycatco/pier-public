@@ -21,13 +21,24 @@ import {
   sidePaneWidthStore,
 } from "../sidePane.ts";
 import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_TITLE } from "./bits.tsx";
-import { MoreMenu, type MenuAction } from "./kit.tsx";
+import { MoreMenu, Tip, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { ResizeHandle } from "./ResizeHandle.tsx";
 
 export { sidePaneMainClass };
+
+/** The desktop counterpart of the phone menu's full-page action. */
+export function PanePageLink({ href, label }: { readonly href: string; readonly label: string }) {
+  return (
+    <Tip label={label}>
+      <a href={href} aria-label={label} className={ICON_BUTTON}>
+        <Icon name="open" />
+      </a>
+    </Tip>
+  );
+}
 
 export interface SidePaneProps {
   readonly ariaLabel: string;
@@ -116,7 +127,7 @@ export function SidePane({
       data-side-pane={maximized ? "maximized" : docked ? "docked" : "floating"}
       aria-label={ariaLabel}
       style={customStyle}
-      className={`${sidePaneSectionClass({ docked, maximized, hasCustomWidth: customWidth !== undefined })} ${className}`}
+      className={`@container/pane ${sidePaneSectionClass({ docked, maximized, hasCustomWidth: customWidth !== undefined })} ${className}`}
     >
       <ResizeHandle
         label="Resize side panel"
@@ -137,7 +148,7 @@ export function SidePane({
         }}
         className="absolute inset-y-0 -left-1.5 max-lg:hidden"
       />
-      <header className={`${HEADER} max-sm:flex-nowrap`}>
+      <header className={`${HEADER} max-sm:flex-nowrap @max-md/pane:gap-x-1 @max-md/pane:px-2`}>
         {backHref !== undefined ? (
           <BackLink href={backHref} label={backLabel} until="lg" className={PHONE_TAP} onClick={(event) => {
             if (!isPlainLeftClick(event)) return;

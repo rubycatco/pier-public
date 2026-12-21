@@ -10,32 +10,23 @@ import { channelBareName } from "../sidebar.ts";
 import {
   asksAnAgent,
   describeScheduledTaskWake,
-  mayAnswer,
-  mayDecideApproval,
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
 import { handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
-import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
-import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
-import { offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
   ChannelIcon,
   formatTime,
   Icon,
   LINK,
-  OUTLINE_BUTTON,
-  PRIMARY_BUTTON,
   QUIET_BUTTON,
   UnreadBadge,
-  UrgentLine,
   Working,
 } from "./bits.tsx";
 import { BoardIcon } from "./BoardIcon.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
-import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { OutcomeDocLink } from "./TaskLabels.tsx";
 import { boardStageStep, taskStage } from "../tasks/stage.ts";
 import { BoardStageStep } from "./TaskStage.tsx";
@@ -43,9 +34,6 @@ import { Who, WhoText } from "./Who.tsx";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
 const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-sky-800 dark:text-sky-300";
-
-/** An urgent request's hairline ring, with its tint (T-699): no bar down an edge (packages/web/AGENTS.md「Look」). */
-const URGENT_EDGE = "ring-1 ring-signal-300 ring-inset dark:ring-signal-800";
 
 export function Card({
   card,
@@ -59,13 +47,12 @@ export function Card({
   selected,
   onRegisterCard,
   onSelectCard,
-  onOpenReply,
   inView,
 }: {
   readonly card: TaskCard;
   /** Backlog and Closed use shorter rows on wide screens. */
   readonly compact?: boolean;
-  /** The desktop Board lines up the Task, its request and the replies. Phones and Doc views keep the card. */
+  /** A wide Board shows the Task and its request side by side. Phones and embedded views keep the card. */
   readonly desktopRow?: boolean;
   readonly me: MeResponse["actor"];
   readonly agents: ReadonlySet<string>;
@@ -75,8 +62,6 @@ export function Card({
   readonly selected: boolean;
   onRegisterCard(ref: string, element: HTMLAnchorElement | null): void;
   onSelectCard(ref: string): void;
-  /** Opens the Task, with the reply box for `choice` open; none opens it as it is. */
-  onOpenReply(ref: string, choice: TaskReplyChoice | undefined, request: string | null): void;
   /**
    * The card is in a Doc's `pier-view` block (T-705): it offers no answer or decision, which are given on the Task,
    * and shows the assignee, the pull requests and the labels the view names.
@@ -104,16 +89,12 @@ export function Card({
   );
   const isWaiting = task.status === "waiting";
   const asking = asksAnAgent(task);
-  const answerable = inView === undefined && mayAnswer(task, me.handle);
-  const mayDecide = inView === undefined && mayDecideApproval(task);
-  const options = isWaiting ? offeredOptions(task, { answerable, mayDecide }) : [];
-  // Several questions asked at once are answered on the Task's own card (T-473).
-  const asked = isWaiting ? questionsAsked(task) : 0;
   const request = requestKeyForTask(task);
   const [expandedFor, setExpandedFor] = useState<string | null>(null);
   const expanded = expandedFor !== null && expandedFor === request;
-  // Ready answers and decisions take effect on the first tap, so keep their context visible.
-  const whole = task.waiting_action != null || options.length > 0;
+  const boardRequest = waitsOnMe && inView === undefined;
+  // Keep preset requests intact, including controls for diagrams and Task views in their text.
+  const whole = task.waiting_action != null || (boardRequest && Boolean(task.waiting_options?.length));
   const prompt = useMemo(
     () => (isWaiting ? splitWaitingPrompt(task.waiting_note, { whole }) : { headline: null, full: null, hasMore: false }),
     [isWaiting, task.waiting_note, whole],
@@ -127,7 +108,7 @@ export function Card({
     [inView?.pr, task, now, me.handle],
   );
   const shownPrompt = expanded ? prompt.full : prompt.headline;
-  // A request the server carries out on approval is always shown whole where it can be approved (DESIGN.md §4.5).
+  // Keep the full text of actions the server would carry out on approval (DESIGN.md §4.5).
   const clamp = !expanded && !whole;
   const promptRef = useRef<HTMLDivElement>(null);
   const [clipped, setClipped] = useState(false);
@@ -141,21 +122,15 @@ export function Card({
     observer.observe(element);
     return () => observer.disconnect();
   }, [shownPrompt, clamp, desktopRow]);
-  const canExpand = prompt.hasMore || (task.waiting_action == null && clipped);
-  const boardRequest = waitsOnMe && inView === undefined;
-  const showWaitingBox = isWaiting && (shownPrompt !== null || answerable || mayDecide);
+  const canExpand = !whole && (prompt.hasMore || clipped);
+  const showWaitingBox = isWaiting && shownPrompt !== null;
 
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
-  // Asked as urgent by its agent (T-699): first in Decisions, larger, tinted, with why.
-  const urgent = isWaiting ? (task.waiting_urgent ?? null) : null;
-  const urgentMine = urgent !== null && waitsOnMe;
   const rowTone = selected
     ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
-    : urgentMine
-      ? "bg-signal-50/70 hover:bg-signal-50 dark:bg-signal-950/30 dark:hover:bg-signal-950/60"
-      : waitsOnMe
-        ? "hover:bg-signal-50 dark:hover:bg-signal-950/60"
-        : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
+    : waitsOnMe
+      ? "hover:bg-signal-50 dark:hover:bg-signal-950/60"
+      : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
 
   const nonBusyTitle =
     queued !== undefined && queued.reason !== "busy"
@@ -171,14 +146,6 @@ export function Card({
         : (liveActivity.summary ?? (liveActivity.status === "starting" ? "Starting…" : "Working"));
 
   // Actions and links sit above the stretched Task link.
-  const later = waitsOnMe && (
-    <LaterMenuSlot
-      target={{ conversationId: task.workroom_conversation_id, waitingEventId: task.waiting_event_id, seq: inbox?.needs_me_message?.seq }}
-      name={task.ref}
-      iconOnly={desktopRow}
-      className={desktopRow ? "relative z-10" : "ml-auto"}
-    />
-  );
   const badge = (
     <UnreadBadge
       unread={inbox === undefined ? undefined : { count: inbox.unread, capped: inbox.unread_capped, mentioned: inbox.mentioned }}
@@ -187,13 +154,8 @@ export function Card({
   );
   const subject = (
     <>
-      {urgent !== null && (
-        <p className="mb-1.5">
-          <UrgentLine why={urgent} />
-        </p>
-      )}
       <p
-        className={`board-request-title flex items-start gap-2 font-semibold leading-[1.42] break-words tracking-[-0.006em] ${urgentMine ? "text-[17px]" : "text-[15px]"} ${waitsOnMe ? "" : "sm:text-[14px]"} ${compact ? "lg:font-[650]" : ""} ${
+        className={`board-request-title flex items-start gap-2 font-semibold leading-[1.42] break-words tracking-[-0.006em] text-[15px] ${waitsOnMe ? "" : "sm:text-[14px]"} ${compact ? "lg:font-[650]" : ""} ${
           task.status === "canceled" ? "text-ink-500 line-through decoration-ink-300 dark:decoration-ink-600" : closed ? "text-ink-600 dark:text-ink-300" : ""
         }`}
       >
@@ -255,7 +217,6 @@ export function Card({
         <>
           {inbox !== undefined && <span className="board-unread" data-mentioned={inbox.mentioned || undefined}>{badge}<span aria-hidden="true">unread</span></span>}
           {age && <span className="tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
-          {later}
         </>
       ) : (
         <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">{task.ref}</span>
@@ -273,67 +234,23 @@ export function Card({
       <Markdown text={shortenPullRequestLinks(shownPrompt)} deferMedia deferBlocks />
     </div>
   );
-  // Both layouts use the same options, waiting event, and reply draft.
-  const replies = (answerable || mayDecide || canExpand) && (
-    <div className={`relative z-10 flex flex-wrap items-center ${desktopRow ? "board-replies" : "mt-2 gap-1.5"} ${boardRequest ? "max-[350px]:gap-1 max-[350px]:[&>button]:px-1.5" : ""}`}>
-      {options.length > 0 && (
-        <>
-          <WaitingOptionButtons task={task} options={options} compact />
-          <button
-            type="button"
-            className={`${QUIET_BUTTON} px-2.5 py-1 text-xs`}
-            onClick={() => onOpenReply(task.ref, answerable ? "answer" : "approve", request)}
-          >
-            Other…
-          </button>
-        </>
+  const details = canExpand && (
+    <div className="relative z-10 mt-2 flex flex-wrap items-center gap-1.5">
+      {inView !== undefined && waitsOnMe && (
+        <LaterMenuSlot
+          target={{ conversationId: task.workroom_conversation_id, waitingEventId: task.waiting_event_id, seq: inbox?.needs_me_message?.seq }}
+          name={task.ref}
+          className="ml-auto"
+        />
       )}
-      {answerable && options.length === 0 && (
-        <button
-          type="button"
-          className={PRIMARY_BUTTON}
-          onClick={() => onOpenReply(task.ref, asked === 0 ? "answer" : undefined, request)}
-        >
-          {answerButtonLabel(asked)}
-        </button>
-      )}
-      {mayDecide && options.length === 0 && (
-        <>
-          <button
-            type="button"
-            className={PRIMARY_BUTTON}
-            onClick={() => onOpenReply(task.ref, "approve", request)}
-          >
-            Approve…
-          </button>
-          <button
-            type="button"
-            className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`}
-            onClick={() => onOpenReply(task.ref, "decline", request)}
-          >
-            Decline…
-          </button>
-          <button
-            type="button"
-            className={`${QUIET_BUTTON} px-2.5 py-1 text-xs`}
-            title="Discuss it first: nothing is approved, and the agent can ask again"
-            onClick={() => onOpenReply(task.ref, "discuss", request)}
-          >
-            Discuss…
-          </button>
-        </>
-      )}
-      {!desktopRow && later}
-      {canExpand && (
-        <button
-          type="button"
-          aria-expanded={expanded}
-          onClick={() => setExpandedFor(expanded ? null : request)}
-          className={`${QUIET_BUTTON} px-2 py-1 text-xs font-medium`}
-        >
-          {expanded ? "Show less" : "Full request"}
-        </button>
-      )}
+      <button
+        type="button"
+        aria-expanded={expanded}
+        onClick={() => setExpandedFor(expanded ? null : request)}
+        className={QUIET_BUTTON}
+      >
+        {expanded ? "Show less" : "Full request"}
+      </button>
     </div>
   );
   const progress = (
@@ -391,8 +308,7 @@ export function Card({
       <div
         title={cardTitle}
         data-task-nobody={nobody ? "true" : undefined}
-        data-urgent={urgent === null ? undefined : true}
-        className={`relative transition-colors ${desktopRow ? "board-request" : boardRequest ? "px-3 py-2.5" : "px-3.5 py-3"} ${urgentMine && !selected ? URGENT_EDGE : ""} ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
+        className={`relative transition-colors ${desktopRow ? "board-request" : boardRequest ? "px-3 py-2.5" : "px-3.5 py-3"} ${compact ? "lg:py-2.5" : ""} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
       >
         {desktopRow ? (
           <>
@@ -402,9 +318,9 @@ export function Card({
             </div>
             <div className="min-w-0">
               {message}
+              {details}
               {progress}
             </div>
-            {replies}
           </>
         ) : (
           <>
@@ -418,7 +334,7 @@ export function Card({
             {showWaitingBox && (
               <div className="mt-1.5 mb-2.5">
                 {message}
-                {replies}
+                {details}
               </div>
             )}
             {progress}

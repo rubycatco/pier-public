@@ -40,7 +40,7 @@ import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./erro
 import { withdrawAttention } from "./obligations/settle.ts";
 import type { RuntimeUsage } from "./runs/runtimeUsage.ts";
 import { listLimits } from "./runs/credentialLimits.ts";
-import { idleStopOfConfig, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
+import { disabledRuntimesOf, idleStopOfConfig, runnerAgents, runnerSettings, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
 import { pauseColumns, pauseOf, protocolsOf, speaksWith } from "./runs/runnerPause.ts";
 import { actorNamed, actorsNamed, claimHandle, isNameOf, lockActorHandles, refuseTakenHandle } from "./actors/handles.ts";
@@ -781,6 +781,7 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     created_at: row.createdAt.toISOString(),
     agents,
     runtimes: row.runtimes,
+    disabled_runtimes: disabledRuntimesOf(row.config),
     version: row.version,
     build_sha: row.buildSha,
     speaks: row.connectedAt === null ? null : speaksWith(protocolsOf(row.protocols)),
@@ -790,7 +791,7 @@ function runnerDto(row: RunnerRow, agents: readonly string[], liveness: RunnerLi
     task_slots: taskSlotsOfConfig(row.config, liveness.defaultTaskSlots ?? DEFAULT_TASK_SLOTS),
     idle_stop_minutes: idleStopOfConfig(row.config),
     default_idle_stop_minutes: liveness.defaultIdleStopMinutes?.(row.id),
-    machine: { memory: row.machine?.memory ?? null, disk: row.machine?.disk ?? null },
+    machine: { device: row.machine?.device, memory: row.machine?.memory ?? null, disk: row.machine?.disk ?? null },
   };
 }
 
@@ -858,12 +859,10 @@ export async function updateRunner(
   liveness: RunnerLiveness,
 ): Promise<RunnerResponse> {
   requireOwner(caller);
-  const { name, task_slots, idle_stop_minutes } = options;
-  const settings = task_slots !== undefined || idle_stop_minutes !== undefined;
-  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots or idle_stop_minutes.");
-  const base = idle_stop_minutes === null ? sql`${runners.config} - 'idle_stop_minutes'` : runners.config;
-  const patch = JSON.stringify({ task_slots, idle_stop_minutes: idle_stop_minutes ?? undefined });
-  const row = await db.transaction(async (tx) => {
+  const { name, task_slots, idle_stop_minutes, runtime_change } = options;
+  const settings = task_slots !== undefined || idle_stop_minutes !== undefined || runtime_change !== undefined;
+  if (name === undefined && !settings) throw new InvalidRequestError("Give a name, task_slots, idle_stop_minutes or runtime_change.");
+  return db.transaction(async (tx) => {
     if (name !== undefined) {
       const [current] = await tx.select({ name: runners.name }).from(runners).where(eq(runners.id, runnerId));
       if (current === undefined) throw new RunnerNotFoundError("No such computer.");
@@ -874,40 +873,26 @@ export async function updateRunner(
       .update(runners)
       .set({
         ...(name === undefined ? {} : { name }),
-        ...(settings ? { config: sql`(${base}) || ${patch}::jsonb` } : {}),
+        ...(settings ? { config: await runnerSettings(tx, runnerId, options) } : {}),
       })
       .where(eq(runners.id, runnerId))
       .returning(runnerColumns);
-    return updated;
+    if (updated === undefined) throw new RunnerNotFoundError("No such computer.");
+    return { runner: runnerDto(updated, await runnerAgents(tx, runnerId, runtime_change), liveness) };
   });
-  if (row === undefined) throw new RunnerNotFoundError("No such computer.");
-  const agents = await db
-    .select({ handle: actors.handle })
-    .from(actors)
-    .where(and(eq(actors.kind, "agent"), eq(actors.defaultRunnerId, runnerId)))
-    .orderBy(asc(actors.handle));
-  return {
-    runner: runnerDto(
-      row,
-      agents.map((agent) => agent.handle),
-      liveness,
-    ),
-  };
 }
 
-/**
- * Keeps a computer's memory and disk from `runner:machine`, stamped with the server's clock. A reading that failed
- * (null) leaves the last one that did not, with its own time.
- */
+/** Keep the last successful device, memory and disk readings independently. Only memory and disk age. */
 export async function recordRunnerMachine(db: DbPool, runnerId: string, frame: RunnerMachineFrame, now: Date = new Date()): Promise<void> {
   const readAt = now.toISOString();
   const reading: RunnerMachineReading = {
+    ...(frame.device === undefined ? {} : { device: frame.device }),
     ...(frame.memory === null ? {} : { memory: { total: frame.memory.total, available: frame.memory.available, read_at: readAt } }),
     ...(frame.disk === null
       ? {}
       : { disk: { path: frame.disk.path, total: frame.disk.total, used: frame.disk.used, free: frame.disk.free, read_at: readAt } }),
   };
-  if (reading.memory === undefined && reading.disk === undefined) return;
+  if (Object.keys(reading).length === 0) return;
   await db
     .update(runners)
     .set({ machine: sql`coalesce(${runners.machine}, '{}'::jsonb) || ${JSON.stringify(reading)}::jsonb` })

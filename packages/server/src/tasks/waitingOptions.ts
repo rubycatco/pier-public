@@ -30,8 +30,6 @@ import { InvalidRequestError } from "../errors.ts";
 export const WAITING_OPTIONS_KEY = "waiting_options";
 /** Several questions asked at once (T-473) are kept the same way, under this key, and never with options of their own. */
 export const WAITING_QUESTIONS_KEY = "waiting_questions";
-/** Why the request is urgent (T-699), kept the same way: it belongs to this request, and a new one is ordinary unless said. */
-export const WAITING_URGENT_KEY = "waiting_urgent";
 
 const isDecision = (value: unknown): value is TaskDecision => (TASK_DECISIONS as readonly unknown[]).includes(value);
 
@@ -66,20 +64,14 @@ export function waitingQuestionsOf(metadata: Readonly<Record<string, unknown>> |
   return questions;
 }
 
-/** Why the request asked by the event is urgent, or null for an ordinary one (T-699). */
-export function waitingUrgentOf(metadata: Readonly<Record<string, unknown>> | null | undefined): string | null {
-  const held = metadata?.[WAITING_URGENT_KEY];
-  return typeof held === "string" && held !== "" ? held : null;
-}
-
-/** The options, questions and urgency offered with what the Task waits for now, read from the event that asked it. */
+/** The options and questions offered with what the Task waits for now, read from the event that asked it. */
 export async function currentWaitingOffer(
   tx: DbTx,
   waitingEventId: string | null,
-): Promise<{ readonly options: TaskWaitingOption[]; readonly questions: TaskWaitingQuestion[]; readonly urgent: string | null }> {
-  if (waitingEventId === null) return { options: [], questions: [], urgent: null };
+): Promise<{ readonly options: TaskWaitingOption[]; readonly questions: TaskWaitingQuestion[] }> {
+  if (waitingEventId === null) return { options: [], questions: [] };
   const [event] = await tx.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, waitingEventId));
-  return { options: waitingOptionsOf(event?.metadata), questions: waitingQuestionsOf(event?.metadata), urgent: waitingUrgentOf(event?.metadata) };
+  return { options: waitingOptionsOf(event?.metadata), questions: waitingQuestionsOf(event?.metadata) };
 }
 
 /**

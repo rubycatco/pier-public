@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CredentialLimitDto, RunnerDto } from "@pier/shared/protocol";
-import { buildComputerMap, cardMarks, cardRuntimes, placeAttention, runtimeLabel } from "./computerMap.ts";
+import { buildComputerMap, cardMarks, cardRuntimes, placeAttention, runtimeLabel, runtimeRows } from "./computerMap.ts";
 
 const ready = { status: "ok" as const, models: [] };
 const computer = (id: string, name = id): RunnerDto => ({
@@ -121,6 +121,17 @@ describe("a computer's card", () => {
       ["Codex", ["ada"], "12%"], ["Antigravity", ["keel"], undefined], ["No runtime", ["bob"], undefined], ["Claude", [], "88%"],
     ]);
     expect(cardRuntimes([], [])).toEqual([]);
+  });
+
+  it("keeps installed and disabled runtimes visible after a report disappears and expands the rest once", () => {
+    const runner = { ...computer("mini"), disabled_runtimes: ["antigravity", "claude"] };
+    const collapsed = runtimeRows(runner, [], [{ runtime: "claude" }], false);
+    expect(collapsed.runtimes.map((item) => item.runtime)).toEqual(["claude", "codex", "antigravity"]);
+    expect(collapsed.hiddenCount).toBeGreaterThan(0);
+    const all = runtimeRows(runner, [], [{ runtime: "claude" }], true);
+    expect(new Set(all.runtimes.map((item) => item.runtime)).size).toBe(3 + collapsed.hiddenCount);
+    const offline = runtimeRows({ ...runner, runtimes: null }, [], [], false);
+    expect(offline.runtimes.map((item) => item.runtime)).toEqual(["claude", "antigravity"]);
   });
 
   it("drops memory, disk and quota marks, which the readings beside them say", () => {

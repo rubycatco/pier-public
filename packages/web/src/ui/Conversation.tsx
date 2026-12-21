@@ -43,10 +43,9 @@ import {
   CHIP,
   HEADER,
   Icon,
+  ICON_BUTTON,
   ICON_TOGGLE_BUTTON,
-  OUTLINE_BUTTON,
   PinIcon,
-  PRESSED_BUTTON,
   PRIMARY_BUTTON,
   REF,
   TONE,
@@ -213,6 +212,7 @@ function Stream({
   const { isDmPinned, togglePin: toggleDmPin } = useDmPins();
   const canPinDirect = direct !== undefined && direct.id !== me.id;
   const directPinned = canPinDirect && isDmPinned(direct.id);
+  const pinLabel = canPinDirect ? `${directPinned ? "Unpin" : "Pin"} @${direct.handle}` : "";
   const notFoundChannel =
     timeline.error instanceof ApiError && timeline.error.code === "CONVERSATION_NOT_FOUND";
   const notAnAgent = dmTarget !== undefined && actorList !== undefined && direct?.kind !== "agent";
@@ -222,6 +222,16 @@ function Stream({
   const canOpenChannelDetails =
     !notFoundChannel && !isArchived && openChannel !== undefined && (isChannel || target.startsWith("#"));
   const channelAttention = canOpenChannelDetails ? describeChannelAttention(channelInfo) : undefined;
+  const details = canOpenChannelDetails
+    ? {
+        id: CHANNEL_DETAILS_ID,
+        active: activeChannelDetails,
+        href: hashForChannelDetails(openChannel),
+        label: channelAttention ? `Channel details. ${channelAttention}` : "Channel details",
+      }
+    : agent !== undefined
+      ? { id: AGENT_DETAILS_ID, active: activeAgentDetails, href: hashForAgentDetails(agent.handle), label: "Agent details" }
+      : undefined;
   const channelViews = canOpenChannelDetails && openChannel?.startsWith("#") ? (openChannel as `#${string}`) : undefined;
   const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
@@ -518,7 +528,7 @@ function Stream({
                   data-pane-link="thread"
                   aria-label={mobileThreadWorkLabel}
                   title={mobileThreadWorkLabel}
-                  className="inline-flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-ink-100 sm:hidden dark:hover:bg-ink-800"
+                  className={`${ICON_BUTTON} sm:hidden`}
                 >
                   <span aria-hidden="true" className="inline-flex shrink-0 items-center gap-0.5">
                     <span className="size-1.5 animate-pulse rounded-full bg-working" />
@@ -566,48 +576,34 @@ function Stream({
                   onOpen={(seq, opener) => threadSidebar?.openThread(seq, opener)}
                 />
               )}
-              {canOpenChannelDetails && openChannel !== undefined && (
-                <Tip label={channelAttention ? `Channel details. ${channelAttention}` : "Channel details"}>
+              {canPinDirect && (
+                <Tip label={pinLabel}>
                   <button
                     type="button"
                     className={ICON_TOGGLE_BUTTON}
-                    aria-pressed={activeChannelDetails}
-                    aria-controls={CHANNEL_DETAILS_ID}
+                    data-dm-header-pin={direct.id}
+                    aria-label={pinLabel}
+                    aria-pressed={directPinned}
+                    onClick={() => toggleDmPin({ id: direct.id, target: `@${direct.handle}`, kind: "dm" })}
+                  >
+                    <PinIcon pinned={directPinned} className="size-4" />
+                  </button>
+                </Tip>
+              )}
+              {details !== undefined && (
+                <Tip label={details.label}>
+                  <button
+                    type="button"
+                    className={ICON_TOGGLE_BUTTON}
+                    aria-pressed={details.active}
+                    aria-controls={details.id}
                     aria-description={channelAttention}
-                    onClick={(event) => activeChannelDetails ? close() : show(hashForChannelDetails(openChannel), event.currentTarget)}
+                    onClick={(event) => details.active ? close() : show(details.href, event.currentTarget)}
                   >
                     <Icon name="info" />
                     <span className="sr-only">Details</span>
                   </button>
                 </Tip>
-              )}
-              {canPinDirect && (
-                <button
-                  type="button"
-                  data-dm-header-pin={direct.id}
-                  aria-label={directPinned ? `Unpin @${direct.handle}` : `Pin @${direct.handle}`}
-                  title={directPinned ? `Unpin @${direct.handle}` : `Pin @${direct.handle}`}
-                  aria-pressed={directPinned}
-                  onClick={() => toggleDmPin({ id: direct.id, target: `@${direct.handle}`, kind: "dm" })}
-                  className={`${directPinned ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0 max-sm:border-transparent max-sm:bg-transparent max-sm:px-2 max-sm:shadow-none dark:max-sm:border-transparent dark:max-sm:bg-transparent`}
-                >
-                  <PinIcon
-                    pinned={directPinned}
-                    className={`size-3.5 ${directPinned ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`}
-                  />
-                  <span className="max-sm:sr-only">{directPinned ? "Pinned" : "Pin"}</span>
-                </button>
-              )}
-              {agent !== undefined && (
-                <button
-                  type="button"
-                  className={`${activeAgentDetails ? PRESSED_BUTTON : OUTLINE_BUTTON} shrink-0`}
-                  aria-pressed={activeAgentDetails}
-                  aria-controls={AGENT_DETAILS_ID}
-                  onClick={(event) => activeAgentDetails ? close() : show(hashForAgentDetails(agent.handle), event.currentTarget)}
-                >
-                  Details
-                </button>
               )}
             </div>
           </header>}

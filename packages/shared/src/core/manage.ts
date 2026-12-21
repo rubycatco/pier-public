@@ -53,6 +53,10 @@ export const approvePairingBodySchema: z.ZodType<ApprovePairingBody, unknown> = 
 export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
   .strictObject({
     name: nameSchema.optional(),
+    runtime_change: z.discriminatedUnion("enabled", [
+      z.strictObject({ runtime: z.enum(AGENT_RUNTIMES), enabled: z.literal(true) }),
+      z.strictObject({ runtime: z.enum(AGENT_RUNTIMES), enabled: z.literal(false), agents: z.array(nameSchema) }),
+    ]).optional(),
     idle_stop_minutes: idleStopMinutes.nullable().optional(),
     task_slots: z
       .number()
@@ -61,7 +65,7 @@ export const updateRunnerBodySchema: z.ZodType<UpdateRunnerBody, unknown> = z
       .max(MAX_TASK_SLOTS, `At most ${MAX_TASK_SLOTS} Task slots per runtime may be set.`)
       .optional(),
   })
-  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots or idle_stop_minutes." });
+  .refine((body) => Object.values(body).some((value) => value !== undefined), { message: "Give a name, task_slots, idle_stop_minutes or runtime_change." });
 
 export const createAgentBodySchema: z.ZodType<CreateAgentBody, unknown> = z.strictObject({
   handle: nameSchema,

@@ -294,10 +294,12 @@ export function AgentAvatarButton({
   handle,
   seed,
   size,
+  runtime,
 }: {
   readonly handle: string;
   readonly seed: string | null | undefined;
   readonly size: AvatarSize;
+  readonly runtime?: string | null;
 }) {
   const [choosing, setChoosing] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
@@ -311,8 +313,8 @@ export function AgentAvatarButton({
         title="Change avatar"
         onClick={() => setChoosing(true)}
       >
-        <Avatar handle={handle} agent size={size} seed={seed} />
-        <span className="absolute -right-1 -bottom-1 rounded-full bg-white p-0.5 text-ink-700 shadow-xs ring-1 ring-ink-200">
+        <Avatar handle={handle} agent size={size} seed={seed} runtime={runtime} />
+        <span className={`absolute -right-1 ${runtime ? "-top-1" : "-bottom-1"} rounded-full bg-white p-0.5 text-ink-700 shadow-xs ring-1 ring-ink-200`}>
           <Pencil aria-hidden="true" strokeWidth={2.5} className="size-2.5 shrink-0" />
         </span>
       </button>

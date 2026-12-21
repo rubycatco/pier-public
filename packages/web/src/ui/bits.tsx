@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 
 import { Pin, SquareTerminal } from "lucide-react";
+import { runtimeName } from "../agents/agentDetails.ts";
 import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
 import type { SidebarActionIndicator } from "../messages/inboxSummary.ts";
@@ -28,8 +29,36 @@ const AVATAR_SIZE: Readonly<Record<AvatarSize, string>> = {
   large: "size-18",
 };
 
+const RUNTIME_BADGE: Readonly<Partial<Record<AvatarSize, string>>> = {
+  icon: "size-3 -bottom-1 p-px",
+  tiny: "size-3.5 -bottom-1 p-px",
+  small: "size-3.5 -bottom-0.5 p-px",
+  normal: "size-4.5 -bottom-1 p-0.5",
+  medium: "size-5 -bottom-1 p-0.5",
+  large: "size-6 -bottom-1 p-0.5",
+};
+
 function agentRadius(size: AvatarSize) {
   return size === "icon-sm" || size === "icon" ? "rounded-sm" : size === "tiny" ? "rounded-md" : "rounded-lg";
+}
+
+/** A device beside its name and status. The dot shows connectivity, independently of work on that computer. */
+export function ComputerIcon({
+  src,
+  tone,
+  className = "size-10",
+}: {
+  readonly src: string;
+  readonly tone: "emerald" | "amber" | "muted";
+  readonly className?: string;
+}) {
+  const dot = tone === "emerald" ? "bg-emerald-500" : tone === "amber" ? "bg-amber-500" : "border-2 border-ink-400 bg-white dark:bg-ink-950";
+  return (
+    <span aria-hidden="true" className={`relative inline-block shrink-0 ${className}`}>
+      <img src={src} alt="" className="size-full" />
+      <span className={`absolute right-px bottom-0.5 size-2.5 rounded-full ring-2 ring-white dark:ring-ink-950 ${dot}`} />
+    </span>
+  );
 }
 
 /** People have round portraits and agents have square ones. */
@@ -38,23 +67,36 @@ export function Avatar({
   agent,
   size = "normal",
   seed,
+  runtime,
 }: {
   readonly handle: string;
   readonly agent: boolean;
   readonly size?: AvatarSize;
   readonly seed?: string | null | undefined;
+  /** Pass the current runtime on an agent portrait that has room for its badge. */
+  readonly runtime?: string | null | undefined;
 }) {
   // A renamed agent looks as it did: its default is drawn from the handle it had first (agents/firstHandles.ts).
   const known = useSyncExternalStore(subscribeFirstHandles, firstHandles, firstHandles);
   const first = avatarHandleOf(known, handle);
   const portrait = portraitFor(first, agent, seed);
   const radius = agent ? agentRadius(size) : "rounded-full";
+  const badge = agent && runtime ? RUNTIME_BADGE[size] : undefined;
   return (
     <span
       aria-hidden="true"
       data-portrait={portrait}
-      className={`block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
-    />
+      className={`${badge ? "relative" : ""} block shrink-0 bg-cover ring-1 ring-ink-950/10 ring-inset select-none dark:ring-white/15 ${radius} ${AVATAR_SIZE[size]}`}
+    >
+      {badge && runtime && (
+        <span
+          title={runtimeName(runtime)}
+          className={`absolute -right-1 grid place-items-center rounded-full bg-white ring-1 ring-ink-950/10 dark:bg-ink-950 dark:ring-white/20 ${badge}`}
+        >
+          <RuntimeIcon runtime={runtime} className="size-full" />
+        </span>
+      )}
+    </span>
   );
 }
 
@@ -129,23 +171,6 @@ export function ActionBadge({
   );
 }
 
-/**
- * What an agent asked as urgent (T-699): the `Urgent` label and why, as it put it. Only spans, so it fits inside a link.
- * `lines` keeps why to one line or two; without it why wraps in full. Give it only its margin.
- */
-export function UrgentLine({ why, lines, className = "" }: {
-  readonly why: string;
-  readonly lines?: 1 | 2 | undefined;
-  readonly className?: string;
-}) {
-  return (
-    <span className={`flex items-start gap-1.5 text-[13px] leading-[18px] font-semibold text-signal-800 dark:text-signal-200 ${className}`}>
-      <span className="shrink-0 rounded bg-signal-700 px-1.5 text-[11px] leading-[18px] text-white dark:bg-signal-300 dark:text-ink-950">Urgent</span>
-      <span className={lines === 1 ? "truncate" : lines === 2 ? "line-clamp-2 break-words" : "min-w-0 break-words"}>{why}</span>
-    </span>
-  );
-}
-
 /** Three dots that pulse, like a beacon: an agent is working. */
 export function Working({ label }: { readonly label: string }) {
   return (
@@ -177,9 +202,8 @@ export const INLINE_QUIET_BUTTON =
 export const DANGER_BUTTON =
   "inline-flex items-center justify-center gap-1.5 rounded-lg border border-transparent bg-red-600 px-2.5 py-1 text-xs font-medium text-white shadow-xs transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-55";
 /**
- * An icon and a short figure, such as a count or an amount, that opens its details: "Mentioned in" and an agent's
- * usage in a pane's header. Put `<Icon className="size-3.5" />` first. Give it an aria-label and a `Tip` when it shows
- * only the figure.
+ * A standalone count that opens its details. Use a 14px icon and give a bare count an accessible name and a
+ * `Tip`. Beside other icon buttons, use `ICON_LABEL_BUTTON` with the default 16px icon.
  */
 export const COUNT_BUTTON =
   "inline-flex shrink-0 items-center gap-1 rounded-md border border-ink-200 bg-white px-1.5 py-0.5 text-xs font-medium text-ink-600 tabular-nums transition-colors pointer-coarse:min-h-8 hover:border-ink-300 hover:bg-ink-100 dark:border-ink-700 dark:bg-ink-800 dark:text-ink-300 dark:hover:border-ink-500";
@@ -227,14 +251,16 @@ export function Fact({ name, children }: { readonly name: ReactNode; readonly ch
   );
 }
 
-/** A square button with only an icon; give it an aria-label. */
-export const ICON_BUTTON =
-  "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+const ICON_ACTION =
+  "inline-flex shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+/** A square button with only an icon. Give it an accessible name. */
+export const ICON_BUTTON = `${ICON_ACTION} size-7`;
+/** An icon with a short label or count beside square icon buttons. */
+export const ICON_LABEL_BUTTON = `${ICON_ACTION} h-7 gap-1 px-1 text-xs font-medium tabular-nums`;
 /** A square icon button whose pressed state follows `aria-pressed`. */
 export const ICON_TOGGLE_BUTTON = `${ICON_BUTTON} aria-pressed:bg-ink-100 dark:aria-pressed:bg-ink-700`;
 /** Tighter icon button inside inputs, quote cards, or inline message toolbars. */
-export const ICON_BUTTON_SM =
-  "inline-flex size-6 shrink-0 items-center justify-center rounded-md text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 disabled:cursor-not-allowed disabled:opacity-55 dark:hover:bg-ink-800 dark:hover:text-ink-100";
+export const ICON_BUTTON_SM = `${ICON_ACTION} size-6`;
 
 /** Inputs, selects and text areas. Add the width. */
 export const FIELD =
@@ -488,5 +514,5 @@ export function PinIcon({
   readonly pinned?: boolean;
   readonly className?: string;
 }) {
-  return <Pin aria-hidden="true" fill={pinned ? "currentColor" : "none"} className={`shrink-0 ${className}`} />;
+  return <Pin aria-hidden="true" data-pier-icon={pinned ? "pinned" : "pin"} fill={pinned ? "currentColor" : "none"} className={`shrink-0 ${className}`} />;
 }

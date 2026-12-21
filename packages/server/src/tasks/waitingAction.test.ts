@@ -39,6 +39,7 @@ const runnerPauses: RunnerPauses = {
   pauseRunner: () => Promise.reject(new Error("not used")),
   resumeRunner: () => Promise.reject(new Error("not used")),
   acceptsWork: () => true,
+  changeRuntimeInOrder: (work) => work(),
   drainOf: () => undefined,
   announceUpgradeInterrupt: () => Promise.reject(new Error("not used")),
   interruptForUpgrade: () => Promise.reject(new Error("not used")),

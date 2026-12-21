@@ -276,6 +276,7 @@
       "get": {
         "operationId": "getInbox",
         "summary": "List conversations with unread activity, or all participated threads, Tasks and Docs (only threads with kind=thread) when include_read=true.",
+        "description": "For an agent, only the unread conversations where it owes a response, unless all=true.",
         "parameters": [
           {
             "name": "kind",
@@ -295,6 +296,18 @@
           },
           {
             "name": "include_read",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "true",
+                "false"
+              ]
+            }
+          },
+          {
+            "name": "all",
             "in": "query",
             "required": false,
             "schema": {

@@ -9,7 +9,6 @@ import {
   MAX_TASK_WAITING_OPTIONS,
   MAX_TASK_WAITING_QUESTION_LENGTH,
   MAX_TASK_WAITING_QUESTIONS,
-  MAX_TASK_WAITING_URGENT_LENGTH,
   MIN_TASK_WAITING_QUESTION_OPTIONS,
   TASK_DECISIONS,
   UUID_PATTERN,
@@ -43,14 +42,6 @@ export const waitingQuestions = z
   )
   .min(1)
   .max(MAX_TASK_WAITING_QUESTIONS);
-
-/** Why a request to a person is urgent (T-699): one line, so it fits under the request's title. */
-export const waitingUrgent = z
-  .string()
-  .trim()
-  .min(1)
-  .max(MAX_TASK_WAITING_URGENT_LENGTH)
-  .refine((text) => !/[\r\n]/.test(text), { message: "Say why it is urgent in one line" });
 
 export const taskDecisionBodySchema: z.ZodType<TaskDecisionBody> = z.strictObject({
   note: z.string().trim().min(1).max(MAX_TASK_NOTE_LENGTH).optional(),

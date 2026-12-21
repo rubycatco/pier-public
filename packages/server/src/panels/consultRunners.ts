@@ -24,6 +24,7 @@ import {
 
 import type { DbTx } from "../db/client.ts";
 import { credentialLimits, panelRuns, panels, runners, runs } from "../db/schema.ts";
+import { disabledRuntimesOf } from "../runs/runnerConfig.ts";
 import { credentialKeyOf } from "../runs/credentialLimits.ts";
 import type { RunnerEnvironment } from "./runnerSelection.ts";
 
@@ -95,7 +96,7 @@ export async function selectConsultSlot(
   },
 ): Promise<ConsultSlot> {
   const { advisor } = input;
-  const allRunners = await tx.select({ id: runners.id, name: runners.name, runtimeModels: runners.runtimeModels }).from(runners);
+  const allRunners = await tx.select({ id: runners.id, name: runners.name, config: runners.config, runtimeModels: runners.runtimeModels }).from(runners);
   const load = new Map<string, number>();
   for (const row of await tx
     .select({ runnerId: runs.runnerId, count: sql<number>`count(*)::int` })
@@ -115,6 +116,7 @@ export async function selectConsultSlot(
   const listedAnywhere =
     advisor.model !== null &&
     allRunners.some((runner) => {
+      if (disabledRuntimesOf(runner.config).includes(advisor.runtime)) return false;
       const catalog = runner.runtimeModels?.[advisor.runtime];
       return catalog?.status === "ok" && catalog.models.some((each) => each.id === advisor.model);
     });
@@ -128,6 +130,10 @@ export async function selectConsultSlot(
     }
     if (!env.acceptsWork(runner.id)) {
       reasons.push(`${runner.name} is paused`);
+      continue;
+    }
+    if (disabledRuntimesOf(runner.config).includes(advisor.runtime)) {
+      reasons.push(`${advisor.runtime} is turned off on ${runner.name}`);
       continue;
     }
     if (!env.supportsConsult(runner.id)) {

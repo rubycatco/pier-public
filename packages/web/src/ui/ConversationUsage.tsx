@@ -7,7 +7,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useRef, useState, type ReactNode, type RefObject } from "react";
 
 import { badgeLabel, badgeParts, conversationUsageKey } from "../usage/conversationUsage.ts";
-import { COUNT_BUTTON, Icon } from "./bits.tsx";
+import { Icon, ICON_LABEL_BUTTON } from "./bits.tsx";
 import { ModalDialog, Tip, type MenuAction } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { useSession } from "./session.ts";
@@ -68,9 +68,9 @@ export function ConversationUsageBadge({ conversationId, className = "" }: { rea
           aria-haspopup="dialog"
           aria-label={label}
           onClick={() => setOpen(true)}
-          className={`${COUNT_BUTTON} ${className}`}
+          className={`${ICON_LABEL_BUTTON} ${className}`}
         >
-          <Icon name="runs" className="size-3.5" />
+          <Icon name="runs" />
           <span className="whitespace-nowrap">
             {usage.text.spent}
             <span className="max-sm:hidden"> · {usage.text.runs}</span>

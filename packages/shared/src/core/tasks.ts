@@ -35,7 +35,7 @@ import {
 
 import { docFolder } from "./docs.ts";
 import { grantMcpAction } from "./mcp.ts";
-import { waitingOptions, waitingQuestions, waitingUrgent } from "./taskWaiting.ts";
+import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
 import { nameSchema, absolutePath } from "./fields.ts";
 
 // --- Tasks ---
@@ -129,7 +129,9 @@ export const updateTaskBodySchema: z.ZodType<UpdateTaskBody> = z.strictObject({
   waiting_for: z.string().min(1).max(40).optional(),
   waiting_options: waitingOptions.optional(),
   waiting_questions: waitingQuestions.optional(),
-  waiting_urgent: waitingUrgent.optional(),
+  // `pier task block --urgent` was withdrawn (T-699, T-1463). A CLI from before still sends it: its request goes
+  // through as an ordinary one, and nothing reads this.
+  waiting_urgent: z.string().optional(),
   waiting_action: waitingAction.optional(),
   result: z.string().trim().min(1).max(MAX_TASK_RESULT_LENGTH).optional(),
   assignee: z.string().min(1).max(40).nullable().optional(),

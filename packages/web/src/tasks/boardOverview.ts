@@ -101,6 +101,7 @@ const QUEUE_TONE: Partial<Record<WakeWaitReason, OverviewTone>> = {
   no_runner: "failed",
   runner_offline: "quiet",
   runner_paused: "quiet",
+  runtime_disabled: "quiet",
   usage_limit: "quiet",
 };
 
@@ -222,7 +223,7 @@ export function boardOverview(desk: Desk, todo: readonly TaskCard[], inbox: Inbo
     if (card.later) {
       later.push(line(upcoming(row, now, zone)));
     } else if (ball.kind === "you") {
-      requests.push(line({ who: task.waiting_by ?? task.assignee, status: asked(card), tone: task.waiting_urgent ? "failed" : "plain", note: requestLine(card) ?? ball.next, since: ball.age ?? "", sinceTitle: ball.age && `Asked ${ball.age} ago` }));
+      requests.push(line({ who: task.waiting_by ?? task.assignee, status: asked(card), tone: "plain", note: requestLine(card) ?? ball.next, since: ball.age ?? "", sinceTitle: ball.age && `Asked ${ball.age} ago` }));
     } else if (ball.state === "nobody") {
       // The section's name already says that nothing will bring it back: the lines need not shout it again.
       nobody.push(line({ who: ball.who, status: ball.next, tone: "plain", since: "" }));

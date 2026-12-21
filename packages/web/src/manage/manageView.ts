@@ -450,6 +450,7 @@ export function buildManagedAgentViews({
         wake.reason === "no_runner" ||
         wake.reason === "runner_offline" ||
         wake.reason === "runner_paused" ||
+        wake.reason === "runtime_disabled" ||
         wake.reason === "backoff" ||
         wake.reason === "usage_limit",
     );

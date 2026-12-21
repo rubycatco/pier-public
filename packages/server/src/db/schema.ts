@@ -65,6 +65,7 @@ import {
   WAKE_TRACE_STEPS,
   type ChannelAdvisorDto,
   type ConsultSessionDto,
+  type MachineDevice,
   type MachineDiskDto,
   type MachineMemoryDto,
   type NotWoken,
@@ -77,6 +78,7 @@ import {
 
 /** `runners.machine`: each of a computer's readings that ever succeeded, the latest of each. */
 export interface RunnerMachineReading {
+  readonly device?: MachineDevice | null;
   readonly memory?: MachineMemoryDto;
   readonly disk?: MachineDiskDto;
 }
@@ -113,7 +115,15 @@ export interface PendingDelivery {
   readonly announced?: readonly { readonly id: string; readonly delivery: number }[];
   /** The guide each delivery came with: its Doc and the event of its version, or null for none (docs/versionsShown.ts). */
   readonly guides?: readonly { readonly delivery: number; readonly doc: { readonly id: string; readonly through: number } | null }[];
+  /**
+   * Messages elsewhere naming the Task whose workroom this is (runs/namedElsewhere.ts), each listed by the delivery numbered
+   * so, or by a steer into the turn in flight (runs/namedSteer.ts), which only that steer's settling acknowledges.
+   */
+  readonly named?: readonly NamedListing[];
 }
+
+/** One message naming the Task, listed by a numbered delivery or by a steer (`steer_id`, T-1462). */
+export type NamedListing = { readonly id: string; readonly delivery: number } | { readonly id: string; readonly steer: string };
 
 /**
  * What one model spent of a Run, as stored: counts as `runs` keeps them, a cache count null when the runtime did not
@@ -143,7 +153,7 @@ export const runners = pgTable(
     lastSeenAt: timestamp("last_seen_at", { withTimezone: true }),
     /** The models each runtime on the machine offered when its daemon last asked them (`runner:models`). */
     runtimeModels: jsonb("runtime_models").$type<Record<string, RuntimeCatalogDto>>(),
-    /** Its memory and disk as its daemon last read each (`runner:machine`); a failed reading leaves the last one. */
+    /** Its device, memory and disk as its daemon last read each (`runner:machine`); a failed reading leaves the last one. */
     machine: jsonb("machine").$type<RunnerMachineReading>(),
     /** What its daemon said it is when it last connected (`runner:ready`): package version, commit and protocol versions. */
     version: text("version"),
@@ -375,6 +385,14 @@ export const readStates = pgTable(
      */
     laterUntil: timestamp("later_until", { withTimezone: true }),
     laterSeq: bigint("later_seq", { mode: "number" }),
+    /**
+     * Agents only, on the workroom of a Task they have: the messages elsewhere in which a person named the Task that a
+     * turn which ended well was given (runs/namedElsewhere.ts, T-1456). Ids, as messages in many conversations share no order.
+     */
+    namedGiven: uuid("named_given")
+      .array()
+      .notNull()
+      .default(sql`'{}'::uuid[]`),
   },
   (table) => [
     primaryKey({ columns: [table.actorId, table.targetKind, table.targetId] }),

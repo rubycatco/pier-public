@@ -32,3 +32,11 @@ it("takes a machine reading only when its numbers add up", () => {
   expect(machineFrameOk({ memory: null, disk: { ...disk, path: "" } })).toBe(false);
   expect(machineFrameOk({ memory: { total: 1.5, available: 1 }, disk: null })).toBe(false);
 });
+
+it("accepts device categories and keeps other readings from a newer daemon", () => {
+  const frame = { type: "runner:machine", memory: { total: 16, available: 7 }, disk: { path: "~/.pier", total: 80, used: 35, free: 45 } };
+  for (const device of ["mac_mini", "linux_cloud", null]) {
+    expect(daemonFrameSchema.parse({ ...frame, device })).toEqual({ ...frame, device });
+  }
+  expect(daemonFrameSchema.parse({ ...frame, device: "future", extra: "ignored" })).toEqual(frame);
+});

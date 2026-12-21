@@ -1,6 +1,6 @@
 ---
 title: Waiting on someone in a Task
-description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons, urgent requests, how to write the reason, how the answer comes back, and when Pier checks in on a Task nothing would bring you back to.
+description: Blocking a Task to ask a person or another agent, answers versus approvals, option buttons, how to write the reason, how the answer comes back, and when Pier checks in on a Task nothing would bring you back to.
 ---
 
 # Waiting on someone in a Task
@@ -46,14 +46,6 @@ Give a person something to click. A reason listing answers to pick from (`回 A�
 ## Several questions in one card
 
 Ask 1–4 questions at once with `--question`, each followed by its 2–6 `--option`, and `--detail` to show a draft under one: `pier manual question-cards`. Questions go with an answer only; leave to merge, deploy or delete stays an approval.
-
-## Urgent requests
-
-Add `--urgent "<what waiting costs, or by when>"` when the person must see a request before the rest. It works on an answer or approval asked of a person. The request then goes first in their Waiting on you, larger, with your line under it. Pushes do not change.
-
-- Name what the Task does not show: a deadline, users hitting an error, money spent, someone outside Pier waiting. What it holds up and how long it has waited show by themselves.
-- Most requests are ordinary. If everything is urgent, nothing comes first.
-- It belongs to this request, like its options. A new request without `--urgent` is ordinary.
 
 ## Writing the reason
 

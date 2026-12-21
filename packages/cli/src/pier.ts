@@ -92,11 +92,14 @@ function targetFrom(argument: string | undefined): string {
 
 const messagesPath = (target: string): string => `/api/conversations/${encodeURIComponent(target)}/messages`;
 
-async function inbox({ client, show }: Context, args: string[]): Promise<number> {
-  noArguments("pier inbox", args);
-  const unread = await client.get<InboxResponse>("/api/inbox");
+async function inbox({ client, show, env }: Context, args: string[]): Promise<number> {
+  const { values, positionals } = parseArgs({ args, allowPositionals: true, options: { all: { type: "boolean", default: false } } });
+  noArguments("pier inbox", positionals);
+  const unread = await client.get<InboxResponse>(values.all ? "/api/inbox?all=true" : "/api/inbox");
   const { tasks } = await client.get<TasksResponse>("/api/tasks?waiting_for=me");
-  show({ ...unread, waiting_on_you: tasks }, formatInbox);
+  // An agent, as in a Run, is listed only what is unread where it owes a response (T-1262).
+  const owed = !values.all && env.PIER_PROXY_URL !== undefined;
+  show({ ...unread, waiting_on_you: tasks }, (response) => formatInbox(response, { owed }));
   return EXIT.done;
 }
 

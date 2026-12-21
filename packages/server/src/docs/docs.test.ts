@@ -251,7 +251,7 @@ describe("Quote-Replace", () => {
 
     // The agent follows the Doc since it changed it; its creator follows it from the start.
     const unread = async (caller: Caller) =>
-      (await api.inbox(caller)).body.entries.find((entry) => entry.conversation.target === doc.ref)?.unread;
+      (await api.inbox(caller, "?all=true")).body.entries.find((entry) => entry.conversation.target === doc.ref)?.unread;
     expect([await unread(owner), await unread(agent)]).toEqual([1, 1]);
     const needs = await findNeeds(database.db, 10);
     expect(needs.filter((need) => need.conversationId === doc.conversation_id)).toEqual([]);

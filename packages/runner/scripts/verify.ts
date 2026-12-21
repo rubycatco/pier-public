@@ -249,7 +249,10 @@ try {
   const runEnv = cleanEnv({ PIER_PROXY_URL: `http://127.0.0.1:${(proxy.address() as AddressInfo).port}`, PIER_RUN_TOKEN: "run-token", PIER_RUN_ID: runId });
   const inbox = await run(wrapper, ["inbox"], { cwd: scratch, env: runEnv });
   check(
-    inbox.stdout.trim() === "Nothing new." && requests[0]?.url === "/api/inbox" && requests[0].headers.authorization === "Bearer run-token",
+    // In a Run, an agent's: only what is unread where it owes a response (T-1262).
+    inbox.stdout.startsWith("No unread conversation waits on you.") &&
+      requests[0]?.url === "/api/inbox" &&
+      requests[0].headers.authorization === "Bearer run-token",
     "in the Run, pier inbox goes to the proxy with the Run's token",
   );
 

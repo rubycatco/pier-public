@@ -3,15 +3,17 @@
  * transaction that stores the message, and settled only by a response, a handover, or the end of what it was for.
  * Reading a message settles nothing for an agent: an agent that looked at it from elsewhere still owes it.
  *
- * Until the switch, these rows are only recorded and compared with the wakes worked out the old way, and decide
- * nothing (`packages/server/src/obligations/`).
+ * Agents are woken by them (T-1136 ②a). What needs a person beyond a Task's question is recorded beside the inbox's
+ * rules and compared with them only, until the inbox and Web Push read it (T-1254, `packages/server/src/obligations/`).
  */
 
 /**
  * - `turn`: the agent owes a turn where it was called. Settled when a turn of its that was given the message ends
- *   well, when it answers there, or when the Run serving that conversation reads it there.
- * - `answer`: the actor owes an answer to a question a Task asks it. Only an answer, or the question being asked
- *   anew or withdrawn, settles it; being given it marks it given, so that it is not handed over again.
+ *   well, when it answers there, or when the Run serving that conversation reads it there. A person owes it a look,
+ *   done once they have read it (T-1254).
+ * - `answer`: the actor owes an answer to a question a Task asks it, or a person a decision on a request in a message.
+ *   Only an answer or decision, or the question being asked anew or withdrawn, settles it; being given it marks it
+ *   given, so that it is not handed over again.
  */
 export const OBLIGATION_KINDS = ["turn", "answer"] as const;
 export type ObligationKind = (typeof OBLIGATION_KINDS)[number];
@@ -20,7 +22,7 @@ export type ObligationKind = (typeof OBLIGATION_KINDS)[number];
  * Why the message calls on the actor, the first that applies, in this order:
  *
  * - `own_wake`: the agent's own `pier wake`, or what came of its Task's pull request, coming back.
- * - `question`: a Task asks it a question (`answer`).
+ * - `question`: a Task asks it a question, or a request in a message asks a person for a decision (`answer`).
  * - `task_change`: something happened to a Task it has that it has to hear of; given once the Task is its to work on.
  * - `report_reply`: a person's reply where its Task reports, passed to the Task.
  * - `workroom`: someone else said something in the workroom of a Task it has.

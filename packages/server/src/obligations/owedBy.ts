@@ -6,11 +6,16 @@
  * Nothing here looks at what anyone has read: a message calls on whom it calls on, and only a response, a handover or
  * the end of what it was for settles that (settle.ts). Nor at hops: a row says how deep its cause lies, and whether it
  * is handed over now is decided where it is handed over (`mayBeGiven`).
+ *
+ * People (T-1254, ②b): a Task's question to a person is on record as any other. What else needs a person, as
+ * inbox/needsMe.ts says it today, is recorded beside it only, to be compared with it (peopleShadow.ts) before the inbox
+ * and Web Push read it: such a row is `shadow`, and nothing reads it yet.
  */
 
 import type { ObligationKind, ObligationReason } from "@pier/shared/protocol";
 
-import { REQUEST_DECISION_KEY } from "../messages/requestStanding.ts";
+import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/comments.ts";
+import { isRequestMessage, REQUEST_DECISION_KEY, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { PASSED_REPLY_KEY } from "../runs/wake.ts";
 
 /** On the event a Task asks its question with (tasks/updateTask.ts): the id of the actor it asks. */
@@ -64,6 +69,8 @@ export interface Owed {
   readonly reason: ObligationReason;
   /** The Task it is owed for: whoever has it, or whom it asks. */
   readonly taskId: string | null;
+  /** Recorded to be compared only (T-1254): what needs a person beyond a Task's question to them. */
+  readonly shadow: boolean;
 }
 
 const has = (metadata: Readonly<Record<string, unknown>>, key: string): boolean => Object.hasOwn(metadata, key);
@@ -109,6 +116,36 @@ function reasonsFor(message: CallingMessage, place: CallingPlace, candidate: Can
   return reasons;
 }
 
+/** On what the server wrote, perhaps in someone's name (messages/byServer.ts). */
+const BY_SERVER_KEY = "by_server";
+/** On a published Doc review (docs/comments.ts): the review's Doc. */
+const DOC_REVIEW_KEY = "doc_review";
+
+/**
+ * Why the message needs a person beyond a Task's question, as inbox/needsMe.ts `needsMeMessageSql` says it, less what
+ * is decided when it is read: whether they read it, still follow it or put it off, and whether its Task is still open.
+ * - A request in a message to them (messages/ownerRequests.ts) is a question, owed until decided or asked again.
+ * - In a direct conversation, a chat message, or an event that names them.
+ * - On a Doc review, only that it is for them (`direct_for`): a quote of their words names them too, and needs nobody.
+ * - Anywhere, a message that names them.
+ * A thread under a direct conversation takes no new messages (T-669): what followers of one read there is left out.
+ */
+function personReasonsFor(message: CallingMessage, place: CallingPlace, candidate: Candidate): ObligationReason[] {
+  const { metadata } = message;
+  // What the server wrote in their name is not theirs (messages/byServer.ts `notWrittenBy`).
+  if (candidate.kind !== "human" || (message.senderId === candidate.id && metadata[BY_SERVER_KEY] !== true)) return [];
+  if (isRequestMessage(message) && metadata[REQUEST_FOR_KEY] === candidate.id) return ["question"];
+  if (place.kind === "doc" && has(metadata, DOC_REVIEW_KEY)) {
+    const directFor = metadata[DOC_REVIEW_DIRECT_FOR_KEY];
+    return Array.isArray(directFor) && directFor.includes(candidate.id) ? ["mention"] : [];
+  }
+  if (place.kind === "dm") {
+    if (message.kind === "chat" && candidate.member) return ["dm"];
+    return message.kind === "event" && candidate.mentioned ? ["mention"] : [];
+  }
+  return candidate.mentioned ? ["mention"] : [];
+}
+
 const PRECEDENCE: readonly ObligationReason[] = [
   "own_wake",
   "question",
@@ -130,16 +167,22 @@ export function owedBy(message: CallingMessage, place: CallingPlace, candidates:
   for (const candidate of candidates) {
     if (!candidate.reachable || seen.has(candidate.id)) continue;
     seen.add(candidate.id);
-    const reasons = reasonsFor(message, place, candidate);
+    const recorded = reasonsFor(message, place, candidate);
+    const shadow = recorded.length === 0;
+    const reasons = shadow ? personReasonsFor(message, place, candidate) : recorded;
     const reason = PRECEDENCE.find((each) => reasons.includes(each));
     if (reason === undefined) continue;
+    // A request in a message is asked by no Task, wherever it is asked.
     const forTheTask =
-      place.task !== null && (place.task.assigneeId === candidate.id || reason === "question" || reason === "asked_chat");
+      !(shadow && reason === "question") &&
+      place.task !== null &&
+      (place.task.assigneeId === candidate.id || reason === "question" || reason === "asked_chat");
     owed.push({
       debtorId: candidate.id,
       kind: reason === "question" ? "answer" : "turn",
       reason,
       taskId: forTheTask && place.task !== null ? place.task.id : null,
+      shadow,
     });
   }
   return owed;

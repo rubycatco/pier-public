@@ -220,8 +220,6 @@ export interface TaskWaitingActionDto {
 /** At most this many options with an answer; an approval has one to approve and one to decline at most. */
 export const MAX_TASK_WAITING_OPTIONS = 6;
 export const MAX_TASK_WAITING_OPTION_LENGTH = 80;
-/** Longest `waiting_urgent`: one line saying what waiting costs, or by when (T-699). */
-export const MAX_TASK_WAITING_URGENT_LENGTH = 200;
 export const MAX_TASK_WAITING_OPTION_DETAIL_LENGTH = 200;
 /** A card asks this many questions at most, each with at least two options and at most `MAX_TASK_WAITING_OPTIONS`. */
 export const MAX_TASK_WAITING_QUESTIONS = 4;
@@ -308,11 +306,6 @@ export interface TaskDto {
    * from older servers.
    */
   readonly waiting_action?: TaskWaitingActionDto | null | undefined;
-  /**
-   * Why the answer or approval it waits for now is urgent, as the asking agent put it: what handling it later costs, or
-   * by when. Null when it was asked as an ordinary request or the Task does not wait; absent from older servers (T-699).
-   */
-  readonly waiting_urgent?: string | null | undefined;
   /** Who approved or declined what the Task waited for, oldest first. */
   readonly decisions: readonly TaskDecisionDto[];
   /** Handle of who is responsible for the Task. */
@@ -413,12 +406,6 @@ export interface UpdateTaskBody {
    * is said anew, it asks none, and different questions (or options, details, or which allow several) are a new question.
    */
   readonly waiting_questions?: readonly TaskWaitingQuestion[] | undefined;
-  /**
-   * With status `waiting` for a person's answer or approval: marks the request urgent, saying in one line what handling
-   * it later costs, or by when. The person's lists show it first and larger, with this line. Like the options, it
-   * belongs to what is asked now: left out when it is said anew, the request is ordinary (T-699).
-   */
-  readonly waiting_urgent?: string | undefined;
   /**
    * With `waiting_on: approval`, by an admin agent: what the server is to do once an owner approves. The server writes
    * the request's note from it (`waiting_note`, when given, is added as why) and the options to tap; like any approval,

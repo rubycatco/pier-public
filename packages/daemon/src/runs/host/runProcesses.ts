@@ -48,7 +48,7 @@ import {
   type RunSupervisorOptions,
   type SideQuestionResult,
 } from "../runSupervisor.ts";
-import type { DeliveryResult } from "../runSessionTypes.ts";
+import type { DeliveryResult, SteerResult } from "../runSessionTypes.ts";
 import {
   HOST_PROTOCOLS,
   line,
@@ -708,7 +708,6 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
     await untilGone(run);
   };
 
-
   return {
     recoveredRunIds: lostRunIds,
 
@@ -723,6 +722,13 @@ export async function startRunProcesses(options: RunProcessesOptions): Promise<R
       } catch {
         return "closed";
       }
+    },
+
+    async steer(runId, text, steerId): Promise<SteerResult> {
+      const run = attached.get(runId);
+      // A process of a version from before steers has no such call, and answers nothing: it was given nothing.
+      const answer = run === undefined || run.stopped ? "closed" : await call<unknown>(run, { kind: "steer", text, steerId }).catch(() => "closed");
+      return answer === "steered" || answer === "closed" ? answer : "refused";
     },
 
     async askSideQuestion(runId, question, timeoutMs): Promise<SideQuestionResult> {

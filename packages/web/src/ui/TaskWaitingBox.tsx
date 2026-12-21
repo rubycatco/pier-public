@@ -276,7 +276,7 @@ export function TaskWaitingBox({
           >
             {task.title}
           </h2>
-          {phone && <ReferencesChip refText={task.ref} compact />}
+          {phone && <ReferencesChip refText={task.ref} variant="compact" />}
         </div>
       )}
       {!controlsOnly && (

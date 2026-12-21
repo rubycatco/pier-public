@@ -100,7 +100,7 @@ export function Computers({
       </header>
       {notice}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <section className="computers mx-auto w-full max-w-5xl px-3 pb-4 @md:px-5 @md:pt-1.5" id="manage-computers" aria-labelledby="computers-heading">
+        <section className="computers mx-auto w-full max-w-[71rem] px-3 pb-4 @md:px-5 @md:pt-1.5" id="manage-computers" aria-labelledby="computers-heading">
           {adding && <AddComputer initialCode={pairCode ?? ""} onDone={closeAdd} />}
 
           {runnersList === undefined ? (

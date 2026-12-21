@@ -21,6 +21,7 @@ export function decisionBadge(count: number) {
 }
 
 export interface BoardLink {
+  readonly href: string;
   readonly action: SidebarActionIndicator;
   onClick(event: ClickModifiers): void;
 }
@@ -40,6 +41,7 @@ export function boardNavigation(
     has_unread: inbox?.board?.has_unread === true,
   }, { open });
   return {
+    href: count > 0 ? DECISIONS_HASH : BOARD_HASH,
     action,
     onClick(event) {
       if (!count || !isPlainLeftClick(event)) return;

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState, type MouseEventHandler, type Reac
 import { sidebarActionIndicator, type SidebarActionIndicator } from "../messages/inboxSummary.ts";
 import { describeThreadUnreadMark, threadsEntryMark } from "../messages/threadInbox.ts";
 import { describeMobileUnread, mobileThreadsUnread } from "../mobileSidebar.ts";
-import { BOARD_HASH, CHANNELS_HASH, DOCS_HASH, THREADS_HASH, type Place } from "../routes.ts";
+import { CHANNELS_HASH, DOCS_HASH, THREADS_HASH, type Place } from "../routes.ts";
 import {
   activeSidebarFooterPlace,
   buildChannelWorkingLabels,
@@ -243,7 +243,6 @@ export function MobileBottomNav({
         />
         <MobileNavLink
           navId="board"
-          href={BOARD_HASH}
           label="Board"
           ariaLabel={boardLink.action.kind === "count" ? `Board, Decisions, ${boardLink.action.count}${boardLink.action.capped ? " or more" : ""}` : undefined}
           open={activeTab === "board"}

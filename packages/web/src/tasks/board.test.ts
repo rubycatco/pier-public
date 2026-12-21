@@ -103,20 +103,6 @@ describe("the board's columns", () => {
     expect(refsOf(columns)).toEqual({ backlog: ["T-5"], todo: ["T-9", "T-6"], in_progress: ["T-7"], requests: [], running: [], nobody: [], waiting: ["T-8"], closed: ["T-2", "T-1"] });
   });
 
-  it("put what an agent asked the viewer as urgent first in Decisions, each part in the server's order (T-699)", () => {
-    const mine = (number: number, urgent?: string) =>
-      task(number, "waiting", { waiting_on: "approval", waiting_for: "ada", waiting_for_kind: "human", ...(urgent === undefined ? {} : { waiting_urgent: urgent }) });
-    const columns = arrangeBoard({
-      open: [mine(9), mine(8, "Offer ends Friday"), mine(7), mine(6, "Prod is down"), task(5, "waiting", { waiting_urgent: "For someone else" })],
-      closed: [],
-      inbox: [],
-      runs: [],
-      me: "ada",
-    });
-    expect(refsOf(columns).requests).toEqual(["T-8", "T-6", "T-9", "T-7"]);
-    expect(refsOf(columns).waiting).toEqual(["T-5"]);
-  });
-
   it("order closed Tasks by when they were last changed, not by their number", () => {
     const columns = arrangeBoard({
       open: [],

@@ -50,6 +50,7 @@ export async function listLiveRuns(
       runnerName: runners.name,
       runnerId: runs.runnerId,
       taskId: runs.taskId,
+      config: runners.config,
       runtimes: runners.runtimeModels,
       runtime: actors.runtime,
       status: runs.status,

@@ -81,17 +81,12 @@
     background: light-dark(var(--color-signal-50), var(--color-signal-950));
     box-shadow: inset 0 0 0 1px light-dark(var(--color-signal-500), var(--color-signal-300));
   }
-  &:has(.overview-subject a:focus-visible, .overview-ref:focus-visible, .overview-status a:focus-visible) {
+  &:has(.overview-subject a:focus-visible, .overview-status a:focus-visible) {
     outline: 2px solid light-dark(var(--color-signal-700), var(--color-signal-300));
     outline-offset: -2px;
   }
   > span, .overview-subject a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .overview-ref { grid-area: id; font-family: var(--font-mono); font-size: .75rem; color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
-  a.overview-ref {
-    position: relative;
-    z-index: 1;
-    &:hover { text-decoration: underline; }
-  }
   .overview-subject {
     grid-area: subject;
     display: flex;
@@ -141,7 +136,6 @@
     justify-content: flex-end;
     gap: .125rem;
     font-variant-numeric: tabular-nums;
-    button { position: relative; }
   }
 }
 /* What is asked of the reader leads, above the Task it comes from. */

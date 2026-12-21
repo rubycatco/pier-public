@@ -236,6 +236,7 @@ const operations = {
   },
   getInbox: {
     summary: "List conversations with unread activity, or all participated threads, Tasks and Docs (only threads with kind=thread) when include_read=true.",
+    description: "For an agent, only the unread conversations where it owes a response, unless all=true.",
     parameters: queryParameters(apiV1.getInbox.query),
     responses: {
       ...protectedResponses,

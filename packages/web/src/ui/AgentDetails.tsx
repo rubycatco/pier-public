@@ -257,9 +257,9 @@ function DetailsBody({
               <section className="px-4 py-4">
                 <div className="flex items-start gap-3">
                   {canEdit ? (
-                    <AgentAvatarButton handle={agent.handle} seed={agent.avatar_seed} size="medium" />
+                    <AgentAvatarButton handle={agent.handle} seed={agent.avatar_seed} size="medium" runtime={agent.runtime} />
                   ) : (
-                    <Avatar handle={agent.handle} agent size="medium" seed={agent.avatar_seed} />
+                    <Avatar handle={agent.handle} agent size="medium" seed={agent.avatar_seed} runtime={agent.runtime} />
                   )}
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">

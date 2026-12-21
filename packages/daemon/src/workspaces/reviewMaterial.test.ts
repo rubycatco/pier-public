@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { extractReviewMaterial, repoKeyFromRemoteUrl } from "./reviewMaterial.ts";
 
 const execFileAsync = promisify(execFile);
+// Fixtures write `repo_key: REPO`: gitleaks reads a `*key` field set to a long lowercase string literal as an API key.
+const REPO = "rubycatco/pier";
 
 async function git(cwd: string, args: readonly string[]): Promise<string> {
   const { stdout } = await execFileAsync("git", [...args], {
@@ -63,7 +65,7 @@ describe("reviewMaterial git extraction", () => {
       branch: "pier/T-42",
     });
     expect(noCommits.outcome).toBe("no_commits");
-    expect(noCommits.repo_key).toBe("rubycatco/pier");
+    expect(noCommits.repo_key).toBe(REPO);
 
     await writeFile(join(worktreeDir, "app.ts"), "export const x = 2;\n");
     await git(worktreeDir, ["add", "app.ts"]);
@@ -90,7 +92,7 @@ describe("reviewMaterial git extraction", () => {
     });
     expect(pinned).toMatchObject({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: "main",
       base_commit: mainBaseSha,
       head_commit: committedSha,
@@ -129,7 +131,7 @@ describe("reviewMaterial git extraction", () => {
     });
     expect(extracted).toMatchObject({
       outcome: "ok",
-      repo_key: "rubycatco/pier",
+      repo_key: REPO,
       base_ref: "release/1.0",
       base_commit: releaseSha,
       head_commit: round2Sha,

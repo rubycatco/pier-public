@@ -6,6 +6,7 @@ import {
   CACHE_COUNTS,
   MAX_IDLE_STOP_MINUTES,
   MODEL_USAGE_LIMIT,
+  MACHINE_DEVICES,
   MACHINE_DISK_PATH_LIMIT,
   RUNTIME_CATALOG_LIMITS,
   MAX_RUN_ACTIVITY_LENGTH,
@@ -17,6 +18,7 @@ import {
   RUNNER_PAUSE_BY,
   DRAIN_BUSY_KINDS,
   RUNNER_PAUSE_LIMITS,
+  STEERS_PER_END,
   type WebClientFrame,
   MAX_TASK_LABEL_VALUE_LENGTH,
   TASK_REF_PATTERN,
@@ -206,7 +208,10 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
     context_tokens: z.number().int().min(0).nullable().optional(),
     ended_at: z.iso.datetime({ offset: true }).optional(),
     account_switched: z.literal(true).optional(),
+    steered: z.array(z.uuid()).max(STEERS_PER_END).optional(),
+    steering: z.array(z.uuid()).max(STEERS_PER_END).optional(),
   }),
+  z.object({ type: z.literal("run:steer_refused"), run_id: runId, steer_id: z.uuid() }),
   z.object({
     type: z.literal("run:stopped"),
     run_id: runId,
@@ -338,6 +343,8 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   }),
   z.object({
     type: z.literal("runner:machine"),
+    // A future device category must not cost the computer its memory and disk readings.
+    device: z.enum(MACHINE_DEVICES).nullable().optional().catch(undefined),
     memory: z
       .object({ total: machineBytes, available: machineBytes })
       .refine((memory) => memory.available <= memory.total, "Memory available exceeds the total.")
@@ -421,7 +428,8 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   z.object({
     type: z.literal("run:deliver"),
     run_id: runId,
-    mode: z.enum(["inline", "notice"]),
+    mode: z.enum(["inline", "notice", "steer"]),
+    steer_id: z.uuid().optional(),
     urgent: z.boolean(),
     text: z.string().min(1),
     seen: z.array(

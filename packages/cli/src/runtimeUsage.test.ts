@@ -80,13 +80,13 @@ const CODEX: RuntimeUsageResponse = {
 };
 
 /** A server with the two machines; `usage` answers each runtime's read, or throws for it. */
-function server(usage: (runtime: string) => RuntimeUsageResponse | Error) {
+function server(usage: (runtime: string) => RuntimeUsageResponse | Error, mini = MINI) {
   const asked: string[] = [];
   const shown: string[] = [];
   const client: Client = {
     get: <T>(path: string): Promise<T> => {
       asked.push(path);
-      if (path === "/api/runners") return Promise.resolve({ runners: [MINI, ATTIC] } as T);
+      if (path === "/api/runners") return Promise.resolve({ runners: [mini, ATTIC] } as T);
       const runtime = /runtime-usage\/([^?]+)/.exec(path)?.[1] ?? "";
       const answer = usage(runtime);
       return answer instanceof Error ? Promise.reject(answer) : Promise.resolve(answer as T);
@@ -105,6 +105,13 @@ function server(usage: (runtime: string) => RuntimeUsageResponse | Error) {
 }
 
 describe("pier runners --usage (T-407)", () => {
+  it("marks a disabled runtime and skips it even on a forced refresh", async () => {
+    const { context, asked, shown } = server(() => CODEX, { ...MINI, disabled_runtimes: ["claude"] });
+    await runnersCommand(context, ["--usage", "--refresh"]);
+    expect(asked).toEqual(["/api/runners", "/api/runners/id-mini/runtime-usage/codex?refresh=true"]);
+    expect(shown[0]).toContain("claude (off)");
+  });
+
   it("reads the runtimes the Computers page shows a card for, and asks for a fresh read only with --refresh", async () => {
     const plain = server((runtime) => (runtime === "claude" ? CLAUDE : CODEX));
     await runnersCommand(plain.context, ["--usage"]);
@@ -139,7 +146,7 @@ describe("pier runners --usage (T-407)", () => {
         "    the last refresh, 3 min ago, read nothing new: Codex did not answer in time.",
         "    Pier's agents wait: the account reached a usage limit (weekly); it resets at 2026-12-14 08:00 UTC",
         "attic  online",
-        "  No runtime on this machine has said it is installed and signed in.",
+        "  No enabled runtime on this machine has reported being installed and signed in.",
       ].join("\n"),
     );
   });

@@ -182,7 +182,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       const sidebar = page.locator('nav[aria-label="Conversations"]');
       await sidebar.waitFor();
       expect(await sidebar.locator('a[href="#/activity"]').isVisible()).toBe(false);
-      expect(await sidebar.locator('a[href="#/board"]').isVisible()).toBe(false);
+      expect(await sidebar.locator('a[href^="#/board"]').isVisible()).toBe(false);
       expect(await sidebar.locator('a[href="#/docs"]').isVisible()).toBe(false);
       await assertMobileFit("Explicit #/ conversation list");
 
@@ -289,7 +289,7 @@ describeWeb("mobile smart default landing and compact bottom single-handed nav i
       const dSidebar = dPage.locator('nav[aria-label="Conversations"]');
       expect(await dSidebar.locator('a[href="#/activity"]').count()).toBe(0);
       expect(await dSidebar.locator('a[href="#/threads"]').isVisible()).toBe(true);
-      expect(await dSidebar.locator('a[href="#/board"]').isVisible()).toBe(true);
+      expect(await dSidebar.locator('a[href^="#/board"]').isVisible()).toBe(true);
       expect(await dSidebar.locator('a[href="#/docs"]').isVisible()).toBe(true);
       expect(await dSidebar.getByRole("button", { name: `@${workspace.owner.handle}` }).isVisible()).toBe(true);
     } finally {

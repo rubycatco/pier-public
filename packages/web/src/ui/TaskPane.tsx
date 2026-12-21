@@ -6,14 +6,14 @@ import { addSent, loadEarlier, loadEarlierToUnread, openTimeline, timelineKey } 
 import { hashForTarget, navigateHash } from "../routes.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { taskComposer } from "../tasks/waitingPrompt.ts";
-import { CHIP, LINK, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
+import { CHIP, PRIMARY_BUTTON, TONE, Working } from "./bits.tsx";
 import { Composer } from "./Composer.tsx";
 import { MessageList } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
 import type { MenuAction } from "./kit.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { messageOf, useActors, useCompactViewport, useRuns, useSession } from "./session.ts";
-import { SidePane } from "./SidePane.tsx";
+import { PanePageLink, SidePane } from "./SidePane.tsx";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { TASK_STATUS_TONE, TaskOverview, useTaskActions } from "./TaskPanel.tsx";
 import { TaskRequestScope } from "./TaskUpdates.tsx";
@@ -148,10 +148,11 @@ export function TaskPane({
   const phone = useCompactViewport();
   const refsMore = useReferencesAction(task?.ref ?? upperRef, phone && task !== undefined);
   const usageMore = useConversationUsageAction(conversationId, phone);
+  const openLabel = `Open ${upperRef} as a full page`;
   const more: MenuAction[] = [];
   if (refsMore.action) more.push(refsMore.action);
   if (usageMore.action) more.push(usageMore.action);
-  more.push({ label: `Open ${upperRef} as a full page`, onSelect: () => navigateHash(hashForTarget(upperRef)) });
+  more.push({ label: openLabel, onSelect: () => navigateHash(hashForTarget(upperRef)) });
 
   return (
     <TaskRequestScope><SidePane
@@ -165,7 +166,7 @@ export function TaskPane({
                 <WhoText text={statusLabel(task)} className="min-w-0 truncate" />
               </span>
             )}
-            <ReferencesChip refText={task.ref} compact enabled={!phone} />
+            <ReferencesChip refText={task.ref} variant="toolbar" enabled={!phone} />
             <ConversationUsageBadge conversationId={phone ? undefined : conversationId} />
           </>
         ) : undefined
@@ -178,15 +179,7 @@ export function TaskPane({
               <span className="hidden sm:inline">{workingLabel}</span>
             </p>
           )}
-          {!phone && (
-            <a
-              href={hashForTarget(upperRef)}
-              aria-label={`Open ${upperRef} as a full page`}
-              className={`mr-1 text-xs ${LINK}`}
-            >
-              Open
-            </a>
-          )}
+          {!phone && <PanePageLink href={hashForTarget(upperRef)} label={openLabel} />}
         </>
       }
       more={phone ? more : undefined}

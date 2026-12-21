@@ -189,6 +189,8 @@ export function formatWakeWait(
       return "the agent has no runtime or machine set, so it cannot be woken";
     case "runner_offline":
       return `${wake.runner_name === null ? "its machine" : `the machine ${wake.runner_name}`} is not connected`;
+    case "runtime_disabled":
+      return `the owner turned off its runtime on ${wake.runner_name ?? "its machine"}`;
     case "runner_paused":
       return `${wake.runner_name === null ? "its machine" : `the machine ${wake.runner_name}`} is paused${
         wake.paused_by === "upgrade" ? " while its daemon is upgraded" : wake.paused_by === "owner" ? " by an owner" : ""

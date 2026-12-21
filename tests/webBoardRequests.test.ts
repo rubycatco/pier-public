@@ -29,6 +29,7 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       const last = (await rows.last().boundingBox())!;
       expect(last.y + last.height).toBeLessThanOrEqual(803);
 
+      expect(await requests.locator("[data-later-menu], a.overview-ref").count()).toBe(0);
       const row = rows.nth(2);
       const ref = await row.locator("[data-task-card]").getAttribute("data-task-card");
       expect(await row.locator(`[data-who="${agent.handle}"]`).count()).toBe(1);

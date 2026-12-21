@@ -10,6 +10,7 @@ import {
   Avatar,
   ChannelIcon,
   CHIP,
+  ComputerIcon,
   EMPTY_LIST,
   Fact,
   Facts,
@@ -26,14 +27,12 @@ import {
   RuntimeIcon,
   TONE,
   UnreadBadge,
-  UrgentLine,
   Wordmark,
   Working,
 } from "../ui/bits.tsx";
 import { MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../ui/kit.tsx";
+import { computerDevice } from "../manage/computerDevice.ts";
 import type { KitSection } from "./KitSamples.tsx";
-
-const WHY = "The release is held until you approve the migration, and the next deploy window closes at 16:00 UTC.";
 
 /** A click does not focus a button in WebKit, so the dialog is told where the focus goes back to. */
 function DialogSample() {
@@ -270,19 +269,6 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
           </>
         ),
       },
-      {
-        name: "UrgentLine",
-        from: "ui/bits.tsx",
-        use: "What an agent asked as urgent: the label and why. Only spans, so it fits inside a link. lines={1} or {2} clamps why; the page gives the margin.",
-        code: `{urgent !== null && <UrgentLine why={urgent} lines={compact ? 1 : 2} className="mt-1.5" />}`,
-        sample: (
-          <span className="flex w-full max-w-sm flex-col gap-3">
-            <UrgentLine why={WHY} lines={1} />
-            <UrgentLine why={WHY} lines={2} />
-            <UrgentLine why={WHY} />
-          </span>
-        ),
-      },
     ],
   },
   {
@@ -353,14 +339,16 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       {
         name: "Avatar",
         from: "ui/bits.tsx",
-        use: "People have round portraits and agents square ones. Pick the size; it is decorative, so name them in text.",
-        code: `<Avatar handle="ada" agent={false} size="small" />`,
+        use: "Name each person or agent beside their portrait. Pass an agent’s runtime for a badge with its name on hover. Omit it on stacked portraits and receipts.",
+        code: `<Avatar handle={actor.handle} agent={actor.kind === "agent"} seed={actor.avatar_seed} runtime={actor.runtime} />`,
         sample: (
           <>
             <Avatar handle="ada" agent={false} size="small" />
             <Avatar handle="alice" agent={false} size="normal" />
-            <Avatar handle="bob" agent size="small" />
-            <Avatar handle="bob" agent size="normal" />
+            <Avatar handle="bob" agent size="tiny" runtime="claude" />
+            <Avatar handle="bob" agent size="small" runtime="codex" />
+            <Avatar handle="bob" agent size="normal" runtime="antigravity" />
+            <Avatar handle="bob" agent size="medium" runtime="scripted" />
           </>
         ),
       },
@@ -384,6 +372,21 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
           <>
             <span className="flex items-center gap-1 text-sm"><ChannelIcon kind="channel" />general</span>
             <span className="flex items-center gap-1 text-sm"><ChannelIcon kind="private" />ops</span>
+          </>
+        ),
+      },
+      {
+        name: "ComputerIcon",
+        from: "ui/bits.tsx",
+        use: "Show the device beside its name. Repeat the dot’s status in text and use the generic icon when the category is missing.",
+        code: `<ComputerIcon src={computerDevice(runner.machine.device).src} tone={status.dotTone} />`,
+        sample: (
+          <>
+            <ComputerIcon src={computerDevice("mac_mini").src} tone="emerald" />
+            <ComputerIcon src={computerDevice("macbook_pro").src} tone="amber" />
+            <ComputerIcon src={computerDevice("linux_cloud").src} tone="emerald" />
+            <ComputerIcon src={computerDevice("linux").src} tone="muted" />
+            <ComputerIcon src={computerDevice(undefined).src} tone="muted" />
           </>
         ),
       },

@@ -172,6 +172,8 @@ async function runServer(): Promise<void> {
     // Loopback unless told otherwise: Phase 1 runs on its owner's machine.
     hostname: process.env.HOST ?? "127.0.0.1",
     orchestrator,
+    // Only this server, not tests, compares what needs people with the record of who owes a response (T-1254): log lines.
+    comparePeople: true,
     wakes: {
       ...wakeDelay(maxWakeDelayHours),
       ...(maxPendingWakes === undefined ? {} : { maxPending: maxPendingWakes }),
@@ -248,6 +250,7 @@ async function runWithOthers(
       port: Number(process.env.PORT ?? 3000),
       hostname: process.env.HOST ?? "127.0.0.1",
       orchestrator: settings.orchestrator,
+      comparePeople: true,
       wakes: {
         ...wakeDelay(settings.maxWakeDelayHours),
         ...(settings.maxPendingWakes === undefined ? {} : { maxPending: settings.maxPendingWakes }),

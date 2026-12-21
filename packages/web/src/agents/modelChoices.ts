@@ -25,6 +25,9 @@ const defaultNamed = (name: string | undefined): string => (name === undefined ?
 /** What the runtime offers on the computer, or why that is not known. */
 function offered(runner: RunnerDto | undefined, runtime: string): { readonly models: readonly RuntimeModelDto[] } | { readonly note: string } {
   if (runner === undefined) return { note: "Pick a computer to see its models." };
+  if (runner.disabled_runtimes?.includes(runtime)) {
+    return { note: `This runtime is off on ${runner.name}. The agent will wait until you turn it on in Computers or choose another computer or runtime.` };
+  }
   const catalog = runner.runtimes?.[runtime];
   if (catalog === undefined) {
     return { note: runner.runtimes === null ? `Its models are listed once the daemon on ${runner.name} connects.` : `${runner.name} did not say.` };

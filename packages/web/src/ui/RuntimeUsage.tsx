@@ -43,7 +43,7 @@ const BAR = { normal: "bg-sky-700 dark:bg-sky-500", high: "bg-amber-500", full: 
 export function RuntimeUsage({ runner, limits }: { readonly runner: RunnerDto; readonly limits: readonly CredentialLimitDto[] }) {
   const runtimes = usageRuntimes(runner);
   if (runtimes.length === 0) {
-    return <p className={`px-3 pb-3 ${NOTE}`}>No runtime on this computer has said it is installed and signed in.</p>;
+    return <p className={`px-3 pb-3 ${NOTE}`}>No enabled runtime on this computer has reported being installed and signed in.</p>;
   }
   return (
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,17rem),1fr))] gap-3 px-3 pb-3">

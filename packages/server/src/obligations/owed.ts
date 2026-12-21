@@ -70,13 +70,28 @@ export function withinHopsSql(wakeDepthLimit: number): SQL {
       OR ${obligations.depth} < ${wakeDepthLimit})`;
 }
 
-/** True for an open row of the agent's, in scope as `obligations`, that may be handed over now: `heldBecause` in SQL. */
-function mayBeHanded(agentId: string, wakeDepthLimit: number): SQL {
+/**
+ * True for an open row of the agent's, in scope as `obligations`, held neither for hops nor for a Task it cannot work on
+ * yet: `heldBecause` is undefined or "given". Handed over now, or once already and still owed.
+ */
+function stillOwed(agentId: string, wakeDepthLimit: number): SQL {
   return sql`(${obligations.debtorId} = ${agentId} AND ${obligations.settledAt} IS NULL
     AND ${withinHopsSql(wakeDepthLimit)}
-    AND (${obligations.reason} <> 'task_change' OR ${taskWorkable(obligations.debtorId, obligations.conversationId)} OR ${toldUnanswered()})
+    AND (${obligations.reason} <> 'task_change' OR ${taskWorkable(obligations.debtorId, obligations.conversationId)} OR ${toldUnanswered()}))`;
+}
+
+/** True for an open row of the agent's, in scope as `obligations`, that may be handed over now: `heldBecause` in SQL. */
+function mayBeHanded(agentId: string, wakeDepthLimit: number): SQL {
+  return sql`(${stillOwed(agentId, wakeDepthLimit)}
     AND (${obligations.kind} <> 'answer' OR ${obligations.givenAt} IS NULL) AND NOT ${readInFlight})`;
 }
+
+/**
+ * True for a conversation, in scope as `conversations`, where the agent owes a response (`stillOwed`): what an agent's
+ * `pier inbox` and the tail of its delivery list of what is unread (T-1262, inbox/getInbox.ts `only`).
+ */
+export const owesInSql = (agentId: string, wakeDepthLimit: number): SQL =>
+  sql`EXISTS (SELECT 1 FROM ${obligations} WHERE ${obligations.conversationId} = ${conversations.id} AND ${stillOwed(agentId, wakeDepthLimit)})`;
 
 /**
  * True for a message in scope as `messages` that the agent owes a response to and that may be handed over now: what

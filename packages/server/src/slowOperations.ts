@@ -67,6 +67,8 @@ let deployedCommit: string | null = null;
 export function setDeployedCommit(commit: string | undefined): void {
   deployedCommit = commit === undefined ? null : commit.slice(0, 12);
 }
+/** The deployed commit as log lines name it, for lines written elsewhere (obligations/peopleShadow.ts). */
+export const deployedCommitShort = (): string | null => deployedCommit;
 
 const current = (): Operation | undefined => {
   const op = operations.getStore();

@@ -55,7 +55,6 @@ const latestSender = alias(actors, "latest_sender");
 const taskAssignee = alias(actors, "task_assignee");
 const taskWaitingFor = alias(actors, "task_waiting_for");
 
-
 export interface ActivityCursor {
   readonly at: string;
   readonly id: string;
@@ -69,6 +68,8 @@ export interface GetInboxOptions {
   readonly includeRead?: boolean | undefined;
   readonly before?: ActivityCursor | undefined;
   readonly limit?: number | undefined;
+  /** Narrows the unread conversations listed, not the summaries: for an agent, to those it owes a response in (T-1262). */
+  readonly only?: SQL | undefined;
 }
 
 /** Parses a `next_before` keyset cursor from `GET /api/inbox?include_read=true`, preserving microsecond precision. */
@@ -692,6 +693,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
           gt(conversations.lastChatSeq, lastRead),
           inboxConversationSql(actor.id),
           extraWhere,
+          options.only,
           // Before the limit: conversations where only the actor wrote since it last read must not use it up.
           sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread})`,
         ),
@@ -745,8 +747,9 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
   const allRows = [...rows, ...pinnedOverflowRows, ...needingOverflowRows];
 
   const rawKinds = allRows.map((row) => ({ kind: row.kind, unread: row.unread }));
-  const completeUnreadSlice = options.kind === undefined && rows.length < MAX_ENTRIES;
-  const completeDocUnreadSlice = completeUnreadSlice || (options.kind === "doc" && rows.length < primaryLimit);
+  // Narrowed, the rows say nothing of what else is unread.
+  const completeUnreadSlice = options.only === undefined && options.kind === undefined && rows.length < MAX_ENTRIES;
+  const completeDocUnreadSlice = completeUnreadSlice || (options.only === undefined && options.kind === "doc" && rows.length < primaryLimit);
   const [boardHasUnread, docsHasUnread] = await Promise.all([
     hasUnreadOfKind(db, actor, "task", rawKinds, completeUnreadSlice),
     hasUnreadOfKind(db, actor, "doc", rawKinds, completeDocUnreadSlice),

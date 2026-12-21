@@ -335,6 +335,8 @@ export async function startRunProcess(options: RunProcessOptions): Promise<RunPr
       case "deliver":
         if (call.delivery.deliverySeq !== undefined) receivedThrough = Math.max(receivedThrough, call.delivery.deliverySeq);
         return supervisor.deliver(runId, call.delivery, call.shows);
+      case "steer":
+        return supervisor.steer(runId, call.text, call.steerId);
       case "stop":
         await supervisor.stop(runId, call.reason);
         return null;

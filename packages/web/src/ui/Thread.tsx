@@ -3,7 +3,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import type { ActorDto, MessageDto, TaskDto } from "@pier/shared/protocol";
 
-import { TextSearch } from "lucide-react";
 import { ApiError } from "../api/client.ts";
 import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { resolveThreadAddresses } from "../channels/channelAddress.ts";
@@ -37,6 +36,7 @@ import {
   ChannelIcon,
   CHIP,
   type ChannelVisibilityKind,
+  Icon,
   ICON_BUTTON,
   LINK,
   PierMark,
@@ -69,10 +69,6 @@ import { NextUnreadThread, useOpenedFromThreads } from "./UnreadThreads.tsx";
 const ROOT_CODE_FOLD: CodeFold = {};
 
 const report = (error: unknown): void => console.error("Updating the thread failed:", error);
-
-function LocateInChannelIcon() {
-  return <TextSearch aria-hidden="true" className="size-4 shrink-0" />;
-}
 
 function ThreadParentSubtitle({
   channel,
@@ -107,7 +103,7 @@ function ThreadParentSubtitle({
               }
             }
       }
-      className={`inline-flex min-w-12 items-center gap-1 text-sm ${LINK}`}
+      className={`inline-flex min-w-0 items-center gap-1 text-sm ${LINK}`}
     >
       {lookOn ? (
         <span className="truncate">{channel}</span>
@@ -466,27 +462,29 @@ export function Thread({
       ariaLabel={`Thread under message ${seq} of ${channel}`}
       title="Thread"
       subtitle={
-        <span className="flex min-w-0 flex-1 items-center gap-1.5 overflow-hidden">
-          <ThreadParentSubtitle
-            channel={channel}
-            kind={channelKind}
-            isDm={isDm}
-            lookOn={lookOn !== undefined}
-            dmPeer={dmPeer}
-            backHref={addresses.backHash}
-            onLocate={onLocateRoot}
-          />
-          <span aria-hidden="true" className="shrink-0 text-xs text-ink-300 dark:text-ink-600">
-            ·
+        <>
+          <span className="flex min-w-0 flex-1 items-center gap-0.5 sm:min-w-20">
+            <ThreadParentSubtitle
+              channel={channel}
+              kind={channelKind}
+              isDm={isDm}
+              lookOn={lookOn !== undefined}
+              dmPeer={dmPeer}
+              backHref={addresses.backHash}
+              onLocate={onLocateRoot}
+            />
+            <span aria-hidden="true" className="shrink-0 text-xs text-ink-300 dark:text-ink-600">
+              ·
+            </span>
+            <span className="shrink-0 font-mono text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">
+              #{seq}
+            </span>
           </span>
-          <span className="shrink-0 font-mono text-xs font-medium text-ink-500 tabular-nums dark:text-ink-400">
-            #{seq}
-          </span>
-          <ReferencesChip refText={rootRef} compact enabled={lookOn === undefined && !phone} />
+          <ReferencesChip refText={rootRef} variant="toolbar" enabled={lookOn === undefined && !phone} />
           <ConversationUsageBadge conversationId={phone ? undefined : threadId} />
           {isArchived && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Archived</span>}
           {lookOn !== undefined && <span className={`${CHIP} shrink-0 ${TONE.neutral}`}>Read-only</span>}
-        </span>
+        </>
       }
       headerExtra={
         <>
@@ -505,7 +503,7 @@ export function Thread({
                 onClick={onLocateRoot}
                 className={ICON_BUTTON}
               >
-                <LocateInChannelIcon />
+                <Icon name="locate" />
               </button>
             </Tip>
           )}
@@ -576,7 +574,7 @@ function RootMessage({
       {message.by_server ? (
         <PierMark className="mx-2 size-5" />
       ) : (
-        <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} />
+        <Avatar handle={message.sender_handle} agent={agent} seed={sender?.avatar_seed} runtime={sender?.runtime} />
       )}
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">

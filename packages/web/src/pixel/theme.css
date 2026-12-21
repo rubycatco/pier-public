@@ -83,10 +83,6 @@ html[data-theme="pixel-pier"] {
 
 html[data-theme="pixel-pier"] {
   .page-title { color: var(--color-brand); }
-  /* Leave room for the channel link beside the title. */
-  @media (max-width: 27rem) {
-    [data-side-pane] > header { column-gap: .25rem; padding-inline: .5rem; }
-  }
   .message-prose { font-size: .9rem; }
   .chat-stream time { font-family: var(--font-mono); }
 

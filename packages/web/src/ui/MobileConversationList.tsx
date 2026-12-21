@@ -51,7 +51,7 @@ const ROW_LINK =
 
 function RowIcon({ item, active }: { readonly item: RowItem; readonly active: boolean }) {
   if (item.kind === "dm") {
-    return <Avatar handle={item.actor.handle} agent={item.actor.kind === "agent"} size="normal" seed={item.actor.avatar_seed} />;
+    return <Avatar handle={item.actor.handle} agent={item.actor.kind === "agent"} size="normal" seed={item.actor.avatar_seed} runtime={item.actor.runtime} />;
   }
   const tone = active
     ? "bg-signal-50 text-signal-700 dark:bg-ink-800 dark:text-signal-300"
@@ -152,11 +152,11 @@ function MobileDmTile({ item }: { readonly item: MobileDmItem<ActorDto> }) {
         }`}
       >
         <span className="relative inline-flex shrink-0">
-          <Avatar handle={actor.handle} agent={isAgent} size="tiny" seed={actor.avatar_seed} />
+          <Avatar handle={actor.handle} agent={isAgent} size="tiny" seed={actor.avatar_seed} runtime={actor.runtime} />
           {working !== undefined && (
             <span
               aria-hidden="true"
-              className="absolute -right-0.5 -bottom-0.5 size-2 rounded-full bg-working ring-2 ring-ink-50 dark:ring-ink-950"
+              className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-working ring-2 ring-ink-50 dark:ring-ink-950"
             />
           )}
         </span>

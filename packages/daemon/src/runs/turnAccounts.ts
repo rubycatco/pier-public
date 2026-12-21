@@ -15,6 +15,9 @@
  * When a turn begins without explicit runtime `inputIds`, it claims at most the FIFO head non-adapter `queued` entry
  * (leaving further queued entries in `next` rather than moving them to `unsure`); an adapter-queued entry waits for
  * the carried dispatch or `turn_ended.inputIds` that names it, and an unrelated `prompt` claims only its own `inputId`.
+ *
+ * A steer (T-1462) is unnumbered but kept like a numbered delivery, by its `steerId`: the turn that runs it, as these rules
+ * place it, names it once settled (`takeSteers`), and one left for a later turn is named as still to run.
  */
 
 import type { TurnOutcome } from "../runtime/runtimeSession.ts";
@@ -27,6 +30,8 @@ export interface TookOptions {
   readonly adapterQueued?: boolean;
   /** Called once a turn actually has the input: immediately unless `landed === "queued"`. */
   readonly onGiven?: () => void;
+  /** Names a steer, kept though unnumbered. */
+  readonly steerId?: string | undefined;
 }
 
 /** What the runtime reported while an input hand-over was in flight, in arrival order. */
@@ -44,6 +49,7 @@ export interface TookStep<Session> {
   readonly landed: Landed;
   readonly adapterQueued: boolean;
   readonly onGiven?: () => void;
+  readonly steerId?: string | undefined;
 }
 
 export type HandOverStep<Session> = ReportedStep<Session> | TookStep<Session>;
@@ -126,12 +132,18 @@ interface Taken {
   place: "turn" | "next" | "unsure" | "gone";
   settled: boolean;
   onGiven: (() => void) | undefined;
+  readonly steerId?: string | undefined;
 }
+
+/** A numbered delivery or a steer: input the server counts on a turn to run. */
+const counted = (taken: Taken): boolean => taken.seq > 0 || taken.steerId !== undefined;
 
 export class TurnAccounts {
   /** Deliveries taken in arrival order whose positive `seq` `through` has not yet passed (plus active `seq = 0` queue slots). */
   #taken: Taken[] = [];
   #through = 0;
+  /** Steers settled since `takeSteers` was last asked. */
+  #steered: string[] = [];
 
   /** The number of the last delivery that completed turns ran, with every one before it. 0 when none has. */
   get through(): number {
@@ -143,19 +155,27 @@ export class TurnAccounts {
     return this.#taken.some((taken) => taken.seq > 0 && !taken.settled);
   }
 
-  /** Whether the current live session still holds a numbered delivery that has neither settled nor failed. */
+  /** Whether the current live session still holds a numbered delivery or a steer that has neither settled nor failed. */
   get holdingDelivery(): boolean {
-    return this.#taken.some((taken) => taken.seq > 0 && !taken.settled && taken.place !== "gone");
+    return this.#taken.some((taken) => counted(taken) && !taken.settled && taken.place !== "gone");
   }
 
-  /** Whether the current live session still holds an unsettled delivery or a queued input's `onGiven` callback. */
+  /** Whether the current live session still holds an unsettled delivery or steer, or a queued input's `onGiven` callback. */
   get inSession(): boolean {
-    return this.#taken.some((taken) => !taken.settled && taken.place !== "gone" && (taken.seq > 0 || taken.onGiven !== undefined));
+    return this.#taken.some((taken) => !taken.settled && taken.place !== "gone" && (counted(taken) || taken.onGiven !== undefined));
   }
 
-  /** Whether a numbered delivery steered into the turn that just ended may have been left for the next. */
+  /** Whether a numbered delivery or a steer handed into the turn that just ended may have been left for the next. */
   get unsure(): boolean {
-    return this.#taken.some((taken) => taken.seq > 0 && !taken.settled && taken.place === "unsure");
+    return this.#taken.some((taken) => counted(taken) && !taken.settled && taken.place === "unsure");
+  }
+
+  /** The steers settled since this was last asked, and those taken that a later turn is still to run or drop. */
+  takeSteers(): { readonly steered: readonly string[]; readonly steering: readonly string[] } {
+    const steered = this.#steered;
+    this.#steered = [];
+    const steering = this.#taken.flatMap((taken) => (taken.steerId !== undefined && !taken.settled && taken.place !== "gone" ? [taken.steerId] : []));
+    return { steered, steering };
   }
 
   /**
@@ -166,8 +186,10 @@ export class TurnAccounts {
     if (seq > 0 && (seq <= this.#through || this.#taken.some((taken) => taken.seq === seq))) return;
     const onGiven = options?.onGiven;
     if (landed !== "queued") onGiven?.();
-    if (seq === 0 && landed !== "queued") return;
+    const steerId = options?.steerId;
+    if (seq === 0 && landed !== "queued" && steerId === undefined) return;
     this.#taken.push({
+      ...(steerId === undefined ? {} : { steerId }),
       seq,
       inputId,
       queued: landed === "queued",
@@ -222,10 +244,8 @@ export class TurnAccounts {
     for (const taken of this.#taken) {
       const inTurn = taken.place === "turn" || (taken.inputId !== "" && inputIds?.includes(taken.inputId) === true);
       if (taken.settled || taken.place === "gone" || !inTurn) continue;
-      if (completed) {
-        this.#give(taken);
-        taken.settled = true;
-      } else {
+      if (completed) this.#settle(taken);
+      else {
         taken.place = "gone";
         taken.onGiven = undefined;
       }
@@ -237,10 +257,8 @@ export class TurnAccounts {
   resolveUnsure(as: "settled" | "next" | "gone"): void {
     for (const taken of this.#taken) {
       if (taken.settled || taken.place !== "unsure") continue;
-      if (as === "settled") {
-        this.#give(taken);
-        taken.settled = true;
-      } else if (as === "gone") {
+      if (as === "settled") this.#settle(taken);
+      else if (as === "gone") {
         taken.place = "gone";
         taken.onGiven = undefined;
       } else {
@@ -272,6 +290,12 @@ export class TurnAccounts {
       }
     }
     this.#advance();
+  }
+
+  #settle(taken: Taken): void {
+    this.#give(taken);
+    taken.settled = true;
+    if (taken.steerId !== undefined) this.#steered.push(taken.steerId);
   }
 
   #give(taken: Taken): void {

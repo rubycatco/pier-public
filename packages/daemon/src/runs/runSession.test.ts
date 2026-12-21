@@ -86,6 +86,8 @@ interface FakeSession {
   disposed: boolean;
   /** Decides what becomes of input handed over while the session is not idle. Absent: it joins the running turn. */
   onDeliverNow?: () => InputResult;
+  /** What was steered into a turn (T-1462); a steer joins a running turn and is refused otherwise. */
+  readonly steered: string[];
   emit(event: RuntimeEvent): void;
 }
 
@@ -98,8 +100,8 @@ const REFUSED: InputResult = { accepted: false, code: "runtime_refused", reason:
  */
 function fake(
   onPrompt: (session: FakeSession, sessions: FakeSession[]) => InputResult = () => ACCEPTED,
-  /** Some runtimes go on with a conversation under a new id. */
-  { newIdOnResume = false }: { readonly newIdOnResume?: boolean } = {},
+  /** Some runtimes go on with a conversation under a new id; some cannot steer. */
+  { newIdOnResume = false, steers = true }: { readonly newIdOnResume?: boolean; readonly steers?: boolean } = {},
 ) {
   const sessions: FakeSession[] = [];
   let failOpen: ((options: OpenSessionOptions) => Error | undefined) | undefined;
@@ -111,6 +113,7 @@ function fake(
         options,
         prompts: [],
         delivered: [],
+        steered: [],
         inputIds: [],
         state: "idle",
         tasks: 0,
@@ -133,6 +136,16 @@ function fake(
           session.inputIds.push(given?.inputId ?? "");
           return session.onDeliverNow?.() ?? { accepted: true, landed: "running_turn" };
         },
+        ...(steers
+          ? {
+              async steer(input: string, given?: { readonly inputId?: string }): Promise<InputResult> {
+                if (session.state !== "running") return { accepted: false, code: "no_active_turn", reason: "not_steerable: no active turn", reopenMayHelp: false };
+                session.steered.push(input);
+                session.inputIds.push(given?.inputId ?? "");
+                return { accepted: true, landed: "running_turn" };
+              },
+            }
+          : {}),
         state: () => session.state,
         lastActivityAt: () => 0,
         unfinishedTasks: () => session.tasks,
@@ -2806,5 +2819,131 @@ describe("concurrent cursor and cross-turn settlement invariants (T-1219, D-238)
     expect(through(second.events)).toEqual([1, 2]);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(second.session.busyWith).toBeUndefined();
+  });
+});
+
+/** What each turn's end said of steers: those it settles, and those it left for a turn the runtime began. */
+const steersOf = (events: readonly RunSessionEvent[]) =>
+  events.flatMap((event) => (event.kind === "turn_ended" ? [[event.steered ?? [], event.steering ?? []]] : []));
+
+/** A Run in a turn on delivery 7. */
+async function inTurnOnSeven(options: { readonly steers?: boolean } = {}) {
+  const runtime = fake(undefined, options);
+  const run = runSession(runtime.driver);
+  expect(await run.session.deliver({ text: "seven", urgent: true, deliverySeq: 7 })).toBe("started_turn");
+  return { ...run, runtime, running: runtime.sessions[0] as FakeSession };
+}
+
+describe("a steer (T-1462): only into the turn running now", () => {
+  const STEER = "5e000000-0000-4000-8000-0000000000aa";
+
+  it("goes into the running turn under its own id, and the end of that turn names it settled", async () => {
+    const { session, running, events, until } = await inTurnOnSeven();
+    expect(await session.steer("T-7 先别合", STEER)).toBe("steered");
+    expect(running.steered).toEqual(["T-7 先别合"]);
+    expect(running.inputIds.at(-1)).toBe(STEER);
+    rests(running, [running.inputIds[0] as string, STEER]);
+    await until("turn_ended");
+
+    expect(steersOf(events)).toEqual([[[STEER], []]]);
+    expect(through(events)).toEqual([7]);
+  });
+
+  it("reaches a session at rest not at all, and begins no turn there", async () => {
+    const { session, runtime, running, events, kinds, until } = await inTurnOnSeven();
+    runtime.endTurn(running);
+    await until("turn_ended");
+
+    expect(await session.steer("T-7 先别合", STEER)).toBe("refused");
+    expect(running.steered).toEqual([]);
+    expect(running.prompts).toHaveLength(1);
+    expect(running.delivered).toEqual([]);
+    expect(kinds).toEqual(["turn_began", "turn_ended"]);
+    expect(steersOf(events)).toEqual([[[], []]]);
+  });
+
+  it("is refused while the turn's end is held to see whether the runtime goes on", async () => {
+    const { session, running, kinds } = await inTurnOnSeven();
+    running.onDeliverNow = () => ({ accepted: true, landed: "running_turn" });
+    expect(await session.deliver({ text: "eight", urgent: true, deliverySeq: 8 })).toBe("added_to_turn");
+    rests(running);
+    expect(kinds).toEqual(["turn_began"]);
+
+    expect(await session.steer("T-7 先别合", STEER)).toBe("refused");
+    expect(running.steered).toEqual([]);
+  });
+
+  it("is refused while the runtime compacts, and is not kept to begin a turn after it", async () => {
+    const { session, running, kinds, until } = await inTurnOnSeven();
+    running.state = "compacting";
+    expect(await session.steer("T-7 先别合", STEER)).toBe("refused");
+    running.state = "idle";
+    running.emit({ kind: "compaction_ended" });
+    running.emit({ kind: "turn_ended", outcome: { kind: "completed" } });
+    await until("turn_ended");
+
+    expect(running.steered).toEqual([]);
+    expect(running.prompts).toHaveLength(1);
+    expect(kinds).toEqual(["turn_began", "turn_ended"]);
+  });
+
+  it("is refused by a runtime that cannot steer, which is given nothing, not even into its queue", async () => {
+    const { session, running } = await inTurnOnSeven({ steers: false });
+    expect(await session.steer("T-7 先别合", STEER)).toBe("refused");
+    expect(running.delivered).toEqual([]);
+    expect(running.prompts).toHaveLength(1);
+  });
+
+  it("is not named settled by a turn that failed", async () => {
+    const { session, running, events, until } = await inTurnOnSeven();
+    expect(await session.steer("T-7 先别合", STEER)).toBe("steered");
+    running.state = "idle";
+    running.emit({ kind: "turn_ended", outcome: { kind: "failed", failure: "unknown", reason: "no" } });
+    await until("turn_ended");
+
+    expect(steersOf(events)).toEqual([[[], []]]);
+  });
+
+  it("is named settled about a second after a turn that ended without naming it, when the runtime rested", async () => {
+    vi.useFakeTimers();
+    const { session, running, events, kinds } = await inTurnOnSeven();
+    expect(await session.steer("T-7 先别合", STEER)).toBe("steered");
+    rests(running);
+    await vi.advanceTimersByTimeAsync(WENT_ON_WITHIN_MS - 1);
+    expect(kinds).toEqual(["turn_began"]);
+    await vi.advanceTimersByTimeAsync(1);
+
+    expect(steersOf(events)).toEqual([[[STEER], []]]);
+  });
+
+  it("left by a turn that ended without naming it for a turn the runtime began at once, is that turn's to settle (T-1180)", async () => {
+    const { session, runtime, running, events, until } = await inTurnOnSeven();
+    expect(await session.steer("T-7 先别合", STEER)).toBe("steered");
+    rests(running);
+    goesOn(running);
+    await until("turn_ended");
+    expect(steersOf(events)).toEqual([[[], [STEER]]]);
+
+    runtime.endTurn(running);
+    await until("turn_ended", 2);
+    expect(steersOf(events)).toEqual([
+      [[], [STEER]],
+      [[STEER], []],
+    ]);
+  });
+
+  it("left for a turn the runtime began, fails the Run when the process ends before that turn does", async () => {
+    const { session, running, events, until } = await inTurnOnSeven();
+    expect(await session.steer("T-7 先别合", STEER)).toBe("steered");
+    rests(running);
+    goesOn(running);
+    running.emit({ kind: "exited", code: 143 });
+    await until("turn_ended", 2);
+
+    expect(ends(events)).toEqual(["completed", "runtime_exited"]);
+    expect(steersOf(events)).toEqual([
+      [[], [STEER]],
+      [[], []],
+    ]);
   });
 });

@@ -12,6 +12,8 @@ pier-server channel create design --private @ember                  # the owner 
 pier-server channel add design @scout
 ```
 
+**Computers** shows a device icon beside each name. The daemon identifies Mac mini and MacBook families from the brief macOS hardware report. On Linux it shows a cloud icon only when local hardware information identifies Google Compute Engine, Amazon EC2 or DigitalOcean. Other Linux computers share a Linux icon. Only the category leaves the computer. A computer that has never reported one gets a generic icon. Renaming a computer leaves its icon alone.
+
 Moving an agent to another machine: add the computer, then pick it under the agent's Edit on the Manage screen (or `pier-server runner create mini`, which prints a runner token for it, and `pier-server agent move scout --runner mini`). A move is refused while the agent is at work. Its messages, Tasks, Docs and memory are on the server and go with it; what stays behind is the old machine's: its runtime sessions (each conversation and Task starts a new one on the new machine), Task worktrees (`pier task workspace` again there), and `pier bg` processes.
 
 To compare computers, open **Token usage** and select **Computer**. Select a bar to see how many tokens each machine used that day. Switch to **Runtime** to compare Claude Code, Codex and your other runtimes across machines.

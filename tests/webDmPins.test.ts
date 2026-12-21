@@ -14,7 +14,7 @@
 import { expect } from "vitest";
 
 import { readStates } from "../packages/server/src/db/schema.ts";
-import { createActor, type TestActor } from "../packages/server/src/db/testing.ts";
+import { createActor, startRun, type TestActor } from "../packages/server/src/db/testing.ts";
 import { seedUnreadTasks } from "../packages/server/src/docs/testing.ts";
 import type { SendMessageResponse } from "../packages/shared/src/protocol/index.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
@@ -40,6 +40,54 @@ describeWeb("Personal sidebar DM and agent pins in WebKit", () => {
     colleague = seeded.c;
     quietAgent = seeded.a;
   }, 60_000);
+
+  it("keeps usage, pin and details aligned and operable in the agent header", async ({ web }) => {
+    const { api, browser, database, server, signIn, workspace } = web;
+    const handle = workspace.agent.handle;
+    const { message } = await api<SendMessageResponse>("POST", `/api/conversations/@${handle}/messages`, { content: "Check the layout." });
+    await database.db.transaction((tx) => startRun(tx, workspace, {
+      targetConversationId: message.conversation_id, status: "stopped", inputTokens: 7500, outputTokens: 1000,
+    }));
+
+    for (const width of [375, 1280]) {
+      const context = await browser.newContext({ viewport: { width, height: 812 }, isMobile: width === 375, hasTouch: width === 375 });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/dm/${handle}`);
+        const header = page.locator("main header");
+        const usage = header.getByRole("button", { name: /^Agents' usage here/ });
+        const pin = header.getByRole("button", { name: `Pin @${handle}`, exact: true });
+        const details = header.getByRole("button", { name: "Details", exact: true });
+        await usage.waitFor();
+        for (const button of [usage, pin, details]) {
+          expect(await button.evaluate((el) => ({
+            height: el.getBoundingClientRect().height,
+            border: el.ownerDocument.defaultView?.getComputedStyle(el).borderTopWidth,
+            icon: el.querySelector("svg")?.getBoundingClientRect().height,
+          }))).toEqual({ height: 28, border: "0px", icon: 16 });
+        }
+        await details.locator('[data-pier-icon="info"]').waitFor();
+        await usage.press("Enter");
+        const dialog = page.getByRole("dialog", { name: "Agents' usage here" });
+        await dialog.waitFor();
+        await page.keyboard.press("Escape");
+        await dialog.waitFor({ state: "hidden" });
+        await expect.poll(() => usage.evaluate((el) => el === el.ownerDocument.activeElement)).toBe(true);
+        await pin.press("Space");
+        const pinned = header.getByRole("button", { name: `Unpin @${handle}`, exact: true });
+        await pinned.locator('[data-pier-icon="pinned"]').waitFor();
+        await pinned.press("Space");
+        await pin.locator('[data-pier-icon="pin"]').waitFor();
+        await details.press("Enter");
+        await page.getByRole("tablist", { name: "Agent details sections" }).waitFor();
+        await page.keyboard.press("Escape");
+        await expect.poll(() => details.getAttribute("aria-pressed")).toBe("false");
+      } finally {
+        await context.close();
+      }
+    }
+  }, 45_000);
 
   it("pins agent and human DMs via desktop sidebar and shared mobile DM header, syncs live, and surfaces >200-cap unread DMs via inbox:updated", async ({ web }) => {
     const { api, browser, database, server, signIn, workspace } = web;

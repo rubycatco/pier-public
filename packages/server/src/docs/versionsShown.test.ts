@@ -64,9 +64,9 @@ async function deliver(): Promise<PendingDelivery> {
 const acknowledge = (pending: PendingDelivery, markRead = true) =>
   database.db.transaction((tx) => acknowledgeDeliveries(tx, workspace.agentId, { [workspace.channelId]: pending }, { markRead }));
 
-/** How many messages of the Doc's conversation the agent's inbox counts unread. */
+/** How many messages of the Doc's conversation the agent's inbox counts unread: all of it, as `pier inbox --all` lists (T-1262). */
 async function unread(): Promise<number> {
-  const inbox = await api.inbox(workspace.agent);
+  const inbox = await api.inbox(workspace.agent, "?all=true");
   expect(inbox.status).toBe(200);
   return inbox.body.entries.find((entry) => entry.conversation.target === doc.ref)?.unread ?? 0;
 }

@@ -26,7 +26,9 @@ describe("Board navigation", () => {
   it("counts the decisions it can show even when Activity has more Task mentions", () => {
     const view = createBoardViewStore();
     const inbox = { entries: [], board: { needs_me: 99, needs_me_capped: true, has_unread: true } };
-    expect(boardNavigation(view, [], inbox, false).action).toEqual({ kind: "none" });
+    expect(boardNavigation(view, [], inbox, false)).toMatchObject({ href: "#/board", action: { kind: "none" } });
+    expect(boardNavigation(view, undefined, undefined, false).href).toBe("#/board");
+    expect(boardNavigation(view, [task(1, { waiting_later_until: at })], inbox, false).href).toBe("#/board");
     expect(boardNavigation(view, [task(1)], inbox, true).action).toEqual({ kind: "count", count: 1, capped: false });
     const many = Array.from({ length: 100 }, (_, i) => task(i + 1));
     expect(boardNavigation(view, many, undefined, false).action).toEqual({ kind: "count", count: 99, capped: true });
@@ -35,6 +37,7 @@ describe("Board navigation", () => {
   it("keeps compatible filters and clears a view that would hide a decision only on a plain click", () => {
     const view = createBoardViewStore();
     const link = boardNavigation(view, [task(1), task(2, { assignee: "other", waiting_later_until: at })], undefined, false);
+    expect(link.href).toBe("#/board?view=decisions");
     view.update({ assignee: "@sam" });
     link.onClick(click);
     expect(view.get().assignee).toBe("@sam");
@@ -95,11 +98,10 @@ describe("Board decisions", () => {
     expect(all.map(({ key }) => key)).not.toContain("T-3:1");
   });
 
-  it("uses only the note, urgency and question texts for the opening source, even with many earlier options", () => {
+  it("uses only the note and question texts for the opening source, even with many earlier options", () => {
     const list = Array.from({ length: 15 }, (_, i) => `D-${i + 10}`).join(" ");
     const request = requestSources(task(1, {
-      waiting_note: "Read D-5.",
-      waiting_urgent: "The deadline is in #dev:22.",
+      waiting_note: "Read D-5. The deadline is in #dev:22.",
       waiting_questions: [
         {
           text: "See T-2. Which Doc?", detail: "T-1:8 has the pictures.", multi: true,

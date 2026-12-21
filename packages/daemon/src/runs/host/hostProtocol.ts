@@ -87,6 +87,8 @@ export type WireDelivery = Omit<Delivery, "onGiven">;
 export type DaemonCall =
   | { readonly kind: "start" }
   | { readonly kind: "deliver"; readonly delivery: WireDelivery; readonly shows: readonly DeliveredMessages[] }
+  /** Answered with a `SteerResult`; a process from before steers answers nothing, which counts as refused. */
+  | { readonly kind: "steer"; readonly text: string; readonly steerId: string }
   | { readonly kind: "stop"; readonly reason: StopReason }
   | { readonly kind: "side_question"; readonly question: string; readonly timeoutMs: number }
   /**

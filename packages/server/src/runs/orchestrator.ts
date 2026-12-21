@@ -36,16 +36,19 @@ import {
   type RunnerDrainingFrame,
   type RunnerDrainFrame,
   type RunnerPauseDto,
+  type RunnerResponse,
   type RunnerReadyFrame,
   type RunReceivedFrame,
   type RunStoppedFrame,
   type RunTurnEndFrame,
+  type RunSteerRefusedFrame,
   type RunTurnStartFrame,
   type ServerFrame,
   type WorkspaceSettledFrame,
   taskRef,
   FRESH_SESSION_FEATURE,
   MCP_ENTRY_FEATURE,
+  STEER_FEATURE,
   PANEL_RUN_FEATURE,
   TASK_REPO_LABEL,
   type RunDeliverFrame,
@@ -61,11 +64,11 @@ import { actors, conversations, messages, panelRuns, readStates, runners, runs, 
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
 import { composeDelivery, type Delivery } from "./composeDelivery.ts";
-import { slotCounter } from "./runnerConfig.ts";
+import { disabledRuntimesOf, slotCounter } from "./runnerConfig.ts";
 import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
 import { announceInterrupt, interruptForUpgrade, runnerNameOf, type Announced, type InterruptRefusal, type Interrupted, type PausedRunner } from "./upgradeInterrupt.ts";
-import { createWaitingWakesRegistry, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
+import { createWaitingWakesRegistry, detailOf, sourcesOf, waitingFor, waitsFor, type WaitCause, type WaitingWake, type WaitingWakesRegistry } from "./waitingWakes.ts";
 import { forgetSettled } from "../obligations/owed.ts";
 import { recallUnanswered } from "../obligations/recall.ts";
 import { switchFinisher } from "../obligations/switch.ts";
@@ -118,6 +121,7 @@ import {
   type Need,
 } from "./wake.ts";
 import { agentsWokenBy } from "./notWoken.ts";
+import { letSteerGo, steerNamed } from "./namedSteer.ts";
 import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import { callableConnections } from "../mcp/grants.ts";
 
@@ -183,6 +187,7 @@ type OrchestratorFrame =
   | RunReceivedFrame
   | RunTurnStartFrame
   | RunTurnEndFrame
+  | RunSteerRefusedFrame
   | RunStoppedFrame
   | WorkspaceSettledFrame;
 
@@ -212,6 +217,9 @@ export interface Orchestrator {
   changePauseInOrder<T>(work: () => Promise<{ readonly value: T; readonly pause?: PauseChange | undefined }>): Promise<T>;
   /** Whether the runner is given work now: its daemon is connected and ready, speaks a protocol of the server's, and is neither shutting down nor paused. */
   acceptsWork(runnerId: string): boolean;
+  /** Runtime changes commit between passes. Other dispatchers recheck the result immediately before sending. */
+  changeRuntimeInOrder(work: () => Promise<RunnerResponse>): Promise<RunnerResponse>;
+  runtimeEnabled(runnerId: string, runtime: string): boolean;
   /** While the runner is paused, which Runs its daemon last said keep it from coming to rest; undefined when it has not said. */
   drainOf(runnerId: string): RunnerDrain | undefined;
   /** For the upgrade that paused the runner: announces that its busy Task Runs are stopped after `minutes` (upgradeInterrupt.ts). */
@@ -271,59 +279,10 @@ type Served =
 
 const wait = (cause: WaitCause): Served => ({ kind: "wait", cause });
 
-/**
- * The messages a need answers: those that need the agent in its conversation and that its Run there was not given
- * yet (each conversation numbers its own messages, so only the Run's delivery there counts), and for a turn to be
- * done again, what the failed turn's Run was handed (`handed`, by Run). A reply carried to a Task comes with its event.
- */
-function sourcesOf(need: Need, run: LiveRun | undefined, handed: ReadonlyMap<string, readonly string[]> = new Map()): string[] {
-  const given = run?.targetConversationId === need.conversationId ? (run.pending[need.conversationId]?.delivered ?? 0) : 0;
-  const unread = need.causes.filter((cause) => cause.convSeq > given).flatMap(({ id, carries }) => (carries === undefined ? [id] : [id, carries]));
-  const failedRun = need.retry?.runId;
-  return failedRun === undefined ? unread : [...new Set([...(handed.get(failedRun) ?? []), ...unread])];
-}
-
 /** The messages a delivery answers: what caused it, and for a turn done again, what the failed turn was handed. */
 function answeredBy(need: Need, delivery: Delivery, handed: ReadonlyMap<string, readonly string[]>): string[] {
   const failedRun = need.retry?.runId;
   return [...new Set([...(failedRun === undefined ? [] : (handed.get(failedRun) ?? [])), ...delivery.causes])];
-}
-
-/** What a wait cause says besides its reason, for the record: `runner_id`, `runtime`, `until`, `run_id`. */
-function detailOf(cause: WaitCause): Record<string, unknown> {
-  const { reason: _reason, ...rest } = cause;
-  return Object.fromEntries(
-    Object.entries(rest).map(([key, value]) => [key.replaceAll(/[A-Z]/gu, (letter) => `_${letter.toLowerCase()}`), value instanceof Date ? value.toISOString() : value]),
-  );
-}
-
-/**
- * What waits, for the record: one entry per need, with the messages it waits with. A Run named in `detail.run_id`
- * is the one that holds the need up, and the record names it.
- */
-function waitsFor(
-  wanted: readonly Need[],
-  run: LiveRun | undefined,
-  handed: ReadonlyMap<string, readonly string[]>,
-  reason: string,
-  detail: Record<string, unknown> = {},
-): Wait[] {
-  return wanted.map((need) => ({
-    agentId: need.agentId,
-    conversationId: need.conversationId,
-    reason,
-    detail: need.retry === undefined ? detail : { ...detail, retry: need.retry.reason },
-    sources: sourcesOf(need, run, handed),
-    ...(typeof detail.run_id === "string" ? { runId: detail.run_id } : {}),
-  }));
-}
-
-/** What waits, one entry per conversation, each since its own oldest message. */
-function waitingFor(wanted: readonly Need[], cause: WaitCause): WaitingWake[] {
-  const byConversation = Map.groupBy(wanted, (need) => need.conversationId);
-  return [...byConversation.values()].flatMap(([need]) =>
-    need === undefined ? [] : [{ agentId: need.agentId, conversationId: need.conversationId, taskId: need.taskId, since: need.since, cause }],
-  );
 }
 
 /**
@@ -367,7 +326,7 @@ export function createOrchestrator({
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
   // `drain`: its daemon's last `runner:drain` for the pause it is under now, on this connection (T-737).
-  const readyRunners = new Map<string, { draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; mcpEntry: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined }>();
+  const readyRunners = new Map<string, { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; mcpEntry: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined }>();
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -432,7 +391,14 @@ export function createOrchestrator({
     if (runner === undefined || runner.draining || !runner.speaks || !runner.pauseKnown) return { reason: "runner_offline", runnerId };
     return runner.pause === undefined ? undefined : { reason: "runner_paused", runnerId, by: runner.pause.by };
   };
+  const runtimeEnabled = (runnerId: string, runtime: string): boolean => {
+    const runner = readyRunners.get(runnerId);
+    return runner?.pauseKnown === true && !runner.disabled.includes(runtime);
+  };
   const acceptsRuns = (runnerId: string): boolean => notTakingWork(runnerId) === undefined;
+  /** Whether a turn of `runtime` on the runner may be steered into (T-1462): as a notice may reach it, by a daemon that says `steer`. */
+  const steersInto = (runnerId: string, runtime: string | null): boolean =>
+    acceptsRuns(runnerId) && readyRunners.get(runnerId)?.steers === true && (runtime === null || runtimeEnabled(runnerId, runtime));
 
   // --- One pass ---
 
@@ -571,6 +537,10 @@ export function createOrchestrator({
     run: LiveRun | undefined,
     slots: ReturnType<typeof slotCounter>,
   ): Promise<Served> {
+    const computer = run?.runnerId ?? agent.defaultRunnerId;
+    if (computer !== null && agent.runtime !== null && readyRunners.get(computer)?.disabled.includes(agent.runtime)) {
+      return wait({ reason: "runtime_disabled", runnerId: computer, runtime: agent.runtime });
+    }
     const oldest = wanted[0] as Need;
     if (run === undefined) return startRun(agent, oldest, slots);
 
@@ -755,7 +725,7 @@ export function createOrchestrator({
     // A new session is shown how the Task or the Doc stands, as the first one of a Run is.
     const deliveryFor = (sessionStart?: SessionStart) =>
       composeDelivery(db, agent, conversationId, {
-        wakeDepthLimit: config.wakeDepthLimit, alreadyPending: run.pending[conversationId]?.delivered, firstOfRun: sessionStart !== undefined, sessionStart, retry: need.retry,
+        wakeDepthLimit: config.wakeDepthLimit, alreadyPending: run.pending[conversationId]?.delivered, firstOfRun: sessionStart !== undefined, sessionStart, retry: need.retry, namedPending: run.pending[conversationId]?.named?.map((message) => message.id),
       });
     let delivery = await deliveryFor();
     if (delivery === undefined) return;
@@ -1062,14 +1032,16 @@ export function createOrchestrator({
     // takes nothing, not even what is sent outside the queue.
     const freshSession = features?.includes(FRESH_SESSION_FEATURE) === true;
     const mcpEntry = features?.includes(MCP_ENTRY_FEATURE) === true;
-    const ready = { idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, mcpEntry, pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
+    const steers = features?.includes(STEER_FEATURE) === true;
+    const ready = { disabled: [] as readonly string[], idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, mcpEntry, steers, pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
     readyRunners.set(runnerId, ready);
     const [row] = await db
       .update(runners)
       .set({ lastSeenAt: config.now(), version, buildSha: buildSha ?? null, protocols: protocols === undefined ? null : [...protocols] })
       .where(eq(runners.id, runnerId))
-      .returning(pauseColumns);
+      .returning({ ...pauseColumns, config: runners.config });
     const pause = row === undefined ? undefined : pauseOf(row);
+    ready.disabled = disabledRuntimesOf(row?.config);
     ready.pause = pause;
     ready.pauseKnown = true;
 
@@ -1187,7 +1159,7 @@ export function createOrchestrator({
       const live = (ACTIVE_RUN_STATUSES as readonly string[]).includes(run.status);
       // Usage is real whatever became of the Run; a turn of its own is kept only while it is alive, so a runner
       // cannot keep adding turns to a Run long over.
-      await recordUsage(
+      const { repeated } = await recordUsage(
         tx,
         frame.run_id,
         { usage: frame.usage, byModel: frame.by_model, model: frame.model, turnSeq: live ? frame.turn_seq : undefined, endedAt: frame.ended_at },
@@ -1204,12 +1176,13 @@ export function createOrchestrator({
       if (ok) {
         // A delivery sent as the turn was ending reached the daemon after it: the turn was not given it,
         // and it began a turn of its own. Until that one ends the Run is at work, with the delivery still to settle.
-        const { given, toCome } =
-          frame.delivered_through === undefined ? { given: run.pending, toCome: {} } : splitPending(run.pending, frame.delivered_through);
+        // What steers listed counts once the end names them settled, and comes on while a turn the runtime began runs them (T-1462).
+        const { given, toCome, later } =
+          frame.delivered_through === undefined ? { given: run.pending, toCome: {}, later: {} } : splitPending(run.pending, frame.delivered_through, { ...frame, repeated });
         // Asked before they count as given: a report of the turn's end that the daemon repeats moves nothing.
         const advances = await advancesDeliveries(tx, run.agentId, given);
         facts.advances = advances;
-        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts, runId: frame.run_id, ending: { toCome, endedAt: frame.ended_at } });
+        await acknowledgeDeliveries(tx, run.agentId, given, { markRead: true, receipts, runId: frame.run_id, ending: { toCome: later, endedAt: frame.ended_at } });
         // What this turn was shown in full it has read, wherever the read cursor stands. Not what an earlier turn
         // that failed was shown: that turn's record went with its Run.
         await markReadMessages(tx, run.agentId, shownIn(given), receipts);
@@ -1370,6 +1343,7 @@ export function createOrchestrator({
    * stays unread, and what needs the agent is delivered in full by a later pass.
    */
   async function noticeAgentsAtWork(sent: MessageDto): Promise<void> {
+    await steerNamed({ db, send, steers: steersInto }, sent);
     const [message] = await db
       .select({ wakeDepth: messages.wakeDepth, senderKind: actors.kind, passed: isPassedToTask })
       .from(messages)
@@ -1393,7 +1367,7 @@ export function createOrchestrator({
     const notices: TraceEntry[] = [];
 
     for (const run of atWork) {
-      if (!acceptsRuns(run.runnerId)) continue;
+      if (!acceptsRuns(run.runnerId) || (run.runtime !== null && !runtimeEnabled(run.runnerId, run.runtime))) continue;
       // A notice can begin a turn when the daemon finds the runtime at rest; an account waiting for a limit begins none.
       if (run.runtime !== null && limited.has(credentialKeyOf(run.runnerId, run.runtime))) continue;
       // The same rule as for waking the agent, so a notice says "asks for you" exactly when the message would wake it.
@@ -1533,6 +1507,9 @@ export function createOrchestrator({
             await turnEnded(runnerId, frame);
             requestPassInBackground();
             break;
+          case "run:steer_refused":
+            await letSteerGo(db, runnerId, frame.run_id, frame.steer_id);
+            break;
           case "run:stopped":
             await runStopped(runnerId, frame);
             requestPassInBackground();
@@ -1574,6 +1551,15 @@ export function createOrchestrator({
       });
     },
 
+    changeRuntimeInOrder(work) {
+      return inOrder(async () => {
+        const result = await work();
+        const ready = readyRunners.get(result.runner.id);
+        if (ready) ready.disabled = result.runner.disabled_runtimes ?? [];
+        return result;
+      });
+    },
+    runtimeEnabled,
     acceptsWork: acceptsRuns,
     drainOf: (runnerId) => readyRunners.get(runnerId)?.drain,
     announceUpgradeInterrupt(runnerId, pauseId, minutes) {

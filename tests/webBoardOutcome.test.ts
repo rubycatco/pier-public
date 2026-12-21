@@ -60,6 +60,50 @@ describeWeb("The Board shows one Doc's work (T-593)", () => {
     }
   });
 
+  it("shows the full request on demand and opens the Task without choosing a reply on either screen", { timeout: 60_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { agent, owner } },
+  }) => {
+    const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "Export", content: "# Export" });
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Release export", assignee: agent.handle, labels: { outcome: doc.ref } });
+    const path = `/api/tasks/${task.ref}`;
+    await api("PATCH", path, { status: "in_progress" }, agent.token);
+    await api("PATCH", path, {
+      status: "waiting", waiting_on: "approval", waiting_for: owner.handle,
+      waiting_note: "Ship the new format?\n\nThis changes every report.",
+      waiting_options: [{ text: "Ship", decision: "approved" }, { text: "Hold", decision: "declined" }],
+    }, agent.token);
+    const { task: question } = await api<TaskResponse>("POST", "/api/tasks", { title: "Schedule export", assignee: agent.handle, labels: { outcome: doc.ref } });
+    await api("PATCH", `/api/tasks/${question.ref}`, { status: "in_progress" }, agent.token);
+    await api("PATCH", `/api/tasks/${question.ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle,
+      waiting_note: "When should we start?\n\nThe last report is due on Friday.",
+    }, agent.token);
+    for (const width of [1280, 375]) {
+      const context = await browser.newContext({ viewport: { width, height: 812 }, serviceWorkers: "block" });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/#/board?outcome=${doc.ref}`);
+        const requests = page.locator('[data-desk-section="requests"]');
+        const open = requests.locator(`[data-task-card="${task.ref}"]`);
+        await open.waitFor();
+        await requests.locator(`[data-task-card="${question.ref}"]`).waitFor();
+        expect(await requests.innerText()).toContain("This changes every report.");
+        expect(await requests.innerText()).not.toContain("The last report is due on Friday.");
+        expect(await requests.getByRole("button").allInnerTexts()).toEqual(["Full request"]);
+        await requests.getByRole("button", { name: "Full request" }).click();
+        await requests.getByText("The last report is due on Friday.").waitFor();
+        await requests.getByRole("button", { name: "Show less" }).click();
+        await open.click();
+        await page.getByRole("button", { name: "Approve: Ship" }).waitFor();
+        expect(await page.getByRole("button", { name: "Decline: Hold" }).isVisible()).toBe(true);
+        expect((await api<TaskResponse>("GET", path)).task.status).toBe("waiting");
+      } finally {
+        await context.close();
+      }
+    }
+  });
+
   it("tries the Doc's own Tasks again after they fail to load", { timeout: 60_000 }, async ({ web: { api, browser, server, signIn, workspace } }) => {
     const { doc } = await api<DocResponse>("POST", "/api/docs", { title: "The retry route", content: "# The retry route\n" });
     const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Part of it", assignee: workspace.agent.handle, labels: { outcome: doc.ref } });

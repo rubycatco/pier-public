@@ -77,21 +77,30 @@ export function isNewsOfTaskSql(actor: Pick<Actor, "kind">): SQL {
  * - In a thread, for a person, only the Task reports that still tell something (`isNewsOfTaskSql`).
  */
 export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL {
-  const docPage =
-    actor.kind === "human"
-      ? { match: sql`(${isDocVersionOrStatusEventSql(docs.id)} OR ${messages.metadata} ? 'doc_review')`, seen: docPageSeenSeqSql }
-      : { match: isDocVersionOrStatusEventSql(docs.id), seen: versionsShownSeqSql };
   return sql`${messages.conversationId} = ${conversations.id}
-    AND (CASE
-      WHEN ${conversations.kind} = 'doc' AND ${docPage.match}
-        THEN ${messages.convSeq} > ${docPage.seen}
-      ELSE ${messages.convSeq} > ${convLastReadSql}
-    END)
+    AND ${pastCursorSql(actor)}
     AND (${conversations.kind} <> 'doc' OR coalesce(${readStates.following}, false) OR (${readStates.pinnedAt} IS NOT NULL AND ${messages.createdAt} > ${readStates.pinnedAt}))
     AND ${isNewsWhereFollowedSql(actor.id)}
     AND ${messages.countsUnread}
     AND ${notWrittenBy(actor.id)}
     AND ${isNewsOfTaskSql(actor)}`;
+}
+
+/**
+ * True for a message past the actor's cursor for it: for a Doc's versions and status, and a person's Doc reviews, the
+ * Doc page's or Discussion's, whichever is further; for anything else, the conversation's (`isInboxMessageUnreadSql`).
+ * Same scope. A person's row for a message no longer past it is settled as read (obligations/peopleShadow.ts, T-1254).
+ */
+export function pastCursorSql(actor: Pick<Actor, "kind">): SQL {
+  const docPage =
+    actor.kind === "human"
+      ? { match: sql`(${isDocVersionOrStatusEventSql(docs.id)} OR ${messages.metadata} ? 'doc_review')`, seen: docPageSeenSeqSql }
+      : { match: isDocVersionOrStatusEventSql(docs.id), seen: versionsShownSeqSql };
+  return sql`(CASE
+      WHEN ${conversations.kind} = 'doc' AND ${docPage.match}
+        THEN ${messages.convSeq} > ${docPage.seen}
+      ELSE ${messages.convSeq} > ${convLastReadSql}
+    END)`;
 }
 
 /** What stays unread until the person opens Discussion, even after they see all the text and comments. */
@@ -184,6 +193,17 @@ export function needsMeMessageSql(actor: Pick<Actor, "id" | "kind">): SQL {
       ELSE ${mentioned}
     END AND NOT ${isRequestFor(actor.id)})`;
 }
+
+/**
+ * What of `needsMeMessageSql` is decided where and when it is read, not by who the message calls on (T-1254): in a Doc's
+ * conversation, that they follow it; in a Task's workroom, that they follow it and the Task is open. A person's open row
+ * of a message that needs them (obligations/owedBy.ts) needs them while this holds and the message is unread. Same scope.
+ */
+export const needsMeWhereSql: SQL = sql`(CASE ${conversations.kind}
+    WHEN 'doc' THEN coalesce(${readStates.following}, false)
+    WHEN 'task' THEN coalesce(${readStates.following}, false) AND NOT ${isClosedTaskWorkroomSql}
+    ELSE true
+  END)`;
 
 /** How many characters of the needing message `needingMessageSql` returns, before the inbox shortens it to a line. */
 const NEEDING_MESSAGE_CHARS = 400;

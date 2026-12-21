@@ -42,7 +42,7 @@ import {
   type RuntimeSession,
   type TurnOutcome,
 } from "../runtime/runtimeSession.ts";
-import type { Delivery, DeliveryResult, McpCallable, RunSessionOptions } from "./runSessionTypes.ts";
+import type { Delivery, DeliveryResult, McpCallable, RunSessionOptions, SteerResult } from "./runSessionTypes.ts";
 import { placeHandOverStep, runtimeWentOn, TurnAccounts, type HandOverStep, type ReportedStep } from "./turnAccounts.ts";
 
 interface OpenSession {
@@ -182,6 +182,28 @@ export class RunSession {
   }
 
   /**
+   * Hands `text` into the turn running now, and nowhere else (T-1462): refused when no turn runs, while the runtime
+   * compacts, in a session from before a sign-in switch, or when the runtime cannot steer. It never begins a turn nor
+   * waits for one. The end of the turn that runs it names it as settled, or as left for a turn the runtime began itself.
+   */
+  steer(text: string, steerId: string): Promise<SteerResult> {
+    return this.#inOrder(async () => {
+      if (this.#closed) return "closed";
+      const open = this.#open;
+      const steer = open?.session.steer?.bind(open.session);
+      // Read and handed over with nothing awaited between, so that the turn cannot end in between as far as Pier knows.
+      if (open === null || open.exited || steer === undefined || this.#endHeld !== undefined || this.#onEarlierLogin(open)) return "refused";
+      if (open.session.state() !== "running") return "refused";
+      try {
+        const result = await this.#handOver({ text, urgent: true }, { open, toIdleSession: false, steerId }, (given) => steer(text, given));
+        return result.accepted ? "steered" : "refused";
+      } catch {
+        return "refused";
+      }
+    });
+  }
+
+  /**
    * Why the session is not quiet now, or undefined when it is: no turn running, no input on its way to the runtime
    * or waiting for its next turn, and no task the runtime runs on its own. The idle limit ends a session by this
    * rule, and a machine that drains for a new version waits for it.
@@ -293,10 +315,10 @@ export class RunSession {
    */
   async #handOver(
     { deliverySeq = 0, onGiven }: Delivery,
-    { open, toIdleSession }: { readonly open: OpenSession; readonly toIdleSession: boolean },
+    { open, toIdleSession, steerId }: { readonly open: OpenSession; readonly toIdleSession: boolean; readonly steerId?: string },
     give: (options: InputOptions) => Promise<InputResult>,
   ): Promise<InputResult> {
-    const inputId = randomUUID();
+    const inputId = steerId ?? randomUUID();
     this.#handingOver = true;
     let result: InputResult | undefined;
     try {
@@ -307,7 +329,7 @@ export class RunSession {
       const reported = this.#reportedDuringHandOver.splice(0);
       const stillRunning = !open.exited && open.session.state() !== "idle";
       const took = result?.accepted === true
-        ? ({ kind: "took" as const, open, seq: deliverySeq, inputId, landed: result.landed, adapterQueued: result.adapterQueued === true, ...(onGiven === undefined ? {} : { onGiven }) })
+        ? ({ kind: "took" as const, open, seq: deliverySeq, inputId, landed: result.landed, adapterQueued: result.adapterQueued === true, ...(onGiven === undefined ? {} : { onGiven }), ...(steerId === undefined ? {} : { steerId }) })
         : undefined;
       this.#takeUp(took === undefined ? reported : placeHandOverStep(reported, { toIdleSession, stillRunning }, took));
       const lastTurn = reported.findLast((each) => each.kind === "ended" || each.kind === "began");
@@ -325,7 +347,7 @@ export class RunSession {
       else if (each.kind === "dropped") this.#inputDropped(each);
       else if (each.kind === "exited") this.#exited(each.open);
       else if (each.kind === "took") {
-        this.#accounts.took(each.seq, each.inputId, each.landed, { adapterQueued: each.adapterQueued, ...(each.onGiven === undefined ? {} : { onGiven: each.onGiven }) });
+        this.#accounts.took(each.seq, each.inputId, each.landed, { adapterQueued: each.adapterQueued, ...(each.onGiven === undefined ? {} : { onGiven: each.onGiven }), steerId: each.steerId });
         if (each.landed === "new_turn") this.#began(each.open, [each.inputId]);
       } else this.#turnEnded(each, runtimeWentOn(steps, index + 1));
     }
@@ -691,6 +713,7 @@ export class RunSession {
   }
 
   #emitTurnEnded(open: OpenSession, outcome: TurnOutcome, endedAt: number, turnSeq?: number): void {
+    const { steered, steering } = this.#accounts.takeSteers();
     this.#options.onEvent({
       kind: "turn_ended",
       outcome,
@@ -701,6 +724,8 @@ export class RunSession {
       contextTokens: open.session.contextTokens?.() ?? null,
       endedAt,
       ...(this.#onEarlierLogin(open) ? { accountSwitched: true as const } : {}),
+      ...(steered.length === 0 ? {} : { steered }),
+      ...(steering.length === 0 ? {} : { steering }),
     });
   }
 

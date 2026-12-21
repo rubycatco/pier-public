@@ -89,6 +89,9 @@ export type RunSessionEvent =
       readonly endedAt: number;
       /** The session was opened on a sign-in the machine has since switched from: the turn was on that account. */
       readonly accountSwitched?: true;
+      /** The steers (`RunSession.steer`) this end settles, and those left for a turn the runtime began after it. */
+      readonly steered?: readonly string[];
+      readonly steering?: readonly string[];
     }
   /**
    * A turn began: with input from the server or the daemon, or the runtime went straight on with what it had queued,
@@ -149,3 +152,6 @@ export type DeliveryResult =
   /** The runtime refused the text. For a new turn, `start_failed` was reported. */
   | "refused"
   | "closed";
+
+/** What became of a steer: it went into the running turn, reached no turn (`refused`), or the session is closed. */
+export type SteerResult = "steered" | "refused" | "closed";

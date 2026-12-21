@@ -106,7 +106,7 @@ export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: 
             <span className={view === undefined ? "min-w-0 max-w-36 truncate max-md:sr-only" : "sr-only"}>{contributorsLabel.text}</span>
           </div>
         )}
-        <ReferencesChip refText={info.ref} compact />
+        <ReferencesChip refText={info.ref} variant="compact" />
       </div>
     </div>
   );

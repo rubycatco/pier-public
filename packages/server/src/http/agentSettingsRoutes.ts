@@ -51,8 +51,8 @@ export function serveAgentSettings(
       return [...moved, ...switched];
     });
     for (const run of ended) onRunEnded?.(run);
-    // Every open page: the sidebar, mention list and agent pages go by handle.
-    if (to !== undefined || description !== undefined || avatar_seed !== undefined) onActorsChanged?.();
+    // Open conversations and sidebars show the current profile, including the runtime on agent portraits.
+    if (to !== undefined || description !== undefined || avatar_seed !== undefined || runtime !== undefined) onActorsChanged?.();
     return c.json(await listManagedAgents(db, c.var.actor));
   });
   app.put("/api/agents/:handle/description", async (c) => {

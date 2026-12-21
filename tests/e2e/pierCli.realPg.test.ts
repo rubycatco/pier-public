@@ -475,7 +475,8 @@ describe("pier, used by an agent inside a Run", () => {
     // Options and words a command takes none of are refused, not ignored.
     const usage = "Run `pier --help` for usage.\n";
     expect(await asOwner(["doc", "list", "drafts", "notes"])).toMatchObject({ code: 2, stdout: "" });
-    expect(await asAgent(["inbox", "--unread"])).toMatchObject({ code: 2, stderr: `pier: pier inbox takes no arguments, not "--unread".\n${usage}` });
+    expect(await asAgent(["inbox", "now"])).toMatchObject({ code: 2, stderr: `pier: pier inbox takes no arguments, not "now".\n${usage}` });
+    expect(await asAgent(["inbox", "--unread"])).toMatchObject({ code: 2, stdout: "" });
     expect(await asAgent(["actors", "--json-ish"])).toMatchObject({ code: 2 });
     expect(await asOwner(["task", "show", task, "now"])).toMatchObject({
       code: 2,

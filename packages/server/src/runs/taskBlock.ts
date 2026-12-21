@@ -101,7 +101,6 @@ export async function composeTaskBlock(
     // Questions asked at once (T-473): written by whoever asked, so quoted like the note.
     const questions = task.waiting_questions ?? [];
     if (questions.length > 0) lines.push("Questions asked with it:", quoted(waitingQuestionLines(questions).join("\n")));
-    if (task.waiting_urgent != null) lines.push("Asked as urgent:", quoted(task.waiting_urgent));
     // Put off by the person asked (T-687): they know of it, and it comes back to them then.
     if (task.waiting_later_until != null && task.waiting_for !== null) {
       lines.push(`@${task.waiting_for} chose Later: it comes back to them around ${formatMinute(task.waiting_later_until)}. Asking anew before then brings it back at once; do so only for something new.`);

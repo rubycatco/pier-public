@@ -21,7 +21,7 @@ import { INTERRUPT_AFTER_LIMITS } from "../runs/upgradeInterrupt.ts";
 import { noteCaller, noteErrorCode } from "../slowOperations.ts";
 
 /** The orchestrator's part in pausing: it applies a pause between the frames it sends. */
-export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "acceptsWork" | "defaultIdleStopMinutes" | "drainOf" | "announceUpgradeInterrupt" | "interruptForUpgrade">;
+export type RunnerPauses = Pick<Orchestrator, "pauseRunner" | "resumeRunner" | "changePauseInOrder" | "changeRuntimeInOrder" | "acceptsWork" | "defaultIdleStopMinutes" | "drainOf" | "announceUpgradeInterrupt" | "interruptForUpgrade">;
 
 export interface RunnerControlOptions {
   readonly db: DbPool;

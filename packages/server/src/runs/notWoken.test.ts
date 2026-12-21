@@ -117,8 +117,10 @@ describe("a message at the limit on agents waking agents", () => {
         `and ${CHAT_HELD}. A person's message starts the count over.`,
     ]);
     expect(startsFor(other)).toEqual([]);
-    // The message is the other agent's unread, and the owner's. The line about it is nobody's.
-    expect((await api.inbox(other)).body.entries).toMatchObject([{ unread: 1, mentioned: true }]);
+    // The message is the other agent's unread, and the owner's. The line about it is nobody's. Since nothing wakes
+    // the agent for it, its own inbox leaves it out, and only all=true lists it (T-1262).
+    expect((await api.inbox(other, "?all=true")).body.entries).toMatchObject([{ unread: 1, mentioned: true }]);
+    expect((await api.inbox(other)).body.entries).toEqual([]);
     expect((await api.inbox(workspace.owner)).body.entries).toMatchObject([{ unread: 1 }]);
   });
 

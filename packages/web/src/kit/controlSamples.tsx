@@ -17,6 +17,7 @@ import {
   Icon,
   ICON_BUTTON,
   ICON_BUTTON_SM,
+  ICON_LABEL_BUTTON,
   ICON_TOGGLE_BUTTON,
   INLINE_QUIET_BUTTON,
   LINK,
@@ -129,44 +130,50 @@ function ChosenOptionSample({ multi }: { readonly multi: boolean }) {
 const USAGE_LABEL = "Agents' usage here: 6 runs, 1.2M tokens. Open the details.";
 
 /**
- * The two count buttons of a pane's header (References.tsx, ConversationUsage.tsx), each opening its dialog. Closing it
- * gives the focus back to the button pressed, also when a click did not focus it (WebKit).
+ * A count alone or beside icon buttons. Closing its dialog gives focus back to the opener, even when the
+ * click did not focus it (WebKit).
  */
-function CountButtonSample() {
+function CountButtonSample({ toolbar = false }: { readonly toolbar?: boolean }) {
   const [open, setOpen] = useState(false);
-  const [kind, setKind] = useState<"refs" | "usage">("refs");
   const openerRef = useRef<HTMLButtonElement | null>(null);
-  const openFrom = (next: "refs" | "usage") => (event: MouseEvent<HTMLButtonElement>) => {
+  const openFrom = (event: MouseEvent<HTMLButtonElement>) => {
     openerRef.current = event.currentTarget;
-    setKind(next);
     setOpen(true);
   };
   return (
     <>
-      <Tip label="Mentioned in 3 places">
-        <button type="button" aria-haspopup="dialog" aria-label="Mentioned in 3 places" onClick={openFrom("refs")} className={COUNT_BUTTON}>
-          <Icon name="backlink" className="size-3.5" />
-          <span>3</span>
-        </button>
-      </Tip>
-      <Tip label={USAGE_LABEL}>
-        <button type="button" aria-haspopup="dialog" aria-label={USAGE_LABEL} onClick={openFrom("usage")} className={COUNT_BUTTON}>
-          <Icon name="runs" className="size-3.5" />
-          <span className="whitespace-nowrap">
-            $1.24
-            <span className="max-sm:hidden"> · 6 runs</span>
-          </span>
-        </button>
-      </Tip>
-      <button type="button" aria-haspopup="dialog" onClick={openFrom("refs")} className={COUNT_BUTTON}>
-        <Icon name="backlink" className="size-3.5" />
-        <span>Mentioned in 3 places</span>
-      </button>
+      {toolbar ? (
+        <>
+          <Tip label={USAGE_LABEL}>
+            <button type="button" aria-haspopup="dialog" aria-label={USAGE_LABEL} onClick={openFrom} className={ICON_LABEL_BUTTON}>
+              <Icon name="runs" />
+              <span className="whitespace-nowrap">
+                $1.24
+                <span className="max-sm:hidden"> · 6 runs</span>
+              </span>
+            </button>
+          </Tip>
+          <IconToggleSample />
+        </>
+      ) : (
+        <>
+          <Tip label="Mentioned in 3 places">
+            <button type="button" aria-haspopup="dialog" aria-label="Mentioned in 3 places" onClick={openFrom} className={COUNT_BUTTON}>
+              <Icon name="backlink" className="size-3.5" />
+              <span>3</span>
+            </button>
+          </Tip>
+          <button type="button" aria-haspopup="dialog" onClick={openFrom} className={COUNT_BUTTON}>
+            <Icon name="backlink" className="size-3.5" />
+            <span>Mentioned in 3 places</span>
+          </button>
+        </>
+      )}
       <ModalDialog
         open={open}
         onClose={() => setOpen(false)}
         finalFocus={() => (openerRef.current?.isConnected === true ? openerRef.current : true)}
-        title={kind === "usage" ? "Agents' usage here" : "Mentioned in"}
+        title={toolbar ? "Agents' usage here" : "Mentioned in"}
         subtitle="Closing returns the focus to the button that opened it."
       >
         <p className="px-4 py-3 text-sm">The page reads its own figures; the button only shows them.</p>
@@ -529,6 +536,13 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         ),
       },
       {
+        name: "ICON_LABEL_BUTTON",
+        from: "ui/bits.tsx",
+        use: "Show a short label or count next to an icon in a row of icon buttons. Keep the icon at its default size.",
+        code: `<Tip label={label}>\n  <button type="button" aria-haspopup="dialog" aria-label={label} className={ICON_LABEL_BUTTON}>\n    <Icon name="runs" />\n    <span>{amount}</span>\n  </button>\n</Tip>`,
+        sample: <CountButtonSample toolbar />,
+      },
+      {
         name: "ICON_TOGGLE_BUTTON",
         from: "ui/bits.tsx",
         use: "Show whether an icon button is on with aria-pressed. Give it an accessible name and a Tip.",
@@ -567,7 +581,7 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       {
         name: "COUNT_BUTTON",
         from: "ui/bits.tsx",
-        use: "An icon and a short figure, a count or an amount, that opens its details, as in a pane's header. The page reads the figure and decides when to show it; when only the figure shows, give an aria-label and a Tip.",
+        use: "A standalone count that opens its details. Give a bare count an aria-label and a Tip.",
         code: `<Tip label={label}>\n  <button type="button" aria-haspopup="dialog" aria-label={label} className={COUNT_BUTTON}>\n    <Icon name="backlink" className="size-3.5" />\n    <span>{total}</span>\n  </button>\n</Tip>`,
         sample: <CountButtonSample />,
       },
