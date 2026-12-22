@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { TaskDto, TaskMergedPrDto } from "@pier/shared/protocol";
 
-import { describeTaskMergedPrs, mergedPrName, mergedPrsChip, summarizeUndeployedPrs } from "./mergedPrs.ts";
+import { describeTaskMergedPrs, mergedPrName, mergedPrsChip, releaseLabel, summarizeUndeployedPrs } from "./mergedPrs.ts";
 
 const pr = (
   number: number,
@@ -173,5 +173,21 @@ describe("a done Task's merged pull requests", () => {
       sidebarNote: "2+ Task PRs not live yet",
       sentence: "At least 2 merged Task pull requests are not live yet.",
     });
+  });
+});
+
+describe("release labels", () => {
+  it("only calls the whole Task live when the build lists every recorded PR", () => {
+    const [merged, live, absent] = [pr(1), pr(1, { deployed: true }), pr(2, { deployed: false })];
+    const label = (...prs: TaskMergedPrDto[]) => releaseLabel(doneTask(41, prs));
+    expect(releaseLabel(undefined)).toBeUndefined();
+    expect(label()).toBeUndefined();
+    expect(label(merged)).toBeUndefined();
+    expect(label(live, merged)).toBeUndefined();
+    expect(label(live)).toBe("Live");
+    expect(label(absent)).toBe("Not live yet");
+    expect(label(absent, live)).toBe("1 PR not live yet");
+    expect(label(absent, merged)).toBe("1 PR not live yet");
+    expect(releaseLabel(doneTask(41, [live], "todo"))).toBeUndefined();
   });
 });

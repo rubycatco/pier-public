@@ -2,9 +2,8 @@
  * Where the page keeps the timelines of open conversations (the query cache,
  * under `["timeline", target]`), and how they follow what happens on the server.
  *
- * A timeline is fetched once, as the newest page, and then only grows: later
- * messages are fetched by `after=<last seq held>` whenever the server says the
- * conversation changed or the event socket (re)connects.
+ * Timelines grow from their newest page. A deletion replaces the message at
+ * an existing sequence. On reconnect, check for missed replacements too.
  */
 
 import type { QueryClient } from "@tanstack/react-query";
@@ -15,8 +14,9 @@ import { ApiError, type Api, type PageQuery } from "../api/client.ts";
 import { threadOf } from "../routes.ts";
 import { docQueriesStaleAfter } from "../sync/docQueries.ts";
 import type { ChangeEvent } from "../sync/eventSocket.ts";
-import { LIVE_RUNS, queryPrefix, queryRefresherOf, refreshActorQueries, type QueryRefresher } from "../sync/queryRefresh.ts";
+import { ALL_BUT_TIMELINES, LIVE_RUNS, mobilePreviewQuery, queryPrefix, queryRefresherOf, refreshActorQueries, type QueryRefresher } from "../sync/queryRefresh.ts";
 import { parseJoinEvent } from "./activity.ts";
+import { readPage, recordDeletedThread, syncDeletedThread } from "./threadDeletion.ts";
 import { unansweredBroadcast } from "./receipts.ts";
 import { previewFollows, SEND_PREVIEW } from "./sendPreviewQuery.ts";
 
@@ -38,6 +38,8 @@ import {
 export const PAGE_SIZE = 50;
 /** Further behind than this many pages, the timeline starts over from the newest page. */
 const MAX_CATCH_UP_PAGES = 10;
+/** Largest peek accepted by the messages endpoint. */
+const RECHECK_LIMIT = 200;
 
 export const timelineKey = (target: string) => ["timeline", target] as const;
 const isTimelineKey = (key: readonly unknown[]): key is ReturnType<typeof timelineKey> =>
@@ -83,10 +85,10 @@ export async function openThreadRoot(
 /** Every conversation can have pictures. Older servers reject the preview flag, so retry the same bounds without it. */
 async function timelinePage(api: Api, target: string, page: PageQuery = { limit: PAGE_SIZE }) {
   try {
-    return await api.messages(target, { ...page, includePreviews: true });
+    return await readPage(api, target, { ...page, includePreviews: true });
   } catch (error) {
     if (!(error instanceof ApiError && error.status === 400 && error.code === "INVALID_REQUEST")) throw error;
-    return api.messages(target, page);
+    return readPage(api, target, page);
   }
 }
 
@@ -163,7 +165,7 @@ function initializeTimeline(api: Api, queries: QueryClient, target: string): Pro
 }
 
 /** Fetches what was stored after the end of an open timeline and adds it. */
-export async function catchUp(api: Api, queries: QueryClient, target: string): Promise<void> {
+export async function catchUp(api: Api, queries: QueryClient, target: string, recheck = false): Promise<void> {
   const key = timelineKey(target);
   const held = queries.getQueryData<Timeline>(key);
   if (held === undefined) return;
@@ -171,7 +173,7 @@ export async function catchUp(api: Api, queries: QueryClient, target: string): P
     const existing = openingTimelines.get(queries)?.get(target);
     if (existing !== undefined) {
       await existing.catch(() => undefined);
-      return catchUp(api, queries, target);
+      return catchUp(api, queries, target, recheck);
     }
     await initializeTimeline(api, queries, target);
     return;
@@ -182,17 +184,35 @@ export async function catchUp(api: Api, queries: QueryClient, target: string): P
   const fetchTarget = held.conversation.id;
   // Receipts that change while a page is on its way are not on the messages it brings: those come as they were.
   const receiptsBefore = receiptsAsked(queries, target);
-  let after = lastSeq(held);
+  // A thread may have been both created and deleted while disconnected, even under a message with no replies.
+  // Include up to 150 held messages in the usual catch-up (the API takes 200). Check older loaded pages in
+  // sequential batches of 200, stopping if the user leaves. Only deletion events can replace held messages.
+  const parent = ["channel", "private", "dm"].includes(held.conversation.kind);
+  const overlap = recheck && parent ? Math.min(held.messages.length, RECHECK_LIMIT - PAGE_SIZE) : 0;
+  const checkDeleted = (each: MessageDto) => {
+    if (each.thread_deleted && !held.messages[each.conv_seq - firstSeq(held)]?.thread_deleted) recordDeletedThread(api, queries, each);
+  };
+  let after = lastSeq(held) - overlap;
+  if (overlap > 0) {
+    for (let before = after + 1; before > firstSeq(held); before -= RECHECK_LIMIT) {
+      if (queries.getQueryData<Timeline>(key)?.conversation?.id !== fetchTarget) return;
+      const page = await api.messages(fetchTarget, { before, limit: Math.min(RECHECK_LIMIT, before - firstSeq(held)) });
+      for (const each of page.messages) checkDeleted(each);
+    }
+  }
   for (let pages = 0; pages < MAX_CATCH_UP_PAGES; pages += 1) {
-    const { conversation, messages } = await api.messages(fetchTarget, { after, limit: PAGE_SIZE });
+    const limit = pages === 0 ? PAGE_SIZE + overlap : PAGE_SIZE;
+    const { conversation, messages } = await readPage(api, fetchTarget, { after, limit });
     queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withLater(now, messages, conversation)));
     for (const each of messages) {
       if (each.kind !== "event") continue;
+      checkDeleted(each);
+      if (each.conv_seq <= lastSeq(held)) continue;
       const join = parseJoinEvent(each.content);
       if (join !== undefined) invalidateChannelMembership(queries, join.channel);
     }
     const last = messages.at(-1);
-    if (last === undefined || messages.length < PAGE_SIZE) {
+    if (last === undefined || messages.length < limit) {
       if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
       return;
     }
@@ -309,6 +329,14 @@ export async function loadEarlier(api: Api, queries: QueryClient, target: string
   const page = await timelinePage(api, fetchTarget, { before: firstSeq(held), limit: PAGE_SIZE });
   queries.setQueryData<Timeline>(key, (now) => (now === undefined ? now : withEarlier(now, page)));
   if (receiptsAsked(queries, target) !== receiptsBefore) await refreshReceipts(api, queries, target);
+}
+
+/** A deleted thread link has already fetched its root. Keep it accessible even beyond the normal jump limit. */
+export function distantDeletedRoot(queries: QueryClient, target: string, seq: number): MessageDto | undefined {
+  const held = queries.getQueryData<Timeline>(timelineKey(target));
+  if (!held?.conversation || firstSeq(held) - seq <= PAGE_SIZE * MAX_CATCH_UP_PAGES) return undefined;
+  const root = queries.getQueryData<MessageDto>(threadRootKey(held.conversation.id, seq));
+  return root?.thread_deleted ? root : undefined;
 }
 
 /**
@@ -428,31 +456,44 @@ export async function catchUpLookedOn(api: Api, queries: QueryClient): Promise<v
   ]);
 }
 
+/**
+ * A conversation opened while the server was away holds only that error, and would show it until opened again
+ * (T-850): open the ones on screen now. One that is still opening is left to that request.
+ */
+export function reopenFailedTimelines(queries: QueryClient): Promise<void> {
+  return queries.refetchQueries(
+    {
+      type: "active",
+      predicate: (query) =>
+        isTimelineKey(query.queryKey) &&
+        query.state.data === undefined &&
+        query.state.status === "error" &&
+        query.state.fetchStatus === "idle",
+    },
+    { cancelRefetch: false },
+  );
+}
+
 /** The event socket (re)connected: anything may have changed while nobody was listening. */
 export async function refreshEverything(
   api: Api,
   queries: QueryClient,
   refresher: QueryRefresher = queryRefresherOf(queries),
+  reconnected = true,
 ): Promise<void> {
   await Promise.all([
-    refresher.refresh({ predicate: (query) => query.queryKey[0] !== "timeline" }),
-    // A conversation opened while the server was away holds only that error, and would show it until opened again
-    // (T-850): open the ones on screen now. One that is still opening is left to that request.
-    queries.refetchQueries(
-      {
-        type: "active",
-        predicate: (query) =>
-          isTimelineKey(query.queryKey) &&
-          query.state.data === undefined &&
-          query.state.status === "error" &&
-          query.state.fetchStatus === "idle",
-      },
-      { cancelRefetch: false },
-    ),
+    refresher.refresh(ALL_BUT_TIMELINES),
+    reopenFailedTimelines(queries),
     // Receipts too: messages held from before may have been read while nobody was listening.
     catchUpOpenTimelines(api, queries, () => true, async (target) => {
-      await catchUp(api, queries, target);
-      await refreshReceipts(api, queries, target);
+      try {
+        await catchUp(api, queries, target, reconnected);
+        await refreshReceipts(api, queries, target);
+      } catch (error) {
+        // A deleted thread's UUID now gives a 404. Its independently refreshed root decides whether to close.
+        if (threadOf(target) && error instanceof ApiError && error.status === 404) return;
+        throw error;
+      }
     }),
   ]);
 }
@@ -482,14 +523,13 @@ export async function applyChange(
       queryPrefix("manage", "agents"),
     );
   }
-  // Every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary. A Task that is
-  // approved, closed or handed on also gives or ends a grant to call a remote MCP server (T-602).
+  // Refresh every list of Tasks, every single Task the page holds, and the inbox's `board.needs_me` summary.
   if (event.type === "task:updated") {
     // A Task created in a thread or renamed changes the links on its background processes. Include a
     // snapshot still on its way, without asking for Run history or making every Task update fetch Runs.
     const live = queries.getQueryState<RunsResponse>(["runs"]);
     return refresher.refresh(
-      queryPrefix("tasks"), queryPrefix("inbox"), queryPrefix("mcp-grants"),
+      queryPrefix("tasks"), queryPrefix("inbox"),
       // Whom a reply where a Task reports goes to follows the Task's state and who has it (T-1137).
       queryPrefix(SEND_PREVIEW),
       ...(live?.data?.background || live?.fetchStatus === "fetching" ? [LIVE_RUNS] : []),
@@ -538,7 +578,7 @@ export async function applyChange(
   // the inbox, Tasks and Docs kept there. Its open timeline holds the event that records it.
   if (event.type === "channel:renamed") {
     await Promise.all([
-      refresher.refresh({ predicate: (query) => query.queryKey[0] !== "timeline" }),
+      refresher.refresh(ALL_BUT_TIMELINES),
       catchUpOpenTimelines(api, queries, (timeline) => timeline.conversation?.id === event.conversation_id),
     ]);
     return;
@@ -561,6 +601,10 @@ export async function applyChange(
     if (!matched && !detachedMatched) noteEarlyReceiptUpdate(queries, event.conversation_id);
     return;
   }
+  if (event.type === "thread:deleted") {
+    await syncDeletedThread(api, queries, event.conversation_id, event.root_seq, undefined, refresher);
+    return;
+  }
   if (event.type === "conv:updated") {
     // A PR watch starts and ends with a workroom event, without a change to the Task itself; and what a day did
     // (T-422) counts what was said in the workrooms of open Tasks.
@@ -571,6 +615,14 @@ export async function applyChange(
       .flatMap((queryKey) => queries.getQueriesData<TasksResponse>({ queryKey }))
       .filter(([, data]) => data?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id))
       .map(([queryKey]) => ({ queryKey }));
+    // What an agent at work there last said comes with its Run (`RunDto.last_said`), whose state need not change with it.
+    // Whatever tells how Tasks stand reads all wakes too (`useLiveSources`): without that on screen, nothing shows it.
+    const told = queries.getQueryCache().find({ queryKey: ["wakes", "all"] })?.isActive() === true;
+    const working = told && queries.getQueryData<RunsResponse>(["runs"])?.runs?.some((run) => run.status !== "idle" && run.conversation?.id === event.conversation_id);
+    // The Tasks made from the messages on screen, where the open list, the newest only, does not hold this one.
+    const origins = workroom ? [] : queries.getQueriesData<TasksResponse>({ queryKey: ["tasks", "origin"] })
+      .filter(([, data]) => data?.tasks.some((task) => task.workroom_conversation_id === event.conversation_id && task.status !== "done" && task.status !== "canceled"))
+      .map(([queryKey]) => ({ queryKey, exact: true }));
     // News that needs the person ends their Later on a Task (T-687), which may be older than the open list holds.
     const putOff = queries
       .getQueryData<TasksResponse>(["tasks", "waiting on me"])
@@ -580,6 +632,8 @@ export async function applyChange(
         ...(workroom ? [queryPrefix("tasks", "open"), queryPrefix("tasks", "day")] : []),
         ...(putOff === true ? [{ queryKey: ["tasks", "waiting on me"] }] : []),
         ...outcomes,
+        ...origins,
+        ...(working ? [LIVE_RUNS] : []),
         queryPrefix("inbox"),
         // The first independent message promotes Discussion out of the menu. Subsequent counts come from the inbox.
         {
@@ -589,17 +643,7 @@ export async function applyChange(
             return held === undefined || (held.has_discussion === false && held.doc.conversation_id === event.conversation_id);
           },
         },
-        // Channels and Docs are keyed by conversation id. A DM's id arrives with its first preview,
-        // so a change during that first fetch must follow it up even if we cannot match the id yet.
-        {
-          queryKey: ["mobile-preview"],
-          predicate: ({ queryKey: [, target], state }) => {
-            if (target === event.conversation_id) return true;
-            if (typeof target !== "string" || !target.startsWith("@")) return false;
-            const preview = state.data as { id: string } | undefined;
-            return preview === undefined || preview.id === event.conversation_id;
-          },
-        },
+        mobilePreviewQuery(event.conversation_id),
         // A new message may refer to a Task, a Doc or a message whose "Mentioned in" is open (T-212, T-627).
         queryPrefix("refs"),
         // The conversation may be a thread under a message of an open channel: its count of replies changed.

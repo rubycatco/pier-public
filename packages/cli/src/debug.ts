@@ -1,10 +1,9 @@
 import { writeFileSync } from "node:fs";
-import { parseArgs } from "node:util";
 
 import { LOCAL_DEBUG_REPORT_PATH, TASK_REF_PATTERN, unhandledVerb, verbOf, type DebugReport } from "@pier/shared/protocol";
 
 import { ApiError, UsageError } from "./api.ts";
-import { conversationTarget } from "./arguments.ts";
+import { conversationTarget, parseArgs } from "./arguments.ts";
 import { trace, type TraceContext } from "./traces.ts";
 
 export const DEBUG_HELP = `Usage: pier debug report [--about <T-n | target:seq>] [-o <file>]

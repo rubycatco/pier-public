@@ -12,12 +12,10 @@ import {
   type ActorsResponse,
   type AgentDetailsResponse,
   type AgentMcpResponse,
-  type McpGrantsResponse,
-  type RevokeMcpGrantBody,
-  type RevokeMcpGrantResponse,
   type AgentUsageResponse,
   type ConversationContextResponse,
   type ConversationPeersResponse,
+  type DeleteThreadResponse,
   type ConversationUsageResponse,
   type ConversationUsageSummaryResponse,
   type WorkspaceUsagePeriod,
@@ -212,9 +210,6 @@ export interface Api {
   agentUsage(handle: string, options?: { readonly period?: UsagePeriod; readonly group?: string | null }): Promise<AgentUsageResponse>;
   /** Which MCP tools an agent's Runs of the last 30 days called, read from their machines. The owner and admin agents. */
   agentMcp(handle: string): Promise<AgentMcpResponse>;
-  /** The grants to call remote MCP servers that hold: every agent's for the owner (T-602). */
-  mcpGrants(): Promise<McpGrantsResponse>;
-  revokeMcpGrant(body: RevokeMcpGrantBody): Promise<RevokeMcpGrantResponse>;
   /** What the Runs started for a conversation spent, by every agent: the header badge's summary. */
   conversationUsageSummary(conversationId: string): Promise<ConversationUsageSummaryResponse>;
   /** The same, with how each Run began and what led to it. */
@@ -316,6 +311,7 @@ export interface Api {
   markAllRead(kind: InboxReadKind): Promise<MarkAllReadResponse>;
   /** The threads under a channel's messages, with how many replies each has. */
   threads(target: string): Promise<ThreadsResponse>;
+  deleteThread(id: string): Promise<DeleteThreadResponse>;
   /** Only the threads under messages `seqs` (at most 50), each with its last replies as one line each. Marks nothing read. */
   threadPreviews(target: string, seqs: readonly number[]): Promise<ThreadsResponse>;
   /** What refers to a Task, a Doc or a message (`T-42`, `#general:12:3`), newest first, from `offset` on. Marks nothing read. */
@@ -528,8 +524,6 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
       return call("GET", `/api/agents/${encodeURIComponent(handle)}/usage${suffix}`);
     },
     agentMcp: (handle) => call("GET", `/api/agents/${encodeURIComponent(handle)}/mcp`),
-    mcpGrants: () => call("GET", "/api/mcp/grants"),
-    revokeMcpGrant: (body) => call("POST", "/api/mcp/grants/revoke", body),
     conversationUsageSummary: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/summary`),
     conversationUsage: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage`),
     conversationContext: (id) => call("GET", `/api/conversations/${encodeURIComponent(id)}/usage/context`),
@@ -638,6 +632,7 @@ export function createApi(token: string | undefined, options: ApiOptions = {}): 
     markRead: (target, upToSeq) => call("POST", conversationPath(target, "read"), { up_to_seq: upToSeq }),
     markAllRead: (kind) => call("POST", "/api/inbox/read", { kind }),
     threads: (target) => call("GET", conversationPath(target, "threads")),
+    deleteThread: (id) => call("DELETE", `/api/conversations/${encodeURIComponent(id)}`),
     threadPreviews: (target, seqs) => call("GET", `${conversationPath(target, "threads")}?previews=${seqs.join(",")}`),
     refs: (ref, offset, limit, view = {}) =>
       call(

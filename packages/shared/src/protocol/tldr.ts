@@ -54,6 +54,11 @@ export function tldrLine(text: string): string | undefined {
   return /[^\s*_]/u.test(first.slice(label[0].length)) ? first.trim() : undefined;
 }
 
+/** `text` without the `TL;DR:` it opens with, for a one-line preview, where the label says nothing the reader needs. */
+export function withoutTldrLabel(text: string): string {
+  return tldrLine(text) === undefined ? text : text.replace(TLDR_LABEL, "").replace(/^[\s*_]+/u, "");
+}
+
 /** The size of a long message without a TL;DR line, which an agent may not send; else undefined. */
 export function missingTldr(text: string): MessageSize | undefined {
   const size = messageSize(text);

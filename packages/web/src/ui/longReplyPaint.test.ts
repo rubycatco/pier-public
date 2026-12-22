@@ -1,22 +1,28 @@
 import { describe, expect, it } from "vitest";
 
-import { layerReaches, paintCover, wantsOwnLayer } from "./longReplyPaint.ts";
+import { layerReaches, paintCover, rowPaint } from "./longReplyPaint.ts";
 
-describe("wantsOwnLayer", () => {
-  it("gives a layer only to a reply taller than the box that WebKit paints whole (T-1131, T-1211)", () => {
-    expect(wantsOwnLayer(600, 670, 1)).toBe(false);
-    expect(wantsOwnLayer(900, 670, 1)).toBe(true);
-    expect(wantsOwnLayer(1024, 670, 1)).toBe(true);
-    // The reply in T-1211's screenshot: iOS cuts such a layer into tiles and paints only those in view.
-    expect(wantsOwnLayer(1662, 730, 1)).toBe(false);
+describe("rowPaint", () => {
+  it("paints a long message even when it fits in a tall phone viewport (T-1488)", () => {
+    expect(rowPaint(713, 735, 1)).toBe("whole");
+    expect(rowPaint(600, 670, 1)).toBe("whole");
+    expect(rowPaint(512, 735, 1)).toBe("list");
+    expect(rowPaint(460, 400, 1)).toBe("whole");
+  });
+
+  it("splits a reply only when WebKit cannot paint it whole (T-1131, T-1211)", () => {
+    expect(rowPaint(900, 670, 1)).toBe("whole");
+    expect(rowPaint(1024, 670, 1)).toBe("whole");
+    expect(rowPaint(1662, 730, 1)).toBe("parts");
   });
 
   it("counts the page's zoom, as WebKit does", () => {
-    expect(wantsOwnLayer(900, 670, 1.5)).toBe(false);
+    expect(rowPaint(900, 670, 1.5)).toBe("parts");
+    expect(rowPaint(713, 735, 1.5)).toBe("parts");
   });
 
-  it("gives none while the box has no height", () => {
-    expect(wantsOwnLayer(900, 0, 1)).toBe(false);
+  it("leaves a hidden list alone", () => {
+    expect(rowPaint(900, 0, 1)).toBe("list");
   });
 });
 

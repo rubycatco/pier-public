@@ -34,7 +34,6 @@ import {
 } from "../protocol/index.ts";
 
 import { docFolder } from "./docs.ts";
-import { grantMcpAction } from "./mcp.ts";
 import { waitingOptions, waitingQuestions } from "./taskWaiting.ts";
 import { nameSchema, absolutePath } from "./fields.ts";
 
@@ -117,7 +116,6 @@ const waitingAction = z.discriminatedUnion("kind", [
     }),
   z.strictObject({ kind: z.literal("pause_runner"), runner: z.string().min(1).max(100), reason: z.string().trim().min(1).max(RUNNER_PAUSE_LIMITS.reason).optional() }),
   z.strictObject({ kind: z.literal("resume_runner"), runner: z.string().min(1).max(100) }),
-  grantMcpAction,
 ]);
 
 

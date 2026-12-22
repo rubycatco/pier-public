@@ -18,7 +18,7 @@ const BAR_BUTTON =
   "rounded bg-amber-900 px-2 py-0.5 font-medium text-amber-50 transition-colors hover:bg-amber-800 disabled:opacity-60 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-white";
 const BAR_QUIET = "font-medium underline decoration-amber-600/70 underline-offset-2 hover:decoration-2 dark:decoration-amber-400";
 
-/** When this device's sign-in ends: the workspace's `["me"]`, which react-query asks again when the page comes back into view. */
+/** When this device's sign-in ends: the workspace's `["me"]`, which the page's own refresh asks again when the page comes back into view. */
 function useSignInExpiry(): string | undefined {
   const { api } = useSession();
   return useQuery({ queryKey: ["me"], queryFn: () => api.me() }).data?.session_expires_at;

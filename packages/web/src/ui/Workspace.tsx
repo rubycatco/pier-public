@@ -1,4 +1,4 @@
-import { QueryClient, QueryClientProvider, useQuery, useQueryClient } from "@tanstack/react-query";
+import { QueryClientProvider, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type MutableRefObject } from "react";
 
 import {
@@ -12,7 +12,7 @@ import {
 } from "@pier/shared/protocol";
 
 import type { SignOutReason } from "../App.tsx";
-import { ApiError, createApi, type Api } from "../api/client.ts";
+import { createApi, type Api } from "../api/client.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
 import { createDocCommentDraftStore, type DocCommentDraftStore } from "../docs/docCommentDrafts.ts";
 import {
@@ -24,7 +24,7 @@ import { PierRefsContext } from "../messages/Markdown.tsx";
 import { channelNamesFromList } from "../messages/pierRefs.ts";
 import type { Timeline } from "../messages/timeline.ts";
 import { refreshEverything, timelineKey } from "../messages/timelineStore.ts";
-import { CausedQueryCache } from "../sync/queryRefresh.ts";
+import { createPageQueryClient } from "../sync/queryRefresh.ts";
 import {
   applyBeaconFavicon,
   deriveBeaconFaviconState,
@@ -103,12 +103,8 @@ export interface WorkspaceProps {
   onSignOut(reason: SignOutReason): void;
 }
 
-/** What the server refused will be refused again; anything else is worth two more tries. */
-const retryUnlessRefused = (failures: number, error: unknown): boolean =>
-  failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
-
 const newQueryClient = (actor: MeResponse["actor"], ends: string | undefined): QueryClient => {
-  const client = new QueryClient({ queryCache: new CausedQueryCache(), defaultOptions: { queries: { retry: retryUnlessRefused, staleTime: 5_000 } } });
+  const client = createPageQueryClient();
   client.setQueryData<MeResponse>(["me"], { actor, session_expires_at: ends });
   return client;
 };

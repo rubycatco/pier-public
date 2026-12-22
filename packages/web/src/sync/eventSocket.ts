@@ -85,7 +85,8 @@ export function retryDelayMs(failures: number, random: number): number {
   return Math.min(MAX_RETRY_MS, FIRST_RETRY_MS * 2 ** failures) * (0.5 + random / 2);
 }
 
-type ConversationChange = Extract<ChangeEvent, { conversation_id: string }>;
+/** Changes that name only their conversation. `thread:deleted` also names the thread and its message. */
+type ConversationChange = Exclude<Extract<ChangeEvent, { conversation_id: string }>, { type: "thread:deleted" }>;
 const conversationChanges = {
   "conv:updated": true,
   "conv:receipts": true,
@@ -100,7 +101,7 @@ const otherChanges = {
   "channels:updated": true,
   "inbox:updated": true,
   "trace:new": true,
-} satisfies Record<Exclude<ChangeEvent, ConversationChange>["type"], true>;
+} satisfies Record<Exclude<ChangeEvent, ConversationChange | { type: "thread:deleted" }>["type"], true>;
 
 function hasType<K extends string>(types: Record<K, true>, type: unknown): type is K {
   return typeof type === "string" && Object.hasOwn(types, type);
@@ -123,6 +124,17 @@ function serverFrame(data: unknown): ChangeEvent | { type: "ready" } | { type: "
     return { type: "doc:updated", doc_ref: frame.doc_ref.toUpperCase() };
   }
   if (hasType(otherChanges, frame.type)) return { type: frame.type };
+  if (
+    frame.type === "thread:deleted" &&
+    "conversation_id" in frame &&
+    typeof frame.conversation_id === "string" &&
+    "thread_id" in frame &&
+    typeof frame.thread_id === "string" &&
+    "root_seq" in frame &&
+    typeof frame.root_seq === "number"
+  ) {
+    return { type: "thread:deleted", conversation_id: frame.conversation_id, thread_id: frame.thread_id, root_seq: frame.root_seq };
+  }
   if (hasType(conversationChanges, frame.type) && "conversation_id" in frame && typeof frame.conversation_id === "string") {
     return { type: frame.type, conversation_id: frame.conversation_id };
   }

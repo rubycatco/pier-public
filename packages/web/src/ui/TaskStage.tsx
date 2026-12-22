@@ -56,9 +56,9 @@ function Mark({ step }: { readonly step: StageStep }) {
     case "done":
       return <Icon name="check" className="size-3.5 text-emerald-700 dark:text-emerald-400" />;
     case "at":
-      return <span aria-hidden="true" className={`size-2 shrink-0 rounded-full ${step.tone === "bad" ? "bg-red-600 dark:bg-red-400" : "bg-sky-600 dark:bg-sky-400"}`} />;
+      return <Icon name="dot" className={`size-2 ${step.tone === "bad" ? "text-red-600 dark:text-red-400" : "text-sky-600 dark:text-sky-400"}`} />;
     case "open":
-      return <span aria-hidden="true" className="size-2 shrink-0 rounded-full ring-[1.5px] ring-ink-400 ring-inset dark:ring-ink-500" />;
+      return <Icon name="todo" className="size-2 text-ink-400 dark:text-ink-500" />;
     default:
       return null;
   }

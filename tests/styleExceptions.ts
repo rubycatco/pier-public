@@ -44,8 +44,7 @@ export const OFF_SCALE: Readonly<Record<string, readonly string[]>> = {
   "ui/BoardCard.tsx": ["gap-[5px]", "leading-[1.42]", "leading-[17px]", "leading-[17px]", "leading-[17px]", "mt-[5px]", "mt-[5px]"],
   "ui/BoardDesk.tsx": ["leading-[17px]", "leading-[19px]"],
   "ui/boardDesktop.css": [
-    ".board-request .board-request-title { font-size: .84375rem }", ".board-request { padding: .625rem .1875rem }",
-    ".board-request-head, .board-request { column-gap: 1.125rem }", ".board-request-head, .board-request { padding-inline: .1875rem }",
+    ".board-request .board-request-title { font-size: .84375rem }", ".board-request-head, .board-request { column-gap: 1.125rem }",
     ".board-request-meta .board-unread { gap: .1875rem }", ".board-request-meta { font-size: .71875rem }",
     ".board-request-meta { gap: .1875rem .375rem }", ".board-request-meta { line-height: 1.0625rem }",
     ".board-request-meta { margin-top: .1875rem }",
@@ -144,8 +143,7 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   ],
   "ui/BoardBookmarks.tsx": ["QUIET_BUTTON + dark:text-ink-300", "QUIET_BUTTON + tabular-nums"],
   "ui/BoardDesk.tsx": [
-    "ICON_BUTTON_SM + border", "ICON_BUTTON_SM + border-ink-200", "ICON_BUTTON_SM + dark:border-ink-700",
-    "ICON_BUTTON_SM + dark:text-ink-300", "QUIET_BUTTON + gap-0.5", "QUIET_BUTTON + px-1.5", "QUIET_BUTTON + tabular-nums",
+    "QUIET_BUTTON + gap-0.5", "QUIET_BUTTON + px-1.5", "QUIET_BUTTON + tabular-nums",
   ],
   "ui/BoardHeaderActions.tsx": [
     "PRESSED_BUTTON/QUIET_BUTTON + max-[360px]:gap-1", "PRESSED_BUTTON/QUIET_BUTTON + max-[360px]:gap-1",
@@ -171,11 +169,9 @@ export const CONTROL_OVERRIDES: Readonly<Record<string, readonly string[]>> = {
   ],
   "ui/ChannelViewHeading.tsx": ["QUIET_BUTTON + gap-1", "QUIET_BUTTON + px-1.5"],
   "ui/Composer.tsx": [
-    "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + px-2", "OUTLINE_BUTTON + py-0.5",
-    "OUTLINE_BUTTON + py-0.5", "OUTLINE_BUTTON + py-0.5", "OUTLINE_BUTTON + py-0.5", "PRIMARY_BUTTON + dark:disabled:bg-ink-800",
-    "PRIMARY_BUTTON + dark:disabled:text-ink-400", "PRIMARY_BUTTON + disabled:bg-ink-100", "PRIMARY_BUTTON + disabled:opacity-100",
-    "PRIMARY_BUTTON + disabled:shadow-none", "PRIMARY_BUTTON + disabled:text-ink-500", "QUIET_BUTTON + py-0.5", "QUIET_BUTTON + py-0.5",
-    "QUIET_BUTTON + py-0.5",
+    "PRIMARY_BUTTON + dark:disabled:bg-ink-800", "PRIMARY_BUTTON + dark:disabled:text-ink-400",
+    "PRIMARY_BUTTON + disabled:bg-ink-100", "PRIMARY_BUTTON + disabled:opacity-100", "PRIMARY_BUTTON + disabled:shadow-none",
+    "PRIMARY_BUTTON + disabled:text-ink-500",
   ],
   "ui/computerCards.css": [".card-name button { gap: 6px }"],
   "ui/ComputerPane.tsx": ["FIELD + tabular-nums"],

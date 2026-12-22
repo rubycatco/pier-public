@@ -61,10 +61,8 @@ import {
   WAITING_OPTIONS_KEY,
   WAITING_QUESTIONS_KEY,
 } from "./waitingOptions.ts";
-import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
 import type { DocChange } from "../docs/changeDoc.ts";
-import { revokeTaskGrants } from "../mcp/grants.ts";
-import { heldActionOfEvent, isAdminAction, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
+import { heldActionOfEvent, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
 import { callOffWakesOfClosedTask } from "../wakes/wakes.ts";
 import { refuseArchivedAgents } from "../actors/agentArchive.ts";
@@ -125,11 +123,9 @@ export async function updateTask(
      * A change that makes the Task done is refused while one of them is open, or when they could not be read.
      */
     readonly prs?: PrCheck | undefined;
-    /** The remote MCP servers this server calls, for a request that asks for a grant (mcp/grants.ts). */
-    readonly mcp?: McpConnections | undefined;
   } = {},
 ): Promise<TaskChange> {
-  const { lead, reopening, answering = false, prs, mcp = NO_MCP_CONNECTIONS } = options;
+  const { lead, reopening, answering = false, prs } = options;
   // The Task's row is locked until commit: two changes to one Task happen one after the other.
   // Not `FOR UPDATE`: that would also keep others from adding a dependency on this Task, whose
   // foreign key only needs the row to stay, and two Tasks made to depend on each other at the
@@ -305,15 +301,11 @@ export async function updateTask(
   let action: PreparedAction | undefined;
   if (body.waiting_action !== undefined) {
     if (body.waiting_on !== "approval") throw new InvalidRequestError("What the server is to do is asked with waiting_on approval.");
-    if (isAdminAction(body.waiting_action.kind)) requireAdminAgent(actor);
+    requireAdminAgent(actor);
     if (body.waiting_options !== undefined || body.waiting_questions !== undefined) {
       throw new InvalidRequestError("A request for the server to do something comes with its own options; leave waiting_options and waiting_questions out.");
     }
-    action = await prepareAction(tx, actor, body.waiting_action, {
-      mcp,
-      task: { id: task.id, number: task.taskNumber, assigneeId },
-      runTaskId: callersRun?.taskId,
-    });
+    action = await prepareAction(tx, actor, body.waiting_action);
   }
   const waitingNote =
     status !== "waiting"
@@ -474,10 +466,6 @@ export async function updateTask(
   // Whom it waits for hears of it in their inbox, as one who follows the workroom.
   if (waitingForId !== null && waitingForId !== task.waitingForId) await follow(tx, [waitingForId], task.workroomConversationId);
   if (isClosed(task.status) && !isClosed(status)) await reopenWorkspaces(tx, task.id);
-  // What the Task's agent was let call of a remote MCP server in this Task ends with the Task, and with its hands:
-  // closed or handed on, the grants are revoked here, and reopening or handing it back brings none back.
-  if (!isClosed(task.status) && isClosed(status)) await revokeTaskGrants(tx, task.id, "task_closed", actor.id);
-  else if (assigneeId !== task.assigneeId) await revokeTaskGrants(tx, task.id, "task_handed_on", actor.id);
 
   // A Run works on a Task for the agent that has it, for as long as the Task is to be worked on. When someone
   // else hands the Task on, closes it or puts it away, the Run ends in this transaction: nothing it does

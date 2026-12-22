@@ -14,7 +14,6 @@ import {
   type DocDto,
   type InboxEntry,
   type MessageDto,
-  type QueuedWakeDto,
   type RunDto,
   type TaskDto,
   type ThreadsResponse,
@@ -25,8 +24,8 @@ import {
   type ListedThreadCount,
   type ThreadWorkingSummary,
 } from "../messages/threadSignals.ts";
-import { activeRunForTask } from "../runs/activity.ts";
-import { asksAnAgent, mergeTasksById, statusLabel, waitsOnMe } from "../tasks/board.ts";
+import { asksAnAgent, mergeTasksById, waitsOnMe } from "../tasks/board.ts";
+import { shortLine, type ShortLine, type ShortLineOptions } from "../tasks/shortLine.ts";
 import type { BoardViewState } from "../tasks/taskFormDrafts.ts";
 
 /** Maximum number of visible Docs returned by `GET /api/docs` (`MAX_DOCS_LISTED` on the server). */
@@ -82,9 +81,7 @@ export interface PartitionedChannelMembers {
 export interface ChannelActiveTaskItem {
   readonly task: TaskDto;
   readonly waitsOnMe: boolean;
-  readonly working: boolean;
-  readonly statusText: string;
-  readonly tone: "amber" | "sea";
+  readonly line: ShortLine;
 }
 
 export interface ChannelActiveTasksResult {
@@ -298,7 +295,7 @@ function taskSortTier(task: TaskDto, myHandle: string | undefined): number {
 
 /**
  * Deduplicates `waitingOnMe` and `open` Tasks by id, selects `waiting` and
- * `in_progress` Tasks whose Home is `channelId`, pins Tasks waiting on `myHandle`
+ * `in_progress` Tasks whose Home is `channelId`, pins Tasks waiting on the reader
  * first, and produces honest empty/truncation notes when `open` hit its 200-item cap.
  */
 export function channelActiveTasks({
@@ -307,18 +304,14 @@ export function channelActiveTasks({
   truncated,
   channelId,
   channelTarget,
-  myHandle,
-  runs,
-  queued: _queued,
+  live,
 }: {
   readonly open: readonly TaskDto[];
   readonly waitingOnMe: readonly TaskDto[];
   readonly truncated: boolean;
   readonly channelId: string | undefined;
   readonly channelTarget: string;
-  readonly myHandle: string | undefined;
-  readonly runs: readonly RunDto[];
-  readonly queued?: readonly QueuedWakeDto[] | undefined;
+  readonly live: ShortLineOptions;
 }): ChannelActiveTasksResult {
   if (channelId === undefined) {
     return {
@@ -335,32 +328,12 @@ export function channelActiveTasks({
   );
 
   const sorted = matching.toSorted((a, b) => {
-    const tier = taskSortTier(a, myHandle) - taskSortTier(b, myHandle);
+    const tier = taskSortTier(a, live.me) - taskSortTier(b, live.me);
     if (tier !== 0) return tier;
     return (taskNumberOf(b.ref) ?? 0) - (taskNumberOf(a.ref) ?? 0);
   });
 
-  const items = sorted.map((task): ChannelActiveTaskItem => {
-    const mine = waitsOnMe(task, myHandle);
-    const activeRun = activeRunForTask(task, runs);
-    if (mine) {
-      return {
-        task,
-        waitsOnMe: true,
-        working: activeRun !== undefined,
-        statusText: "Waiting on you",
-        tone: "amber",
-      };
-    }
-    const tone = task.status === "waiting" && !asksAnAgent(task) ? "amber" : "sea";
-    return {
-      task,
-      waitsOnMe: false,
-      working: activeRun !== undefined,
-      statusText: statusLabel(task),
-      tone,
-    };
-  });
+  const items = sorted.map((task) => ({ task, waitsOnMe: waitsOnMe(task, live.me), line: shortLine(task, live) }));
 
   return {
     items,

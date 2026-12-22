@@ -1,7 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode } from "react";
 
-import { Search } from "lucide-react";
 import { isImeComposing } from "../keyboard.ts";
 import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL } from "./bits.tsx";
 
@@ -13,7 +12,7 @@ export const LABEL = FIELD_LABEL;
 export const NAME_RULE = "Lower-case letters, digits, - and _.";
 
 export function SearchIcon() {
-  return <Search aria-hidden="true" className="pointer-events-none size-4 shrink-0 text-ink-400 dark:text-ink-500" />;
+  return <Icon name="search" className="pointer-events-none size-4 text-ink-400 dark:text-ink-500" />;
 }
 
 export function SectionHead({

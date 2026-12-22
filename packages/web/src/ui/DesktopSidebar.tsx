@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { MoveHorizontal } from "lucide-react";
 import { loadSidebarWidth, MIN_SIDEBAR_WIDTH, saveSidebarWidth, sidebarSize } from "../sidebarWidth.ts";
+import { Icon } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 
 interface Drag {
@@ -101,7 +101,7 @@ export function DesktopSidebar({ navRef, children }: {
           aria-hidden="true"
           className={`pointer-events-none absolute inset-y-0 right-px flex w-0.5 items-center justify-center bg-signal-500 text-signal-700 transition-opacity group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100 dark:text-signal-300 ${preview === undefined ? "opacity-0" : "opacity-100"}`}
         >
-          <MoveHorizontal aria-hidden="true" className="h-5.5 shrink-0 w-6 rounded-md border border-signal-500 bg-white p-0.5 dark:bg-ink-900" />
+          <Icon name="resize" className="h-5.5 w-6 rounded-md border border-signal-500 bg-white p-0.5 dark:bg-ink-900" />
         </span>
       </div>
     </nav>

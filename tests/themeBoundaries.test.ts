@@ -6,9 +6,9 @@ import { expect, it } from "vitest";
 
 const root = fileURLToPath(new URL("../packages/web/src/", import.meta.url));
 
-// Pixel Pier defines its Tailwind tokens in index.css and its dark mode and icon masks in pixel/.
+// Pixel Pier defines its Tailwind tokens in index.css and its dark mode and icon colors in pixel/.
 const paletteFiles = new Set(["index.css", "pixel/theme.css"]);
-const themeSelectorFiles = new Set(["pixel/theme.css", "pixel/icons.css"]);
+const themeSelectorFiles = new Set(["pixel/theme.css"]);
 
 // These documents render outside the page and cannot inherit its CSS variables.
 const standaloneDocuments = new Set(["messages/diagram.ts", "pwa/beaconFavicon.ts"]);

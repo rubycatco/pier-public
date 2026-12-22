@@ -456,6 +456,20 @@
       "when": 1797853184728,
       "tag": "0064_named_given",
       "breakpoints": true
+    },
+    {
+      "idx": 65,
+      "version": "7",
+      "when": 1797872028312,
+      "tag": "0065_drop_mcp_gateway",
+      "breakpoints": true
+    },
+    {
+      "idx": 66,
+      "version": "7",
+      "when": 1797886260775,
+      "tag": "0066_thread_delete_runs",
+      "breakpoints": true
     }
   ]
 }

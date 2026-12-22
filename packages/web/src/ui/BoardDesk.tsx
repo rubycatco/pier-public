@@ -9,7 +9,8 @@ import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts
 import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
-import { ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import type { IconName } from "./icons.ts";
+import { GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import type { QueueProps } from "./BoardDecisions.tsx";
@@ -20,7 +21,6 @@ import type { Review } from "../tasks/boardReview.ts";
 import { BoardDependencies, DependencySummary } from "./BoardDependencies.tsx";
 import type { Dependencies } from "../tasks/boardDependencies.ts";
 import { Segmented } from "./Segmented.tsx";
-import { BoardIcon } from "./BoardIcon.tsx";
 import { BackgroundFold, ProcessHint } from "./BoardBackground.tsx";
 import { Card } from "./BoardCard.tsx";
 import { BackLaterFold, LaterFold } from "./BoardFolds.tsx";
@@ -102,16 +102,14 @@ const TONE: Record<BallKind, string> = {
   time: "text-ink-600 dark:text-ink-300",
 };
 
-type IconName = Parameters<typeof BoardIcon>[0]["name"];
-
 const ICON: Record<BallKind, IconName> = {
-  you: "requests",
-  nobody: "nobody",
+  you: "thread",
+  nobody: "alert",
   owner: "todo",
-  unseen: "in_progress",
+  unseen: "working",
   check_in: "waiting",
   backlog: "backlog",
-  closed: "closed",
+  closed: "settled",
   person: "waiting",
   agent: "waiting",
   queue: "waiting",
@@ -129,9 +127,6 @@ const ICON: Record<BallKind, IconName> = {
  * much of it (T-1049).
  */
 const GRID = "@3xl/desk:grid-cols-[1rem_minmax(0,1.42fr)_minmax(0,1.02fr)_minmax(5.5rem,0.38fr)_minmax(0,0.66fr)_6rem] @3xl/desk:gap-x-3";
-
-const LIST =
-  "max-sm:-mx-3 max-sm:rounded-none max-sm:border-x-0 divide-y divide-ink-200/75 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900";
 
 /** One open or closed Task as a line: what it is, its next step, who takes it, and what it waits on. */
 function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard, onRegisterCard }: {
@@ -204,7 +199,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
       <Working label={`@${ball.who ?? "an agent"} is working on ${task.ref}${phone ? `: ${ball.next}` : ""}`} />
     </span>
   );
-  const row = `relative scroll-my-3 px-3 py-2 transition-colors max-sm:px-3.5 has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${tone}`;
+  const row = `relative scroll-my-3 px-2 py-2 transition-colors has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${tone}`;
   if (phone) {
     const step = phoneStep({ card, ball });
     return (
@@ -247,7 +242,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
       <div data-task-live-state={LIVE_STATE[ball.kind]} className={`grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 ${GRID}`}>
         <span className="col-start-1 row-start-1 inline-flex justify-center self-center @3xl/desk:col-start-auto @3xl/desk:row-start-auto">
           {ball.kind === "working" && icon === undefined ? working : (
-            <BoardIcon name={icon ?? ICON[ball.kind]} className={`size-3.5 ${TONE[ball.kind]}`} />
+            <Icon name={icon ?? ICON[ball.kind]} monochrome className={`size-3.5 ${TONE[ball.kind]}`} />
           )}
         </span>
         <span className="col-start-2 row-start-1 flex min-w-0 items-center gap-1.5 @3xl/desk:col-start-auto @3xl/desk:row-start-auto">
@@ -289,17 +284,17 @@ function Section({ id, title, count, tone, aside, tools, onFold, requestColumns,
   const titleId = `board-column-${id}`;
   return (
     <section id={`${titleId}-list`} aria-labelledby={titleId} data-desk-section={id}>
-      <div className={`flex items-center gap-2 px-1 pb-1.5 ${tools ? "flex-wrap" : ""} ${requestColumns ? "board-request-head" : ""} ${id === "requests" ? "max-sm:sr-only" : ""}`}>
-        <h2 id={titleId} className={`flex shrink-0 items-baseline gap-1.5 text-sm font-semibold ${tone ?? "text-ink-900 dark:text-ink-50"}`}>
+      <div className={`${GROUP_HEADING} ${requestColumns ? "board-request-head" : ""} ${id === "requests" ? "max-sm:sr-only" : ""}`}>
+        <h2 id={titleId} className={`flex shrink-0 items-baseline gap-x-2 ${tone ?? ""}`}>
           {title}
-          {count !== undefined && <span className="text-xs font-medium text-ink-500 tabular-nums dark:text-ink-300">{count}</span>}
+          {count !== undefined && <span className="text-[13px] font-medium text-ink-600 tabular-nums dark:text-ink-300">{count}</span>}
           <GtdName id={id} />
         </h2>
         {tools}
         {requestColumns && (
-          <span aria-hidden="true" className="text-xs font-medium text-ink-500 dark:text-ink-300">Request</span>
+          <span aria-hidden="true" className="text-xs font-medium text-ink-600 dark:text-ink-300">Request</span>
         )}
-        {aside !== undefined && <span className="min-w-0 truncate text-xs text-ink-500 dark:text-ink-400">{aside}</span>}
+        {aside !== undefined && <span className="min-w-0 truncate text-xs font-normal text-ink-600 dark:text-ink-300">{aside}</span>}
         {onFold && (
           <button
             type="button"
@@ -308,10 +303,10 @@ function Section({ id, title, count, tone, aside, tools, onFold, requestColumns,
             data-board-bookmark={id}
             aria-expanded="true"
             aria-controls={`${titleId}-list`}
-            className={`${ICON_BUTTON_SM} ml-auto border border-ink-200 dark:border-ink-700 dark:text-ink-300`}
+            className={`${ICON_BUTTON_SM} -my-0.5 ml-auto self-center`}
             onClick={onFold}
           >
-            <BoardIcon name="fold" />
+            <Icon name="minus" className="size-3.5" />
           </button>
         )}
       </div>
@@ -344,7 +339,7 @@ function EmptyRequests({ overview, hero, note }: {
 
 function Heads() {
   return (
-    <div aria-hidden="true" className={`hidden px-3 pb-1 @3xl/desk:grid text-[11px] font-medium tracking-wide text-ink-500 uppercase dark:text-ink-400 ${GRID}`}>
+    <div aria-hidden="true" className={`hidden px-2 py-1 @3xl/desk:grid text-[11px] font-medium tracking-wide text-ink-500 uppercase dark:text-ink-400 ${GRID}`}>
       <span />
       <span>Task</span>
       <span>Next</span>
@@ -395,19 +390,19 @@ export function BoardDesk(props: DeskProps) {
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 dark:data-board-view:bg-ink-900">
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 bg-white data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
       <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
             <BoardOverview settings={{ ...props, decide: props.decisions.select }} groups={props.overview} metrics={props.metrics} oldest={props.oldest} empty={empty}>
               {work?.map(({ row, lines }) => (
-                <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "Other work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className="@container/desk flex flex-col gap-1.5">
+                <section key={row?.doc ?? "none"} data-work-group={row?.doc ?? "none"} aria-label={row === undefined ? "Other work" : `${row.doc} ${docs.get(row.doc)?.title ?? ""}`.trim()} className={`@container/desk flex flex-col ${row === undefined ? "" : "gap-1.5"}`}>
                   {row === undefined ? (
-                    <h2 className="px-1 text-sm font-semibold text-ink-900 dark:text-ink-50">Other work</h2>
+                    <h2 className={GROUP_HEADING}>Other work</h2>
                   ) : (
                     <WorkHeading row={row} doc={docs.get(row.doc)} done={done.get(row.doc)} home={props.home} />
                   )}
-                  <ul className={LIST}>{lines.map((each) => line(each))}</ul>
+                  <ul className={GROUP_ROWS}>{lines.map((each) => line(each))}</ul>
                 </section>
               ))}
             </BoardOverview>
@@ -479,7 +474,7 @@ export function BoardDesk(props: DeskProps) {
               <>
                 {!dependencies && desk.nobody.length > 0 && (
                   <Section id="nobody" title="Nobody on it" count={desk.nobody.length} tone={TONE.nobody} aside="No Run, call, return or pull request in sight">
-                    <ul className={LIST}>{desk.nobody.map((row) => line(row))}</ul>
+                    <ul className={GROUP_ROWS}>{desk.nobody.map((row) => line(row))}</ul>
                   </Section>
                 )}
                 <Section
@@ -515,7 +510,7 @@ export function BoardDesk(props: DeskProps) {
                       {desk.work.length > 0 && (
                         <>
                           {!props.phone && <Heads />}
-                          <ul className={LIST}>{desk.work.map((row) => line(row))}</ul>
+                          <ul className={GROUP_ROWS}>{desk.work.map((row) => line(row))}</ul>
                         </>
                       )}
                       <BackLaterFold cards={desk.backLater.map(({ card }) => card)} background={props.background} now={now} displayTimeZone={displayTimeZone} onSelectCard={props.onSelectCard} />
@@ -536,12 +531,12 @@ export function BoardDesk(props: DeskProps) {
             aside={column.id === "closed" ? closedNote : undefined}
           >
             {column.cards.length === 0 ? (
-              <p className="px-1 text-sm text-ink-500 dark:text-ink-400">None.</p>
+              <p className="px-2 py-1 text-[13px] text-ink-500 dark:text-ink-400">None.</p>
             ) : (
-              <ul className={LIST}>
+              <ul className={GROUP_ROWS}>
                 {column.cards.map((card) =>
                   column.id === "closed"
-                    ? line({ card, ball: closedBall(card) }, "closed")
+                    ? line({ card, ball: closedBall(card) }, "settled")
                     : line({ card, ball: ballFor(card) }, column.id === "backlog" ? "backlog" : undefined),
                 )}
               </ul>

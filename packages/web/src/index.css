@@ -993,3 +993,18 @@ th[data-doc-highlighted="true"] {
 li[data-handoff-flash="true"] {
   animation: handoff-flash 1.6s ease-out;
 }
+
+/* Under a long question the answers stay in view at the bottom of what scrolls, over the details (T-1496). A phone's
+ * half-height card has no room for both. */
+@media (width >= 40rem) {
+  [data-answers-in-view] {
+    position: sticky;
+    /* A scroller's bottom padding counts as out of view: reach through it. */
+    bottom: -.75rem;
+    z-index: 1;
+    padding-block: .5rem;
+    background: light-dark(color-mix(in srgb, var(--color-signal-50) 45%, var(--color-white)), color-mix(in srgb, var(--color-signal-950) 30%, var(--color-ink-900)));
+    box-shadow: 0 -1px light-dark(var(--color-ink-200), var(--color-ink-700));
+  }
+  [data-board-desk] [data-answers-in-view] { bottom: -1.5rem; }
+}

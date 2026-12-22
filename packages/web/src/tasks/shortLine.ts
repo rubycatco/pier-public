@@ -1,0 +1,148 @@
+/**
+ * How a Task stands, in one line beside its number (T-1525): under the message it was made from, in a row of Threads and
+ * in a channel's details. It says what the Board's overview says of the same Task (`taskLine`), put together for a line
+ * that has no columns: who, what they do or wait on, and how long that has been so, read as one sentence.
+ */
+
+import { taskNumberOf, type ActorKind, type QueuedWakeDto, type RunDto, type TaskDto, type TaskReportDto, type WakeDto } from "@pier/shared/protocol";
+
+import { reportsGiveQuestion } from "../messages/taskReports.ts";
+import { describeTaskActivity, doingNow } from "../runs/activity.ts";
+import { ballOf } from "./ball.ts";
+import { cardFor, isClosed, type TaskCard } from "./board.ts";
+import { releaseLabel } from "./mergedPrs.ts";
+import { taskLine, type TaskLine } from "./taskLine.ts";
+
+/**
+ * What is read beside the Tasks. Each is undefined while it loads and after it failed to load: a Task is then never said
+ * to have nobody on it (`ballPlace`).
+ */
+export interface LiveSources {
+  readonly me: string;
+  readonly viewerKind: ActorKind;
+  readonly agents: ReadonlySet<string> | undefined;
+  readonly runs: readonly RunDto[] | undefined;
+  readonly queued: readonly QueuedWakeDto[] | undefined;
+  readonly wakes: readonly WakeDto[] | undefined;
+}
+
+export interface ShortLineOptions extends LiveSources {
+  /** False once a list the Tasks came from failed to refresh. */
+  readonly tasksFresh: boolean;
+  /** The Task reports on screen right beside the line: a question one of them gives is not said twice. */
+  readonly reports?: readonly TaskReportDto[] | undefined;
+  readonly now: number;
+  readonly zone: string;
+}
+
+/** What the line starts with: working dots, a request for the reader, or an icon for what it waits on. */
+export type ShortLineMark = "working" | "you" | "nobody" | "stuck" | "later" | "pr" | "waiting" | null;
+
+export interface ShortLine {
+  readonly ref: string;
+  /** `you` and `stuck` in amber, `failed` in red, `closed` without a box; the rest quiet. */
+  readonly tone: "you" | "stuck" | "failed" | "plain" | "closed";
+  readonly mark: ShortLineMark;
+  /** Whose move it is, said first; null when nobody's, or when the words name them. */
+  readonly who: string | null;
+  readonly text: string;
+  /** How long it has been like this (`12m`); empty when not known, or when the words tell a time of their own. */
+  readonly since: string;
+  /** The Task's title and all of the above in full, on hover. */
+  readonly title: string;
+}
+
+const joined = (...parts: readonly (string | undefined)[]) => parts.filter(Boolean).join(" · ");
+
+type Said = Pick<ShortLine, "mark" | "text"> & { readonly who?: string | null; readonly tone?: ShortLine["tone"]; readonly full?: string | undefined; readonly timed?: boolean };
+
+const lower = (text: string) => text.replace(/^[A-Z](?=[a-z])/, (first) => first.toLowerCase());
+const asks = (task: TaskDto) => (task.waiting_on === "approval" ? "asks for approval" : "asks you");
+
+const LINE_TONE = { plain: "plain", quiet: "stuck", failed: "failed" } as const;
+
+function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, questionShown: boolean): Said {
+  const { task } = card;
+  switch (line.group) {
+    case "requests": {
+      const full = `${asks(task)}: ${line.note}`;
+      return { mark: "you", tone: "you", text: questionShown ? asks(task) : full, full };
+    }
+    case "nobody":
+      if (line.who === null) return { mark: "nobody", tone: "stuck", text: "Nobody on it" };
+      // Whose it is stays in the line, to ask or to hand it on. Without a time, its agent never came or was stopped.
+      return { mark: "nobody", tone: "stuck", text: `${line.since === "" ? "not at work" : `stopped ${line.since} ago`} · no return set`, full: "Nobody on it: nothing set to bring it back", timed: true };
+    case "running":
+      return { mark: line.tone === "plain" ? "working" : "stuck", tone: LINE_TONE[line.tone], text: line.status, full: line.statusTitle };
+    case "upcoming": {
+      // Put off by the reader: it comes back to them, not to who asks.
+      if (card.later !== undefined) {
+        const back = `${asks(task)}, ${lower(line.status)}`;
+        return { mark: "later", text: questionShown ? back : `${back}: ${line.note}`, full: `${back}: ${line.note}` };
+      }
+      const mark = kind.kind === "pr" ? "pr" : "later";
+      // What any pull request needs next is not news: on hover.
+      return kind.kind === "pr" && line.note === kind.next ? { mark, text: line.status, full: joined(line.status, line.note) } : { mark, text: joined(line.status, line.note) };
+    }
+    case "todo":
+      return { mark: null, text: line.status };
+    case "waiting":
+  }
+  switch (kind.kind) {
+    case "queue": {
+      const busy = card.queued?.reason === "busy" ? card.queued.busyTarget : undefined;
+      return { mark: "waiting", tone: LINE_TONE[line.tone], text: busy ? `Busy in ${busy}, then here` : card.queued?.reason === "busy" ? "Busy elsewhere, then here" : line.status };
+    }
+    case "agent":
+    case "person":
+      // A person's own Task is theirs to move.
+      if (task.status !== "waiting") return { mark: "waiting", text: "has it" };
+      return { mark: "waiting", text: `to ${task.waiting_on === "approval" ? "approve" : "answer"}: ${line.status}`, full: line.statusTitle };
+    case "backlog":
+      return { mark: null, who: null, text: "Backlog" };
+    case "unseen":
+      return { mark: null, text: "In progress" };
+    default:
+      return { mark: "waiting", text: line.status };
+  }
+}
+
+/** What a closed Task says: how it ended, and with a build that tells, whether its work is live. */
+function closedText(task: TaskDto): string {
+  if (task.status === "canceled") return "Canceled";
+  const release = releaseLabel(task);
+  return release === undefined ? "Done ✓" : `Done · ${release}`;
+}
+
+export function shortLine(task: TaskDto, sources: ShortLineOptions): ShortLine {
+  const { ref } = task;
+  const name = `${ref}: ${task.title}`;
+  if (isClosed(task.status)) return { ref, tone: "closed", mark: null, who: null, text: closedText(task), since: "", title: name };
+  const { runs, queued, me, now, zone } = sources;
+  const card = cardFor(task, [], runs, queued, me, sources);
+  const run = describeTaskActivity(task, runs, now);
+  const ball = ballOf(card, { now, zone, activity: run && doingNow(run, now) });
+  const line = taskLine(card, ball, { now, zone, runOf: () => run });
+  const { mark, text, who = line.who, tone = "plain", full = text, timed = line.timed } = said(card, line, ball, reportsGiveQuestion(sources.reports ?? [], task));
+  return {
+    ref, tone, mark, who,
+    // After a name the words go on in the same sentence: `scout back 15:25`, but `scout PR #42`.
+    text: who === null ? text : lower(text),
+    since: timed ? "" : line.since,
+    title: [name, joined(who === null ? full : `${who}: ${full}`, line.sinceTitle)].join("\n"),
+  };
+}
+
+/** How many Tasks of one message are shown before the rest fold into `+N`. */
+export const MAX_SHORT_LINES = 3;
+
+/** What waits on the reader and what nobody is on come first, so that `+N` never hides them; closed Tasks come last. */
+const rank = ({ mark, tone }: ShortLine) => (tone === "you" ? 0 : mark === "nobody" ? 1 : tone === "closed" ? 3 : 2);
+
+/** The lines of the Tasks one message led to, each Task once, and by number within what comes first. */
+export function shortLines(tasks: readonly TaskDto[], sources: ShortLineOptions): ShortLine[] {
+  const unique = new Map(tasks.map((task) => [task.ref.toUpperCase(), task]));
+  return [...unique.values()]
+    .map((task) => shortLine(task, sources))
+    .toSorted((one, other) => rank(one) - rank(other) || (taskNumberOf(one.ref) ?? 0) - (taskNumberOf(other.ref) ?? 0));
+}

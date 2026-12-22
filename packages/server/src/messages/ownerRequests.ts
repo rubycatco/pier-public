@@ -259,5 +259,5 @@ async function doIt(tx: DbTx, actor: Actor, request: MessageRow, held: HeldActio
   if (asker === undefined) return { done: false, said: `${whom} no longer sees this conversation, so nothing was done.` };
   if (asker.archivedAt !== null) return { done: false, said: `${whom} is archived, so nothing was done.` };
   if (!isAdminAgent(asker)) return { done: false, said: `${whom} is no admin any more, so nothing was done.` };
-  return carryOut(tx, held, { eventId: request.id, decisionId: request.id, askedBy: asker.handle, approvedBy: actor, pausesRunners: false, now });
+  return carryOut(tx, held, { eventId: request.id, askedBy: asker.handle, approvedBy: actor, pausesRunners: false, now });
 }

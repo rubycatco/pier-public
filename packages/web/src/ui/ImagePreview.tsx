@@ -104,6 +104,32 @@ export function useBlobUrl(data: Blob | undefined): string | undefined {
   return created !== undefined && created.blob === data ? created.url : undefined;
 }
 
+/**
+ * True once the element of `ref` has come near the visible part of the scroller around it that matches `scroller`,
+ * or at once without one. Native lazy loading only sees a blob URL, so a picture in a long list waits for this
+ * before its download.
+ */
+export function useNearby(ref: RefObject<HTMLElement | null>, scroller: string): boolean {
+  const [nearby, setNearby] = useState(false);
+  useEffect(() => {
+    const element = ref.current;
+    const root = element?.closest(scroller);
+    if (!element || !root) {
+      setNearby(true);
+      return;
+    }
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        observer.disconnect();
+        setNearby(true);
+      }
+    }, { root, rootMargin: "480px 0px" });
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [ref, scroller]);
+  return nearby;
+}
+
 export interface ImagePreviewController {
   open(items: readonly PreviewImage[], index: number, opener?: HTMLElement | null): void;
 }

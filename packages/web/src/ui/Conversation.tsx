@@ -303,14 +303,15 @@ function Stream({
     },
     [api, queries, target, threadParent, readOnly, conversationId, channelBackHref, maximized, setMaximized],
   );
-  useFocusMessage(target, focusMessage, timeline.data !== undefined, (seq) => {
+  useFocusMessage(target, focusMessage, timeline.data !== undefined, (seq, deletedRoot) => {
     locateNonceRef.current += 1;
-    setLocateRequest({ seq, nonce: locateNonceRef.current });
+    setLocateRequest({ seq, nonce: locateNonceRef.current, deletedRoot });
   });
   const threads = useMemo<ThreadControls | undefined>(
     () =>
       supportsThreads
         ? {
+            draftParent: readOnly ? undefined : threadParent,
             // The list of threads is fetched again whenever anything changes; until it is, the message says.
             counts: (message) => resolveThreadCounts(listedThreads.get(message.conv_seq), message),
             summary: (seq) => {

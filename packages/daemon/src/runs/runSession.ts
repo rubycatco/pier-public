@@ -42,7 +42,7 @@ import {
   type RuntimeSession,
   type TurnOutcome,
 } from "../runtime/runtimeSession.ts";
-import type { Delivery, DeliveryResult, McpCallable, RunSessionOptions, SteerResult } from "./runSessionTypes.ts";
+import type { Delivery, DeliveryResult, RunSessionOptions, SteerResult } from "./runSessionTypes.ts";
 import { placeHandOverStep, runtimeWentOn, TurnAccounts, type HandOverStep, type ReportedStep } from "./turnAccounts.ts";
 
 interface OpenSession {
@@ -61,15 +61,9 @@ interface OpenSession {
   maintenanceTurn: boolean;
   /** Failure of a numbered queued or steered input dropped while another turn was open, reported once that turn ends. */
   droppedOutcome: { readonly outcome: TurnOutcome; readonly endedAt: number } | undefined;
-  /** The remote MCP servers it was opened with an entry for, and the tools each had for it then. */
-  readonly mcp: readonly McpCallable[];
   /** The generation of the sign-in it was opened on (loginGate.ts). */
   readonly login: number;
 }
-
-/** Whether `now` names a tool that `then` did not: one more to call, never one fewer, which the server refuses by itself. */
-const hasNewTool = (now: readonly McpCallable[], then: readonly McpCallable[]): boolean =>
-  now.some(({ name, tools }) => tools.some((tool) => then.find((each) => each.name === name)?.tools.includes(tool) !== true));
 
 /** How soon a session that was due to be stopped, but still had something unfinished, is looked at again. */
 export const IDLE_RECHECK_MS = 10 * 60 * 1_000;
@@ -92,8 +86,6 @@ type TakenUp = HandOverStep<OpenSession>;
 export class RunSession {
   readonly #options: RunSessionOptions;
   #open: OpenSession | null = null;
-  /** The remote MCP servers the Run may call, as the latest delivery said. */
-  #mcp: readonly McpCallable[] = [];
   /** The conversation to resume when a session must be opened: the Run's own once it has one. */
   #resume: string | undefined;
   /** Whether a turn has been given `startNote`. */
@@ -272,7 +264,6 @@ export class RunSession {
   async #deliverOne(delivery: Delivery, fromFlush: boolean): Promise<DeliveryResult> {
     const { text, urgent } = delivery;
     if (this.#closed) return "closed";
-    if (delivery.mcp !== undefined) this.#mcp = delivery.mcp;
     this.#lastDeliveryAt = Date.now();
     // What a busy session is to be shown above the input is worked out first: nothing may be awaited between reading
     // the session's state and handing it the input, or it could begin to compact in between.
@@ -364,8 +355,8 @@ export class RunSession {
         // A process that ended while idle is no refusal: it gets a new session without using up the retry.
         if (this.#open?.exited === true) await this.#disposeOpenSession();
         if (attempt === "first" && delivery.freshSession === true) await this.#leaveQuietSession();
-        // A tool the open session has not read, or a sign-in switched since it opened: closed and continued. Kept when not quiet.
-        const stale = this.#open !== null && (hasNewTool(this.#mcp, this.#open.mcp) || this.#onEarlierLogin(this.#open));
+        // A sign-in switched since it opened: closed and continued. Kept when not quiet.
+        const stale = this.#open !== null && this.#onEarlierLogin(this.#open);
         if (attempt === "first" && stale && this.#open !== null && this.#isQuiet(this.#open)) await this.#disposeOpenSession();
         open = this.#open ?? (await this.#openSession());
       } catch (error) {
@@ -519,11 +510,9 @@ export class RunSession {
   }
 
   async #openSession(): Promise<OpenSession> {
-    const { driver, cwd, additionalDirectories, env, systemPrompt, model, effort, onLog, worktreesRoot, visibleTarget, taskRef, mcpEntry } = this.#options;
-    const mcp = mcpEntry === undefined ? [] : this.#mcp;
+    const { driver, cwd, additionalDirectories, env, systemPrompt, model, effort, onLog, worktreesRoot, visibleTarget, taskRef } = this.#options;
     const base = {
       cwd,
-      ...(mcpEntry === undefined || mcp.length === 0 ? {} : { mcpServers: mcp.map(({ name }) => mcpEntry(name)) }),
       ...(additionalDirectories === undefined || additionalDirectories.length === 0 ? {} : { additionalDirectories }),
       env,
       systemPrompt,
@@ -563,7 +552,6 @@ export class RunSession {
       maintenanceTurn: false,
       droppedOutcome: undefined,
       memorySeenAs: resumed ? (this.#resume as string) : session.id,
-      mcp,
       login,
     };
     this.#open = holder.open;

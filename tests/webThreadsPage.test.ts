@@ -126,7 +126,8 @@ describeWeb("The Threads page (T-1213)", () => {
       expect(Math.max(...origins.map((ids) => ids.length))).toBeGreaterThanOrEqual(roots.length - 1);
       // A Task made anywhere asks again once for the rows, not once per thread (and the open thread its own two).
       asked.length = 0;
-      await api("POST", "/api/tasks", { title: "Nothing to do with these threads", assignee: agent.handle });
+      // Give it to a person. A change to an agent's waiting wakes can send a second task:updated of its own.
+      await api("POST", "/api/tasks", { title: "Nothing to do with these threads", assignee: owner.handle });
       await page.waitForTimeout(2_000);
       expect(asked.filter(originLookup).length).toBeLessThanOrEqual(3);
       expect(asked.filter(rootLookup)).toEqual([]);

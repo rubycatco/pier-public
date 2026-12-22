@@ -233,7 +233,7 @@ export function TaskWaitingBox({
   const discussButton = discussHere && (
     <button
       type="button"
-      className={`${QUIET_BUTTON} ml-auto`}
+      className={`${QUIET_BUTTON} -mr-2 ml-auto`}
       disabled={busy}
       onClick={elsewhere.open}
       title="Open a draft in the conversation and keep this request open."
@@ -292,7 +292,7 @@ export function TaskWaitingBox({
           )}
         </p>
         <span className="ml-auto" />
-        {task.waiting_note !== null && <AllContextButton taskRef={task.ref} className="-my-1" />}
+        {task.waiting_note !== null && <AllContextButton taskRef={task.ref} className="-my-1 last:-mr-2" />}
         {(folds ? expanded : prompt.hasMore && (deciding !== undefined || hasDecisionControls)) && (
           <button
             type="button"

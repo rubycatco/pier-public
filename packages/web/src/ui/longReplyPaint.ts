@@ -5,11 +5,13 @@
 const MAX_WHOLE_LAYER_HEIGHT = 1024;
 
 /**
- * Whether a visible reply gets a layer of its own: taller than the list's box, yet short enough
- * that WebKit paints the whole layer at once.
+ * A message can fit on screen and still scroll past the list's painted area (713 px in a 735 px
+ * viewport in T-1488). On tall phones, protect rows over half a whole layer as well. Short rows
+ * and clamped previews can still share the list's backing store.
  */
-export function wantsOwnLayer(rowHeight: number, boxHeight: number, zoom: number): boolean {
-  return boxHeight > 0 && rowHeight > boxHeight && rowHeight * zoom <= MAX_WHOLE_LAYER_HEIGHT;
+export function rowPaint(rowHeight: number, boxHeight: number, zoom: number): "list" | "whole" | "parts" {
+  if (boxHeight <= 0 || rowHeight <= Math.min(boxHeight, MAX_WHOLE_LAYER_HEIGHT / 2)) return "list";
+  return rowHeight * zoom <= MAX_WHOLE_LAYER_HEIGHT ? "whole" : "parts";
 }
 
 /**
@@ -77,7 +79,7 @@ function replyParts(row: HTMLElement, max: number): HTMLElement[] {
 /**
  * On a phone WebKit can scroll past the painted tiles of the message list before it
  * paints the next ones, cutting through a line halfway up a long reply (T-1131).
- * Ask WebKit to paint a visible reply taller than the viewport as one layer.
+ * Ask WebKit to paint a long visible message as one layer when possible.
  * The opacity hint leaves the offset parent and message positions intact.
  * A reply too tall for one whole layer gets layers on the few groups of its blocks that are short enough instead:
  * as one layer it would be painted only around what is in view, and show the page through the rest (T-1211).
@@ -102,12 +104,10 @@ export function keepLongRepliesPainted(scroller: HTMLElement, list: HTMLElement)
     const height = scroller.clientHeight;
     const zoom = zoomed?.scale ?? 1;
     for (const row of visible) {
-      const rowHeight = row.offsetHeight;
-      const whole = wantsOwnLayer(rowHeight, height, zoom);
-      row.style.willChange = whole ? "opacity" : "";
-      const tall = !whole && height > 0 && rowHeight > height;
+      const paint = rowPaint(row.offsetHeight, height, zoom);
+      row.style.willChange = paint === "whole" ? "opacity" : "";
       const max = MAX_WHOLE_LAYER_HEIGHT / zoom;
-      layerParts(row, tall ? replyParts(row, max) : [], max);
+      layerParts(row, paint === "parts" ? replyParts(row, max) : [], max);
     }
   };
   const sizes = new ResizeObserver(update);

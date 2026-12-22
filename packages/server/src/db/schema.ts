@@ -50,9 +50,6 @@ import {
   TASK_STATUSES,
   TASK_WAITING_ON,
   TASK_DECISIONS,
-  MCP_CALL_REFUSALS,
-  MCP_CONNECTIONS,
-  MCP_GRANT_REVOCATIONS,
   OBLIGATION_KINDS,
   OBLIGATION_REASONS,
   OBLIGATION_SETTLEMENTS,
@@ -269,7 +266,10 @@ export const conversations = pgTable(
     /** `conv_seq` of the last message that counts as unread, so the inbox needs no COUNT(*). */
     lastChatSeq: bigint("last_chat_seq", { mode: "number" }).notNull().default(0),
     lastChatAt: timestamp("last_chat_at", { withTimezone: true }),
-    /** Conversations are archived, never hard-deleted: Tasks and Docs will reference their Home with RESTRICT. */
+    /**
+     * Conversations are archived, never hard-deleted: Tasks and Docs would go with their Home. The one exception is a
+     * Thread, which is no Home, deleted by the owner (`conversations/threadDelete.ts`, DESIGN.md §3.2 item 2).
+     */
     archivedAt: timestamp("archived_at", { withTimezone: true }),
     /**
      * Channels only: the Doc an agent's new session there is shown, and its threads, Tasks and Docs whose Home it
@@ -504,9 +504,11 @@ export const runs = pgTable(
       .references(() => actors.id, { onDelete: "cascade" }),
     /** NULL for a non-Task Run. */
     taskId: uuid("task_id").references((): AnyPgColumn => tasks.id, { onDelete: "set null" }),
-    targetConversationId: uuid("target_conversation_id")
-      .notNull()
-      .references(() => conversations.id, { onDelete: "cascade" }),
+    /**
+     * Where the Run was started. Set while it is active (`runs_active_target_check`); null once that conversation is gone,
+     * which only the owner deleting a thread does (conversations/threadDelete.ts, T-1493): the Run and its usage stay.
+     */
+    targetConversationId: uuid("target_conversation_id").references(() => conversations.id, { onDelete: "set null" }),
     runnerId: uuid("runner_id")
       .notNull()
       .references(() => runners.id),
@@ -582,6 +584,7 @@ export const runs = pgTable(
   (table) => [
     check("runs_status_check", isOneOf(table.status, RUN_STATUSES)),
     check("runs_session_start_check", sql`${table.sessionStart} IS NULL OR ${isOneOf(table.sessionStart, SESSION_STARTS)}`),
+    check("runs_active_target_check", sql`${table.targetConversationId} IS NOT NULL OR NOT ${isOneOf(table.status, ACTIVE_RUN_STATUSES)}`),
     // An agent has at most one live non-Task Run. `idle` counts: its process is still alive.
     uniqueIndex("uq_active_coordinator_run")
       .on(table.agentId)
@@ -1260,87 +1263,6 @@ export const pushRateLimits = pgTable("push_rate_limits", {
   minute: timestamp("minute", { withTimezone: true }).notNull(),
   used: integer("used").notNull(),
 }, (t) => [primaryKey({ columns: [t.actorId, t.direction] })]);
-
-/**
- * What the owner let an agent call of a remote MCP server the Pier server calls for it (docs/DESIGN.md §4.5, item 7).
- * Written only once an approved request is carried out, and never deleted: revoking sets `revoked_at`. When it runs
- * out is worked out from `granted_at` (protocol `mcpGrantExpiry`).
- */
-export const mcpGrants = pgTable(
-  "mcp_grants",
-  {
-    id: id(),
-    connection: text("connection", { enum: MCP_CONNECTIONS }).notNull(),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => actors.id, { onDelete: "cascade" }),
-    /**
-     * The Task it holds in; NULL for one that holds wherever the agent works. Deleting the Task deletes its grants: set
-     * to NULL instead, a grant for one Task would become one for everywhere.
-     */
-    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "cascade" }),
-    /** The upstream account it was approved for: a call is refused once the server holds another. */
-    organization: text("organization").notNull(),
-    project: text("project").notNull(),
-    /** SHA-256 of the credential the server held then, in hex. Never the credential. */
-    credentialFingerprint: text("credential_fingerprint").notNull(),
-    tools: jsonb("tools").$type<string[]>().notNull(),
-    /** The owner's approval that it was carried out for. */
-    decisionId: uuid("decision_id")
-      .notNull()
-      .references(() => taskDecisions.id, { onDelete: "cascade" }),
-    grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
-    revokedAt: timestamp("revoked_at", { withTimezone: true }),
-    revokedBecause: text("revoked_because", { enum: MCP_GRANT_REVOCATIONS }),
-    revokedBy: uuid("revoked_by").references(() => actors.id, { onDelete: "set null" }),
-  },
-  (table) => [
-    check("mcp_grants_connection_check", isOneOf(table.connection, MCP_CONNECTIONS)),
-    check("mcp_grants_revoked_because_check", sql`${table.revokedBecause} IS NULL OR ${isOneOf(table.revokedBecause, MCP_GRANT_REVOCATIONS)}`),
-    check("mcp_grants_revoked_check", sql`(${table.revokedAt} IS NULL) = (${table.revokedBecause} IS NULL)`),
-    // At most one that is not revoked: per agent and connection for everywhere, and per Task besides.
-    uniqueIndex("uq_mcp_grants_agent_wide")
-      .on(table.agentId, table.connection)
-      .where(sql`${table.taskId} IS NULL AND ${table.revokedAt} IS NULL`),
-    uniqueIndex("uq_mcp_grants_task")
-      .on(table.taskId, table.agentId, table.connection)
-      .where(sql`${table.taskId} IS NOT NULL AND ${table.revokedAt} IS NULL`),
-    index("idx_mcp_grants_agent").on(table.agentId, table.connection, table.grantedAt),
-  ],
-);
-
-/**
- * Every tool call an agent made through the Pier server, let through or refused: who, in which Run and conversation,
- * which tool, under which grant. Never the arguments, the answer or the credential.
- */
-export const mcpCalls = pgTable(
-  "mcp_calls",
-  {
-    id: id(),
-    calledAt: timestamp("called_at", { withTimezone: true }).notNull().defaultNow(),
-    connection: text("connection", { enum: MCP_CONNECTIONS }).notNull(),
-    tool: text("tool").notNull(),
-    agentId: uuid("agent_id")
-      .notNull()
-      .references(() => actors.id, { onDelete: "cascade" }),
-    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
-    /** Where the Run worked: who sees this conversation may read the call. */
-    conversationId: uuid("conversation_id")
-      .notNull()
-      .references(() => conversations.id, { onDelete: "cascade" }),
-    /** The Run's Task; NULL for a Run that was not a Task's. */
-    taskId: uuid("task_id").references(() => tasks.id, { onDelete: "set null" }),
-    /** The grant it was let through under; NULL when it was refused. */
-    grantId: uuid("grant_id").references(() => mcpGrants.id, { onDelete: "set null" }),
-    refused: text("refused", { enum: MCP_CALL_REFUSALS }),
-  },
-  (table) => [
-    check("mcp_calls_connection_check", isOneOf(table.connection, MCP_CONNECTIONS)),
-    check("mcp_calls_refused_check", sql`${table.refused} IS NULL OR ${isOneOf(table.refused, MCP_CALL_REFUSALS)}`),
-    index("idx_mcp_calls_conversation").on(table.conversationId, table.calledAt),
-    index("idx_mcp_calls_agent").on(table.agentId, table.calledAt),
-  ],
-);
 
 // The presence of this row requires the matching external key, even before the first push.
 export const sharedStorage = pgTable("shared_storage", {

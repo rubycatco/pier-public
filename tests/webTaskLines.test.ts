@@ -1,0 +1,194 @@
+/**
+ * WebKit: how a Task stands, on a line under the message it was made from (T-1525). The words of each state are told in
+ * `packages/web/src/tasks/shortLine.test.ts`; here, that the line follows on its own what is said and set in the Task,
+ * that the Threads page says the same, and that it stays one line on a phone.
+ */
+
+import { expect } from "vitest";
+
+import { createActor, joinConversation, sayPrResult, startRun } from "../packages/server/src/db/testing.ts";
+import * as schema from "../packages/server/src/db/schema.ts";
+import type { MessageDto, TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import { hashForTarget } from "../packages/web/src/routeHash.ts";
+
+import { describeWeb, webTest as it } from "./web/harness.ts";
+
+describeWeb("A Task's line under the message it was made from in WebKit", () => {
+  it("follows what its agent says and the pull request it waits on, here and in Threads, with no reload", async ({
+    web: { api, browser, database, server, signIn, workspace },
+  }) => {
+    const { agent } = workspace;
+    const channel = `#${workspace.channelName}`;
+    const say = async (target: string, content: string, token?: string) => {
+      const path = `/api/conversations/${encodeURIComponent(target)}/messages`;
+      await api("GET", `${path}?limit=50`, undefined, token).catch(() => undefined);
+      return (await api<{ message: MessageDto }>("POST", path, { content }, token)).message;
+    };
+    const asked = await say(channel, "Could an export hold 5,000 rows?");
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", {
+      title: "Larger exports", home: channel, assignee: agent.handle, from_message: { target: channel, seq: asked.conv_seq },
+    });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+    const number = Number(task.ref.slice(2));
+    await database.db.transaction((tx) => startRun(tx, workspace, { targetConversationId: task.workroom_conversation_id, leaseExpiresAt: new Date(Date.now() + 600_000) }));
+    await say(`${channel}:${asked.conv_seq}`, "I would like it this week.");
+
+    const desktop = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    const phone = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    try {
+      const [page, threads] = [await desktop.newPage(), await phone.newPage()];
+      await Promise.all([signIn(page), signIn(threads)]);
+      await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
+      await threads.goto(`${server.url}/#/threads?view=all`, { waitUntil: "networkidle" });
+      const lines = [page.locator(`a[data-origin-task="${task.ref}"]`), threads.locator(`[data-thread-task="${task.ref}"]`)];
+      const reads = async (words: string | RegExp) => {
+        await Promise.all(lines.map((line) => expect.poll(async () => (await line.textContent()) ?? "", { timeout: 10_000 }).toMatch(words)));
+      };
+      await reads(/working on it/);
+
+      // A message says how far it is, though the Run's state has not changed; the next one takes its place.
+      await say(task.ref, "TL;DR: The server part is done.", agent.token);
+      await reads(/just now “The server part is done\.”/);
+      await say(task.ref, `The page is next: ${"a progress bar, a way to stop it, and what to say when it fails; ".repeat(3)}`, agent.token);
+      await reads(/just now “The page is next/);
+
+      // One line, no taller than a chip, whatever is said, and within the phone's width.
+      for (const [width, line] of [[1280, lines[0]!], [375, lines[1]!]] as const) {
+        const box = (await line.boundingBox())!;
+        expect(box.height).toBeLessThanOrEqual(19);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+      }
+
+      // The Run ends with a pull request open: from its first event on, the line says so.
+      await database.db.insert(schema.taskWorkspaces).values({
+        taskId: task.id, runnerId: workspace.runnerId, repoPath: "/repo", path: "/repo/export", branch: "export", madeBy: agent.id,
+      });
+      await database.db.update(schema.runs).set({ status: "stopped", leaseExpiresAt: null, endedAt: new Date() });
+      await sayPrResult(database.db, number, "example/app#42", "watching", "a".repeat(40), "watches example/app#42");
+      await say(task.ref, "PR #42 is up.", agent.token);
+      await reads(/PR #42 · CI\/review/);
+      await sayPrResult(database.db, number, "example/app#42", `merged:${"b".repeat(40)}`, "a".repeat(40), "sees example/app#42 merged");
+      await say(task.ref, "Merged.", agent.token);
+      await expect.poll(async () => (await lines[0]!.textContent()) ?? "").not.toContain("PR #42");
+    } finally {
+      await Promise.all([desktop.close(), phone.close()]);
+    }
+  }, 60_000);
+
+  it("asks once where the thread's summary beside it gives the question, and in full where it does not", async ({ web: { api, browser, server, signIn, workspace } }) => {
+    const { agent } = workspace;
+    const channel = `#${workspace.channelName}`;
+    const ask = async (title: string, note: string) => {
+      const { message } = await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: title });
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, home: channel, assignee: agent.handle, from_message: { target: channel, seq: message.conv_seq } });
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+      await api("PATCH", `/api/tasks/${task.ref}`, { status: "waiting", waiting_on: "approval", waiting_note: note }, agent.token);
+      return { ref: task.ref, thread: `${channel}:${message.conv_seq}` };
+    };
+    const told = await ask("Ship 1.4", "May I ship 1.4?\nSix files changed.");
+    const other = await ask("Announce it", "Does this wording go out?");
+    // A reply after the question: the summary then gives the reply.
+    await api("GET", `/api/conversations/${encodeURIComponent(other.thread)}/messages?limit=50`, undefined, agent.token);
+    await api("POST", `/api/conversations/${encodeURIComponent(other.thread)}/messages`, { content: "The draft is in the Doc." }, agent.token);
+
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      for (const [hash, line, row] of [[hashForTarget(channel), "data-origin-task", "li[data-conv-seq]"], ["#/threads?view=all", "data-thread-task", "li"]] as const) {
+        await page.goto(`${server.url}/${hash}`, { waitUntil: "networkidle" });
+        const [once, full] = [told.ref, other.ref].map((ref) => page.locator(`[${line}="${ref}"]`));
+        await expect.poll(async () => (await once!.textContent())?.replace(/\s+/g, " ")).toMatch(/asks for approval <?\d+m$/);
+        await expect.poll(async () => (await full!.textContent())?.replace(/\s+/g, " ")).toContain("asks for approval: Does this wording go out?");
+        // The question itself stands in the summary, which opens the thread as the line opens the Task.
+        expect((await page.locator(row).filter({ has: once! }).textContent())?.split("May I ship 1.4?")).toHaveLength(2);
+      }
+    } finally {
+      await context.close();
+    }
+  }, 60_000);
+
+  it("says nobody is on a Task its agent left, and never while the wakes cannot be read", async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+    const { agent } = workspace;
+    const channel = `#${workspace.channelName}`;
+    const { message } = await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: "Practise a restore." });
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Restore drill", home: channel, assignee: agent.handle, from_message: { target: channel, seq: message.conv_seq } });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+    const left = new Date(Date.now() - 3 * 3_600_000);
+    await database.db.transaction((tx) => startRun(tx, workspace, { taskId: task.id, targetConversationId: task.workroom_conversation_id, status: "stopped", startedAt: left, lastTurnEndedAt: left, endedAt: new Date(left.getTime() + 60_000) }));
+
+    const shows = async (readable: boolean) => {
+      const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+      try {
+        const page = await context.newPage();
+        // No daemon is connected here, so its call for the brief would wait for one.
+        await page.route(/\/api\/runs(\?|$)/, (route) => route.fulfill({ json: { runs: [], limits: [], queued: [] } }));
+        if (!readable) await page.route(/\/api\/wakes(\?|$)/, (route) => route.fulfill({ status: 500, json: { error: { code: "INTERNAL", message: "No." } } }));
+        await signIn(page);
+        await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
+        const line = page.locator(`a[data-origin-task="${task.ref}"]`);
+        await line.waitFor();
+        if (readable) await line.locator('[data-pier-icon="warning"]').waitFor({ timeout: 5_000 });
+        return (await line.textContent())?.replace(/\s+/g, " ");
+      } finally {
+        await context.close();
+      }
+    };
+    expect(await Promise.all([shows(true), shows(false)])).toEqual([`${task.ref} @${agent.handle} stopped 3h ago · no return set`, `${task.ref} @${agent.handle} in progress`]);
+  }, 60_000);
+
+  it("starts each part of a line at the same place under every message, whoever is on it (T-1536)", async ({ web: { api, browser, database, server, signIn, workspace } }) => {
+    const channel = `#${workspace.channelName}`;
+    const long = await database.db.transaction(async (tx) => {
+      const made = await createActor(tx, "agent", { handle: "release-captain", defaultRunnerId: workspace.runnerId, runtime: "claude" });
+      await joinConversation(tx, workspace.channelId, made.id);
+      return made;
+    });
+    const refs: string[] = [];
+    // A name too long for its column, one that fits, and nobody.
+    for (const [title, assignee] of [["Release notes", long.handle], ["Larger exports", workspace.agent.handle], ["Restore drill", undefined]] as const) {
+      const { message } = await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(channel)}/messages`, { content: title });
+      const { task } = await api<TaskResponse>("POST", "/api/tasks", { title, home: channel, ...(assignee && { assignee }), from_message: { target: channel, seq: message.conv_seq } });
+      refs.push(task.ref);
+    }
+    await api("PATCH", `/api/tasks/${refs[0]}`, { status: "in_progress" }, long.token);
+    await api("PATCH", `/api/tasks/${refs[0]}`, { status: "waiting", waiting_on: "approval", waiting_note: "Does this wording go out?" }, long.token);
+
+    const looks = async (size: object, hash: string, attribute: string) => {
+      const context = await browser.newContext({ serviceWorkers: "block", ...size });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/${hash}`, { waitUntil: "networkidle" });
+        const lines = refs.map((ref) => page.locator(`[${attribute}="${ref}"]`));
+        await expect.poll(async () => (await lines[0]!.textContent()) ?? "").toContain("asks for approval");
+        const cells = await Promise.all(lines.map((line) => line.locator(":scope > span").evaluateAll((spans) => spans.map((span) => {
+          const { left, right } = span.getBoundingClientRect();
+          return { left: Math.round(left), right: Math.round(right) };
+        }))));
+        for (const [i, line] of cells.entries()) {
+          const label = `${refs[i]} at ${JSON.stringify(size)}: ${JSON.stringify(line)}`;
+          expect(line, label).toHaveLength(5);
+          expect(line.slice(0, 4).map(({ left }) => left), label).toEqual(cells[0]!.slice(0, 4).map(({ left }) => left));
+          expect(line[4]!.right, label).toBe(cells[0]![4]!.right);
+          for (const [j, cell] of line.slice(1).entries()) expect(cell.left, label).toBeGreaterThanOrEqual(line[j]!.right);
+        }
+        // The state's own words are whole: only what follows them may be cut.
+        const words = lines[0]!.locator(":scope > span").nth(3);
+        expect(await words.evaluate((cell) => {
+          const range = cell.ownerDocument.createRange();
+          const text = cell.ownerDocument.createTreeWalker(cell, 4).nextNode()!;
+          range.setStart(text, 0);
+          range.setEnd(text, "asks for approval".length);
+          return range.getBoundingClientRect().right <= cell.getBoundingClientRect().right + 0.5;
+        })).toBe(true);
+      } finally {
+        await context.close();
+      }
+    };
+    await Promise.all([
+      looks({ viewport: { width: 1280, height: 800 } }, hashForTarget(channel), "data-origin-task"),
+      looks({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true }, "#/threads?view=all", "data-thread-task"),
+    ]);
+  }, 60_000);
+});

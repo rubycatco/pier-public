@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { parseArgs } from "node:util";
 
 import {
   formatMessage,
@@ -48,7 +47,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { answerLost, ApiError, connect, UsageError, type Client } from "./api.ts";
-import { atMost, conversationTarget, noArguments } from "./arguments.ts";
+import { atMost, conversationTarget, noArguments, parseArgs } from "./arguments.ts";
 import { lostAnswerNote } from "./answerLost.ts";
 import { attach, download } from "./attachments.ts";
 import { dropDraft, loadDraft, saveDraft, stateDirectory } from "./drafts.ts";
@@ -61,7 +60,6 @@ import { agentsCommand, runnersCommand } from "./manage.ts";
 import { TASK_HELP, taskCommand } from "./task.ts";
 import { USAGE_HELP, usageCommand } from "./usage.ts";
 import { formatVersionReport, versionReport } from "./version.ts";
-import { mcpCommand } from "./mcp.ts";
 import { consultCommand } from "./consult.ts";
 import { wakeCommand } from "./wake.ts";
 
@@ -204,7 +202,7 @@ async function actors({ client, show }: Context, args: string[]): Promise<number
 
 /** `pier manual [id]`: the manual's topics, or one of them, as the server has them (Markdown, printed as it is). */
 async function manual({ client, show }: Context, args: string[]): Promise<number> {
-  atMost(1, args, "pier manual lists the topics; pier manual <id> prints one, such as pier manual hops.");
+  atMost(1, args, "pier manual lists the topics; pier manual <id> prints one, such as pier manual waking.");
   const [id] = args;
   const { bytes } = await client.download(id === undefined ? "/api/manual" : `/api/manual/${encodeURIComponent(id)}`);
   show({ text: new TextDecoder().decode(bytes) }, ({ text }) => text.trimEnd());
@@ -329,7 +327,7 @@ async function bg({ client, env, show }: Context, args: string[]): Promise<numbe
 }
 
 async function read({ client, show, json }: Context, args: string[]): Promise<number> {
-  const { values, positionals } = parseArgs({
+  const { values: given, positionals } = parseArgs({
     args,
     allowPositionals: true,
     options: {
@@ -338,8 +336,19 @@ async function read({ client, show, json }: Context, args: string[]): Promise<nu
       before: { type: "string" },
       limit: { type: "string" },
       refs: { type: "boolean", default: false },
+      // Names agents guess (T-1498). `--last 10` is `--limit 10`; `--from` would start at the message `--after` leaves out.
+      last: { type: "string" },
+      from: { type: "string" },
+      to: { type: "string" },
     },
   });
+  if (given.from !== undefined || given.to !== undefined) {
+    throw new UsageError("pier read takes --after and --limit, not --from and --to: --after 6 --limit 5 reads the five messages after message 6.");
+  }
+  if (given.last !== undefined && (given.unread || given.after !== undefined)) {
+    throw new UsageError("--last reads the newest messages. With --unread or --after, use --limit <n>: it reads the first n from there.");
+  }
+  const values = { ...given, limit: given.limit ?? given.last };
   atMost(1, positionals, "Name one conversation or message: pier read <target>.");
   const target = targetFrom(positionals[0]);
   if (values.refs) {
@@ -402,6 +411,10 @@ async function read({ client, show, json }: Context, args: string[]): Promise<nu
     // Shown through the read path, so the message counts as read, as any message `pier read` shows does.
     const root = paging ? undefined : (await readPage(conversation.target, new URLSearchParams({ after: String(message.conv_seq - 1), limit: "1" }))).messages[0];
     const head = root === undefined ? "" : `${refs.ref}: message ${root.conv_seq} of ${conversation.target}\n\n${formatMessage(root)}\n\n`;
+    if (message.thread_deleted === true) {
+      show({ ...refs }, () => `${head}Its thread was deleted, and nothing can be said under it again.${footer}`);
+      return EXIT.done;
+    }
     if (message.thread_replies === undefined) {
       show({ ...refs }, () => `${head}No replies yet: pier send '${thread}' starts its thread.${footer}`);
       return EXIT.done;
@@ -563,7 +576,6 @@ const COMMANDS: Record<Exclude<PierCommand, "daemon">, (context: Context, args: 
   send,
   consult: consultCommand,
   wake: wakeCommand,
-  mcp: mcpCommand,
   task: taskCommand,
   doc: docCommand,
   debug: (context, args) => debugCommand({ ...context, print }, args),

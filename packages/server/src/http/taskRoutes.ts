@@ -21,7 +21,6 @@ import {
 import { SEEN_MESSAGE_IDS_HEADER, SEEN_UP_TO_SEQ_HEADER, type TaskResponse } from "@pier/shared/protocol";
 
 import type { DbPool } from "../db/client.ts";
-import type { McpConnections } from "../mcp/connections.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { AnswerNotTakenUpError, recordRefusal } from "../tasks/answerTakenUp.ts";
 import { answerTask } from "../tasks/answerTask.ts";
@@ -49,7 +48,6 @@ export function serveTasks(
     waitingWakes,
     taskPrs,
     runnerPauses,
-    mcp,
     onTaskChanged,
     onMessageSent,
     onDocChanged,
@@ -64,7 +62,6 @@ export function serveTasks(
     readonly waitingWakes: AppDependencies["waitingWakes"];
     readonly taskPrs: AppDependencies["taskPrs"];
     readonly runnerPauses: AppDependencies["runnerPauses"];
-    readonly mcp: McpConnections;
     readonly onTaskChanged: AppDependencies["onTaskChanged"];
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onDocChanged: AppDependencies["onDocChanged"];
@@ -119,7 +116,7 @@ export function serveTasks(
     const prs = body.status === "done" ? await checkPrsBeforeDone(db, taskPrs, c.var.actor, c.req.param("ref"), body.result) : undefined;
     const { change, notWoken } = await db
       .transaction(async (tx) => {
-        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs, mcp });
+        const made = await updateTask(tx, c.var.actor, c.req.param("ref"), body, { prs });
         return { change: made, notWoken: await notWokenBy(tx, made.wakingEventIds ?? []) };
       })
       .catch(async (error: unknown) => {
@@ -153,7 +150,7 @@ export function serveTasks(
     app.post(`/api/tasks/:ref/${path}`, async (c) => {
       const body = valid(parseWith(taskDecisionBodySchema, await jsonBody(c.req)));
       const decide = () =>
-        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, mcp, now: now() }));
+        db.transaction((tx) => decideTask(tx, c.var.actor, c.req.param("ref"), decision, body, { pausesRunners: runnerPauses !== undefined, now: now() }));
       // A runner's pause changes in the orchestrator's queue, in the decision's transaction (tasks/waitingAction.ts).
       const changesPause = decision === "approved" && runnerPauses !== undefined && (await asksToChangePause(db, body.waiting_event_id));
       const change = changesPause

@@ -4,7 +4,7 @@ import type { TaskDto, TaskLinkDto } from "@pier/shared/protocol";
 
 import { hashForTarget } from "../routes.ts";
 import { dependencyStatus, type Dependencies } from "../tasks/boardDependencies.ts";
-import { CHIP, EMPTY_LIST, GROUP_LABEL, LINK, LIST_PANEL, REF, TONE } from "./bits.tsx";
+import { Icon, CHIP, EMPTY_LIST, GROUP_LABEL, LINK, LIST_PANEL, REF, TONE } from "./bits.tsx";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import "./boardDependencies.css";
@@ -137,7 +137,7 @@ export function BoardDependencies({ data, doc, home, incomplete, selected, regis
                 <span className="font-mono">{source ?? "—"}</span>
                 <span className="min-w-0"><Status task={task ?? link} /></span>
                 <TaskLink taskRef={neededBy} className={`relative ml-auto ${LINK}`}>
-                  <span aria-hidden="true">→ </span><span className="sr-only">Needed by </span>{neededBy}
+                  <Icon name="right" className="mr-1 inline size-3" /><span className="sr-only">Needed by </span>{neededBy}
                 </TaskLink>
               </li>
             ))}

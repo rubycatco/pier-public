@@ -112,9 +112,9 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       const line = page.locator(`[data-task-card="${other.ref}"]`);
       await card.waitFor();
       await line.waitFor();
-      // How a request and an Upcoming line are laid out (the first cell of each, T-1336: a request leads with its Task's
-      // number where there is room, with what is asked on a phone; an Upcoming card always with when it comes back), the
-      // left edge and width of each line, and whether the desk scrolls sideways.
+      // How a request and an Upcoming line are laid out (the first cell of each where they take a few lines, T-1336: a
+      // request leads with its Task's number, with what is asked on a phone; an Upcoming card with when it comes back;
+      // "none" where each is one line, T-1536), the left edge and width of each line, and whether the desk scrolls sideways.
       // A string: the repository's TypeScript has no DOM types outside packages/web.
       const layout = () =>
         page.evaluate<{ request: string; line: string; sideways: boolean; items: number[][] }>(`(() => {
@@ -126,13 +126,13 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
           return { request: columns(card.closest(".overview-line")), line: columns(line.closest(".overview-line")), sideways: desk.scrollWidth > desk.clientWidth, items };
         })()`);
       const alone = await layout();
-      expect(alone).toMatchObject({ request: "id", line: "status", sideways: false });
+      expect(alone).toMatchObject({ request: "none", line: "none", sideways: false });
 
-      // In Upcoming the explanation uses the full line below the title.
+      // In Upcoming the explanation follows when it comes back, on the title's line.
       const title = (await line.boundingBox())!;
       const detail = (await page.getByText("The vendor replies.", { exact: true }).boundingBox())!;
-      expect(detail.x).toBeCloseTo(title.x, 0);
-      expect(detail.y).toBeGreaterThanOrEqual(title.y + title.height);
+      expect(detail.x).toBeGreaterThan(title.x + title.width);
+      expect(Math.abs(detail.y + detail.height / 2 - (title.y + title.height / 2))).toBeLessThan(4);
 
       await line.click();
       await page.getByRole("link", { name: `Open ${other.ref} as a full page` }).waitFor();
@@ -173,7 +173,7 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       await expect.poll(layout).toMatchObject({ request: "note", line: "status", sideways: false });
       expect((await line.boundingBox())!.width).toBeGreaterThan(120);
       await dragTo(1400);
-      await expect.poll(layout).toMatchObject({ request: "id", line: "status", sideways: false });
+      await expect.poll(layout).toMatchObject({ request: "none", line: "none", sideways: false });
       await pane.getByRole("button", { name: "Float over page" }).click();
       await expect.poll(layout).toEqual(alone);
 

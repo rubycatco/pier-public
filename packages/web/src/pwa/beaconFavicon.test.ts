@@ -94,21 +94,17 @@ describe("dynamic beacon favicon", () => {
     const attentionSvg = buildBeaconFaviconSvg("attention");
 
     for (const svg of [quietSvg, workingSvg, attentionSvg]) {
-      expect(svg).toContain('viewBox="0 0 32 32"');
-      expect(svg).toContain('<rect width="32" height="32" rx="7" fill="#482138"/>');
-      expect(svg).toContain('transform="translate(4 4)"');
+      expect(svg).toContain('viewBox="0 0 16 16" shape-rendering="crispEdges"');
+      expect(svg).toContain(`<path fill="#482138" d="${SMALL_CALLSIGN.tile}"/>`);
       expect(svg).toContain(`d="${SMALL_CALLSIGN.path}"`);
       expect(svg).toContain('fill="#ffece3"');
       expect(svg).not.toContain("clipPath");
       expect(svg).not.toContain(" id=");
     }
 
-    expect(quietSvg).toContain(`<circle cx="4" cy="6" r="2.8" fill="${BEACON_FAVICON_COLORS.quiet}"/>`);
-    expect(workingSvg).toContain(`<circle cx="4" cy="6" r="4" fill="${BEACON_FAVICON_COLORS.working}"/>`);
-    expect(quietSvg).not.toContain("stroke=");
-    expect(workingSvg).not.toContain("stroke=");
-    expect(attentionSvg).toContain('<circle cx="4" cy="6" r="2.4" fill="#ff7781"/>');
-    expect(attentionSvg).toContain('<circle cx="4" cy="6" r="4.22" fill="none" stroke="#ff7781" stroke-width="1.46"');
+    expect(quietSvg).toContain(`fill="${BEACON_FAVICON_COLORS.quiet}" d="M3 4H5V6H3Z"`);
+    expect(workingSvg).toContain(`fill="${BEACON_FAVICON_COLORS.working}" d="${SMALL_CALLSIGN.dot}"`);
+    expect(attentionSvg).toContain(`fill-rule="evenodd" fill="${BEACON_FAVICON_COLORS.attention}" d="M2 2H5V3H6V6H5V7H2V6H1V3H2ZM2 3H5V6H2ZM3 4H4V5H3Z"`);
 
     const urls = new Set([
       beaconFaviconDataUrl("quiet"),

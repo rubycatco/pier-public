@@ -1,6 +1,5 @@
 /** `pier wake ...`: an agent's own wake at a later time, once or by a rule, and calling one off. */
 
-import { parseArgs } from "node:util";
 
 import {
   EVERY_FORMS,
@@ -16,6 +15,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { UsageError, type Client } from "./api.ts";
+import { parseArgs } from "./arguments.ts";
 import { formatWakeCanceled, formatWakes, formatWakeSet } from "./format.ts";
 
 interface WakeContext {

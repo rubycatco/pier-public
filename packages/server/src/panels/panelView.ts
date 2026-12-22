@@ -1,5 +1,6 @@
 /**
- * Read projections (`PanelDto`, `LivePanelRunDto`, `TaskActivePanelDto`), initiator permission checks, owner stop,
+ * Read projections (`PanelDto`, `LivePanelRunDto`; a Task's `active_panel` is read with the Task, tasks/taskView.ts),
+ * initiator permission checks, owner stop,
  * and transcript log authorization for headless panels (T-1229).
  */
 
@@ -13,7 +14,6 @@ import {
   type LivePanelRunDto,
   type PanelDto,
   type PanelModelRunDto,
-  type TaskActivePanelDto,
 } from "@pier/shared/protocol";
 
 import { isOwnerOrAdminAgent, requireOwner } from "../auth/permissions.ts";
@@ -258,37 +258,6 @@ export async function listLivePanelRuns(
     activity: row.conversationVisible ? row.activitySummary : null,
     last_activity_at: row.conversationVisible ? (row.lastActivityAt?.toISOString() ?? null) : null,
   }));
-}
-
-/** In-flight review panels indexed by `tasks.id` for `TaskDto.active_panel` and `taskView` / `ball`. */
-export async function activePanelsOfTasks(
-  db: DbPool,
-  taskIds: readonly string[],
-): Promise<Map<string, TaskActivePanelDto>> {
-  if (taskIds.length === 0) return new Map();
-  const rows = await db
-    .select({
-      taskId: panels.taskId,
-      panelId: panels.id,
-      trigger: panels.trigger,
-      runtime: panelRuns.runtime,
-      startedAt: panels.createdAt,
-    })
-    .from(panels)
-    .innerJoin(panelRuns, and(eq(panelRuns.panelId, panels.id), eq(panelRuns.ordinal, 0)))
-    .where(and(inArray(panels.taskId, [...taskIds]), eq(panels.status, "running")));
-
-  const byTask = new Map<string, TaskActivePanelDto>();
-  for (const row of rows) {
-    if (row.taskId === null) continue;
-    byTask.set(row.taskId, {
-      id: row.panelId,
-      trigger: row.trigger,
-      runtime: row.runtime,
-      started_at: row.startedAt.toISOString(),
-    });
-  }
-  return byTask;
 }
 
 /**

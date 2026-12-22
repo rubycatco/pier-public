@@ -94,6 +94,8 @@ describe("a connection", () => {
     latest().says({ type: "conv:updated", conversation_id: "c1" });
     latest().says({ type: "conv:receipts", conversation_id: "c2" });
     latest().says({ type: "channel:renamed", conversation_id: "c3" });
+    latest().says({ type: "thread:deleted", conversation_id: "c4", thread_id: "t1", root_seq: 7, extra: true });
+    latest().says({ type: "thread:deleted", conversation_id: "c4", thread_id: "t1" });
     latest().says({ type: "run:status" });
     latest().says({ type: "task:updated" });
     latest().says({ type: "doc:updated" });
@@ -117,6 +119,8 @@ describe("a connection", () => {
       { type: "conv:updated", conversation_id: "c1" },
       { type: "conv:receipts", conversation_id: "c2" },
       { type: "channel:renamed", conversation_id: "c3" },
+      // The one without `root_seq` is dropped.
+      { type: "thread:deleted", conversation_id: "c4", thread_id: "t1", root_seq: 7 },
       { type: "run:status" },
       { type: "task:updated" },
       { type: "doc:updated" },

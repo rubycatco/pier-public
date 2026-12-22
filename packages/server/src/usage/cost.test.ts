@@ -142,3 +142,49 @@ describe("the 2026-12-12 list", () => {
     expect(costOf(opusUnsplit, CURRENT_PRICE_VERSION)).toEqual({ usd: expect.closeTo(0.12 + 2 + 1.6, 9), status: "partial" });
   });
 });
+
+/** 0.4M new, 0.6M read and 0.1M out by `model`, nothing written. */
+const noWritesBy = (model: string): Spending => ({
+  counts: { input: 1_000_000, cacheRead: 600_000, cacheWrite: 0, output: 100_000 },
+  byModel: [{ model, input: 1_000_000, cache_read: 600_000, cache_write: 0, output: 100_000 }],
+});
+
+describe("the 2026-12-21 list", () => {
+  const OPUS_5_6 = "claude-opus-5-6";
+  const SONNET_5_6 = "claude-sonnet-5-6";
+
+  it("is the latest, what a Run started now is stamped with", () => {
+    expect(CURRENT_PRICE_VERSION).toBe("2026-12-21");
+    expect(Object.keys(PRICE_LISTS).toSorted().at(-1)).toBe(CURRENT_PRICE_VERSION);
+  });
+
+  it("leaves the list before it as published", () => {
+    expect(Object.keys(PRICE_LISTS["2026-12-12"]?.models ?? {})).toHaveLength(40);
+    expect(PRICE_LISTS["2026-12-12"]?.boundsUnsplitInput).toBe(true);
+    expect(PRICE_LISTS["2026-12-21"]?.boundsUnsplitInput).toBe(true);
+    for (const [model, price] of Object.entries(PRICE_LISTS["2026-12-12"]?.models ?? {})) {
+      expect(priceOf("2026-12-21", model)).toBe(price);
+    }
+    expect(Object.keys(PRICE_LISTS["2026-12-21"]?.models ?? {})).toHaveLength(42);
+    expect(Object.isFrozen(PRICE_LISTS["2026-12-21"]?.models[OPUS_5_6])).toBe(true);
+  });
+
+  it("prices Claude Opus 5.6 and Claude Sonnet 5.6 as their 5.5 versions, however a runtime spells them", () => {
+    expect(priceOf("2026-12-21", OPUS_5_6)).toEqual(priceOf("2026-12-21", OPUS));
+    expect(priceOf("2026-12-21", SONNET_5_6)).toEqual(priceOf("2026-12-21", "claude-sonnet-5-5"));
+    for (const spelling of ["claude-opus-5-6[1m]", "us.anthropic.claude-opus-5-6-v1:0", "Claude-Opus-5-6"]) {
+      expect(priceOf("2026-12-21", spelling)).toEqual({ input: 4, cacheWrite: 5, cacheRead: 0.2, output: 20 });
+    }
+    // 0.4M new × $4 + 0.6M read × $0.20 + 0.1M out × $20.
+    expect(costOf(noWritesBy(OPUS_5_6), "2026-12-21")).toEqual({ usd: expect.closeTo(1.6 + 0.12 + 2, 9), status: "complete" });
+    // 0.4M new × $2 + 0.6M read × $0.10 + 0.1M out × $10.
+    expect(costOf(noWritesBy(SONNET_5_6), "2026-12-21")).toEqual({ usd: expect.closeTo(0.8 + 0.06 + 1, 9), status: "complete" });
+  });
+
+  it("does not price them for a Run stamped with an earlier list", () => {
+    for (const version of ["2026-12-07", "2026-12-12"]) {
+      expect(priceOf(version, OPUS_5_6)).toBeUndefined();
+      expect(costOf(noWritesBy(SONNET_5_6), version)).toEqual({ usd: null, status: "unknown" });
+    }
+  });
+});

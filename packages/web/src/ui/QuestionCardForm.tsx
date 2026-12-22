@@ -112,7 +112,7 @@ export function QuestionCardForm({
             className="min-w-0"
           >
             <QuestionHeading key={request} question={question} index={index} missing={missing} />
-            <div className={stacked ? "mt-1 grid grid-cols-1 gap-1 pl-4" : "mt-1.5 flex flex-wrap items-start gap-1.5 pl-4"} role={question.multi === true ? "group" : "radiogroup"} aria-label={question.text}>
+            <div data-answers-in-view={question.detail ? "" : undefined} className={stacked ? "mt-1 grid grid-cols-1 gap-1 pl-4" : "mt-1.5 flex flex-wrap items-start gap-1.5 pl-4"} role={question.multi === true ? "group" : "radiogroup"} aria-label={question.text}>
               {question.options.map((option) => {
                 const on = draft.chosen.includes(option.text);
                 return (

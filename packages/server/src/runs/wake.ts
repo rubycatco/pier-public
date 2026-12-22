@@ -339,7 +339,8 @@ async function findRetries(db: DbPool, wakeDepthLimit: number): Promise<(Need & 
     .selectDistinctOn([runs.agentId, runs.targetConversationId, runs.taskId], {
       runId: runs.id,
       agentId: runs.agentId,
-      conversationId: runs.targetConversationId,
+      // The joined conversation's id: the Run's, which the inner join makes sure is there.
+      conversationId: conversations.id,
       taskId: runs.taskId,
       from: sql<number>`coalesce(${runs.turnFrom}, 0)`.mapWith(Number),
       through: sql<number>`${runs.retryThrough}`.mapWith(Number),

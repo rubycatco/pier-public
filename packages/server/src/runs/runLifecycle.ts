@@ -18,11 +18,13 @@ import {
 } from "@pier/shared/protocol";
 
 import type { DbPool, DbTx } from "../db/client.ts";
+import { heldConversations } from "../conversations/readState.ts";
 import { readStates, runs, runTurnUsage, type NamedListing, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { markVersionsShown } from "../docs/versionsShown.ts";
 import { markReadThrough, type ReceiptChanges } from "../messages/receipts.ts";
 import { settleGiven } from "../obligations/settle.ts";
 import { countsOfReport, modelTokensOfReport } from "../usage/wire.ts";
+import { withActiveTarget } from "./activeTarget.ts";
 
 export type PendingDeliveries = Readonly<Record<string, PendingDelivery>>;
 
@@ -192,7 +194,10 @@ export async function acknowledgeDeliveries(
   // What the turn was given it is done with, as the record of who owes a response says too (obligations/settle.ts):
   // ended well, what it was shown and what its Run read in it; stopped or given up on, all it was handed.
   await settleGiven(tx, agentId, pending, options.runId, options.markRead, readInTurn(options.ending));
+  // A thread the owner deleted since it was given keeps no read state (conversations/readState.ts, `heldConversations`).
+  const there = await heldConversations(tx, Object.keys(pending));
   for (const [conversationId, given] of Object.entries(pending)) {
+    if (!there.has(conversationId)) continue;
     const { delivered, read } = given;
     const readStretch = options.markRead ? read : undefined;
     const guide = options.markRead ? guideShown(given) : undefined;
@@ -281,7 +286,8 @@ export async function endRun(
     .where(and(eq(runs.id, runId), inArray(runs.status, ACTIVE_RUN_STATUSES)))
     .for("update");
   if (row === undefined) return undefined;
-  const { status: was, ...run } = row;
+  const { status: was, ...selected } = row;
+  const run = withActiveTarget(selected);
 
   await tx
     .update(runs)

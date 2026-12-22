@@ -554,8 +554,6 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
         proxyUrl: proxy.url,
         runToken,
       }),
-      // The Run's own way to the server: its proxy and its token, as `pier` uses them.
-      mcpEntry: (connection) => ({ name: connection, url: `${proxy.url}/api/mcp/${connection}`, headers: { authorization: `Bearer ${runToken}` } }),
       systemPrompt: pierSystemPrompt({
         ...(spec.currentHandle === undefined ? { handle: spec.handle } : { handle: spec.currentHandle, firstHandle: spec.handle }),
         inTask: spec.taskRef !== undefined,

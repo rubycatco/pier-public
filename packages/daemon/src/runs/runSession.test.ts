@@ -2213,63 +2213,6 @@ async function afterOneTurn(options: Partial<RunSessionOptions> = {}) {
   return { runtime, first, ...run };
 }
 
-const mcpEntry = (connection: string) => ({ name: connection, url: `http://127.0.0.1:1/api/mcp/${connection}`, headers: { authorization: "Bearer run-token" } });
-
-const SENTRY = [{ name: "sentry", tools: ["get_issue"] }];
-
-describe("the remote MCP servers a Run may call (T-602)", () => {
-  it("opens a session with the entry for each the first delivery names, and with none when it names none", async () => {
-    const granted = fake();
-    await runSession(granted.driver, { mcpEntry }).session.deliver({ text: "first", urgent: true, mcp: SENTRY });
-    expect(granted.sessions[0]?.options.mcpServers).toEqual([mcpEntry("sentry")]);
-
-    const none = fake();
-    await runSession(none.driver, { mcpEntry }).session.deliver({ text: "first", urgent: true, mcp: [] });
-    expect(none.sessions[0]?.options.mcpServers).toBeUndefined();
-  });
-
-  it("closes a quiet session that lacks an entry it now may have, and continues it with the entry", async () => {
-    const { runtime, first, session } = await afterOneTurn({ mcpEntry });
-    expect(first.options.mcpServers).toBeUndefined();
-
-    expect(await session.deliver({ text: "approved", urgent: true, mcp: SENTRY })).toBe("started_turn");
-
-    const second = runtime.sessions[1];
-    expect(first.disposed).toBe(true);
-    // The same conversation, not a new one: nothing of it is lost, and it is not shown the memory index again.
-    expect(second?.options.resume).toBe(first.options.resume ?? "conversation-1");
-    expect(second?.options.mcpServers).toEqual([mcpEntry("sentry")]);
-    expect(second?.prompts[0]).not.toMatch(MEMORY_BLOCK);
-    expect(second?.prompts[0]).toContain("approved");
-
-    // The same again, a tool fewer, or nothing at all: the session it has goes on. The server refuses what is gone.
-    runtime.endTurn(second as FakeSession);
-    expect(await session.deliver({ text: "again", urgent: true, mcp: SENTRY })).toBe("started_turn");
-    runtime.endTurn(second as FakeSession);
-    expect(await session.deliver({ text: "revoked", urgent: true, mcp: [] })).toBe("started_turn");
-    expect(runtime.sessions).toHaveLength(2);
-
-    // A grant replaced by one for another tool: the session has not read that tool, so it is continued once more.
-    runtime.endTurn(second as FakeSession);
-    expect(await session.deliver({ text: "replaced", urgent: true, mcp: [{ name: "sentry", tools: ["find_issues"] }] })).toBe("started_turn");
-    expect(runtime.sessions).toHaveLength(3);
-    expect(second?.disposed).toBe(true);
-    expect(runtime.sessions[2]?.options.mcpServers).toEqual([mcpEntry("sentry")]);
-    expect(runtime.sessions[2]?.options.resume).toBeDefined();
-  });
-
-  it("keeps a session that is not quiet, and gives it the entry when it is next opened", async () => {
-    const { runtime, first, session } = await afterOneTurn({ mcpEntry });
-    first.tasks = 1;
-
-    expect(await session.deliver({ text: "approved", urgent: true, mcp: SENTRY })).toBe("started_turn");
-
-    expect(runtime.sessions).toHaveLength(1);
-    expect(first.disposed).toBe(false);
-    expect(first.prompts.at(-1)).toContain("approved");
-  });
-});
-
 describe("a delivery the server would have begin in a new session (T-629)", () => {
   it("begins one when the session is quiet: the old one closed, the new one shown the memory index and the start note again", async () => {
     const { runtime, first, session, events, until } = await afterOneTurn();

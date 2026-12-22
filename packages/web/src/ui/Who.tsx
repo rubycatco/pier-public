@@ -34,7 +34,7 @@ export function Who({ handle, size = "icon-sm", className = "" }: {
   return (
     <span data-who={handle} className={`whitespace-nowrap ${className}`}>
       <WhoFace handle={handle} size={size} className="mr-[0.25em]" />
-      <span className="text-[0px]">@</span>
+      <span className="text-[0px] leading-none">@</span>
       {handle}
     </span>
   );

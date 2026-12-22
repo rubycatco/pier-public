@@ -115,6 +115,7 @@ async function runAtRest(): Promise<{ readonly id: string; readonly conversation
   if (run === undefined) throw new Error("The owner's message started no Run");
   await turnEnds(run.id);
   sent = [];
+  if (run.targetConversationId === null) throw new Error("The Run has no conversation");
   return { id: run.id, conversationId: run.targetConversationId };
 }
 

@@ -1,4 +1,3 @@
-import { GitMerge, SlidersHorizontal } from "lucide-react";
 import type { RefObject } from "react";
 import { decisionBadge } from "../tasks/boardNavigation.ts";
 import type { BoardFocus } from "../tasks/board.ts";
@@ -101,7 +100,7 @@ export function BoardHeaderActions({
         >
           {phone ? "Not live" : (
             <>
-              <GitMerge aria-hidden="true" className="size-3.5" />
+              <Icon name="merge" className="size-3.5" />
               Merged, not live yet
             </>
           )}
@@ -120,7 +119,7 @@ export function BoardHeaderActions({
           onClick={onFilters}
           className={`${filtersOpen ? PRESSED_BUTTON : QUIET_BUTTON} ${PHONE_TARGET} shrink-0 px-1.5`}
         >
-          <SlidersHorizontal aria-hidden="true" className="size-4" />
+          <Icon name="manage" />
         </button>
       )}
       <button ref={newTaskButtonRef} type="button" onClick={onNewTask} title="New Task" className={`${PRIMARY_BUTTON} ${PHONE_TARGET}`}>

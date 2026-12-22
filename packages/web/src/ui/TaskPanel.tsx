@@ -28,7 +28,7 @@ import { asksAnAgent, mayAnswer, mayDecideApproval, statusLabel } from "../tasks
 import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
+import { Icon, ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, Select } from "./kit.tsx";
@@ -455,9 +455,9 @@ export function TaskOverview({
           {task.decisions.map((each) => (
             <li key={each.decided_at} className="break-words">
               {each.decision === "approved" ? (
-                <span className="text-emerald-700 dark:text-emerald-400">✓</span>
+                <Icon name="check" className="inline size-3.5 text-emerald-700 dark:text-emerald-400" />
               ) : (
-                <span className="text-red-700 dark:text-red-400">✗</span>
+                <Icon name="close" className="inline size-3.5 text-red-700 dark:text-red-400" />
               )}{" "}
               <Who handle={each.decided_by} /> {each.decision}
               {each.request === null ? "" : ` “${each.request}”`}, {formatTime(each.decided_at)}

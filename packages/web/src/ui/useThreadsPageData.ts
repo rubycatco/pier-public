@@ -5,6 +5,7 @@ import type { MessageDto, TaskDto, TasksResponse } from "@pier/shared/protocol";
 
 import { originRequests, type ThreadsPageItem } from "../messages/threadsPage.ts";
 import { openThreadRoot, threadRootKey } from "../messages/timelineStore.ts";
+import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
 import { useSession, useTasks, useTasksWaitingOnMe } from "./session.ts";
 
 /**
@@ -54,6 +55,8 @@ export function useThreadRoots(
 export interface ThreadsPageTasks {
   readonly byOrigin: ReadonlyMap<string, readonly TaskDto[]>;
   readonly byRef: ReadonlyMap<string, TaskDto>;
+  /** False while the open list is loading, and once any list these came from failed to refresh. */
+  readonly fresh: boolean;
 }
 
 /**
@@ -77,26 +80,25 @@ export function useThreadsPageTasks(roots: ReadonlyMap<string, MessageDto | null
       placeholderData: (previous: TasksResponse | undefined) => previous,
     })),
   });
-  const open = useTasks("open").data?.tasks;
-  const closed = useTasks("closed").data?.tasks;
-  const waitingOnMe = useTasksWaitingOnMe().data?.tasks;
+  const open = useTasks("open");
+  const closed = useTasks("closed");
+  const waitingOnMe = useTasksWaitingOnMe();
   const stamp = results.map((result) => result.dataUpdatedAt).join(",");
+  const order = fetchOrder([...results, waitingOnMe, open, closed]);
+  const fresh = open.data !== undefined && ![...results, waitingOnMe, open].some(({ isError }) => isError);
   return useMemo(() => {
+    const byRef = freshestTasks([...results, waitingOnMe, open, closed]);
     const byOrigin = new Map<string, TaskDto[]>();
-    const byRef = new Map<string, TaskDto>();
     for (const result of results) {
-      for (const task of result.data?.tasks ?? []) {
-        byRef.set(task.ref.toUpperCase(), task);
-        if (task.origin_message_id === null) continue;
-        const list = byOrigin.get(task.origin_message_id) ?? [];
-        if (!list.some((each) => each.ref === task.ref)) list.push(task);
-        byOrigin.set(task.origin_message_id, list);
+      for (const { ref, origin_message_id: origin } of result.data?.tasks ?? []) {
+        const task = byRef.get(ref.toUpperCase());
+        if (origin === null || task === undefined) continue;
+        const list = byOrigin.get(origin) ?? [];
+        if (!list.includes(task)) list.push(task);
+        byOrigin.set(origin, list);
       }
     }
-    for (const list of [waitingOnMe, open, closed]) {
-      for (const task of list ?? []) if (!byRef.has(task.ref.toUpperCase())) byRef.set(task.ref.toUpperCase(), task);
-    }
-    return { byOrigin, byRef };
+    return { byOrigin, byRef, fresh };
     // `results` is a new array on every render; what it holds changes with `stamp`.
-  }, [stamp, open, closed, waitingOnMe]);
+  }, [stamp, open.data, closed.data, waitingOnMe.data, order, fresh]);
 }

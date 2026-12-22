@@ -27,7 +27,6 @@
  * the archive commits first and it finds the agent archived.
  */
 
-import { revokeAgentGrants } from "../mcp/grants.ts";
 import { and, asc, eq, inArray, isNotNull, isNull, ne, or } from "drizzle-orm";
 
 import { ACTIVE_RUN_STATUSES, OPEN_TASK_STATUSES, taskRef, type ArchiveAgentResponse } from "@pier/shared/protocol";
@@ -128,8 +127,6 @@ export async function archiveAgent(tx: DbTx, caller: Actor, handle: string, now 
   }
 
   await tx.update(actors).set({ archivedAt: now }).where(eq(actors.id, named.id));
-  // What it was let call of remote MCP servers ends here; unarchiving brings none of it back (mcp/grants.ts).
-  await revokeAgentGrants(tx, named.id, caller.id, now);
   return {
     response: { agent: { handle: named.handle, archived_at: now.toISOString() }, ended_runs: endedRuns.length, canceled_wakes: pending.length },
     endedRuns,

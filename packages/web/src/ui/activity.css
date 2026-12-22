@@ -176,14 +176,6 @@
     border-radius: 4px;
   }
   [aria-pressed=true] .activity-check { color: var(--paper); background: var(--active); border-color: var(--active); }
-  [aria-pressed=true] .activity-check::after {
-    content: "";
-    height: 9px;
-    width: 5px;
-    border: solid currentColor;
-    border-width: 0 2px 2px 0;
-    transform: translateY(-1px) rotate(45deg);
-  }
   .activity [data-activity-day="Waiting on you"] { padding-top: 10px; margin-bottom: 12px; }
   .activity-timeline { margin-inline: calc(-1 * var(--pad)); }
   .activity-timeline section { margin: 0; }

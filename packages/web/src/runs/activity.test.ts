@@ -10,6 +10,7 @@ import {
   busyTargetForWake,
   describeRunActivity,
   describeTaskActivity,
+  doingNow,
   heldByForWake,
   queuedWakeForTask,
   WAKE_WAIT_LABEL,
@@ -99,6 +100,27 @@ describe("describeTaskActivity", () => {
     });
     // Live `/api/runs` overrides the older Task snapshot once the Run goes idle.
     expect(describeTaskActivity(withSnapshot, [run({ status: "idle" })], NOW)).toBeNull();
+  });
+});
+
+const said = (at: string, text = "The server part is done.") => ({ text, at });
+
+describe("doingNow", () => {
+  it("quotes what the agent last said, the time first, without its label", () => {
+    expect(doingNow({ said: said("2026-12-06T16:20:00.000Z", "TL;DR: The server part is done."), summary: "Running command" }, NOW)).toBe("50m ago “The server part is done.”");
+    expect(doingNow({ said: said("2026-12-06T17:09:30.000Z"), summary: null }, NOW)).toBe("just now “The server part is done.”");
+  });
+
+  it("before a word is said, tells what a tool works on, and nothing for what every Run reports", () => {
+    expect(doingNow({ said: null, summary: "Editing src/app.ts" }, NOW)).toBe("Editing src/app.ts");
+    for (const summary of ["Running command", "Using a tool", "Thinking…", "Writing reply…", "Waiting…", null]) expect(doingNow({ said: null, summary }, NOW)).toBeNull();
+  });
+
+  it("takes the words of the agent asked, not of the one who asks, when both are at work", () => {
+    const asked = { workroom_conversation_id: "room-27", assignee: "max", active_run: null, status: "waiting", waiting_for: "tibo", waiting_for_kind: "agent" } as const;
+    const runs = [run({ last_said: said("2026-12-06T17:00:00.000Z", "Asked tibo.") }), run({ id: "run-2", agent_handle: "tibo", last_said: null })];
+    expect(describeTaskActivity(asked, runs, NOW)).toMatchObject({ agentHandle: "tibo", said: null });
+    expect(describeTaskActivity({ ...asked, status: "in_progress" }, runs, NOW)).toMatchObject({ agentHandle: "max", said: { text: "Asked tibo." } });
   });
 });
 

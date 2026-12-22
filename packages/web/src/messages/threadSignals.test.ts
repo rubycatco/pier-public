@@ -168,7 +168,7 @@ describe("describeThreadLink", () => {
   });
 
   it("eliminates fake `N replies` on projection-only threads while keeping unread updates clickable", () => {
-    // 3 Task projections, 0 chat replies, already read, with OriginTaskChips shown -> quiet starter link, NOT `3 replies`.
+    // 3 Task projections, 0 chat replies, already read, with ShortTaskLines shown -> quiet starter link, NOT `3 replies`.
     expect(
       describeThreadLink({
         counts: { totalEntries: 3, chatReplies: 0 },

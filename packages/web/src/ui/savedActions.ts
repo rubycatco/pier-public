@@ -1,8 +1,8 @@
 /**
  * Saving a message from its "⋯" menu, and removing a save (T-410). The map of saved message ids is read once and
- * kept in the session's query cache, read again when the page comes back to the front; a save or a removal writes
- * its answer into that map and into the pages of `#/saved`, after stopping any read of them still under way, so an
- * older answer cannot undo it.
+ * kept in the session's query cache, read again by the page's own refresh when the page comes back to the front; a
+ * save or a removal writes its answer into that map and into the pages of `#/saved`, after stopping any read of them
+ * still under way, so an older answer cannot undo it.
  */
 
 import { type InfiniteData, useQuery, useQueryClient } from "@tanstack/react-query";

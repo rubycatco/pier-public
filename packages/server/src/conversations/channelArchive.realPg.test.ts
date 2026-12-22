@@ -19,7 +19,7 @@ import { sendMessage } from "../messages/sendMessage.ts";
 import { createOrchestrator } from "../runs/orchestrator.ts";
 import { createTask } from "../tasks/createTask.ts";
 import { updateTask } from "../tasks/updateTask.ts";
-import { assertNotArchived, ensureThreadForMessage } from "./access.ts";
+import { assertNotArchived, threadOfKnownMessage } from "./access.ts";
 import { archiveChannel, unarchiveChannel } from "./channelArchive.ts";
 import { renameChannel } from "./channelNames.ts";
 
@@ -392,7 +392,7 @@ describe("archiving channels concurrently on real PostgreSQL", () => {
     // Tx2: inserts a new thread row (holding PostgreSQL FK FOR KEY SHARE on `channel.id`) BEFORE acquiring L5,
     // matching `ensureThreadForMessage` in `sendMessage` and `updateTask`'s `findOrigin`.
     const threadTx = database.db.transaction(async (tx) => {
-      const thread = await ensureThreadForMessage(
+      const thread = await threadOfKnownMessage(
         tx,
         channel.id,
         { id: rootMsg.message.id, senderId: workspace.ownerId },

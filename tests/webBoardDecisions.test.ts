@@ -331,6 +331,9 @@ describeWeb("Board decisions (T-1100)", () => {
       expect(await cited.textContent()).toContain("First steps.");
       expect(await cited.textContent()).not.toContain("Final step.");
       await checkReply();
+      // On a phone the question and its answers come before what the question cites (T-1496).
+      const answers = (await decision.locator(".decision-answer").boundingBox())!;
+      expect(answers.y + answers.height).toBeLessThanOrEqual((await cited.boundingBox())!.y);
       await show.tap();
       await cited.getByRole("button", { name: "Show less" }).tap();
       await show.waitFor();
@@ -338,6 +341,42 @@ describeWeb("Board decisions (T-1100)", () => {
       await cited.getByText("Final step.").waitFor();
       expect(await cited.getByText(title, { exact: true }).count()).toBe(1);
       expect(await show.count()).toBe(0);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps the answers under long details in view on a wide screen (T-1496)", { timeout: 45_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { owner, agent } },
+  }) => {
+    const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: "Pick the release steps", assignee: agent.handle });
+    await api("PATCH", `/api/tasks/${task.ref}`, { status: "in_progress" }, agent.token);
+    await api("PATCH", `/api/tasks/${task.ref}`, {
+      status: "waiting", waiting_on: "answer", waiting_for: owner.handle, waiting_note: "Please choose.",
+      waiting_questions: [{
+        text: "Is the list right?", detail: Array.from({ length: 60 }, (_, i) => `- Step ${i + 1}`).join("\n"),
+        options: [{ text: "Yes" }, { text: "No" }],
+      }],
+    }, agent.token);
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 800 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      for (const path of ["board", `t/${task.ref}`]) {
+        await page.goto(`${server.url}/#/${path}`);
+        if (path === "board") await page.locator(`[data-task-card="${task.ref}"]`).click();
+        const answers = page.getByRole("radiogroup", { name: "Is the list right?" });
+        await answers.waitFor();
+        const last = page.getByText("Step 60", { exact: true });
+        const bottom = async () => { const box = (await answers.boundingBox())!; return box.y + box.height; };
+        // In view before the details are read, and under their last line once they are.
+        expect((await last.boundingBox())!.y).toBeGreaterThan(800);
+        expect(await bottom()).toBeLessThanOrEqual(800);
+        await answers.getByRole("radio", { name: "Yes" }).click({ trial: true });
+        await last.scrollIntoViewIfNeeded();
+        await answers.evaluate((element) => element.scrollIntoView({ block: "end" }));
+        expect(await bottom()).toBeLessThanOrEqual(800);
+      }
     } finally {
       await context.close();
     }

@@ -15,11 +15,16 @@ export interface ExcerptPiece {
 
 const BLOCK_MARKS = /^(?:\s*(?:>\s?|#{1,6}\s+|[-*+]\s+(?:\[[ xX]\]\s+)?|\d+[.)]\s+))+/;
 
+/** What stands for a picture or a link: its label as written, given with where it points. */
+export type LinkText = (label: string, target: string, image: boolean) => string;
+
+const labelOnly: LinkText = (label, _target, image) => (image && label.trim() === "" ? "image" : label);
+
 /** `text` without its inline Markdown marks: links become their text, emphasis its words. */
-function plainInline(text: string): string {
+function plainInline(text: string, linkText: LinkText): string {
   return text
-    .replace(/!\[([^\]]*)\]\([^)\s]*(?:\s+"[^"]*")?\)/g, (_, alt: string) => (alt.trim() === "" ? "image" : alt))
-    .replace(/\[([^\]]+)\]\([^)\s]*(?:\s+"[^"]*")?\)/g, "$1")
+    .replace(/!\[((?:\\.|[^\]\\])*)\]\(([^)\s]*)(?:\s+"[^"]*")?\)/g, (_, alt: string, target: string) => linkText(alt, target, true))
+    .replace(/\[((?:\\.|[^\]\\])*)\]\(([^)\s]*)(?:\s+"[^"]*")?\)/g, (_, label: string, target: string) => linkText(label, target, false))
     .replace(/<((?:https?|mailto):[^>\s]+)>/g, "$1")
     .replace(/(\*\*|__)(?=\S)(.+?)(?<=\S)\1/g, "$2")
     .replace(/~~(?=\S)(.+?)(?<=\S)~~/g, "$1")
@@ -29,7 +34,7 @@ function plainInline(text: string): string {
 }
 
 /** Splits `text` into code spans and the text between them; a backtick run nothing closes is dropped. */
-function codeSpans(text: string): ExcerptPiece[] {
+function codeSpans(text: string, linkText: LinkText = labelOnly): ExcerptPiece[] {
   const pieces: ExcerptPiece[] = [];
   let rest = text;
   let plain = "";
@@ -46,16 +51,25 @@ function codeSpans(text: string): ExcerptPiece[] {
       rest = after;
       continue;
     }
-    if (plain !== "") pieces.push({ text: plainInline(plain) });
+    if (plain !== "") pieces.push({ text: plainInline(plain, linkText) });
     plain = "";
     let code = after.slice(0, close.index);
     if (/^ .*[^ ].* $/.test(code)) code = code.slice(1, -1);
     if (code !== "") pieces.push({ text: code, code: true });
     rest = after.slice(close.index + open[0].length);
   }
-  if (plain !== "") pieces.push({ text: plainInline(plain) });
+  if (plain !== "") pieces.push({ text: plainInline(plain, linkText) });
   return pieces;
 }
+
+/** `line` without the marks at its start: a quote's, a heading's, a list item's. */
+export const withoutBlockMarks = (line: string): string => line.trim().replace(BLOCK_MARKS, "");
+
+/** `text`, part of one line, as a reader sees it: code as written, the rest without its inline marks. */
+export const plainText = (text: string, linkText: LinkText): string =>
+  codeSpans(text, linkText)
+    .map((piece) => piece.text)
+    .join("");
 
 const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
@@ -78,7 +92,7 @@ function markHits(piece: ExcerptPiece, ref: RegExp | undefined): ExcerptPiece[] 
 
 /** The excerpt of a References row as pieces to draw, with `refText` marked where it is written. */
 export function excerptPieces(excerpt: string, refText?: string): ExcerptPiece[] {
-  const line = excerpt.replace(/\s+/g, " ").trim().replace(BLOCK_MARKS, "");
+  const line = withoutBlockMarks(excerpt.replace(/\s+/g, " "));
   const ref = refText === undefined || refText.trim() === "" ? undefined : new RegExp(`(?<![\\w-])${escapeRegExp(refText.trim())}(?![0-9]|:[0-9])`, "gi");
   return codeSpans(line)
     .filter((piece) => piece.text !== "")

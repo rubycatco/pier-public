@@ -30,7 +30,7 @@ import {
   RUNNER_PROTOCOLS, SIDE_ANSWER_KEPT_MS,
   type RunStartFrame, type ServerFrame,
   STEERS_PER_END,
-  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE,
+  TASK_PR_WATCH_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE,
   CONSULT_RUN_FEATURE, PANEL_RUN_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, TASK_PRS_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE,
   type TaskPrsRequestFrame, type TaskPrWatchRequestFrame, type TaskReviewMaterialRequestFrame,
   type TokenUsage, type WorkspaceSettleFrame,
@@ -299,7 +299,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         background: background.list(),
         background_ended: background.ended(),
         ...(Object.keys(runActivities).length === 0 ? {} : { run_activities: runActivities }),
-        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, MCP_ENTRY_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
+        features: [TASK_PRS_FEATURE, TASK_PR_WATCH_FEATURE, RUN_CONTEXT_FEATURE, RUN_MCP_FEATURE, FRESH_SESSION_FEATURE, STEER_FEATURE, RUNTIME_ACCOUNTS_FEATURE, DRAIN_REPORT_FEATURE, PANEL_RUN_FEATURE, CONSULT_RUN_FEATURE, RELEASE_WATCH_FEATURE, REPO_PULLS_FEATURE],
         protocols: RUNNER_PROTOCOLS,
         ...(options.buildSha === undefined ? {} : { build_sha: options.buildSha }),
       };
@@ -549,7 +549,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         ...(frame.delivery_seq === undefined ? {} : { deliverySeq: frame.delivery_seq }),
         ...(frame.guide === undefined ? {} : { guide: frame.guide }),
         ...(frame.fresh_session === true ? { freshSession: true } : {}),
-        ...(frame.mcp === undefined ? {} : { mcp: frame.mcp }),
       },
       frame.seen,
     );

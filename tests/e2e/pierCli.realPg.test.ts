@@ -489,6 +489,22 @@ describe("pier, used by an agent inside a Run", () => {
     expect((await asOwner(["doc", "show", doc])).stdout).toContain("working");
   });
 
+  it("reads the newest messages with --last as with --limit, and names the option for --from and --to (T-1498)", async () => {
+    const doc = /Created (D-\d+)/.exec((await asOwner(["doc", "create", "Paging", "--file", "/dev/null"])).stdout)?.[1] ?? "";
+    for (const text of ["First.", "Second.", "Third."]) expect((await asOwner(["send", doc, text])).code).toBe(0);
+    const newest = await asOwner(["read", doc, "--last", "2"]);
+    expect([newest.code, newest.stdout]).toEqual([0, (await asOwner(["read", doc, "--limit", "2"])).stdout]);
+    expect(newest.stdout).toContain("│ Third.");
+    expect(newest.stdout).not.toContain("│ First.");
+
+    for (const range of [["--from", "7"], ["--from", "7", "--to", "8"]]) {
+      expect(await asOwner(["read", doc, ...range])).toMatchObject({ code: 2, stderr: expect.stringContaining("pier read takes --after and --limit, not --from and --to") });
+    }
+    for (const from of [["--after", "1"], ["--unread"]]) {
+      expect(await asOwner(["read", doc, "--last", "2", ...from])).toMatchObject({ code: 2, stderr: expect.stringContaining("use --limit <n>") });
+    }
+  });
+
   it("reads a message by its reference, with the places that refer to it, and lists each reference (T-212, T-219)", async () => {
     const task = /^Created (T-\d+)/m.exec((await asOwner(["task", "create", "Referenced", "work"])).stdout)?.[1] ?? "";
     const root = sentSeq((await asOwner(["send", channel, "--force", "A topic with no replies yet."])).stdout);
@@ -694,7 +710,7 @@ describe("pier, used by an agent inside a Run", () => {
     expect([created.code, created.stderr]).toEqual([0, ""]);
     const ref = /Created (D-\d+)/.exec(created.stdout)?.[1] ?? "";
 
-    const edited = await asOwner(["doc", "edit", ref, "--old", "Monday", "--new", "Friday", "--old=- nope", "--new", "x"]);
+    const edited = await asOwner(["doc", "edit", ref, "--old", "Monday", "--new", "Friday", "--old", "- nope", "--new", "x"]);
     expect([edited.code, edited.stdout.trim()]).toEqual([
       0,
       `${ref} is now version 2: 1 edit applied. Edit 2 was refused: its --old is not in the Doc.`,

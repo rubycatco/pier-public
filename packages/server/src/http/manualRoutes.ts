@@ -9,7 +9,7 @@ import type { Context, Hono } from "hono";
 
 import { parseWith } from "@pier/shared/core";
 
-import { loadManual, manualIndex, type ManualTopic } from "../manual/manual.ts";
+import { loadManual, manualIndex, MERGED_TOPICS, type ManualTopic } from "../manual/manual.ts";
 import { readChangelog } from "../release.ts";
 import { apiV1 } from "./apiV1.ts";
 import type { AppDependencies } from "./app.ts";
@@ -24,7 +24,7 @@ export function serveManual(app: Hono<Env>, { release }: { readonly release: App
   app.get("/api/manual", (c) => markdown(c, manualIndex(manual())));
   app.get("/api/manual/:id", (c) => {
     const id = c.req.param("id");
-    const topic = manual().find((entry) => entry.id === id);
+    const topic = manual().find((entry) => entry.id === (MERGED_TOPICS.get(id) ?? id));
     if (topic === undefined) return c.json(errorBody("NOT_FOUND", `The manual has no topic "${id}". \`pier manual\` lists the topics.`), 404);
     return markdown(c, topic.body);
   });

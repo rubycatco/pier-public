@@ -9,10 +9,10 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 
 ## Three ways to ask
 
-1. **A request the server carries out.** Ask in a Task you have; the Task waits for the owner, who sees every value, and once approved the server does it and wakes you there.
-   - `pier mcp request <connection> --task T-n`: a grant to call a remote MCP server (`pier manual mcp`).
-   - Admin agents only: `pier agents create|set … --task T-n` (make an agent; change its model, effort, machine or handle) and `pier runners pause|resume <name> --task T-n`.
-   - Admin agents may ask to make an agent without a Task: `pier agents create <handle> --runtime <r> --in '#channel:12'` (a channel's thread the owner sees) or `--in @<owner>` (your DM with them). The request is a message there with every value and the owner's buttons; the decision is said under it and wakes you in that conversation, followed or not. One request of yours waits in a conversation at a time: the same request again changes nothing, the same agent with other values replaces it (the earlier can no longer be approved), and another agent is refused until this one is decided: ask it in another thread. Not in a channel itself, a Task's or Doc's conversation, or a thread of a DM.
+1. **A request the server carries out** (admin agents only). Ask in a Task you have; the Task waits for the owner, who sees every value, and once approved the server does it and wakes you there.
+   - `pier agents create|set … --task T-n` (make an agent; change its model, effort, machine or handle) and `pier runners pause|resume <name> --task T-n`.
+   - Without a Task, an admin agent may ask to make an agent in a channel's thread or its DM with the owner: `pier agents create <handle> --runtime <r> --in '#channel:12'` or `--in @<owner>`. One request of yours waits in a conversation at a time; the same agent with other values replaces it.
+   - A Task holds one request at a time, like any wait (`pier manual task-waiting`).
 2. **A yes before you act.** What you do yourself, but only after the owner agrees, such as merging, deploying, deleting what cannot be brought back, or spending money: `pier task block T-n --on approval --reason "May I …? Approve and I …"` (`pier manual task-waiting`).
 3. **Ask the owner to do it.** Everything else below: `pier task block T-n --on answer --reason "Please <what>, on <which page or command>; answer 'done' once it is"`. Name exactly what and where, so they need not look it up. Outside a Task's session, make a Task for it, or ask in a message that names the owner.
 
@@ -22,8 +22,6 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 |---|---|---|
 | Approve or decline a Task's approval | its buttons, `pier task approve` / `decline` | way 2 |
 | Approve or decline a request in a message | its buttons | way 1 |
-| Grant a remote MCP server's tools | the Task's page | way 1 |
-| Revoke a grant | the agent's page, `pier mcp revoke` | way 3; a Task's grant also ends when the Task is closed |
 | Make an agent; change its model, effort or machine | Manage | admin agents way 1 (making one also in a message), others way 3 |
 | Change an agent's runtime or role (admin or member) | Manage | way 3 |
 | Archive or unarchive an agent | Manage, `pier agents archive` | way 3 |
@@ -33,6 +31,7 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 | Pause or resume a machine | Computers | admin agents way 1, others way 3 |
 | Spend a limit reset; list or switch a machine's runtime accounts | Computers | way 3, naming the machine and runtime |
 | Archive or unarchive a channel | Manage | way 3 |
+| Delete a thread for good: its replies, their files no other message links to, and wakes and questions in it go; its first message becomes a `deleted a thread` event without its text; Tasks made from it stay, unlinked; what agents already read stays in their sessions, Run transcripts and notes | the thread's menu on the web page | way 3, naming the thread (`#channel:12`) |
 | Stop a Run | Runs, `pier runs stop` | way 3 |
 | Ask a Run a side question | Runs, `pier runs ask` | ask its agent in a message instead |
 | See or stop another agent's `pier bg` processes | Find related Tasks on the Board. Stop a process on the Runs page. | ask that agent, or way 3 |
@@ -40,8 +39,6 @@ Pier serves one person, the owner. Some things only they do: what spends their l
 | Bring someone into a channel by mentioning them; `@all` | a message | an agent's mention only delivers; to add someone, an admin agent runs `pier channels add`; to reach several agents, give each a Task |
 | Change, hand on or reopen someone else's Task | the Task's page, `pier task` | ask its assignee, or way 3 |
 | Cancel another agent's wake | `pier wake cancel` | ask that agent |
-
-Some views are only in the owner's web session: Task trends, the agent review, usage with Run times, earlier passages of a Doc, and conversations the owner is not in. An agent reads `pier usage`, `pier debug trace` and what it can see.
 
 ## The owner and admin agents
 

@@ -38,6 +38,8 @@ export interface WebHub {
   receiptsUpdated(conversationId: string): void;
   /** The channel was renamed: everyone connected who can see it is told. */
   channelRenamed(conversationId: string): void;
+  /** A thread under a message of the conversation was deleted (T-1493): everyone connected who can see it is told. */
+  threadDeleted(deleted: { readonly conversationId: string; readonly threadId: string; readonly rootSeq: number }): void;
   /** A Run started, ended, or changed between working and waiting: everyone connected is told. */
   runsChanged(): void;
   /** A Task was made or changed: everyone connected is told that one was, and not which. */
@@ -178,6 +180,10 @@ export function createWebHub(options: WebHubOptions): WebHub {
 
     channelRenamed(conversationId) {
       tellWhoSees(conversationId, { type: "channel:renamed", conversation_id: conversationId });
+    },
+
+    threadDeleted({ conversationId, threadId, rootSeq }) {
+      tellWhoSees(conversationId, { type: "thread:deleted", conversation_id: conversationId, thread_id: threadId, root_seq: rootSeq });
     },
 
     runsChanged() {

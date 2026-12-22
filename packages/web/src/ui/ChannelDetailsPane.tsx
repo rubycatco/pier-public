@@ -34,6 +34,7 @@ import {
   PRESSED_BUTTON,
   QUIET_BUTTON,
   REF,
+  STATUS_ROW,
   TONE,
   UnreadBadge,
   Working,
@@ -46,14 +47,16 @@ import {
   useChannelPins,
   useDocs,
   useInbox,
-  useRuns,
+  useDisplayTimeZone,
+  useNow,
   useSession,
   useTasks,
   useTasksWaitingOnMe,
 } from "./session.ts";
 import { CHANNEL_DETAILS_ID } from "./LazySlot.tsx";
+import { ShortLineCells } from "./ShortTaskLines.tsx";
 import { SidePane } from "./SidePane.tsx";
-import { Who } from "./Who.tsx";
+import { useLiveSources } from "./useLiveWork.ts";
 
 const DOC_STATUS_TONE = { working: TONE.sea, settled: TONE.emerald, archived: TONE.neutral } as const;
 const INITIAL_VISIBLE_CHANNEL_THREADS = 6;
@@ -95,7 +98,7 @@ export function ChannelDetailsPane({
   onToggleMaximize,
   onClose,
 }: ChannelDetailsPaneProps) {
-  const { me, boardView } = useSession();
+  const { boardView } = useSession();
   const { isPinned, togglePin } = useChannelPins();
   const channelName = channel.replace(/^#/, "");
   const channelTarget: `#${string}` = `#${channelName}`;
@@ -110,7 +113,9 @@ export function ChannelDetailsPane({
   const [renaming, setRenaming] = useState(false);
   const [showAllThreads, setShowAllThreads] = useState(false);
 
-  const runs = useRuns().data?.runs ?? [];
+  const { live } = useLiveSources();
+  const now = useNow(true);
+  const { effective: zone } = useDisplayTimeZone();
   const openTasksQuery = useTasks("open");
   const waitingOnMeQuery = useTasksWaitingOnMe();
   const docsQuery = useDocs();
@@ -128,10 +133,9 @@ export function ChannelDetailsPane({
         truncated: openTasksQuery.data?.truncated ?? false,
         channelId,
         channelTarget: channel,
-        myHandle: me.handle,
-        runs,
+        live: { ...live, tasksFresh: openTasksQuery.data !== undefined && !openTasksQuery.isError, now, zone },
       }),
-    [openTasksQuery.data, waitingOnMeQuery.data, channelId, channel, me.handle, runs],
+    [openTasksQuery.data, openTasksQuery.isError, waitingOnMeQuery.data, channelId, channel, live, now, zone],
   );
 
   const activeDocs = useMemo(
@@ -370,14 +374,7 @@ export function ChannelDetailsPane({
                             }}
                             className={`block rounded-xl border px-3 py-2.5 transition-colors ${borderTone}`}
                           >
-                            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                              <span className={REF}>{item.task.ref}</span>
-                              {item.working && <Working label={`An agent is working on ${item.task.ref}`} />}
-                              <span className={`${CHIP} ${TONE[item.tone]}`}>{item.statusText}</span>
-                              {item.task.assignee !== null && (
-                                <span className="ml-auto truncate text-xs text-ink-500"><Who handle={item.task.assignee} /></span>
-                              )}
-                            </div>
+                            <div className={STATUS_ROW} title={item.line.title}><ShortLineCells line={item.line} /></div>
                             <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>
                           </a>
                         </li>

@@ -5,10 +5,10 @@ import { WEB_SOCKET_PATH, type FetchCause } from "@pier/shared/protocol";
 
 import { ApiError, isUnauthenticatedError, type Api } from "../api/client.ts";
 import { withFetchCause } from "../api/fetchCause.ts";
-import { applyChange, refreshEverything } from "../messages/timelineStore.ts";
+import { applyChange, refreshEverything, reopenFailedTimelines } from "../messages/timelineStore.ts";
 import { installForegroundResume } from "../pwa/connectivity.ts";
 import { connectEvents, RESUME_COALESCE_MS, type ChangeEvent, type Liveness } from "./eventSocket.ts";
-import { createQueryRefresher } from "./queryRefresh.ts";
+import { ALL_BUT_TIMELINES, createQueryRefresher } from "./queryRefresh.ts";
 
 export const LIVE_SYNC_MAX_RETRIES = 2;
 export const LIVE_SYNC_RETRY_BASE_MS = 1_000;
@@ -42,6 +42,7 @@ const CAUSE_OF_EVENT: Record<ChangeEvent["type"], FetchCause> = {
   "conv:updated": "conv",
   "conv:receipts": "receipts",
   "channel:renamed": "renamed",
+  "thread:deleted": "conv",
   "run:status": "run",
   "doc:updated": "doc",
   "actors:updated": "actors",
@@ -55,6 +56,7 @@ export type RefreshCause = Extract<FetchCause, "ready" | "resume" | "verified">;
 
 /** Events with the same key in one batch are one: so each Doc a batch names keeps its own (T-700). */
 function changeKey(event: ChangeEvent): string {
+  if (event.type === "thread:deleted") return `thread:deleted:${event.thread_id}`;
   if ("conversation_id" in event) return `${event.type}:${event.conversation_id}`;
   if (event.type === "doc:updated" && event.doc_ref !== undefined) return `${event.type}:${event.doc_ref}`;
   return event.type;
@@ -75,6 +77,11 @@ export interface LiveSyncControllerOptions {
 }
 
 export interface LiveSyncController {
+  /**
+   * Fetches again everything the page shows. With `skipIfInFlight`, while a refresh is running or waiting to retry, only the
+   * lists and the conversations whose first read failed are asked for again, joining it (T-1460). False when the
+   * page may not fetch now.
+   */
   refresh(options?: { readonly skipIfInFlight?: boolean | undefined; readonly cause?: RefreshCause | undefined }): boolean;
   apply(event: ChangeEvent): void;
   setLiveness(liveness: Liveness): void;
@@ -230,13 +237,26 @@ export function createLiveSyncController(options: LiveSyncControllerOptions): Li
   return {
     refresh(refreshOptions) {
       if (!canSync()) return false;
-      if (refreshOptions?.skipIfInFlight === true && jobs.get("refresh")?.inFlight === true) return false;
+      const cause = refreshOptions?.cause;
+      // A reconnect waiting to retry must still check history. A foreground resume only appends new messages.
+      if (refreshOptions?.skipIfInFlight === true && jobs.has("refresh")) {
+        // The refresh on its way may have read some lists before what changed meanwhile, and the query library no
+        // longer reads them again as the page comes back into view (T-1460): ask for them now. One still fetching
+        // is fetched once more when it settles. A conversation whose first read failed is opened again, as that
+        // refresh does; the others are left to it and to the events, as before.
+        void withFetchCause(cause, () =>
+          Promise.all([refresher.refresh(ALL_BUT_TIMELINES), reopenFailedTimelines(options.queries)]),
+        ).catch(report);
+        return true;
+      }
       // The waiting events start now, as each would have on its own, and what they fetch joins the full refresh.
       flushBatch();
-      for (const key of jobs.keys()) {
+      for (const [key, job] of jobs) {
+        // Resume only appends messages, so keep the single-root read and its retry even on a healthy socket.
+        if (cause === "resume" && job.event?.type === "thread:deleted") continue;
         if (key !== "refresh") dropJob(key);
       }
-      schedule("refresh", undefined, () => withFetchCause(refreshOptions?.cause, () => refreshEverything(options.api, options.queries, refresher)));
+      schedule("refresh", undefined, () => withFetchCause(cause, () => refreshEverything(options.api, options.queries, refresher, cause !== "resume")));
       return true;
     },
     apply(event) {

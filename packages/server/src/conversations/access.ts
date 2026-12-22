@@ -45,7 +45,9 @@ import { actors, conversationMembers, conversations, docs, messages, runs, tasks
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { mentionAllOf } from "../messages/mentionAll.ts";
+import { sqlStateOf } from "../db/sqlState.ts";
 import { follow } from "./readState.ts";
+import { isThreadDeletedMark, threadDeletedText } from "./threadDeletedMark.ts";
 import { actorNamed } from "../actors/handles.ts";
 
 /**
@@ -157,9 +159,9 @@ export async function assertNotArchived(
     .select({ archivedAt: conversations.archivedAt })
     .from(conversations)
     .where(inArray(conversations.id, ids));
-  if (rows.length !== new Set(ids).size || rows.some((row) => row.archivedAt !== null)) {
-    throw new ConversationArchivedError(targetText);
-  }
+  // Gone since it was found: the owner deleted the thread (conversations/threadDelete.ts).
+  if (rows.length !== new Set(ids).size) throw new ConversationNotFoundError(targetText);
+  if (rows.some((row) => row.archivedAt !== null)) throw new ConversationArchivedError(targetText);
 }
 
 export type Target =
@@ -391,35 +393,73 @@ export async function findConversation(
 
 const threadParent = alias(conversations, "thread_parent");
 
+/** What `ensureThreadForMessage` answers when the message's thread was deleted (T-1493): none is made under it again. */
+export const THREAD_DELETED = { deleted: true } as const;
+
+/** Thrown inside the savepoint of `ensureThreadForMessage` to take back a thread made under a message gone meanwhile. */
+class ThreadGone extends Error {}
+
 /**
  * The id of the thread under `message` of channel `parentId`, made if it has none yet. Whoever wrote the message,
  * and whoever it named, follow the thread from its start, so replies and Task reports under it reach them. Only
  * when it is made: one who stopped following it later stays so. Safe to race (`uq_thread_per_message`).
+ *
+ * `THREAD_DELETED` when the owner deleted the thread under it (conversations/threadDelete.ts): the message is gone, or
+ * is the event left in its place. That is read after the insert, in a statement of its own: the insert waits for a
+ * deletion already under way to commit, and a read before it would miss that (T-1493:10). What this made is then
+ * taken back, in a savepoint, and the caller's transaction goes on.
  */
 export async function ensureThreadForMessage(
   tx: DbTx,
   parentId: string,
   message: { readonly id: string; readonly senderId: string },
   options: { readonly deferFollow?: boolean } = {},
-): Promise<{ readonly id: string; readonly created: boolean }> {
-  const [made] = await tx
-    .insert(conversations)
-    .values({ kind: "thread", parentConversationId: parentId, parentMessageId: message.id })
-    .onConflictDoNothing()
-    .returning({ id: conversations.id });
-  if (made !== undefined) {
-    if (options.deferFollow !== true) {
-      await followNewThread(tx, made.id, message);
-    }
-    return { id: made.id, created: true };
+): Promise<{ readonly id: string; readonly created: boolean } | typeof THREAD_DELETED> {
+  try {
+    return await tx.transaction(async (savepoint) => {
+      const [made] = await savepoint
+        .insert(conversations)
+        .values({ kind: "thread", parentConversationId: parentId, parentMessageId: message.id })
+        .onConflictDoNothing()
+        .returning({ id: conversations.id });
+      const [under] = await savepoint.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, message.id));
+      if (under === undefined || isThreadDeletedMark(under.metadata)) throw new ThreadGone();
+      if (made !== undefined) {
+        if (options.deferFollow !== true) {
+          await followNewThread(savepoint, made.id, message);
+        }
+        return { id: made.id, created: true };
+      }
+      const [existing] = await savepoint
+        .select({ id: conversations.id })
+        .from(conversations)
+        .where(and(eq(conversations.kind, "thread"), eq(conversations.parentMessageId, message.id)));
+      // The one it ran into was deleted since, with its message, which was read above while still there.
+      if (existing === undefined) throw new ThreadGone();
+      return { id: existing.id, created: false };
+    });
+  } catch (error) {
+    // The message was deleted with its thread while the insert waited for it (its foreign key).
+    if (error instanceof ThreadGone || sqlStateOf(error) === "23503") return THREAD_DELETED;
+    throw error;
   }
-  const [existing] = await tx
-    .select({ id: conversations.id })
-    .from(conversations)
-    .where(and(eq(conversations.kind, "thread"), eq(conversations.parentMessageId, message.id)));
-  if (existing === undefined) throw new Error(`Thread for message ${message.id} is missing right after it was created`);
-  return { id: existing.id, created: false };
 }
+
+/** `ensureThreadForMessage` under a message that cannot have lost its thread, such as one written in this transaction. */
+export async function threadOfKnownMessage(
+  tx: DbTx,
+  parentId: string,
+  message: { readonly id: string; readonly senderId: string },
+  options: { readonly deferFollow?: boolean } = {},
+): Promise<{ readonly id: string; readonly created: boolean }> {
+  const thread = await ensureThreadForMessage(tx, parentId, message, options);
+  if (isThreadDeleted(thread)) throw new Error(`The thread under message ${message.id} was deleted`);
+  return thread;
+}
+
+/** Whether `ensureThreadForMessage` found the message's thread deleted. */
+export const isThreadDeleted = (thread: { readonly id: string; readonly created: boolean } | typeof THREAD_DELETED): thread is typeof THREAD_DELETED =>
+  "deleted" in thread;
 
 /** Subscribes the root message's author and anyone it named, not those its `@all` alone reached, to a newly created thread. */
 export async function followNewThread(
@@ -448,7 +488,8 @@ export async function ensureThread(
   target: Extract<Target, { type: "thread" }>,
 ): Promise<void> {
   const { parent, message } = await threadRootMessage(tx, actorId, target);
-  await ensureThreadForMessage(tx, parent.id, message);
+  const thread = await ensureThreadForMessage(tx, parent.id, message);
+  if (isThreadDeleted(thread)) throw new ConversationNotFoundError(`${parent.target}:${target.seq}`, threadDeletedText(`${parent.target}:${target.seq}`));
 }
 
 /**
@@ -468,12 +509,13 @@ export async function threadRootMessage(
   if (parent.archivedAt !== null) throw new ConversationArchivedError(parentText);
   if (parent.kind === "dm") throw directThreadRefusal(`${parent.target}:${target.seq}`, parent.target);
 
-  const [message] = await tx
-    .select({ id: messages.id, senderId: messages.senderId })
+  const [found] = await tx
+    .select({ id: messages.id, senderId: messages.senderId, metadata: messages.metadata })
     .from(messages)
     .where(and(eq(messages.conversationId, parent.id), eq(messages.convSeq, target.seq)));
-  if (message === undefined) throw new InvalidRequestError(`${parentText} has no message ${target.seq}.`);
-  return { parent, message };
+  if (found === undefined) throw new InvalidRequestError(`${parentText} has no message ${target.seq}.`);
+  if (isThreadDeletedMark(found.metadata)) throw new ConversationNotFoundError(`${parent.target}:${target.seq}`, threadDeletedText(`${parent.target}:${target.seq}`));
+  return { parent, message: { id: found.id, senderId: found.senderId } };
 }
 
 /**
@@ -538,7 +580,7 @@ export async function findListedHome(db: DbPool, actorId: string, targetText: st
  */
 export async function homeOfRun(tx: DbTx, actorId: string, runId: string, of: "Task" | "Doc"): Promise<VisibleConversation | null> {
   const [run] = await tx.select({ conversationId: runs.targetConversationId }).from(runs).where(eq(runs.id, runId));
-  const conversation = run === undefined ? undefined : await findConversation(tx, actorId, { type: "id", id: run.conversationId });
+  const conversation = run?.conversationId == null ? undefined : await findConversation(tx, actorId, { type: "id", id: run.conversationId });
   const home =
     conversation === undefined || conversation.rootId === conversation.id
       ? conversation

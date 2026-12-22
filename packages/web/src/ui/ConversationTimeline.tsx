@@ -22,7 +22,7 @@ import {
   type SourceKind,
   type TimelineLayout,
 } from "../usage/runTimeline.ts";
-import { RuntimeIcon, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { Icon, RuntimeIcon, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 
 const AXIS_H = 40;
@@ -327,13 +327,13 @@ export function ConversationTimeline({
         <Legend />
         <div className={SEGMENT_GROUP} role="group" aria-label="Zoom">
           <button type="button" className={segmentClass(false)} onClick={() => step(0.5)} aria-label="Zoom out" disabled={pxPerMinute <= ZOOM_MIN}>
-            −
+            <Icon name="minus" className="-mx-0.5 size-3" />
           </button>
           <button type="button" className={segmentClass(zoom === "fit")} onClick={() => setZoom("fit")} aria-pressed={zoom === "fit"}>
             Fit
           </button>
           <button type="button" className={segmentClass(false)} onClick={() => step(2)} aria-label="Zoom in" disabled={pxPerMinute >= ZOOM_MAX}>
-            +
+            <Icon name="plus" className="-mx-0.5 size-3" />
           </button>
         </div>
       </div>

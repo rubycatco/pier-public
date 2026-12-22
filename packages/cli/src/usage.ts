@@ -4,7 +4,6 @@
  * day by runtime. Not an account's limits: those are `pier runners --usage` (T-407).
  */
 
-import { parseArgs } from "node:util";
 
 import {
   WORKSPACE_USAGE_PERIODS,
@@ -16,6 +15,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { UsageError, type Client } from "./api.ts";
+import { parseArgs } from "./arguments.ts";
 
 export const USAGE_HELP = `Usage: pier usage [--period 7d|14d|30d|90d] [--tz <time zone>]
 

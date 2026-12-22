@@ -689,8 +689,6 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
         refusedOptions.userConfiguration === undefined && refusedOptions.partialUserConfiguration === undefined;
       // Given on every open: a resumed session has only the tools turned off that this open names.
       const denied = refusedOptions.disallowedTools === undefined ? deniedTools(runtime.id) : [];
-      const mcpRefused = refusedOptions.mcpServers ?? refusedOptions.mcpServerCredentials;
-      if (mcpRefused !== undefined && options.mcpServers?.length) console.info(`${runtime.id} is not given ${options.mcpServers.map((each) => each.name).join(", ")}: ${mcpRefused}`);
 
       const session = await runtime
         .session(await sandboxed(runtime, installation, options), {
@@ -699,7 +697,6 @@ export function oarDriver(runtime: Runtime): RuntimeDriver {
           appendSystemPrompt: options.systemPrompt,
           ...(excludesOwnerConfiguration ? { userConfiguration: { exclude: ["instructions", "mcp"] } } : {}),
           ...(denied.length === 0 ? {} : { disallowedTools: denied }),
-          ...(mcpRefused !== undefined || !options.mcpServers?.length ? {} : { mcpServers: options.mcpServers.map((each) => ({ ...each, type: "http" as const })) }),
           ...(SESSION_LOG_UPLOAD_OFF.has(runtime.id) ? { sessionLogUpload: "off" as const } : {}),
           ...(options.model === undefined ? {} : { model: options.model }),
           ...(options.effort === undefined ? {} : { effort: options.effort }),

@@ -1,5 +1,4 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { ChevronLeft } from "lucide-react";
 import {
   useCallback,
   useContext,
@@ -50,14 +49,13 @@ import {
 import { usePane } from "./PaneContext.ts";
 import { TaskSidebarContext } from "./TaskLink.tsx";
 import { BoardBookmarkStrip, focusBookmark, useBoardBookmarks } from "./BoardBookmarks.tsx";
-import { BoardIcon } from "./BoardIcon.tsx";
 import { BoardHeaderActions } from "./BoardHeaderActions.tsx";
 import { BoardMetrics, useBoardMetrics } from "./BoardMetrics.tsx";
 import { waitingFigure } from "../tasks/boardMetrics.ts";
 import { ChannelViewHeading, ChannelViewPhoneLine } from "./ChannelViewHeading.tsx";
 import { BoardDesk } from "./BoardDesk.tsx";
 import { decisionsWaitingNow } from "../messages/ownerRequests.ts";
-import { describeTaskActivity } from "../runs/activity.ts";
+import { describeTaskActivity, doingNow } from "../runs/activity.ts";
 import { ballOf } from "../tasks/ball.ts";
 import { allCards, byWork as workRows } from "../tasks/byWork.ts";
 import { arrangeDesk, deskOrder, emptyRequestNote, groupByWork } from "../tasks/desk.ts";
@@ -219,7 +217,7 @@ export function Board({
   const assigneeOptions = useMemo<readonly SelectOption<AssigneeFilterValue>[]>(() => {
     const seen = new Set<string>([me.handle]);
     const list: SelectOption<AssigneeFilterValue>[] = [
-      { value: "all", label: "All assignees", icon: <BoardIcon name="person" className="size-3.5 max-[400px]:hidden" /> },
+      { value: "all", label: "All assignees", icon: <Icon name="person" className="size-3.5 max-[400px]:hidden" /> },
       { value: `@${me.handle}`, label: `@${me.handle} (me)` },
       { value: "none", label: "Nobody's" },
     ];
@@ -290,12 +288,10 @@ export function Board({
   // The desk puts requests before all other work (T-1013, T-1028).
   const desk = useMemo(() => {
     if (columns === undefined) return undefined;
-    const ballFor = (card: TaskCard) =>
-      ballOf(card, {
-        now,
-        activity: card.working || card.handedOffAtWork ? (describeTaskActivity(card.task, runs, now)?.summary ?? null) : null,
-        zone: displayTimeZone,
-      });
+    const ballFor = (card: TaskCard) => {
+      const run = card.working || card.handedOffAtWork ? describeTaskActivity(card.task, runs, now) : null;
+      return ballOf(card, { now, activity: run && doingNow(run, now), zone: displayTimeZone });
+    };
     // Pulled out by hand on All work; on one Doc's work and Not live yet, whatever of them holds a Task.
     const pulledOut = tabbed
       ? [...out].flatMap((id) => columns.find((column) => column.id === id && isBookmarkColumn(id)) ?? [])
@@ -526,7 +522,7 @@ export function Board({
         <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-ink-50 dark:bg-ink-950">
           <header className="shrink-0 border-ink-200 bg-white border-b dark:border-ink-800 dark:bg-ink-900">
             <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:py-1 @min-[40rem]:px-5">
-              <ReturningBackLink {...(onlyMine ? { href: overviewHref, label: "Back to Overview" } : {})}><ChevronLeft aria-hidden="true" className="size-4.5" /></ReturningBackLink>
+              <ReturningBackLink {...(onlyMine ? { href: overviewHref, label: "Back to Overview" } : {})}><Icon name="back" className="size-4.5" /></ReturningBackLink>
               {home === undefined ? <h1 className={`${PAGE_TITLE} ${phone ? "flex-1" : "mr-2 shrink-0"}`}>Board</h1> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
               <BoardHeaderActions
                 focus={effectiveFocus}

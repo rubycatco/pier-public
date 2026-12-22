@@ -6,7 +6,6 @@
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
-import { parseArgs } from "node:util";
 
 import {
   consultRunLine,
@@ -19,6 +18,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { UsageError } from "./api.ts";
+import { parseArgs } from "./arguments.ts";
 import { postWithIdempotentRetry, waitForPanel, type PanelCliContext } from "./panels.ts";
 
 const USAGE =

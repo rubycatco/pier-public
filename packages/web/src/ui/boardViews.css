@@ -16,11 +16,6 @@
   display: grid;
   color: light-dark(var(--color-ink-800), var(--color-ink-200));
   section { min-width: 0; }
-  section + section { margin-top: .875rem; }
-  section:has(> p) + section { margin-top: .375rem; }
-  section > ul > li {
-    border-color: light-dark(color-mix(in srgb, var(--color-ink-200) 50%, transparent), var(--color-ink-800));
-  }
   ul + .board-folds { margin-top: .25rem; }
   @media (width < 40rem) {
     [data-board-background], [data-board-background] summary { width: 100%; }
@@ -45,9 +40,8 @@
   }
 }
 /*
- * Every line of the overview has the same cells in the same columns, whatever its section (T-1170): the Task, its title,
- * whose move it is, its status and how long it has been so. Requests and Upcoming add a line beside the title.
- * The owner column lines up with the background processes' too.
+ * Every line of the overview and of Review has the same cells, whatever its section (T-1170): the Task, its title, whose
+ * move it is, its status and how long it has been so. How they lie follows, by the width of the desk.
  */
 .board-process, .overview-line { --board-who: 6.5rem; --board-status: 13rem; --board-since: 4.5rem; }
 .board-process {
@@ -64,8 +58,6 @@
 .overview-line {
   display: grid;
   position: relative;
-  grid-template-columns: 3.25rem minmax(0,1fr) var(--board-who) var(--board-status) var(--board-since);
-  grid-template-areas: "id subject who status since";
   column-gap: .75rem;
   align-items: center;
   padding: .25rem .75rem;
@@ -73,7 +65,6 @@
   font-family: var(--font-reading);
   font-size: .8125rem;
   line-height: 1.25rem;
-  &[data-noted] { grid-template-areas: "id subject who status since" "id note who status since"; }
   &:has(> [data-board-process-hint]) { padding-block: .25rem; }
   > [data-board-process-hint] { grid-column: subject-start / -1; }
   &:hover { background: light-dark(var(--color-ink-100), var(--color-ink-800)); }
@@ -85,7 +76,8 @@
     outline: 2px solid light-dark(var(--color-signal-700), var(--color-signal-300));
     outline-offset: -2px;
   }
-  > span, .overview-subject a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  /* What stands in the wrapper of Upcoming's state is a cell too; `:where` lets the rules of each cell go before this one. */
+  > span, :where(.overview-state) > span, .overview-subject a { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .overview-ref { grid-area: id; font-family: var(--font-mono); font-size: .75rem; color: light-dark(var(--color-ink-500), var(--color-ink-300)); }
   .overview-subject {
     grid-area: subject;
@@ -138,19 +130,15 @@
     font-variant-numeric: tabular-nums;
   }
 }
-/* What is asked of the reader leads, above the Task it comes from. */
+/* What is asked of the reader leads, before the Task it comes from. */
 [data-desk-section="requests"] .overview-line {
-  grid-template-areas: "id note who status since" "id subject who status since";
-  padding-block: .375rem;
   .overview-secondary {
-    grid-area: subject;
     font-size: .75rem;
     line-height: 1.125rem;
     font-weight: var(--font-weight-normal);
     color: light-dark(var(--color-ink-500), var(--color-ink-300));
   }
   .overview-primary {
-    grid-area: note;
     font-size: .875rem;
     line-height: 1.25rem;
     font-weight: var(--font-weight-semibold);
@@ -179,7 +167,6 @@
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
   }
-  .overview-line .overview-secondary a { -webkit-line-clamp: 1; }
 }
 /* On a phone the title takes the width, and the rest shares the line below it. */
 @container desk (width < 48rem) {
@@ -215,18 +202,14 @@
 }
 
 /*
- * The overview as the owner chose it in T-1272 ("progress first", T-1336). Where the desk is wide, what waits on the reader
- * and the work under way on the left, today's figures and Upcoming on the right; narrower, one column in that order.
- * A line puts its title first, with who, status and age below it; in Upcoming, a card that leads with when it comes back.
+ * The overview (T-1272, T-1536): the groups one under the other. A narrow desk puts a line's title first, with who, status
+ * and age below it, and in Upcoming leads with when it comes back; today's figures stand above Upcoming.
  */
 [data-board-overview] {
-  row-gap: .875rem;
+  row-gap: .75rem;
   align-items: start;
-  /* Each column lays out its lines and background processes by its own width, as the desk does by its own (T-1049). */
-  > div { min-width: 0; container: desk / inline-size; }
-  @container desk (width >= 56rem) {
-    &:has(> .board-overview-side) { grid-template-columns: minmax(0,1fr) clamp(19rem, 32%, 26.5rem); column-gap: 1.25rem; }
-  }
+  > [data-board-metrics] { order: 1; }
+  > [data-desk-section="upcoming"] { order: 2; }
   .overview-ref, .overview-who, .overview-status, .overview-since { line-height: 1.25rem; }
   .overview-who, .overview-status, .overview-since { font-size: .8125rem; }
   .overview-subject { font-size: .9375rem; line-height: 1.25rem; }
@@ -242,22 +225,33 @@
   /* Beside a title, a long Home gives way before the title does; the unread count never does. */
   .overview-subject .overview-home { flex-shrink: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   .overview-badge { flex-shrink: 0; white-space: nowrap; }
-  .overview-since-label { color: light-dark(var(--color-ink-500), var(--color-ink-400)); }
+  .overview-state { display: contents; }
+  .overview-since-short { display: none; }
 }
-/* On the left, the title on its own line beside the Task's number, the owner, status and age on the next. */
-@container desk (width >= 30rem) {
-  .board-overview-main .overview-line {
+/* The title on its own line beside the Task's number, the owner, status and age on the next. */
+@container desk (30rem <= width < 46rem) {
+  [data-board-overview] .overview-line {
     grid-template-columns: 3.25rem var(--board-who) minmax(0,1fr) auto;
     grid-template-areas: "id subject subject subject" ". who status since";
     row-gap: .125rem;
-    padding: .5rem .75rem;
+    padding: .5rem;
     &[data-noted] { grid-template-areas: "id subject subject subject" ". note note note" ". who status since"; }
     /* The number stays beside the first line of a title that wraps, or of a request. */
     .overview-ref { align-self: start; }
     .overview-since { color: light-dark(var(--color-ink-600), var(--color-ink-300)); }
   }
+  /* The title takes the whole first line; the Home, in full, goes at the end of the next (T-1496). Upcoming has its own, below. */
+  [data-board-overview] [data-desk-section]:not([data-desk-section="requests"], [data-desk-section="upcoming"]) .overview-line {
+    grid-template-columns: 3.25rem var(--board-who) minmax(0,1fr) auto auto;
+    grid-template-areas: "id subject subject subject badge" ". who status home since";
+    &[data-noted] { grid-template-areas: "id subject subject subject badge" ". note note note note" ". who status home since"; }
+    .overview-subject { display: contents; }
+    .overview-subject a { grid-area: subject; }
+    .overview-home { grid-area: home; line-height: 1.25rem; }
+    .overview-badge { grid-area: badge; }
+  }
   /* What is asked comes first, in up to two lines; under it the Task it is asked in, then who asks, what to do and since when. */
-  .board-overview-main [data-desk-section="requests"] .overview-line {
+  [data-board-overview] [data-desk-section="requests"] .overview-line {
     grid-template-areas: "id note note note" ". subject subject subject" ". who status since";
     .overview-primary {
       display: -webkit-box;
@@ -271,42 +265,94 @@
     .overview-secondary { font-size: .8125rem; }
   }
 }
-/*
- * Where the column has room, the Task shares the line under the question with who asks, what to do and since when, so
- * seven requests fit a laptop's first screen (T-1096).
- */
-@container desk (width >= 46rem) {
-  .board-overview-main [data-desk-section="requests"] .overview-line {
-    grid-template-columns: 3.25rem var(--board-who) 8.5rem minmax(0,1fr) auto;
-    grid-template-areas: "id note note note note" ". who status subject since";
-  }
-}
 @container desk (width < 30rem) {
-  [data-board-overview] .overview-since-label { display: none; }
+  [data-board-overview] [data-desk-section]:not([data-desk-section="upcoming"]) .overview-since-long { display: none; }
 }
 /* In Upcoming, when it comes back on top, then the title, what comes next, and the Task, owner and Home. */
-.board-overview-side .overview-line {
-  grid-template-columns: auto auto minmax(0,1fr) auto;
-  grid-template-areas: "status status status since" "subject subject subject subject" "id who home badge";
-  gap: .125rem .5rem;
-  padding: .625rem .75rem;
-  &[data-noted] { grid-template-areas: "status status status since" "subject subject subject subject" "note note note note" "id who home badge"; }
-  .overview-status {
-    font-weight: var(--font-weight-semibold);
-    color: light-dark(var(--color-signal-700), var(--color-signal-300));
+@container desk (width < 46rem) {
+  [data-board-overview] [data-desk-section="upcoming"] .overview-line {
+    grid-template-columns: auto auto minmax(0,1fr) auto;
+    grid-template-areas: "status status status since" "subject subject subject subject" "id who home badge";
+    gap: .125rem .5rem;
+    padding: .5rem;
+    &[data-noted] { grid-template-areas: "status status status since" "subject subject subject subject" "note note note note" "id who home badge"; }
+    .overview-status {
+      font-weight: var(--font-weight-semibold);
+      color: light-dark(var(--color-signal-700), var(--color-signal-300));
+    }
+    /* One line of what comes next: the title above may take two. */
+    .overview-note { display: block; white-space: nowrap; line-height: 1.25rem; }
+    .overview-home { grid-area: home; }
+    .overview-badge { grid-area: badge; justify-self: end; }
   }
-  /* One line of what comes next: the title above may take two. */
-  .overview-note { display: block; white-space: nowrap; line-height: 1.25rem; }
-  .overview-home { grid-area: home; }
-  .overview-badge { grid-area: badge; justify-self: end; }
+}
+/*
+ * Where the desk is wide, a Task is one line (T-1536): number, who, title, status, Home, unread count, age. The page lays
+ * out the columns once and every group, list and line takes them over (`subgrid`), so the cells line up from one group to
+ * the next. A long name or Home is cut before what is asked of the reader is. In Decisions the question stands in the
+ * title's place, and what to do and the Task's own title share the room every other group has for its status.
+ */
+@container desk (width >= 46rem) {
+  [data-board-overview] {
+    grid-template-columns:
+      [id] max-content [who] fit-content(6rem) [what] minmax(10rem, 2fr) [status] 8rem [detail] minmax(3rem, 1fr)
+      [home] fit-content(clamp(5.5rem, 12cqw, 8rem)) [badge] max-content [since] max-content;
+    gap: .5rem;
+    > *, > section > * { grid-column: 1 / -1; }
+    > [data-board-metrics], > [data-desk-section="upcoming"] { order: 0; }
+    /* Not the lists of a Doc's work (`data-work-group`), whose lines have columns of their own. */
+    > [data-desk-section] {
+      &:has(> ul), > ul, > ul > li, .overview-line { display: grid; grid-template-columns: subgrid; }
+      > ul > li, .overview-line { grid-column: 1 / -1; }
+    }
+  }
+  [data-board-overview] > [data-desk-section] .overview-line {
+    grid-template-areas: none;
+    align-items: baseline;
+    align-content: center;
+    gap: 0 .5rem;
+    min-height: 1.625rem;
+    padding: .125rem .5rem;
+    @media (pointer: coarse) { min-height: 2.75rem; }
+    > * { grid-row: 1; }
+    .overview-subject { display: contents; }
+    .overview-subject a, .overview-primary, .overview-status, .overview-note, .overview-home {
+      display: block;
+      min-width: 0;
+      overflow: hidden;
+      white-space: nowrap;
+      text-overflow: ellipsis;
+    }
+    .overview-ref { grid-column: id; }
+    .overview-who { grid-column: who; }
+    .overview-subject a, .overview-primary { grid-area: 1 / what; font-size: .875rem; line-height: 1.25rem; }
+    .overview-status, .overview-state { grid-area: 1 / status / auto / home; }
+    &:not(:has(.overview-home)) :is(.overview-status, .overview-state) { grid-column-end: badge; }
+    .overview-home { grid-area: 1 / home; line-height: 1.25rem; }
+    .overview-badge { grid-area: 1 / badge; }
+    .overview-since { grid-column: since; svg { display: none; } }
+    .overview-since-long { display: none; }
+    .overview-since-short { display: inline; }
+    > [data-board-process-hint] { grid-area: 2 / what / auto / -1; }
+    /* When it comes back, then what comes next in the room that is left. */
+    .overview-state { display: flex; align-items: baseline; column-gap: .25rem; min-width: 0; }
+    .overview-state .overview-note { flex: 1; font-size: .8125rem; line-height: 1.25rem; &::before { content: "· "; } }
+  }
+  [data-board-overview] > [data-desk-section="requests"] .overview-line {
+    .overview-status { grid-area: 1 / status; }
+    .overview-secondary a { grid-area: 1 / detail; font-size: .8125rem; }
+    &:not(:has(.overview-home)) .overview-status { grid-column-end: detail; }
+    &:not(:has(.overview-home)) .overview-secondary a { grid-column-end: badge; }
+  }
 }
 
 /* Review (T-1236): the overview's lines with what can be done about each at their end; GTD's steps above their lists. */
 [data-board-review] {
+  section + section { margin-top: .75rem; }
   .review-step {
     margin-top: 1.5rem;
     margin-bottom: .5rem;
-    padding-inline: .125rem;
+    padding-inline: .5rem;
     font-size: .6875rem;
     font-weight: var(--font-weight-semibold);
     letter-spacing: .04em;
@@ -318,6 +364,7 @@
   .overview-line {
     grid-template-columns: 3.25rem minmax(0,1fr) var(--board-who) var(--board-status) var(--board-since) 10.5rem;
     grid-template-areas: "id subject who status since act";
+    padding-inline: .5rem;
   }
   .review-actions {
     grid-area: act;
@@ -344,7 +391,6 @@
   }
 }
 
-.decision-jump { display: none; }
 .board-decisions { color: light-dark(var(--color-ink-900), var(--color-ink-50)); min-width: 0; }
 .decision-top {
   display: grid;
@@ -493,6 +539,12 @@
   .decision-layout { grid-template-columns: minmax(0,1fr); grid-template-rows: auto; }
   .decision-split { display: none; }
   .decision-side { position: static; }
+  /* The question and its buttons first, what it cites under them; without a cited message the question already leads. */
+  .decision-side:has(> .decision-answer .decision-note) {
+    display: contents;
+    > .decision-answer { order: -1; }
+    > .decision-queue { order: 1; }
+  }
   .decision-top {
     grid-template-areas: "info controls" "title title";
     padding-bottom: .5rem;
@@ -504,8 +556,6 @@
   .decision-sources { gap: .375rem .75rem; }
   .decision-queue h3 span { display: none; }
   .decision-queue button { padding-block: .5rem; }
-  .board-decisions .decision-jump { display: inline-flex; gap: .25rem; align-items: center; color: light-dark(var(--color-signal-700), var(--color-signal-300)); }
-  .decision-answer .decision-jump { margin-left: auto; font-size: .75rem; }
   .decision-top .decision-info > button { padding-inline: .125rem; }
 }
 

@@ -4,7 +4,7 @@ import type { QueuedWakeDto, RunDto, TaskDto, WakeDto } from "@pier/shared/proto
 import { ballOf } from "./ball.ts";
 import { arrangeBoard, cardFor, type TaskCard } from "./board.ts";
 import { boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, sourcesInOrder } from "./boardDecisions.ts";
-import { describeTaskActivity } from "../runs/activity.ts";
+import { describeTaskActivity, doingNow } from "../runs/activity.ts";
 import { boardNavigation } from "./boardNavigation.ts";
 import { createBoardViewStore, INITIAL_BOARD_VIEW } from "./taskFormDrafts.ts";
 import { boardOverview } from "./boardOverview.ts";
@@ -200,7 +200,10 @@ const run = (n: number, agent: string, fields: Partial<RunDto> = {}): RunDto => 
 const overview = (open: TaskDto[], runs: RunDto[], queued: QueuedWakeDto[] = []) => {
   const columns = arrangeBoard({ open, now, closed: [], inbox: [], agents: new Set(["sam", "linus", "keel"]), viewerKind: "human", me: "tao", queued, runs, wakes: [] });
   const runOf = (card: TaskCard) => describeTaskActivity(card.task, runs, now);
-  const ball = (card: TaskCard) => ballOf(card, { now, zone: "UTC", activity: runOf(card)?.summary ?? null });
+  const ball = (card: TaskCard) => {
+    const atWork = runOf(card);
+    return ballOf(card, { now, zone: "UTC", activity: atWork && doingNow(atWork, now) });
+  };
   const groups = boardOverview(arrangeDesk(columns, ball), columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC", runOf });
   const rows = groups.flatMap((group) => group.rows.map((row) => ({ ...row, group: group.id })));
   return (ref: string) => rows.find(({ card }) => card.task.ref === ref)!;
@@ -219,7 +222,7 @@ describe("overview lines", () => {
       return { group, who: typeof who, status: typeof status, tone, since: typeof since, note };
     };
     expect(cells("T-1")).toEqual(cells("T-2"));
-    expect(line("T-1")).toMatchObject({ group: "running", who: "keel", status: "Answering sam · Thinking…", since: "12m", sinceTitle: "At work for 12m" });
+    expect(line("T-1")).toMatchObject({ group: "running", who: "keel", status: "Answering sam", statusTitle: "Answering sam · Thinking…", since: "12m", sinceTitle: "At work for 12m" });
     expect(line("T-2")).toMatchObject({ group: "running", who: "sam", status: "Running pnpm test", since: "12m" });
   });
 

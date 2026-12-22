@@ -28,7 +28,7 @@ import { eq, inArray } from "drizzle-orm";
 import { whereToAnswer, type MessageDto, type TaskStatus, type TaskWaitingOn } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { ensureThreadForMessage, followNewThread, isRootOfConversation, root } from "../conversations/access.ts";
+import { ensureThreadForMessage, followNewThread, isRootOfConversation, isThreadDeleted, root } from "../conversations/access.ts";
 import type { DbTx } from "../db/client.ts";
 import { conversations, messages } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
@@ -70,6 +70,8 @@ export async function findOrigin(tx: DbTx, originMessageId: string | null): Prom
       { id: origin.messageId, senderId: origin.senderId },
       { deferFollow: true },
     );
+    // The owner deleted the thread it would report in (conversations/threadDelete.ts): it reports in its workroom only.
+    if (isThreadDeleted(thread)) return undefined;
     return {
       conversationId: thread.id,
       lockIds: [thread.id, origin.conversationId],

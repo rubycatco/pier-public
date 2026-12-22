@@ -283,33 +283,6 @@ process.exit(1);
     expect(seen[0]?.disallowedTools).toBeUndefined();
   });
 
-  it("gives a session the MCP servers it was opened with, over HTTP with their headers, and none to a runtime that refuses them", async () => {
-    const entry = { name: "sentry", url: "http://127.0.0.1:1/api/mcp/sentry", headers: { authorization: "Bearer run-token" } };
-    const seen: ScriptedTurn["options"][] = [];
-    const scripted = scriptedRuntime({ id: "claude", turn: (turn) => void seen.push(turn.options) });
-    const taken = await open(scripted, { ...OPTIONS, mcpServers: [entry] });
-    await taken.session.prompt("hello");
-    await taken.until("turn_ended");
-    expect(seen[0]?.mcpServers).toEqual([{ ...entry, type: "http" }]);
-
-    // Antigravity's reason: it would keep the header in plain text. Said in the daemon's log, and the session opens.
-    const log = vi.spyOn(console, "info").mockImplementation(() => undefined);
-    const refusing: Runtime = {
-      ...scripted,
-      sessionCapabilities: (installation) => ({
-        ...scripted.sessionCapabilities?.(installation),
-        refusedSessionOptions: { mcpServerCredentials: "it stores header values in plain text" },
-      }),
-    };
-    const refused = await open(refusing, { ...OPTIONS, mcpServers: [entry] });
-    await refused.session.prompt("hello");
-    await refused.until("turn_ended");
-    expect(seen[1]).toBeDefined();
-    expect(seen[1]?.mcpServers).toBeUndefined();
-    expect(log).toHaveBeenCalledWith("claude is not given sentry: it stores header values in plain text");
-    log.mockRestore();
-  });
-
   it("leaves the owner's configuration alone on a runtime that cannot exclude it", async () => {
     const seen: ScriptedTurn["options"][] = [];
     const scripted = scriptedRuntime({ turn: (turn) => void seen.push(turn.options) });

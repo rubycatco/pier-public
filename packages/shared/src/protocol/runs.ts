@@ -27,6 +27,18 @@ export interface RunDto {
   readonly activity?: string | null | undefined;
   /** When the runtime last reported anything in the open turn; null when idle, unreported, or in a conversation the caller cannot see. */
   readonly last_activity_at?: string | null | undefined;
+  /**
+   * What the Run's agent last said in the Task's workroom the Run works in; null when it has said nothing there, the
+   * Run is idle or in another kind of conversation, or the caller cannot see it. Absent from older servers.
+   */
+  readonly last_said?: RunLastSaid | null | undefined;
+}
+
+/** An agent's own words on where a Task is: `activity` names a tool, and never what it is for (T-1525). */
+export interface RunLastSaid {
+  /** On one line, without Markdown marks, cut short when long. */
+  readonly text: string;
+  readonly at: string;
 }
 
 /**

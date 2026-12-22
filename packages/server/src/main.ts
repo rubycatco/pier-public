@@ -8,7 +8,6 @@ import { parseArgs } from "node:util";
 import { attachmentStoreFromEnv, StorageConfigError } from "./attachments/store.ts";
 import { githubWebhookSecretFromEnv } from "./github/webhook.ts";
 import { emailSenderFromEnv } from "./email/sender.ts";
-import { createMcpConnections, mcpConnectionsFromEnv } from "./mcp/connections.ts";
 import { setPassword } from "./auth/passwords.ts";
 import { storage } from "./memory/storage.ts";
 import { turnOffTwoFactorByHandle } from "./auth/twoFactor.ts";
@@ -36,9 +35,6 @@ const USAGE = `Usage: pier-server <command>
                BUCKET_NAME: keep attachments in this S3 bucket instead, such as one fly storage create made; it then also needs
                AWS_ENDPOINT_URL_S3, AWS_ACCESS_KEY_ID and AWS_SECRET_ACCESS_KEY, and AWS_REGION (default auto).
                Files already in PIER_DATA_DIR/attachments are copied with node packages/server/src/attachments/copyToBucket.ts.
-               PIER_MCP_SENTRY_ORG, PIER_MCP_SENTRY_PROJECT and PIER_MCP_SENTRY_TOKEN, all three or none: the Sentry project
-               agents may read through the server once the owner approves it, and the API token the server calls Sentry with.
-               The token stays on the server; give it only the scopes that read that one project.
                PIER_GITHUB_WEBHOOK_SECRET: the webhook secret of a GitHub App whose webhook URL is <this server>/api/github/webhook.
                A signed delivery about a pull request makes the server ask the daemons how the Tasks' pull requests stand
                within seconds instead of at the next 2-minute round. Without it, the secret made on the Manage page is used;
@@ -152,11 +148,9 @@ async function runServer(): Promise<void> {
     console.error(error.message);
     process.exit(1);
   }
-  let mcp;
   let githubWebhookSecret;
   let emailSender;
   try {
-    mcp = createMcpConnections(mcpConnectionsFromEnv(process.env));
     githubWebhookSecret = githubWebhookSecretFromEnv(process.env);
     emailSender = emailSenderFromEnv(process.env);
   } catch (error) {
@@ -164,7 +158,7 @@ async function runServer(): Promise<void> {
     process.exit(1);
   }
   const internalUrl = process.env.PIER_INTERNAL_URL?.trim() ?? "";
-  if (internalUrl !== "") return runWithOthers(internalUrl, { orchestrator, maxWakeDelayHours, maxPendingWakes, webRoot, webBuilt, dataDir, attachmentStore, mcp, githubWebhookSecret, emailSender });
+  if (internalUrl !== "") return runWithOthers(internalUrl, { orchestrator, maxWakeDelayHours, maxPendingWakes, webRoot, webBuilt, dataDir, attachmentStore, githubWebhookSecret, emailSender });
   const database = connectDatabase(databaseUrl());
   const server = await startServer({
     db: database.db,
@@ -181,7 +175,6 @@ async function runServer(): Promise<void> {
     webRoot: webBuilt ? webRoot : undefined,
     ...await storage(database.db, dataDir, process.env.PIER_SHARED_KEY),
     attachmentStore,
-    mcp,
     githubWebhookSecret,
     emailSender,
     runnerPackage: process.env.PIER_RUNNER_PACKAGE_DIR ? await loadRunnerPackage(process.env.PIER_RUNNER_PACKAGE_DIR) : undefined,
@@ -220,7 +213,6 @@ async function runWithOthers(
     webBuilt: boolean;
     dataDir: string;
     attachmentStore: Awaited<ReturnType<typeof attachmentStoreFromEnv>>;
-    mcp: ReturnType<typeof createMcpConnections>;
     githubWebhookSecret: string | undefined;
     emailSender: ReturnType<typeof emailSenderFromEnv>;
   },
@@ -258,7 +250,6 @@ async function runWithOthers(
       webRoot: settings.webBuilt ? settings.webRoot : undefined,
       ...stored,
       attachmentStore: settings.attachmentStore,
-      mcp: settings.mcp,
       githubWebhookSecret: settings.githubWebhookSecret,
       emailSender: settings.emailSender,
       runnerPackage: process.env.PIER_RUNNER_PACKAGE_DIR ? await loadRunnerPackage(process.env.PIER_RUNNER_PACKAGE_DIR) : undefined,

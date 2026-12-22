@@ -2,7 +2,8 @@ import { createContext, Fragment, useContext, useId, useLayoutEffect, useRef, us
 
 import type { MessageDto, TaskWaitingQuestion } from "@pier/shared/protocol";
 
-import { groupedRemovals, groupedTaskUpdates, releaseLabel, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
+import { groupedRemovals, groupedTaskUpdates, type ActivityEntry, type ProjectionEntry } from "../messages/activity.ts";
+import { releaseLabel } from "../tasks/mergedPrs.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { releaseCount, type ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
@@ -12,6 +13,7 @@ import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
 import { Icon, PierMark } from "./bits.tsx";
+import { TaskStatusText } from "./TaskStatusText.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { TaskLink } from "./TaskLink.tsx";
@@ -193,7 +195,7 @@ export function TaskUpdate({
       <span aria-hidden="true" className="flex w-9 shrink-0 justify-center">
         {done ? (
           <span className={`grid size-5 place-items-center rounded-full bg-emerald-100 dark:bg-emerald-900/60 ${DONE_TEXT}`}>
-            <Icon name="check" className="size-3.5 stroke-[2.5]" />
+            <Icon name="check" className="size-3.5" />
           </span>
         ) : (
           <Icon name={projectedStatus === "canceled" ? "close" : "task"} className="mt-0.5 size-4 text-ink-400" />
@@ -343,7 +345,9 @@ function PrStates({ prs, summary }: { readonly prs: readonly PrState[]; readonly
           {parts.map((part) => (
             <Fragment key={part.text}>
               <span>·</span>
-              <span className={`font-medium break-words ${PR_TONE[part.tone]}`}>{part.text}</span>
+              <span className={`font-medium break-words ${PR_TONE[part.tone]}`}>
+                {part.tone === "good" ? <TaskStatusText text={part.text} /> : part.text}
+              </span>
             </Fragment>
           ))}
         </span>
@@ -488,6 +492,11 @@ function revealMessage(from: Element, seq: number, reveal: ((seq: number) => voi
   flashRow(row);
 }
 
+/** Keep the direction in the accessible name and in copied text. */
+export function JumpDown() {
+  return <><span className="sr-only">↓</span><Icon name="down" className="inline size-3" /></>;
+}
+
 export function HandoffJump({ to, label, children, className = "" }: {
   readonly to: Pick<HandoffEnd, "seq" | "at">;
   /** What is there, for the tooltip. */
@@ -542,7 +551,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
           <Who handle={reply.handle} className={PERSON} /> <span className={kind === "answered" ? "" : REPLY_TONE[kind]}>{REPLY_VERB[kind]}</span>{" "}
           <span className="whitespace-nowrap"><MessageTime at={reply.at} /></span>
         </span>
-        {handoff?.absorbed !== true && <span className="font-mono text-[11px] whitespace-nowrap tabular-nums">[{reply.seq}] ↓</span>}
+        {handoff?.absorbed !== true && <span className="font-mono text-[11px] whitespace-nowrap tabular-nums">[{reply.seq}] <JumpDown /></span>}
       </>
     );
     return (
@@ -571,7 +580,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
         <HandoffJump to={ended} className={line}>
           <span>Not answered: {ended.why === "replaced" ? "replaced by a later request" : "the Task stopped waiting"}</span>
           <span className="whitespace-nowrap"><MessageTime at={ended.at} /></span>
-          <span className="font-mono text-[11px] whitespace-nowrap tabular-nums">[{ended.seq}] ↓</span>
+          <span className="font-mono text-[11px] whitespace-nowrap tabular-nums">[{ended.seq}] <JumpDown /></span>
         </HandoffJump>
         <p className={meta}>{asked}</p>
       </div>
@@ -607,7 +616,7 @@ function AnsweredAbove({ kind, request, message }: { readonly kind: ReplyKind; r
           <Who handle={message.sender_handle} className="font-semibold text-ink-800 dark:text-ink-200" />{" "}
           <span className={kind === "answered" ? "" : REPLY_TONE[kind]}>{kind === "discussed" ? "wants to discuss" : REPLY_VERB[kind]}</span>{" "}
           <Who handle={request.handle} className="font-semibold text-ink-800 dark:text-ink-200" />'s {asked}
-          {kind === "discussed" && " first, not approved"} <span aria-hidden="true">↑</span>{" "}
+          {kind === "discussed" && " first, not approved"} <Icon name="send" className="inline size-3" />{" "}
           <span className="text-xs text-ink-500 dark:text-ink-300">· {transition}</span>
         </HandoffJump>
         <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>

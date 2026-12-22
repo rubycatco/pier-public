@@ -7,8 +7,9 @@ import { messageText } from "../messages/docReview.ts";
 import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
-import { searchExcerpt, searchHighlights, searchWords } from "../search.ts";
+import { searchContent, searchDocLine, searchExcerpt, searchHighlights, searchWords, type FoundImage } from "../search.ts";
 import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST } from "./bits.tsx";
+import { useAttachmentObjectUrl, useNearby } from "./ImagePreview.tsx";
 import { LIST, NOTE } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
@@ -24,6 +25,9 @@ const SORTS: readonly { readonly value: SearchSort; readonly label: string }[] =
 const ROW_LINK =
   "block min-w-0 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
 const SECTION_TITLE = "flex items-baseline gap-2 text-sm font-semibold text-ink-800 dark:text-ink-100";
+
+/** How many of a message's pictures its row shows; the rest are counted. Three fit across a phone, narrower on a small one. */
+const SHOWN_IMAGES = 3;
 
 /** `text` with the words searched for marked. */
 function Highlighted({ text, words }: { readonly text: string; readonly words: readonly string[] }) {
@@ -67,7 +71,7 @@ function DocRow({ found, words }: { readonly found: SearchDocResult; readonly wo
           <span className="mt-1.5 block space-y-0.5">
             {lines.map((line, at) => (
               <span key={at} className="block truncate text-sm text-ink-700 dark:text-ink-200">
-                <Highlighted text={line} words={words} />
+                <Highlighted text={searchDocLine(line, words)} words={words} />
               </span>
             ))}
           </span>
@@ -77,9 +81,29 @@ function DocRow({ found, words }: { readonly found: SearchDocResult; readonly wo
   );
 }
 
+/** A found message's picture, small, from its top: enough to tell it from another. The row is the link. */
+function Thumbnail({ image }: { readonly image: FoundImage }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const { url, error } = useAttachmentObjectUrl(image.path, useNearby(ref, "[data-search-scroller]"), true);
+  return (
+    <span
+      ref={ref}
+      title={image.name}
+      className="grid h-16 w-24 min-w-0 place-items-center overflow-hidden rounded-md bg-ink-100 outline-1 -outline-offset-1 outline-ink-900/15 dark:bg-ink-800 dark:outline-white/20"
+    >
+      {url !== undefined ? (
+        <img src={url} alt={image.name} className="size-full object-cover object-top" />
+      ) : (
+        <span className={error === null ? "sr-only" : "max-w-full truncate px-1.5 text-xs text-ink-500 dark:text-ink-400"}>{image.name}</span>
+      )}
+    </span>
+  );
+}
+
 function MessageRow({ found, words }: { readonly found: SearchResult; readonly words: readonly string[] }) {
   const { conversation, message } = found;
   const { effective: displayTimeZone } = useDisplayTimeZone();
+  const { text, images } = searchContent(messageText(message), words);
   return (
     <li>
       <a
@@ -99,9 +123,21 @@ function MessageRow({ found, words }: { readonly found: SearchResult; readonly w
             {formatTime(message.created_at, undefined, displayTimeZone)}
           </time>
         </span>
-        <span className="mt-1.5 block text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">
-          <Highlighted text={searchExcerpt(messageText(message), words)} words={words} />
-        </span>
+        {text !== "" && (
+          <span className="mt-1.5 block text-sm leading-relaxed break-words text-ink-800 dark:text-ink-200">
+            <Highlighted text={searchExcerpt(text, words)} words={words} />
+          </span>
+        )}
+        {images.length > 0 && (
+          <span className="mt-2 flex items-center gap-1.5" data-search-images="">
+            {images.slice(0, SHOWN_IMAGES).map((image, at) => (
+              <Thumbnail key={at} image={image} />
+            ))}
+            {images.length > SHOWN_IMAGES && (
+              <span className="shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">+{images.length - SHOWN_IMAGES}</span>
+            )}
+          </span>
+        )}
       </a>
     </li>
   );
@@ -154,7 +190,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
         <h1 className={PAGE_TITLE}>Search</h1>
         {found.isFetching && q !== "" && <span className="text-xs text-ink-400">Searching…</span>}
       </header>
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="min-h-0 flex-1 overflow-y-auto" data-search-scroller="">
         <div className="mx-auto w-full max-w-4xl px-3 py-3.5 sm:px-5 sm:py-4">
           <form
             role="search"

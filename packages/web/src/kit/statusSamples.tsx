@@ -10,10 +10,13 @@ import {
   Avatar,
   ChannelIcon,
   CHIP,
+  CHIP_BUTTON,
   ComputerIcon,
   EMPTY_LIST,
   Fact,
   Facts,
+  GROUP_HEADING,
+  GROUP_ROWS,
   Icon,
   LINK,
   LIST_PANEL,
@@ -25,6 +28,7 @@ import {
   QUIET_BUTTON,
   REF,
   RuntimeIcon,
+  STATUS_ROW,
   TONE,
   UnreadBadge,
   Wordmark,
@@ -33,6 +37,46 @@ import {
 import { MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../ui/kit.tsx";
 import { computerDevice } from "../manage/computerDevice.ts";
 import type { KitSection } from "./KitSamples.tsx";
+
+function MoreChipsSample() {
+  const [showAll, setShowAll] = useState(false);
+  return (
+    <>
+      {["T-1", "T-2", ...(showAll ? ["T-3", "T-4"] : [])].map((ref) => <span key={ref} className={`${CHIP} ${TONE.neutral}`}>{ref}</span>)}
+      <button type="button" aria-expanded={showAll} onClick={() => setShowAll((now) => !now)} className={CHIP_BUTTON}>
+        {showAll ? "Show less" : "+2"}
+      </button>
+    </>
+  );
+}
+
+function StatusRowsSample() {
+  return (
+    <div className={`${GROUP_ROWS} w-full`}>
+      <div className={STATUS_ROW}>
+        <span className="font-mono text-[11px] font-semibold tabular-nums">T-42</span>
+        <span className="inline-flex text-amber-800 dark:text-amber-300"><Icon name="alert" monochrome className="size-3.5" /></span>
+        <span className="min-w-0 truncate font-semibold">bob</span>
+        <span className="min-w-0 truncate text-amber-800 dark:text-amber-300">asks you: Which release?</span>
+        <span className="text-[11px] tabular-nums text-amber-800 dark:text-amber-300">2h</span>
+      </div>
+      <div className={STATUS_ROW}>
+        <span className="font-mono text-[11px] font-semibold tabular-nums">T-1536</span>
+        <span className="inline-flex"><Working label="At work" /></span>
+        <span className="min-w-0 truncate font-semibold">release-captain</span>
+        <span className="min-w-0 truncate">just now “The page is next: a progress bar, and a way to stop it.”</span>
+        <span className="text-[11px] tabular-nums">12m</span>
+      </div>
+      <div className={STATUS_ROW}>
+        <span className="font-mono text-[11px] font-semibold tabular-nums">T-43</span>
+        <span />
+        <span />
+        <span className="min-w-0 truncate">No owner yet</span>
+        <span className="text-[11px] tabular-nums">3d</span>
+      </div>
+    </div>
+  );
+}
 
 /** A click does not focus a button in WebKit, so the dialog is told where the focus goes back to. */
 function DialogSample() {
@@ -243,6 +287,39 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
             <span className={`${CHIP} ${TONE.neutral}`}>Canceled</span>
           </>
         ),
+      },
+      {
+        name: "STATUS_ROW",
+        from: "ui/bits.tsx",
+        use: "How something stands, on one line: number, mark, who, what, age. All five cells every time, so that rows line up.",
+        code: `<div className={STATUS_ROW}><span>T-42</span><Icon name="clock" /><Who handle="bob" /><span className="min-w-0 truncate">back 15:25</span><span>12m</span></div>`,
+        sample: <StatusRowsSample />,
+      },
+      {
+        name: "GROUP_HEADING",
+        from: "ui/bits.tsx",
+        use: "The title of a group of rows, on a band as wide as they are. The rows go under it in GROUP_ROWS.",
+        code: `<h2 className={GROUP_HEADING}>Waiting <span className="text-[13px] font-medium">2</span></h2>`,
+        sample: <h2 className={`${GROUP_HEADING} w-full`}>Waiting <span className="text-[13px] font-medium">2</span></h2>,
+      },
+      {
+        name: "GROUP_ROWS",
+        from: "ui/bits.tsx",
+        use: "The rows under a GROUP_HEADING: hairlines and no box. A list that stands alone takes LIST_PANEL.",
+        code: `<ul className={GROUP_ROWS}><li>…</li></ul>`,
+        sample: (
+          <ul className={`${GROUP_ROWS} w-full`}>
+            <li className="px-2 py-1 text-[13px]">Larger exports</li>
+            <li className="px-2 py-1 text-[13px]">Restore drill</li>
+          </ul>
+        ),
+      },
+      {
+        name: "CHIP_BUTTON",
+        from: "ui/bits.tsx",
+        use: "Opens what a row of chips leaves out. Say how many, and Show less once open.",
+        code: `<button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)} className={CHIP_BUTTON}>{showAll ? "Show less" : "+2"}</button>`,
+        sample: <MoreChipsSample />,
       },
       {
         name: "TONE",

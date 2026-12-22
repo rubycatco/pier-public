@@ -7,7 +7,7 @@ import { roughSpan } from "../messages/handoff.ts";
 import { formatFullDateTime, formatMessageTime } from "../time.ts";
 import { Icon } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
-import { ChannelActivityButton, HandoffJump, later } from "./TaskUpdates.tsx";
+import { ChannelActivityButton, HandoffJump, JumpDown, later } from "./TaskUpdates.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
 const DONE_TEXT = "text-emerald-700 dark:text-emerald-400";
@@ -39,8 +39,8 @@ export function CanceledReminder({ reminder, message, expanded, toggle, menu }: 
           </div>
           <p className="text-pretty">
             Set by {message.sender_handle} at <MessageTime at={message.created_at} /> ·{" "}
-            {absorbed ? canceled : <HandoffJump to={outcome}>{canceled} [{outcome.seq}] ↓</HandoffJump>}
-            {backs && <> · <HandoffJump to={backs.last}>Back {backs.count === 1 ? "once" : `${backs.count} times`}, latest {formatMessageTime(backs.last.at)} ↓</HandoffJump></>}
+            {absorbed ? canceled : <HandoffJump to={outcome}>{canceled} [{outcome.seq}] <JumpDown /></HandoffJump>}
+            {backs && <> · <HandoffJump to={backs.last}>Back {backs.count === 1 ? "once" : `${backs.count} times`}, latest {formatMessageTime(backs.last.at)} <JumpDown /></HandoffJump></>}
           </p>
           <p className={`whitespace-pre-wrap ${QUIET_TEXT}`}>{start.reason}</p>
         </div>
@@ -94,7 +94,7 @@ function Outcome({ to, absorbed, good, children }: {
   if (absorbed) return <span data-follow-outcome>{text}</span>;
   return (
     <HandoffJump to={to} className="inline" >
-      <span data-follow-outcome>{text}</span> <span className={SEQ}>[{to.seq}] ↓</span>
+      <span data-follow-outcome>{text}</span> <span className={SEQ}>[{to.seq}] <JumpDown /></span>
     </HandoffJump>
   );
 }
@@ -197,7 +197,7 @@ function FollowUpMarker({ request, message, said }: {
       <div className="flex min-w-0 flex-1 items-baseline gap-2 leading-5">
         <HandoffJump to={request} className="min-w-0 break-words text-ink-600 dark:text-ink-300">
           <span className="font-medium text-ink-500 dark:text-ink-400"><Who handle={message.sender_handle} /></span> <WhoText text={text} />{" "}
-          <span aria-hidden="true">↑</span>{" "}
+          <Icon name="send" className="inline size-3" />{" "}
           <span className={QUIET_TEXT}>· {request.kind === "wake" ? `${span} after it was set` : `${span} after it was needed`}</span>
         </HandoffJump>
         <span className="ml-auto whitespace-nowrap"><MessageTime at={message.created_at} /></span>

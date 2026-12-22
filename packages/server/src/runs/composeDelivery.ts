@@ -100,6 +100,8 @@ export interface Delivery {
   readonly fromHuman: boolean;
   /** The messages that caused this delivery, oldest first: shown in it or not. For the record (wakeTraces.ts). */
   readonly causes: readonly string[];
+  /** Of `causes`, the messages of this conversation: not the replies elsewhere that its events carried into a workroom. */
+  readonly causesHere: readonly string[];
   /**
    * The guide of the channel the conversation belongs to, whole, or null. Not part of the text: the daemon decides
    * what each session is shown of it, by what that session has seen.
@@ -203,6 +205,25 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
  * The delivery for what needs the agent in the conversation, or undefined when
  * nothing does. Reads only: the caller records `pending` on the Run.
  */
+/**
+ * Every message whose words `delivery` carries, or that caused it, by id: shown here or elsewhere (a thread's first
+ * message, a Task's origin), pointed to, or named elsewhere. Each must still be there when it is handed over
+ * (orchestrator.ts): a thread the owner deleted meanwhile takes its messages, and the words of the one it was under,
+ * away (conversations/threadDelete.ts). Not the replies that events carried into a workroom from elsewhere long ago.
+ */
+export function carriedBy(delivery: Delivery): string[] {
+  const { pending } = delivery;
+  return [
+    ...new Set([
+      ...delivery.causesHere,
+      ...delivery.seen.flatMap((place) => place.messages.map((message) => message.id)),
+      ...(pending.shown ?? []).map((message) => message.id),
+      ...(pending.announced ?? []).map((message) => message.id),
+      ...(pending.named ?? []).map((message) => message.id),
+    ]),
+  ];
+}
+
 export async function composeDelivery(
   db: DbPool,
   agent: { readonly id: string; readonly handle: string },
@@ -315,6 +336,7 @@ export async function composeDelivery(
     fromHuman: causes.some((row) => row.senderKind === "human"),
     // A reply carried into the workroom is answered too, so that what became of it can be looked up from it (passToTask.ts).
     causes: causes.flatMap((row) => (row.passedReply === null ? [row.id] : [row.id, row.passedReply])),
+    causesHere: causes.map((row) => row.id),
     guide: guide?.snapshot ?? null,
     guideThrough: guide?.eventSeq ?? null,
     onlyEveryWakes: retry === undefined && causes.length > 0 && causes.every((row) => row.everyWake),

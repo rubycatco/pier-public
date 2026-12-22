@@ -2,7 +2,6 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { parseArgs } from "node:util";
 
 import {
   briefFromPassage,
@@ -31,7 +30,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { ApiError, UsageError, type Client } from "./api.ts";
-import { atMost, conversationTarget } from "./arguments.ts";
+import { atMost, conversationTarget, parseArgs } from "./arguments.ts";
 import { formatAudience, formatTask, formatTasks, formatTaskWorkspace, withNotWoken } from "./format.ts";
 import { taskReviewCommand } from "./panels.ts";
 import { waitingOfferOf } from "./taskQuestions.ts";
@@ -73,6 +72,7 @@ export const TASK_HELP = `Usage: pier task <command> [options]
       --status <s[,s...]|all>      backlog, todo, in_progress, waiting, done, canceled
       --label <name=value>
       --home <target>              only those whose Home is this channel or direct conversation
+      --limit <n>                  at most this many (default 100)
   show <T-n>                     One Task, with what it depends on
   claim <T-n>                    Take a Task and start it
   workspace [path]               In a Task's own session: a git worktree for the Task of the repository
@@ -153,6 +153,9 @@ interface TaskContext {
 
 const EXIT = { done: 0, failed: 1 } as const;
 const multiple = { type: "string", multiple: true } as const;
+
+/** Whom to give the Task to: `--assignee`, as `pier task list` names it, is taken for `--assign` (T-1498). */
+const assigning = { assign: { type: "string" }, assignee: { type: "string" } } as const;
 
 const taskPath = (reference: string | undefined): string => {
   if (reference === undefined || !/^(T-\d+|[0-9a-f-]{36})$/i.test(reference)) {
@@ -264,7 +267,7 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
       "from-doc": { type: "string" },
       quote: { type: "string" },
       "depends-on": multiple,
-      assign: { type: "string" },
+      ...assigning,
       backlog: { type: "boolean", default: false },
       label: multiple,
       "no-label": multiple,
@@ -274,6 +277,7 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
   const title = positionals.join(" ").trim();
   if (title === "") throw new UsageError("Give the Task a title.");
   const home = values.home;
+  const assignee = values.assign ?? values.assignee;
   if (values.everyone && home !== undefined) throw new UsageError("Use --home or --everyone, not both.");
   const fromDoc = docFrom(values["from-doc"], values.quote, values["from-msg"]);
   const brief = values.brief === undefined ? undefined : await briefFrom(values.brief);
@@ -284,7 +288,7 @@ async function create({ client, env, show }: TaskContext, args: string[]): Promi
     ...(values["from-msg"] === undefined ? {} : { from_message: messageFrom(values["from-msg"]) }),
     ...(fromDoc === undefined ? {} : { from_doc: fromDoc }),
     ...(values["depends-on"] === undefined ? {} : { depends_on: values["depends-on"] }),
-    ...(values.assign === undefined ? {} : { assignee: values.assign }),
+    ...(assignee === undefined ? {} : { assignee }),
     ...(values.backlog ? { backlog: true } : {}),
     ...(values.label === undefined && values["no-label"] === undefined ? {} : { labels: labelsGiven(values.label, values["no-label"]) }),
     ...(fromDoc === undefined
@@ -319,6 +323,7 @@ async function list({ client, show }: TaskContext, args: string[]): Promise<numb
       label: { type: "string" },
       "waiting-on-me": { type: "boolean", default: false },
       home: { type: "string" },
+      limit: { type: "string" },
     },
   });
   if (values.mine && values.assignee !== undefined) throw new UsageError("Use --mine or --assignee, not both.");
@@ -330,6 +335,7 @@ async function list({ client, show }: TaskContext, args: string[]): Promise<numb
   if (values.label !== undefined) query.set("label", values.label);
   if (values["waiting-on-me"]) query.set("waiting_for", "me");
   if (values.home !== undefined) query.set("home", conversationTarget(values.home));
+  if (values.limit !== undefined) query.set("limit", values.limit);
   show(await client.get<TasksResponse>(query.size === 0 ? "/api/tasks" : `/api/tasks?${query}`), formatTasks);
   return EXIT.done;
 }
@@ -527,7 +533,7 @@ function update(context: TaskContext, args: string[]): Promise<number> {
       "waiting-for": { type: "string" },
       result: { type: "string" },
       title: { type: "string" },
-      assign: { type: "string" },
+      ...assigning,
       unassign: { type: "boolean", default: false },
       "depends-on": multiple,
       "no-depends-on": multiple,
@@ -536,7 +542,8 @@ function update(context: TaskContext, args: string[]): Promise<number> {
     },
   });
   atMost(1, positionals, "Name one Task, and say what to change with options: pier task update T-<n> --status done.");
-  if (values.unassign && values.assign !== undefined) throw new UsageError("Use --assign or --unassign, not both.");
+  const assignee = values.assign ?? values.assignee;
+  if (values.unassign && assignee !== undefined) throw new UsageError("Use --assign or --unassign, not both.");
   const labels: Record<string, string | null> = {
     ...labelsFrom(values.label),
     ...Object.fromEntries((values["no-label"] ?? []).map((name) => [name, null])),
@@ -550,7 +557,7 @@ function update(context: TaskContext, args: string[]): Promise<number> {
     ...(values["waiting-for"] === undefined ? {} : { waiting_for: values["waiting-for"] }),
     ...(values.result === undefined ? {} : { result: values.result }),
     ...(values.title === undefined ? {} : { title: values.title }),
-    ...(values.assign === undefined ? {} : { assignee: values.assign }),
+    ...(assignee === undefined ? {} : { assignee }),
     ...(values.unassign ? { assignee: null } : {}),
     ...(values["depends-on"] === undefined ? {} : { add_dependencies: values["depends-on"] }),
     ...(values["no-depends-on"] === undefined ? {} : { remove_dependencies: values["no-depends-on"] }),

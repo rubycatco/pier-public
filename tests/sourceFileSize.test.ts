@@ -34,18 +34,15 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-1258: follows the main checkouts kept from Runs, and checks a settled worktree's repository; the work lives in workspaces/mainCheckouts.ts.
   // T-1462: says `steer`, hands a `steer` delivery to its Run and answers a refusal (`run:steer_refused`), and keeps a turn end that names steers apart on reconnect.
   "packages/daemon/src/daemon.ts": 967,
-  // T-1462: `steer`, into the turn running now only, with its `steer_id` carried to the turn's accounts (runs/turnAccounts.ts).
-  "packages/daemon/src/runs/runSession.ts": 811,
   // T-217: the kimi and dsh runtimes, and DeepSeek Harness told to upload no session log.
   // T-586: counts an input's parts where the transcript writes it, before it is cut (runs/contextParts.ts).
   // T-603: a transcript's tool entry keeps the MCP server the runtime named.
-  // T-602: a session is given the MCP servers it was opened with, where the runtime takes them.
   // T-1138: a Run's runtime starts in a sandbox that keeps its signals in (#590); with T-1174's context popup (#589), each within 902 alone.
   // T-1180: which events are a session's own, and what they mean to Pier, moved to runtime/oarEvents.ts.
   // T-1229: wires `isolatedPanel` and `isolated_panel` catalog fields; isolation and verification live in runtime/oarIsolatedPanel.ts.
   // T-1454: Claude's model list is asked only once `claude auth status` does not say it is logged in nowhere (runtime/claudeLogin.ts).
   // T-1462: a session's `steer`, passed through only where OAR has one.
-  "packages/daemon/src/runtime/oarAdapter.ts": 891,
+  "packages/daemon/src/runtime/oarAdapter.ts": 888,
   // T-217: setAgentRuntime, sharing moveAgent's locking and refusal of an agent at work.
   // T-239: `archived_at` in the owner's list of agents; archiving lives in actors/agentArchive.ts.
   // T-402: refusing the reserved handle `all`; what it means lives in shared protocol/mentions.ts.
@@ -57,7 +54,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-410: the `saved_messages` table; saving lives in server/src/saved/.
   // T-421: `read_states.sidebar_position` and its check; what a place means lives in shared protocol/sidebar.ts.
   // T-577: the `push_outcomes` table and its check; recording and reading live in server/src/push/outcomes.ts.
-  // T-602: the `mcp_grants` and `mcp_calls` tables; granting and calling live in server/src/mcp/.
   // T-687: `read_states.later_until`/`later_seq`, their check and index; Later lives in server/src/inbox/later.ts.
   // T-748: the three columns of two-factor sign-in on actors, and their check.
   // T-750: a person's verified email address and the version of their email links, and their check.
@@ -77,7 +73,6 @@ const GRANDFATHERED_MAX_LINES: Readonly<Record<string, number>> = {
   // T-217: a Run is started only on the runtime its agent has now.
   // T-239: no Run starts for an agent archived since its need was found.
   // T-263: imports timing for reconcile passes and detaches work queued by HTTP requests.
-  // T-602: a delivery says which remote MCP servers its Run may call; which those are is worked out in mcp/grants.ts.
   // T-649: a switch's ending of the old account's waits in the frame queue, and turn ends that say they were on that account.
   // T-737: a paused runner says so (`runner_paused`) instead of passing for one gone away; keeps a paused runner's
   // `runner:drain` for its pause, and forgets it with the pause.

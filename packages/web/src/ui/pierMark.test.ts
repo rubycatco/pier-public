@@ -110,15 +110,13 @@ describe("Wordmark and static brand icons", () => {
     }
   });
 
-  it("keeps favicon.svg in sync with the tab beacon on a 32x32 peach tile", () => {
+  it("keeps favicon.svg in sync with the tab beacon on a 16x16 peach tile", () => {
     const faviconPath = fileURLToPath(new URL("../../public/favicon.svg", import.meta.url));
     const faviconSvg = readFileSync(faviconPath, "utf8");
-    expect(faviconSvg).toContain('viewBox="0 0 32 32"');
-    expect(faviconSvg).toContain('<rect width="32" height="32" rx="7" fill="#ffcbc0"/>');
-    expect(faviconSvg).toContain('transform="translate(4 4)"');
-    expect(faviconSvg).toContain(`d="${SMALL_CALLSIGN.path}"`);
-    expect(faviconSvg).toContain('fill="#4b213d"');
-    expect(faviconSvg).toContain('<circle cx="4" cy="6" r="4" fill="#e83c50"/>');
+    expect(faviconSvg).toContain('viewBox="0 0 16 16" shape-rendering="crispEdges"');
+    expect(faviconSvg).toContain(`fill="#ffcbc0" d="${SMALL_CALLSIGN.tile}"`);
+    expect(faviconSvg).toContain(`fill="#4b213d" d="${SMALL_CALLSIGN.path}"`);
+    expect(faviconSvg).toContain(`fill="#e83c50" d="${SMALL_CALLSIGN.dot}"`);
     expect(faviconSvg).not.toContain("clipPath");
   });
 
@@ -135,6 +133,7 @@ describe("Wordmark and static brand icons", () => {
       const png = decodePng(readFileSync(filePath));
       expect([spec.file, png.width, png.height]).toEqual([spec.file, spec.size, spec.size]);
 
+      const colors = new Set<number>();
       let minAlpha = 255;
       let maxForegroundRadius = 0;
       const center = (spec.size - 1) / 2;
@@ -150,6 +149,7 @@ describe("Wordmark and static brand icons", () => {
             const a = row[base + 3] ?? 0;
             if (a < minAlpha) minAlpha = a;
           }
+          colors.add((r << 16) | (g << 8) | b);
           const isBackground = r === 0xff && g === 0xcb && b === 0xc0;
           if (!isBackground) {
             const distance = Math.hypot(x - center, y - center);
@@ -158,6 +158,8 @@ describe("Wordmark and static brand icons", () => {
         }
       }
 
+      // A softened edge introduces extra colors. Every pixel should be peach, plum or beacon red.
+      expect(colors).toEqual(new Set([0xffcbc0, 0x4b213d, 0xe83c50]));
       expect([spec.file, minAlpha]).toEqual([spec.file, 255]);
 
       // Sample the four symbols and their gaps on the same 32-unit tile for every export.

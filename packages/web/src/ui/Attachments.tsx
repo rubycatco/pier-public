@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useRef, useState, type ReactNode } from "react";
 
 import { attachmentIdOf, MAX_ATTACHMENT_BYTES } from "@pier/shared/protocol";
 
@@ -21,6 +21,7 @@ import {
   saveBlobAs,
   useAttachmentObjectUrl,
   useImagePreview,
+  useNearby,
 } from "./ImagePreview.tsx";
 import { Tip } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
@@ -83,7 +84,7 @@ export function AttachButton({ busy, disabled = false, onFiles }: { readonly bus
       />
       <Tip label={busy ? "Attaching…" : "Attach files"}>
         <button type="button" className={ICON_BUTTON} disabled={busy || disabled} aria-label="Attach files" onClick={() => input.current?.click()}>
-          {busy ? <span className="size-3.5 animate-spin rounded-full border-2 border-ink-300 border-t-ink-600" /> : <Icon name="attach" />}
+          {busy ? <Icon name="spinner" className="size-3.5 text-ink-500 motion-safe:animate-spin" /> : <Icon name="attach" />}
         </button>
       </Tip>
     </>
@@ -200,25 +201,8 @@ export function AttachmentImage({
   const queries = useQueryClient();
   const preview = useImagePreview();
   const scope = useContext(MarkdownAttachmentContext);
-  // Native lazy loading only sees the blob URL. Defer the authenticated download itself.
   const button = useRef<HTMLButtonElement>(null);
-  const [nearby, setNearby] = useState(false);
-  useEffect(() => {
-    const element = button.current;
-    const root = element?.closest("[data-message-scroller]");
-    if (!element || !root) {
-      setNearby(true);
-      return;
-    }
-    const observer = new IntersectionObserver((entries) => {
-      if (entries.some((entry) => entry.isIntersecting)) {
-        observer.disconnect();
-        setNearby(true);
-      }
-    }, { root, rootMargin: "480px 0px" });
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, []);
+  const nearby = useNearby(button, "[data-message-scroller]");
   const { url, error } = useAttachmentObjectUrl(src, nearby, true);
   const [saveProblem, setSaveProblem] = useState<string>();
 

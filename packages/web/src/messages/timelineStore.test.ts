@@ -11,6 +11,7 @@ import {
   addSent,
   applyChange,
   catchUp,
+  distantDeletedRoot,
   loadEarlier,
   loadEarlierToSeq,
   loadEarlierToUnread,
@@ -622,6 +623,8 @@ describe("receipts", () => {
   });
 });
 
+const task = (room: string, status = "in_progress") => ({ workroom_conversation_id: room, status });
+
 describe("what the server announces", () => {
   it("a new message: the open timeline of that conversation catches up, and unread counts are fetched again", async () => {
     const { api, asked, counts } = serverWith({ "#general": 2, "@keel": 2 });
@@ -771,7 +774,8 @@ describe("what the server announces", () => {
     await announced;
 
     expect(seqsOf(queries, "#general")).toEqual([1, 2, 3, 4]);
-    expect(asked).toEqual([newestPage("#general"), { target: general.id, page: { after: 3, limit: PAGE_SIZE } }]);
+    const overlap = _case === "a (re)connection" ? 3 : 0;
+    expect(asked).toEqual([newestPage("#general"), { target: general.id, page: { after: 3 - overlap, limit: PAGE_SIZE + overlap } }]);
   });
 
   it("a new message while a timeline starts over from its newest page: the timeline catches up once that page is here", async () => {
@@ -853,6 +857,35 @@ describe("what the server announces", () => {
     expect([queries.getQueryState(key)?.isInvalidated, queries.getQueryState(day)?.isInvalidated]).toEqual([true, true]);
   });
 
+  it("refreshes what an agent at work last said, and only the lists under messages that the open list does not cover (T-1525)", async () => {
+    const { api } = serverWith({ "#general": 2 });
+    const queries = await opened(api, "#general");
+    const lists = [["tasks", "origin", 0, "m-1"], ["tasks", "origin", 1, "m-2"], ["tasks", "origin", "threads", "m-3"]];
+    const state = () => [["runs"], ...lists].map((key) => queries.getQueryState(key)?.isInvalidated);
+    const hold = () => {
+      queries.setQueryData(["tasks", "open"], { tasks: [task("room")] });
+      queries.setQueryData(["runs"], { runs: [{ status: "running", conversation: { id: "room" } }, { status: "idle", conversation: { id: "old" } }, { status: "running", conversation: null }] });
+      queries.setQueryData(lists[0]!, { tasks: [task("room"), task("old")] });
+      queries.setQueryData(lists[1]!, { tasks: [task("closed", "done")] });
+      queries.setQueryData(lists[2]!, { tasks: [task("old")] });
+    };
+    const announced = async (conversation_id: string) => {
+      hold();
+      await applyChange(api, queries, { type: "conv:updated", conversation_id });
+      return state();
+    };
+    // Nothing on screen tells how Tasks stand: the Runs are left alone.
+    expect(await announced("room")).toEqual([false, false, false, false]);
+    const lines = new QueryObserver(queries, { queryKey: ["wakes", "all"], queryFn: () => ({ wakes: [] }) }).subscribe(() => undefined);
+    // Its Run says something new without changing state; the open list, asked again anyway, brings the Task.
+    expect(await announced("room")).toEqual([true, false, false, false]);
+    // No Run there, and past the newest open Tasks: the lists that hold it, a pull request's watch being theirs to tell.
+    expect(await announced("old")).toEqual([false, true, false, true]);
+    expect(await announced("closed")).toEqual([false, false, false, false]);
+    expect(await announced("elsewhere")).toEqual([false, false, false, false]);
+    lines();
+  });
+
   it("refreshes what waits on the person when news comes to a Task they put off (T-687)", async () => {
     const { api } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
@@ -892,17 +925,20 @@ describe("what the server announces", () => {
     expect([queries.getQueryState(mine)?.isInvalidated, queries.getQueryState(other)?.isInvalidated]).toEqual([true, false]);
   });
 
-  it("a change to a Task: every list of Tasks, every single Task held, the inbox summary and the remote MCP grants, and nothing else", async () => {
+  it("refreshes Task lists, individual Tasks and the inbox summary without rereading transcripts when a Task changes", async () => {
     const { api, asked } = serverWith({ "#general": 2 });
     const queries = await opened(api, "#general");
     const stale = invalidated(queries, "inbox", "runs");
-    const held = [["tasks", "open"], ["tasks", "closed"], ["tasks", "one", "T-7"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7"], ["mcp-grants"]];
+    const tools = ["agent-mcp", "keel"];
+    queries.setQueryData(tools, "fresh");
+    const held = [["tasks", "open"], ["tasks", "closed"], ["tasks", "one", "T-7"], ["tasks", "origin", 0, "m-1"], ["tasks", "refs", "T-7"]];
     for (const key of held) queries.setQueryData(key, "fresh");
     asked.length = 0;
 
     await applyChange(api, queries, { type: "task:updated" });
 
-    expect(held.map((key) => queries.getQueryState(key)?.isInvalidated)).toEqual([true, true, true, true, true, true]);
+    for (const key of held) expect(queries.getQueryState(key)?.isInvalidated).toBe(true);
+    expect(queries.getQueryState(tools)?.isInvalidated).toBe(false);
     expect([asked, stale()]).toEqual([[], ["inbox"]]);
   });
 
@@ -985,8 +1021,8 @@ describe("what the server announces", () => {
 
     expect(stale()).toEqual(["inbox", "runs", "channels", "actors", "me"]);
     expect([seqsOf(queries, "#general")?.at(0), seqsOf(queries, "#general")?.at(-1)]).toEqual([21, 122]);
-    // Not fetched afresh: that would drop the earlier messages the user loaded.
-    expect(asked).toEqual([{ target: general.id, page: { after: 120, limit: PAGE_SIZE } }]);
+    // Check the held range too, without dropping the earlier messages the user loaded.
+    expect(asked).toEqual([{ target: general.id, page: { after: 20, limit: 100 + PAGE_SIZE } }]);
   });
 
   it("across a disconnect from waiting to done: catches up the thread's second projection and supersedes the waiting one", async () => {
@@ -1286,5 +1322,98 @@ describe("what refers to a Task, a Doc or a message (T-212)", () => {
       await applyChange(api, queries, event as Parameters<typeof applyChange>[2]);
       expect(queries.getQueryState(["refs", "T-1"])?.isInvalidated, event.type).toBe(true);
     }
+  });
+});
+
+describe("deleting a thread (T-1504)", () => {
+  const event = (seq: number): MessageDto => ({
+    ...message(general, seq), id: `event-${seq}`, kind: "event", content: "deleted a thread", thread_deleted: true,
+  });
+  const gone = { type: "thread:deleted", thread_id: "thread", conversation_id: general.id, root_seq: 2 } as const;
+
+  it("replaces the same root in every open parent and drops its preview, without touching another parent", async () => {
+    const { api, asked } = serverWith({ "#general": 4, "@keel": 4 });
+    const queries = await opened(api, "#general", general.id, "@keel");
+    const root = threadRootKey(general.id, 2);
+    queries.setQueryData(root, message(general, 2));
+    const summary = { seq: 2, target: "#general:2", replies: 1 };
+    queries.setQueryData<Timeline>(timelineKey("#general"), (held) => ({ ...held!, thread_summaries: [summary] }));
+    queries.setQueryData(["threads", general.id], { threads: [summary] });
+    const stale = invalidated(queries, "inbox", "saved", "tasks");
+    queries.setQueryData(["mobile-preview", general.id], { id: general.id, preview: "Old text." });
+    queries.setQueryData(["mobile-preview", direct.target], { id: direct.id });
+    const answer = api.messages;
+    api.messages = async (target, page) => ({ ...await answer(target, page), messages: [event(2)] });
+    asked.length = 0;
+    await applyChange(api, queries, gone);
+    expect(asked).toEqual([{ target: general.id, page: { after: 1, limit: 1 } }]);
+    for (const target of ["#general", general.id]) {
+      const held = queries.getQueryData<Timeline>(timelineKey(target))!;
+      expect(held.messages[1]).toEqual(event(2));
+      expect(seqsOf(queries, target)).toEqual([1, 2, 3, 4]);
+    }
+    expect(queries.getQueryData<Timeline>(timelineKey("@keel"))!.messages[1]).toEqual(message(direct, 2));
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))!.thread_summaries).toEqual([]);
+    expect(queries.getQueryData(["threads", general.id])).toEqual({ threads: [] });
+    expect(queries.getQueryData(root)).toEqual(event(2));
+    expect(stale()).toEqual(["inbox", "saved", "tasks"]);
+    expect(queries.getQueryData(["mobile-preview", general.id])).toBeUndefined();
+    expect(queries.getQueryData(["mobile-preview", direct.target])).toEqual({ id: direct.id });
+  });
+
+  it("reconnect checks even old messages that had no thread when loaded, without replacing receipts or the unread boundary", async () => {
+    const { api, asked } = serverWith({ "#general": 401 });
+    const queries = await opened(api, "#general");
+    await loadEarlierToSeq(api, queries, "#general", 1);
+    queries.setQueryData<Timeline>(timelineKey("#general"), (now) => ({ ...now!, readSeqAtOpen: 21 }));
+    const answer = api.messages;
+    api.messages = async (target, page) => {
+      const result = await answer(target, page);
+      return { ...result, messages: result.messages.map((m) => [1, 205, 401].includes(m.conv_seq) ? event(m.conv_seq) : m) };
+    };
+    asked.length = 0;
+    await refreshEverything(api, queries);
+    const held = queries.getQueryData<Timeline>(timelineKey("#general"))!;
+    expect(held.readSeqAtOpen).toBe(21);
+    expect(held.messages).toHaveLength(401);
+    expect(held.messages.filter((m) => m.thread_deleted)).toEqual([event(1), event(205), event(401)]);
+    expect(asked).toHaveLength(3);
+    expect(asked.every(({ page }) => page.limit <= 200)).toBe(true);
+  });
+
+  it("keeps a deleted root and its draft reachable beyond the jump limit, only in its parent", async () => {
+    const { api } = serverWith({ "#general": 552, "@keel": 552 });
+    const queries = await opened(api, "#general", "@keel");
+    queries.setQueryData(threadRootKey(general.id, 2), event(2));
+    queries.setQueryData(threadRootKey(general.id, 1), message(general, 1));
+    expect(distantDeletedRoot(queries, "#general", 2)).toEqual(event(2));
+    expect(distantDeletedRoot(queries, "#general", 1)).toBeUndefined();
+    expect(distantDeletedRoot(queries, "@keel", 2)).toBeUndefined();
+    await loadEarlier(api, queries, "#general");
+    expect(distantDeletedRoot(queries, "#general", 2)).toBeUndefined();
+  });
+
+  it("does not restore the root from an earlier page already on the wire", async () => {
+    const { api, asked } = serverWith({ "#general": 52 });
+    const queries = await opened(api, "#general");
+    const gate = Promise.withResolvers<void>();
+    const answer = api.messages;
+    let deleted = false;
+    api.messages = async (target, page) => {
+      const result = await answer(target, page);
+      if (!deleted) {
+        await gate.promise;
+        return result;
+      }
+      return { ...result, messages: result.messages.map((m) => m.conv_seq === 2 ? event(2) : m) };
+    };
+    asked.length = 0;
+    const backfill = loadEarlier(api, queries, "#general");
+    deleted = true;
+    await applyChange(api, queries, gone);
+    gate.resolve();
+    await backfill;
+    expect(asked).toHaveLength(2);
+    expect(queries.getQueryData<Timeline>(timelineKey("#general"))!.messages[1]).toEqual(event(2));
   });
 });

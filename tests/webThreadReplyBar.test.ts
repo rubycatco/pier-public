@@ -8,7 +8,7 @@ import type { Locator, Page } from "playwright";
 import { expect } from "vitest";
 
 import { legacyDirectReply } from "../packages/server/src/db/testing.ts";
-import type { MessageDto, ReadMessagesResponse } from "../packages/shared/src/protocol/index.ts";
+import type { MessageDto, ReadMessagesResponse, TaskResponse } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
@@ -236,7 +236,7 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       await expect.poll(() => newestBar.locator("[data-reply-preview-line]").count()).toBe(3);
       expect((await newestBar.locator("[data-reply-preview-more]").textContent())?.trim()).toBe("2 more replies");
       const line = newestBar.locator("[data-reply-preview-line]").last();
-      expect(await line.textContent()).toContain(`${agent.handle}: TL;DR: 第 5 条回复的结论。`);
+      expect(await line.textContent()).toContain(`${agent.handle}: 第 5 条回复的结论。`);
       const lineBox = (await line.boundingBox())!;
       expect(lineBox.height).toBeLessThanOrEqual(22);
       expect(await page.locator(`a[data-thread-trigger="${taskRoot.conv_seq}"] [data-reply-preview-line]`).count()).toBe(0);
@@ -279,6 +279,13 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       await expect.poll(() => oldestBar.locator("[data-reply-preview-line]").count()).toBe(1);
       expect(await oldestBar.locator("[data-reply-preview-more]").count()).toBe(0);
       expect(await oldestBar.locator("[data-reply-preview-line]").textContent()).toContain("旧话题的新回复");
+      // Read, it shares the line of the count and the time (T-1496); a phone keeps it on its own.
+      const below = async () => (await oldestBar.locator("[data-reply-preview-line]").boundingBox())!.y
+        - (await oldestBar.locator("[data-reply-count]").boundingBox())!.y;
+      expect(Math.abs(await below())).toBeLessThan(6);
+      await page.setViewportSize({ width: 390, height: 844 });
+      await oldestBar.waitFor();
+      await expect.poll(below).toBeGreaterThan(12);
     } finally {
       await context.close();
     }
@@ -511,4 +518,54 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       await context.close();
     }
   }, 30_000);
+});
+
+describeWeb("long messages outside threads in WebKit (T-1488)", () => {
+  for (const kind of ["DM", "channel", "Task"]) {
+    it(`keeps a tall numbered list painted in a ${kind} on a phone`, async ({
+      web: { api, browser, server, signIn, workspace },
+    }) => {
+      const target = kind === "Task"
+        ? (await api<TaskResponse>("POST", "/api/tasks", { title: "Review the list" })).task.ref
+        : kind === "DM" ? `@${workspace.agent.handle}` : `#${workspace.channelName}`;
+      // Six items like the reported DM, with enough lines to need more than one layer even without wrapping.
+      const content = Array.from({ length: 6 }, (_, i) =>
+        `${i + 1}. **第 ${i + 1} 项**${"\n   从末尾往回读也能看见这一行。".repeat(8)}`,
+      ).join("\n");
+      const message = await post(api, target, content);
+      const context = await browser.newContext({
+        viewport: { width: 440, height: 956 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, serviceWorkers: "block",
+      });
+      try {
+        const page = await context.newPage();
+        await signIn(page);
+        await page.goto(`${server.url}/${hashForTarget(target)}`);
+        const box = page.locator("[data-message-scroller]:visible");
+        const row = box.locator(`li[data-conv-seq="${message.conv_seq}"]`);
+        const list = row.locator(".message-prose ol");
+        await list.waitFor();
+        // Without a summary, DMs and channel posts start clamped. The Task shows the whole message.
+        if (kind !== "Task") {
+          const expand = row.locator('[data-long-message-toggle="expand"]');
+          await expand.waitFor();
+          expect(await painting(row)).toEqual(["none"]);
+          await expand.click();
+        } else {
+          expect(await row.locator("[data-long-message-toggle]").count()).toBe(0);
+        }
+        await box.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+        await expect.poll(() => painting(row)).toEqual(["whole"]);
+        expect(await list.evaluate((el) => el.offsetHeight)).toBeGreaterThan(1024);
+        expect(await list.locator("[data-paint-group]").evaluateAll((groups) =>
+          groups.filter((group) => group.style.willChange === "opacity").length,
+        )).toBe(2);
+        if (kind !== "Task") {
+          await row.locator('[data-long-message-toggle="collapse"]').click();
+          await expect.poll(() => painting(row)).toEqual(["none"]);
+        }
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+  }
 });

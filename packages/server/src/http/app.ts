@@ -15,7 +15,7 @@ import {
 
 import { callerKind, captureRoute, noteCaller, noteFailure, noteUnmatched } from "../slowOperations.ts";
 import type { RunnerLiveness } from "../admin.ts";
-import { serveAttachments } from "../attachments/attachments.ts";
+import { attachmentFiles, serveAttachments } from "../attachments/attachments.ts";
 import { diskStore, type FileStore } from "../attachments/store.ts";
 import type { BackgroundRegistry } from "../background/backgroundRegistry.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
@@ -49,6 +49,7 @@ import { serveActors } from "./actorRoutes.ts";
 import { serveAgents } from "./agentRoutes.ts";
 import { apiV1 } from "./apiV1.ts";
 import { serveChannels } from "./channelRoutes.ts";
+import { serveThreadDeletion } from "./threadRoutes.ts";
 import { serveRuntimeAccounts } from "./runtimeAccountRoutes.ts";
 import { serveAgentMcp } from "./agentMcpRoutes.ts";
 import { serveConversationUsage } from "./conversationUsageRoutes.ts";
@@ -56,9 +57,6 @@ import { serveDocs } from "./docsRoutes.ts";
 import { serveInbox } from "./inboxRoutes.ts";
 import { serveManual } from "./manualRoutes.ts";
 import { serveMessages } from "./messageRoutes.ts";
-import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
-import { serveMcp } from "./mcpRoutes.ts";
-import { httpMcpUpstream, type McpUpstream } from "../mcp/upstream.ts";
 import { serveLater } from "./laterRoutes.ts";
 import { serveSaved } from "./savedRoutes.ts";
 import { serveSidebar } from "./sidebarRoutes.ts";
@@ -106,6 +104,11 @@ export interface AppDependencies {
   readonly onInboxChanged?: (actorId: string) => void;
   /** A person put off what waits on them, or brought it back (inbox/later.ts): their inbox and the Tasks changed. */
   readonly onLaterChanged?: (actorId: string) => void;
+  /**
+   * The owner deleted a thread under a message of `conversationId` (conversations/threadDelete.ts): tells those who see
+   * that conversation, so pages drop the thread and read the message at `rootSeq` again.
+   */
+  readonly onThreadDeleted?: (deleted: { readonly conversationId: string; readonly threadId: string; readonly rootSeq: number }) => void;
   /** A channel was renamed: the pages that list it fetch the list again. */
   readonly onChannelRenamed?: (conversationId: string) => void;
   /** Called after receipts of messages in the conversation changed: someone they were meant for read them. */
@@ -155,10 +158,6 @@ export interface AppDependencies {
   readonly attachmentsRoot?: string | undefined;
   /** Where attachments are kept, when not in attachmentsRoot: a bucket (attachments/store.ts). */
   readonly attachmentStore?: FileStore | undefined;
-  /** The remote MCP servers this server calls for agents (mcp/connections.ts). Without it there is none. */
-  readonly mcp?: McpConnections | undefined;
-  /** How those servers are called (mcp/upstream.ts). Without it, over HTTP. */
-  readonly mcpUpstream?: McpUpstream | undefined;
   /** Which secret GitHub's deliveries are checked with, and what a signed one rings (githubRoutes.ts). Without it there are no such routes. */
   readonly githubWebhook?: GithubWebhookDependencies | undefined;
 }
@@ -178,6 +177,7 @@ export function createApp({
   onInboxChanged,
   onLaterChanged,
   onChannelRenamed,
+  onThreadDeleted,
   onReceiptsChanged,
   onRunEnded,
   onRunsChanged,
@@ -202,8 +202,6 @@ export function createApp({
   emailSender,
   attachmentsRoot,
   attachmentStore,
-  mcp = NO_MCP_CONNECTIONS,
-  mcpUpstream = httpMcpUpstream(),
   runnerPackage,
   githubWebhook,
 }: AppDependencies): Hono<Env> {
@@ -307,6 +305,9 @@ export function createApp({
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
   serveChannels(app, { db, now, panels, onMessageSent, onChannelRenamed, onChannelsChanged, onChannelArchivedChanged, onReachChanged, onDocChanged, onRunEnded });
+  const fileStore = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
+  const files = fileStore === undefined ? undefined : attachmentFiles(db, fileStore);
+  serveThreadDeletion(app, { db, now, files, panels, onRunEnded, onThreadDeleted, onInboxChanged });
   serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged });
   servePanels(app, { db, panels });
   serveWakes(app, { db, wakeLimits, now, onMessageSent });
@@ -314,19 +315,17 @@ export function createApp({
   serveRefs(app, { db, liveReleases });
 
   serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
-  serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, mcp, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
+  serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
   serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
   serveLater(app, { db, onLaterChanged });
-  serveMcp(app, { db, mcp, upstream: mcpUpstream, now });
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
   serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, notWokenBy });
 
-  const attachmentFiles = attachmentStore ?? (attachmentsRoot === undefined ? undefined : diskStore(attachmentsRoot));
-  if (attachmentFiles !== undefined) serveAttachments(app, { db, store: attachmentFiles });
+  if (files !== undefined) serveAttachments(app, { db, files });
   if (memoryRoot !== undefined) serveMemoryRepositories(app, { db, root: memoryRoot });
   if (webRoot !== undefined) serveWebPage(app, webRoot);
 

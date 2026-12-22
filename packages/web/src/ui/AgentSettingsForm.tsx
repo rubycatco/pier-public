@@ -15,11 +15,10 @@ import {
   type RunnerDto,
 } from "@pier/shared/protocol";
 
-import { Pencil } from "lucide-react";
 import { runtimeCaveat, runtimeName } from "../agents/agentDetails.ts";
 import { effortAfterModelChange, effortChoices, modelChoices } from "../agents/modelChoices.ts";
 import { descriptionChange, descriptionLength, descriptionTooLong } from "../manage/agentDescription.ts";
-import { Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
+import { Icon, Avatar, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, type AvatarSize } from "./bits.tsx";
 import { reportFailure, Select } from "./kit.tsx";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
@@ -315,7 +314,7 @@ export function AgentAvatarButton({
       >
         <Avatar handle={handle} agent size={size} seed={seed} runtime={runtime} />
         <span className={`absolute -right-1 ${runtime ? "-top-1" : "-bottom-1"} rounded-full bg-white p-0.5 text-ink-700 shadow-xs ring-1 ring-ink-200`}>
-          <Pencil aria-hidden="true" strokeWidth={2.5} className="size-2.5 shrink-0" />
+          <Icon name="pencil" className="size-2.5" />
         </span>
       </button>
       {choosing && (

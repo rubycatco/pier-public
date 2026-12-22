@@ -40,6 +40,7 @@ import { ForbiddenError, InvalidRequestError, RunnerNotFoundError } from "./erro
 import { withdrawAttention } from "./obligations/settle.ts";
 import type { RuntimeUsage } from "./runs/runtimeUsage.ts";
 import { listLimits } from "./runs/credentialLimits.ts";
+import { withActiveTarget } from "./runs/activeTarget.ts";
 import { disabledRuntimesOf, idleStopOfConfig, runnerAgents, runnerSettings, taskSlotsOfConfig } from "./runs/runnerConfig.ts";
 import { endRun, type EndedRun } from "./runs/runLifecycle.ts";
 import { pauseColumns, pauseOf, protocolsOf, speaksWith } from "./runs/runnerPause.ts";
@@ -822,7 +823,7 @@ export async function describeRunner(db: DbPool, runnerId: string, liveness: Run
     .where(and(eq(actors.kind, "agent"), eq(actors.defaultRunnerId, runnerId)))
     .orderBy(asc(actors.handle));
   const live = await db
-    .select({ id: runs.id, agent: actors.handle, status: runs.status, taskNumber: tasks.taskNumber, conversationId: runs.targetConversationId })
+    .select({ id: runs.id, agent: actors.handle, status: runs.status, taskNumber: tasks.taskNumber, targetConversationId: runs.targetConversationId })
     .from(runs)
     .innerJoin(actors, eq(actors.id, runs.agentId))
     .leftJoin(tasks, eq(tasks.id, runs.taskId))
@@ -840,12 +841,12 @@ export async function describeRunner(db: DbPool, runnerId: string, liveness: Run
     ),
     server_protocols: RUNNER_PROTOCOLS,
     in_flight: { side_questions: asked?.pending ?? 0, limit_resets: liveness.resetsInFlight(runnerId) },
-    runs: live.map((run) => ({
+    runs: live.map(withActiveTarget).map((run) => ({
       id: run.id,
       agent: run.agent,
       at_work: isRunAtWork(run.status),
       task: run.taskNumber === null ? null : taskRef(run.taskNumber),
-      conversation_id: run.conversationId,
+      conversation_id: run.targetConversationId,
     })),
   };
 }

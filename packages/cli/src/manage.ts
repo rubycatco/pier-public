@@ -5,7 +5,6 @@
  * message (`--in`, T-1027), with no Task: the decision is said under it.
  */
 
-import { parseArgs } from "node:util";
 
 import {
   AGENT_DESCRIPTION_MAX_LENGTH,
@@ -26,6 +25,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { ApiError, UsageError, type Client } from "./api.ts";
+import { parseArgs } from "./arguments.ts";
 import { formatTask, withNotWoken } from "./format.ts";
 import { formatRunnersUsage, readRunnersUsage } from "./runtimeUsage.ts";
 

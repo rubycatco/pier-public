@@ -1,11 +1,10 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, extname, join } from "node:path";
-import { parseArgs } from "node:util";
 
 import { attachmentIdOf, ATTACHMENTS_PATH, MAX_ATTACHMENT_BYTES, type AttachmentResponse } from "@pier/shared/protocol";
 
 import { UsageError, type Client } from "./api.ts";
-import { atMost } from "./arguments.ts";
+import { atMost, parseArgs } from "./arguments.ts";
 
 interface AttachmentContext {
   readonly client: Client;

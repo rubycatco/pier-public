@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type MouseEventHandler, type ReactNode } from "react";
 
-import { Pin, SquareTerminal } from "lucide-react";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { avatarHandleOf, firstHandles, subscribeFirstHandles } from "../agents/firstHandles.ts";
 import { runtimeBrandIcons } from "../agents/runtimeBrand.ts";
@@ -289,6 +288,24 @@ export const TONE = {
   emerald: "bg-emerald-50 text-emerald-700 ring-emerald-600/20 dark:bg-emerald-950/60 dark:text-emerald-300 dark:ring-emerald-400/30",
 } as const;
 
+/** A chip that opens what a row of chips leaves out (`+2`). */
+export const CHIP_BUTTON = `${CHIP} ${TONE.neutral} cursor-pointer hover:bg-ink-100 dark:hover:bg-ink-800`;
+
+/**
+ * How something stands, on one line without a box, whose five cells line up with those of the rows above and below: its
+ * number, a mark, who, what, and for how long. Give it all five, an empty one where there is nothing to say. Each has a
+ * fixed width but the words, which take the rest, and the age, at the right edge. Put what may be cut in a `truncate`.
+ * On a phone the columns are as narrow as `T-1536` and a name of seven letters, to leave the words more room.
+ */
+export const STATUS_ROW =
+  "grid w-full min-w-0 grid-cols-[2.625rem_1.375rem_4.125rem_minmax(0,1fr)_auto] items-center gap-x-1 py-px text-xs leading-4 text-ink-700 sm:grid-cols-[2.75rem_1.375rem_4.75rem_minmax(0,1fr)_auto] sm:gap-x-1.5 dark:text-ink-200";
+
+/** The title of a group of rows, on a light band as wide as they are. What follows the title sits on its line. */
+export const GROUP_HEADING =
+  "flex flex-wrap items-baseline gap-x-2 bg-ink-100/70 px-2 py-0.5 text-sm leading-5 font-semibold text-ink-900 dark:bg-ink-800 dark:text-ink-50";
+/** The rows under a `GROUP_HEADING`: hairlines between them and no box, so that the band alone sets the group apart. */
+export const GROUP_ROWS = "divide-y divide-ink-200/75 dark:divide-ink-800";
+
 /** A Task's or Doc's reference, like the number plate on a berth. */
 export const REF =
   "inline-flex shrink-0 items-center rounded-sm border border-ink-300/80 px-1 font-mono text-[11px] leading-4 font-medium text-ink-500 tabular-nums dark:border-ink-700 dark:text-ink-400";
@@ -416,10 +433,37 @@ export function ReturningBackLink(props: Parameters<typeof BackLink>[0]) {
   );
 }
 
-/** A Lucide icon by name (`icons.ts`), as tall as the text around it unless sized. */
-export function Icon({ name, className = "size-4" }: { readonly name: IconName; readonly className?: string }) {
-  const Glyph = ICONS[name];
-  return <Glyph aria-hidden="true" data-pier-icon={name} className={`shrink-0 ${className}`} />;
+/**
+ * A pixel silhouette in the surrounding text color, with optional details in the theme's colors.
+ * Let the browser sample fractional steps. WebKit fills narrow gaps with crispEdges at 14px.
+ */
+export function Icon({
+  name,
+  className = "size-4",
+  monochrome = false,
+}: {
+  readonly name: IconName;
+  readonly className?: string;
+  /** Keep the caller's status color across the entire mark. */
+  readonly monochrome?: boolean;
+}) {
+  const { path, layers } = ICONS[name];
+  return (
+    <svg
+      aria-hidden="true"
+      data-pier-icon={name}
+      className={`shrink-0 forced-color-adjust-auto ${className}`}
+      viewBox="0 0 16 16"
+      fill="currentColor"
+    >
+      <path d={path} fillRule="evenodd" />
+      {!monochrome && layers.length > 0 && (
+        <g className="forced-colors:hidden">
+          {layers.map(([tint, d]) => <path key={d} d={d} fill={`var(--icon-${tint})`} />)}
+        </g>
+      )}
+    </svg>
+  );
 }
 
 export type ChannelVisibilityKind = "channel" | "private";
@@ -456,14 +500,15 @@ export function RuntimeIcon({
   const icons = runtimeBrandIcons(runtime);
   if (icons === null) {
     return (
-      <SquareTerminal
+      <span
+        title={title}
         aria-hidden="true"
         data-runtime-icon={runtime}
         data-runtime-icon-kind="fallback"
         className={`inline-block shrink-0 text-ink-400 dark:text-ink-500 ${className}`}
       >
-        {title !== undefined && <title>{title}</title>}
-      </SquareTerminal>
+        <Icon name="runs" className="size-full" monochrome />
+      </span>
     );
   }
   if (icons.light !== icons.dark) {
@@ -514,5 +559,5 @@ export function PinIcon({
   readonly pinned?: boolean;
   readonly className?: string;
 }) {
-  return <Pin aria-hidden="true" data-pier-icon={pinned ? "pinned" : "pin"} fill={pinned ? "currentColor" : "none"} className={`shrink-0 ${className}`} />;
+  return <Icon name={pinned ? "pinned" : "pin"} className={className} />;
 }

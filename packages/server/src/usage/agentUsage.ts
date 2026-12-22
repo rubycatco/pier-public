@@ -183,11 +183,12 @@ async function readAgentUsage(
       conversationKind: conversations.kind,
       conversationName: conversations.name,
       conversationTarget: targetFor(actor.id),
-      conversationVisible: sql<boolean>`${visibleTo(actor.id)}`,
+      conversationVisible: sql<boolean>`coalesce(${visibleTo(actor.id)}, false)`,
     })
     .from(runs)
-    .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
-    .innerJoin(root, isRootOfConversation)
+    // Left: a Run of a deleted thread has no conversation, and is counted as one in a conversation not seen (T-1493).
+    .leftJoin(conversations, eq(conversations.id, runs.targetConversationId))
+    .leftJoin(root, isRootOfConversation)
     .innerJoin(runners, eq(runners.id, runs.runnerId))
     .where(and(eq(runs.agentId, agent.id), inPeriod))
     .orderBy(desc(runs.startedAt), desc(runs.id));
@@ -207,9 +208,10 @@ async function readAgentUsage(
       taskId: run.taskId,
       counts,
       byModel,
-      conversation: run.conversationVisible
-        ? { id: run.conversationId, kind: run.conversationKind, name: run.conversationName, target: run.conversationTarget }
-        : null,
+      conversation:
+        run.conversationVisible && run.conversationId !== null && run.conversationKind !== null
+          ? { id: run.conversationId, kind: run.conversationKind, name: run.conversationName, target: run.conversationTarget }
+          : null,
       cost: costOf({ counts, byModel }, run.priceVersion),
     };
   });

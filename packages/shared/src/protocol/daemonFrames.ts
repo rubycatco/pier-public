@@ -237,11 +237,6 @@ export interface RunDeliverFrame {
    * that says `fresh_session` (`FRESH_SESSION_FEATURE`), with a delivery put together for a new session.
    */
   readonly fresh_session?: true | undefined;
-  /**
-   * The remote MCP servers the Run may call now, each with its tools (T-602): the daemon gives the session the server's
-   * entry for each, closing and continuing a quiet session that has not read one of them. Only to an `mcp_entry` daemon.
-   */
-  readonly mcp?: readonly { readonly name: string; readonly tools: readonly string[] }[] | undefined;
 }
 
 /**
@@ -446,9 +441,6 @@ export const TASK_PR_WATCH_FEATURE = "task_pr_watch";
 
 /** A daemon that says this in `runner:ready` heeds `fresh_session` on `run:deliver` (T-629). */
 export const FRESH_SESSION_FEATURE = "fresh_session";
-
-/** A daemon that says this in `runner:ready` heeds `mcp` on `run:deliver` (T-602). */
-export const MCP_ENTRY_FEATURE = "mcp_entry";
 
 /** A daemon that says this in `runner:ready` takes `run:deliver` in `mode: "steer"` (T-1462). */
 export const STEER_FEATURE = "steer";

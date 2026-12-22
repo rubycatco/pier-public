@@ -22,7 +22,7 @@ import { generateToken, hashToken, issueActorToken } from "../auth/tokens.ts";
 import { connectDatabase, type ConnectOptions, type Database, type DbPool, type DbTx } from "./client.ts";
 import { MIGRATIONS_FOLDER, migrateDatabase } from "./migrations.ts";
 import * as schema from "./schema.ts";
-import { ensureThreadForMessage } from "../conversations/access.ts";
+import { threadOfKnownMessage } from "../conversations/access.ts";
 import { follow } from "../conversations/readState.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
@@ -461,7 +461,7 @@ export async function legacyDirectReply(
     .from(schema.messages)
     .where(and(eq(schema.messages.conversationId, dmId), eq(schema.messages.convSeq, rootSeq)));
   if (rootMessage === undefined) throw new Error(`No message ${rootSeq} in ${dmId}`);
-  const thread = await ensureThreadForMessage(tx, dmId, rootMessage);
+  const thread = await threadOfKnownMessage(tx, dmId, rootMessage);
   if (thread.created) {
     const two = await tx
       .select({ actorId: schema.conversationMembers.actorId })

@@ -3,7 +3,6 @@
 import { PIER_COMMANDS } from "@pier/shared/protocol";
 
 import { MANAGE_HELP } from "./manage.ts";
-import { MCP_HELP } from "./mcp.ts";
 
 /** A description in the help's second column, broken into lines that line up under its first. */
 function described(text: string): string {
@@ -105,7 +104,6 @@ ${MANAGE_HELP}
                                  7d), day@00:20 (every day), mon,fri@08:30 (those days)
   wake list [target]             Wakes still to come: yours, or as a person those of every agent where you can see
   wake cancel <number>           Call one off: the agent whose wake it is, or a person
-${MCP_HELP}
   debug report                   In a Run: a report of what Pier knows of you, safe to post anywhere, to hand on with
                                  pier attach when something went wrong (pier debug --help)
       --about <ref>                a Task, T-12, or a message, such as '#dev:12'

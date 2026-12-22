@@ -11,7 +11,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 export interface ManualTopic {
-  /** The file's name without `.md`, such as `hops`. */
+  /** The file's name without `.md`, such as `waking`. */
   readonly id: string;
   readonly title: string;
   /** One sentence: what the topic answers. The index lists it. */
@@ -22,6 +22,17 @@ export interface ManualTopic {
 
 export const MANUAL_DIRECTORY = new URL("../../../../docs/manual/", import.meta.url);
 export const MANUAL_TOPIC_ID = /^[a-z][a-z0-9-]{0,39}$/;
+
+/** Topics that became part of another one (T-1497). Older CLIs, agents' memories and Docs still name them. */
+export const MERGED_TOPICS: ReadonlyMap<string, string> = new Map([
+  ["addressing", "reading-and-sending"],
+  ["hops", "waking"],
+  ["html-blocks", "docs"],
+  ["panels", "consult"],
+  ["question-cards", "task-waiting"],
+  ["task-docs", "tasks"],
+  ["task-views", "docs"],
+]);
 
 /**
  * A topic file: front matter of `title:` and `description:` lines between `---` lines, then the Markdown.

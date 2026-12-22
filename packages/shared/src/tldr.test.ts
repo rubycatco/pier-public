@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { LONG_MESSAGE_LINES, isLongMessage, messageSize, missingTldr, textWidth, tldrLine, tldrRefusal } from "./protocol/index.ts";
+import { LONG_MESSAGE_LINES, isLongMessage, messageSize, missingTldr, textWidth, tldrLine, tldrRefusal, withoutTldrLabel } from "./protocol/index.ts";
 
 const han = (n: number): string => "字".repeat(n);
 const lines = (n: number): string => Array.from({ length: n }, (_, i) => `- ${i}`).join("\n\n");
@@ -46,6 +46,20 @@ describe("tldrLine", () => {
       expect(tldrLine(text)).toBeUndefined();
     },
   );
+});
+
+describe("withoutTldrLabel", () => {
+  it.each([
+    ["TL;DR: merged, nothing to do", "merged, nothing to do"],
+    ["TL;DR：已合并", "已合并"],
+    ["**TL;DR:** bold through the colon", "bold through the colon"],
+    ["**TL;DR**: bold label", "bold label"],
+    ["No label here", "No label here"],
+    ["The TL;DR: inside", "The TL;DR: inside"],
+    ["TL;DR:", "TL;DR:"],
+  ])("makes %j read %j", (text, want) => {
+    expect(withoutTldrLabel(text)).toBe(want);
+  });
 });
 
 describe("missingTldr", () => {

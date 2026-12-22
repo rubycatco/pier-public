@@ -7,16 +7,20 @@
  * the viewer cannot see show nothing.
  */
 
-import type {
-  ActiveRunStatus,
-  HeldBy,
-  QueuedWakeDto,
-  RunDto,
-  TaskActiveRunDto,
-  TaskDto,
-  TaskQueuedWakeDto,
-  WakeWaitReason,
+import {
+  withoutTldrLabel,
+  type ActiveRunStatus,
+  type HeldBy,
+  type QueuedWakeDto,
+  type RunDto,
+  type RunLastSaid,
+  type TaskActiveRunDto,
+  type TaskDto,
+  type TaskQueuedWakeDto,
+  type WakeWaitReason,
 } from "@pier/shared/protocol";
+
+import { elapsed } from "../tasks/liveLabels.ts";
 
 export const QUIET_MINUTES = 1;
 export const STALE_MINUTES = 3;
@@ -52,16 +56,21 @@ export function describeRunActivity(
   return { summary, age, stale: minutes >= STALE_MINUTES };
 }
 
-/** Picks the Run currently at work in a Task's workroom, preferring the assignee's own Run. */
+/**
+ * Picks the Run currently at work in a Task's workroom: that of the agent the Task asks while it waits on its answer
+ * (T-1525: with the asker at work there too, the answerer was named beside what the asker did), or else the assignee's.
+ */
 export function activeRunForTask(
-  task: Pick<TaskDto, "workroom_conversation_id" | "assignee">,
+  task: Pick<TaskDto, "workroom_conversation_id" | "assignee"> & Partial<Pick<TaskDto, "status" | "waiting_for" | "waiting_for_kind">>,
   runs: readonly RunDto[],
 ): RunDto | undefined {
   const inWorkroom = runs.filter(
     (run) => run.status !== "idle" && run.conversation !== null && run.conversation.id === task.workroom_conversation_id,
   );
   if (inWorkroom.length === 0) return undefined;
-  return (task.assignee === null ? undefined : inWorkroom.find((run) => run.agent_handle === task.assignee)) ?? inWorkroom[0];
+  const asked = task.status === "waiting" && task.waiting_for_kind === "agent" ? task.waiting_for : null;
+  const of = (agent: string | null | undefined) => (agent == null ? undefined : inWorkroom.find((run) => run.agent_handle === agent));
+  return of(asked) ?? of(task.assignee) ?? inWorkroom[0];
 }
 
 export interface ShownTaskActivity extends ShownRunActivity {
@@ -71,6 +80,8 @@ export interface ShownTaskActivity extends ShownRunActivity {
   readonly status: "starting" | "running";
   /** When the Run began, if known. */
   readonly startedAt: string | null;
+  /** What that agent last said in the workroom, once the live Runs tell. */
+  readonly said: RunLastSaid | null;
 }
 
 /**
@@ -78,11 +89,11 @@ export interface ShownTaskActivity extends ShownRunActivity {
  * list when loaded or else from the Task's own `active_run` snapshot.
  */
 export function describeTaskActivity(
-  task: Pick<TaskDto, "workroom_conversation_id" | "assignee" | "active_run">,
+  task: Parameters<typeof activeRunForTask>[0] & Pick<TaskDto, "active_run">,
   runs: readonly RunDto[] | undefined,
   nowMs: number = Date.now(),
 ): ShownTaskActivity | null {
-  const candidate: Pick<TaskActiveRunDto, "agent_handle" | "status" | "activity" | "last_activity_at" | "started_at"> | undefined =
+  const candidate: Pick<TaskActiveRunDto, "agent_handle" | "status" | "activity" | "last_activity_at" | "started_at"> & Pick<RunDto, "last_said"> | undefined =
     runs !== undefined
       ? (() => {
           const found = activeRunForTask(task, runs);
@@ -94,6 +105,7 @@ export function describeTaskActivity(
                 activity: found.activity ?? null,
                 last_activity_at: found.last_activity_at ?? null,
                 started_at: found.started_at,
+                last_said: found.last_said,
               };
         })()
       : (task.active_run ?? undefined);
@@ -107,7 +119,22 @@ export function describeTaskActivity(
     age: shown?.age ?? null,
     stale: shown?.stale ?? false,
     startedAt: candidate.started_at ?? null,
+    said: candidate.last_said ?? null,
   };
+}
+
+/** What a runtime reports of any work, whatever it is on. */
+const SAYS_NOTHING: ReadonlySet<string> = new Set(["Running command", "Using a tool", "Thinking…", "Writing reply…", "Waiting…"]);
+
+/**
+ * How far the agent at work is, in a few words: what it last said in the Task and how long ago, the time first, so that
+ * it is not taken for how long the agent has been at work (T-1525), and a narrow line cuts only the words. Before it
+ * says anything, what its tool works on, when the runtime tells (`Editing src/app.ts`); null when it does not.
+ */
+export function doingNow({ said, summary }: Pick<ShownTaskActivity, "said" | "summary">, nowMs: number): string | null {
+  if (said === null) return summary === null || SAYS_NOTHING.has(summary) ? null : summary;
+  const age = elapsed(said.at, nowMs);
+  return `${age === undefined || age === "<1m" ? "just now" : `${age} ago`} “${withoutTldrLabel(said.text)}”`;
 }
 
 /** A word or two for why something waits for a Run, on a chip; `formatWakeWait` says it in full. */

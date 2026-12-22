@@ -162,11 +162,12 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
       await page.waitForTimeout(1_500);
       expect(await row.getAttribute("data-read")).toBeNull();
 
-      // Approved on another device: the row stays, read, and asks nothing any more.
+      // Approved on another device: the row stays, read, and asks nothing any more. Its agent is called, on a machine
+      // that is not connected here.
       await api("POST", `/api/tasks/${ref}/approve`, {});
       await expect.poll(() => row.getAttribute("data-read")).toBe("true");
       await expect.poll(() => row.locator("[data-task-report]").count()).toBe(0);
-      await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("In progress");
+      await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("machine offline");
     } finally {
       await context.close();
     }
@@ -233,7 +234,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
           // Reopened elsewhere, which says nothing in the thread: the kept row stops saying it is done (T-1213:12).
           await update(ref, { status: "todo" });
           await expect.poll(() => row.locator("[data-task-report]").count()).toBe(0);
-          await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("To do");
+          await expect.poll(() => row.locator(`[data-thread-task="${ref}"]`).textContent()).toContain("machine offline");
           expect(await row.getAttribute("data-read")).toBe("true");
         }
 

@@ -1795,8 +1795,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       );
       expect((await thread1Pane.locator("[data-thread-replies-divider]").textContent())?.trim()).toBe("1 reply");
 
-      // "Show #1 in #dense-stream" scrolls message #1 into view in the channel stream and flashes `data-message-located="true"`.
-      await thread1Pane.getByRole("button", { name: `Show #${msg1.message.conv_seq} in ${denseChannel}` }).first().click();
+      // The channel's name in the header scrolls message #1 into view in the stream and flashes `data-message-located="true"`.
+      await thread1Pane.locator("header").getByRole("link", { name: denseChannel.slice(1) }).click();
       const row1 = page.locator(`li[data-conv-seq="${msg1.message.conv_seq}"]`);
       await expect.poll(async () => row1.getAttribute("data-message-located")).toBe("true");
 

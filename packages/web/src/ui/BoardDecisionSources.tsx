@@ -1,12 +1,11 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { GitMerge, GitPullRequest } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import type { MessageDto, TaskDto } from "@pier/shared/protocol";
 import { previewedMessage } from "../messages/refPreview.ts";
 import { decisionPrs, nestedSources, sourcesInOrder, type requestSources } from "../tasks/boardDecisions.ts";
 import type { CitedItem } from "../tasks/decisionContext.ts";
-import { SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { Icon, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
 import { CitedDocCard, CitedMessageCard, CitedTaskCard, ExcerptCards, messageQuery } from "./DecisionContextCards.tsx";
 import { useSession } from "./session.ts";
 
@@ -77,7 +76,7 @@ export function BoardDecisionSources({ task, sources: request, children }: {
         )}
         {prs.map(({ pr, url, state, deployed }) => (
           <a key={pr} target="_blank" rel="noreferrer" href={url} data-pr={state ?? "unknown"}>
-            {state === "merged" ? <GitMerge size={13} /> : <GitPullRequest size={13} />}
+            {state === "merged" ? <Icon name="merge" className="size-[13px]" /> : <Icon name="pr" className="size-[13px]" />}
             {pr}
             <span>{state ?? "Status unknown"}{deployed === undefined ? "" : deployed ? " · live" : " · not live yet"}</span>
           </a>

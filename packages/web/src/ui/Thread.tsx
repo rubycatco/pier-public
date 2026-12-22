@@ -8,11 +8,13 @@ import { backLabelFor, currentPushedFrom } from "../backTo.ts";
 import { resolveThreadAddresses } from "../channels/channelAddress.ts";
 import type { CodeFold } from "../messages/CodeBlock.tsx";
 import { Markdown, type MarkdownMentionOptions } from "../messages/Markdown.tsx";
+import { recordDeletedThread, syncDeletedThread } from "../messages/threadDeletion.ts";
 import { messageRefFor } from "../messages/messageRef.ts";
 import { everyoneMentionOf, mentionedActorsForMessage } from "../messages/pierRefs.ts";
 import { ownMessageReceipts } from "../messages/receipts.ts";
 import { isUnreadThread, readThroughStep, unreadThreadQueue, unreadThreadsEverywhere } from "../messages/unreadThreadQueue.ts";
 import {
+  canDeleteThread,
   describeThreadRepliesHeading,
   formatThreadComposerPlaceholder,
   resolveEffectiveThreadCounts,
@@ -28,7 +30,8 @@ import {
   threadRootKey,
   timelineKey,
 } from "../messages/timelineStore.ts";
-import { isPlainLeftClick, threadTarget } from "../routes.ts";
+import { withMessage } from "../routeHash.ts";
+import { isPlainLeftClick, navigateHash, threadTarget } from "../routes.ts";
 import { channelBareName } from "../sidebar.ts";
 import { threadsKey } from "./useThreadPreviews.ts";
 import {
@@ -56,17 +59,20 @@ import {
   MessageList,
   MessageMoreMenu,
   MessageReceiptsDialog,
-  OriginTaskChips,
 } from "./MessageList.tsx";
 import { ConversationUsageBadge, useConversationUsageAction } from "./ConversationUsage.tsx";
 import { ReferencesChip, useReferencesAction } from "./References.tsx";
 import { messageOf, useActors, useChannels, useCompactViewport, useRuns, useSession, useThreadInbox, useTimelineTasks } from "./session.ts";
 import { widePaneLayout } from "./PaneContext.ts";
+import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
+import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { SidePane } from "./SidePane.tsx";
 import { NextUnreadThread, useOpenedFromThreads } from "./UnreadThreads.tsx";
 
 /** The thread's starting message is a message: its long blocks of code fold, as in the stream (T-321). */
 const ROOT_CODE_FOLD: CodeFold = {};
+
+const DeleteThreadDialog = createLazyComponent(async () => (await import("./DeleteThreadDialog.tsx")).DeleteThreadDialog);
 
 const report = (error: unknown): void => console.error("Updating the thread failed:", error);
 
@@ -251,6 +257,15 @@ export function Thread({
       }),
     [channel, seq, channelId, threadId, listedThreadTarget, readOnly, isDm],
   );
+  // A direct link or a refresh after a missed notification may find the deletion before the parent does.
+  // Only the mounted thread navigates. A late DELETE response never dismisses a different pane.
+  const deleted = root.data?.thread_deleted ? root.data : undefined;
+  useEffect(() => {
+    if (deleted === undefined || deleted.conversation_id !== channelId) return;
+    recordDeletedThread(api, queries, deleted);
+    navigateHash(withMessage(addresses.backHash, seq), "replace");
+  }, [api, queries, deleted, channelId, addresses.backHash, seq]);
+
   const working = runs.filter((run) => run.status !== "idle" && threadId !== undefined && run.conversation?.id === threadId);
 
   const readAtOpen = timeline.data?.readSeqAtOpen ?? 0;
@@ -303,6 +318,9 @@ export function Thread({
       void queries.invalidateQueries({ queryKey: ["inbox"] });
       void queries.invalidateQueries({ queryKey: threadsKey(addresses.channelAddress) });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 404 && channelId !== undefined) {
+        await syncDeletedThread(api, queries, channelId, seq).catch(report);
+      }
       if (error instanceof ApiError && error.code === "CONVERSATION_ARCHIVED") {
         void catchUp(api, queries, queryTarget).catch(report);
       }
@@ -316,7 +334,7 @@ export function Thread({
     () => (root.data === undefined || root.data === null ? [] : [root.data]),
     [root.data],
   );
-  const { tasksByOrigin: rootTasksByOrigin } = useTimelineTasks(rootMessages);
+  const { tasksByOrigin: rootTasksByOrigin, tasksFresh } = useTimelineTasks(rootMessages);
 
   const effectiveCounts = useMemo<ThreadReplyCounts>(
     () =>
@@ -341,7 +359,13 @@ export function Thread({
   const more: MenuAction[] = [];
   if (refsMore.action) more.push(refsMore.action);
   if (usageMore.action) more.push(usageMore.action);
-  if (onLocateRoot !== undefined) more.push({ label: `Show #${seq} in ${channel}`, onSelect: onLocateRoot });
+  if (phone && onLocateRoot !== undefined) more.push({ label: `Show #${seq} in ${channel}`, onSelect: onLocateRoot });
+  const moreTrigger = useRef<HTMLButtonElement>(null);
+  const [confirmId, setConfirmId] = useState<string>();
+  const allowed = canDeleteThread(me, threadId, readOnly) && channelId !== undefined && liveRootMessage !== undefined && !deleted;
+  if (allowed) more.push({
+    label: "Delete thread", danger: true, handsOffFocus: true, onSelect: () => setConfirmId(threadId),
+  });
   const rootHasOwnReceipts = liveRootMessage !== undefined && ownMessageReceipts(liveRootMessage, me.id) !== undefined;
   const onOpenRootReceipts = useCallback((_message: MessageDto, opener?: HTMLElement | null): void => {
     rootReceiptsOpenerRef.current = opener ?? null;
@@ -363,6 +387,7 @@ export function Thread({
           rootTarget={rootRefTarget}
           copyThreadHash={addresses.copyThreadHash}
           originTasks={rootTasksByOrigin.get(liveRootMessage.id)}
+          tasksFresh={tasksFresh}
           receiptsOpen={rootReceiptsOpen}
           onLocateRoot={onLocateRoot}
           onReceipts={rootHasOwnReceipts ? onOpenRootReceipts : undefined}
@@ -455,12 +480,14 @@ export function Thread({
       />
     </>
   );
+  if (deleted) return null;
   const listedFrom = currentPushedFrom();
 
   return (
     <SidePane
       ariaLabel={`Thread under message ${seq} of ${channel}`}
       title="Thread"
+      titleQuiet={!maximized}
       subtitle={
         <>
           <span className="flex min-w-0 flex-1 items-center gap-0.5 sm:min-w-20">
@@ -491,9 +518,10 @@ export function Thread({
           {working.length > 0 && (
             <p className="mr-1 flex items-center gap-1.5 text-xs text-ink-500">
               <Working label="An agent is working in this thread" />
-              <span className="hidden sm:inline">{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
+              <span className={maximized ? "hidden sm:inline" : "sr-only"}>{working.map((run) => `@${run.agent_handle}`).join(", ")}</span>
             </p>
           )}
+          {/* Beside the channel its name in the header does the same. */}
           {!phone && onLocateRoot !== undefined && (
             <Tip label={`Show #${seq} in ${channel}`}>
               <button
@@ -501,7 +529,7 @@ export function Thread({
                 data-thread-locate-root={seq}
                 aria-label={`Show #${seq} in ${channel}`}
                 onClick={onLocateRoot}
-                className={ICON_BUTTON}
+                className={`${ICON_BUTTON} ${maximized ? "" : "lg:hidden"}`}
               >
                 <Icon name="locate" />
               </button>
@@ -509,7 +537,8 @@ export function Thread({
           )}
         </>
       }
-      more={phone ? more : undefined}
+      more={more}
+      moreTrigger={moreTrigger}
       backHref={addresses.backHash}
       backLabel={listedFrom !== undefined ? backLabelFor(listedFrom) : `Back to ${channel}`}
       maximized={maximized}
@@ -519,6 +548,19 @@ export function Thread({
       onToggleMaximize={onToggleMaximize}
       onClose={onClose}
     >
+      {allowed && confirmId === threadId && (
+        <LazySlot resetKey={confirmId} label="the deletion dialog" compact>
+          <DeleteThreadDialog
+            id={confirmId}
+            parent={channelId}
+            seq={seq}
+            label={threadTarget(channel, seq)}
+            replies={effectiveCounts.chatReplies}
+            opener={moreTrigger}
+            onClose={() => setConfirmId(undefined)}
+          />
+        </LazySlot>
+      )}
       {refsMore.dialog}
       {usageMore.dialog}
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">{content}</div>
@@ -536,6 +578,7 @@ function RootMessage({
   rootTarget,
   copyThreadHash,
   originTasks,
+  tasksFresh,
   receiptsOpen,
   onLocateRoot,
   onReceipts,
@@ -549,6 +592,7 @@ function RootMessage({
   readonly rootTarget: string;
   readonly copyThreadHash: string | undefined;
   readonly originTasks: readonly TaskDto[] | undefined;
+  readonly tasksFresh: boolean;
   readonly receiptsOpen: boolean;
   readonly onLocateRoot: (() => void) | undefined;
   readonly onReceipts: ((message: MessageDto, opener?: HTMLElement | null) => void) | undefined;
@@ -603,7 +647,7 @@ function RootMessage({
         </div>
         {originTasks !== undefined && originTasks.length > 0 && (
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
-            <OriginTaskChips tasks={originTasks} myHandle={me.handle} />
+            <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} />
           </div>
         )}
       </div>

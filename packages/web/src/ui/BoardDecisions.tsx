@@ -1,4 +1,3 @@
-import { ArrowDown, ArrowUp, ChevronLeft, ChevronRight } from "lucide-react";
 import { useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from "react";
 
 import type { TaskDto } from "@pier/shared/protocol";
@@ -11,7 +10,7 @@ import {
 } from "../tasks/decisionSplit.ts";
 import { waitAge } from "../tasks/liveLabels.ts";
 import { linkNamedPullRequests, requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { ICON_BUTTON_SM, LINK, OUTLINE_BUTTON } from "./bits.tsx";
+import { Icon, ICON_BUTTON_SM, LINK, OUTLINE_BUTTON } from "./bits.tsx";
 import { BoardDecisionSources } from "./BoardDecisionSources.tsx";
 import { DecisionDiscuss } from "./DiscussRequest.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
@@ -90,11 +89,6 @@ function TaskDecision({ task, children }: { readonly task: TaskDto; readonly chi
         <div className={`decision-answer ${QUESTION_BOX.person}`}>
           <h3 tabIndex={-1}>
             {task.waiting_on === "approval" ? "Your decision" : "Your reply"}
-            <button type="button" className="decision-jump" onClick={(event) => {
-              const page = event.currentTarget.closest("[data-board-desk]");
-              page?.scrollTo(0, 0);
-              page?.querySelector<HTMLElement>(".decision-top h2")?.focus({ preventScroll: true });
-            }}>Read <ArrowUp size={12} /></button>
           </h3>
           {sources.hasPrimary && request}
           {review ? (
@@ -189,7 +183,7 @@ export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps
         <button key={item.id} type="button" title={item.title} onClick={() => select(item.id)}>
           <span>{"card" in item ? item.card.task.ref : item.message.target}</span>
           <span>{item.title}</span>
-          <ChevronRight size={14} />
+          <Icon name="next" className="size-3.5" />
         </button>
       ))}
     </nav>
@@ -209,14 +203,9 @@ export function BoardDecisions({ items, cursor, select, now, empty }: QueueProps
           {card && <LaterMenuSlot name={active.id} target={{ conversationId: card.task.workroom_conversation_id, waitingEventId: card.task.waiting_event_id, seq: card.inbox?.needs_me_message?.seq }} />}
         </div>
         <nav aria-label="Switch requests">
-          {card && <button type="button" className="decision-jump" onClick={(event) => {
-            const answer = event.currentTarget.closest("[data-decision]")?.querySelector<HTMLElement>(".decision-answer");
-            answer?.scrollIntoView({ block: "start" });
-            answer?.querySelector("h3")?.focus({ preventScroll: true });
-          }}>Reply <ArrowDown size={12} /></button>}
-          <button type="button" className={ICON_BUTTON_SM} aria-label="Previous request" title="Previous request (K)" disabled={!previous} onClick={() => previous && select(previous.id)}><ChevronLeft size={16} /></button>
+          <button type="button" className={ICON_BUTTON_SM} aria-label="Previous request" title="Previous request (K)" disabled={!previous} onClick={() => previous && select(previous.id)}><Icon name="back" /></button>
           <span>{index + 1} of {items.length}</span>
-          <button type="button" className={ICON_BUTTON_SM} aria-label="Next request" title="Next request (J)" disabled={!next} onClick={() => next && select(next.id)}><ChevronRight size={16} /></button>
+          <button type="button" className={ICON_BUTTON_SM} aria-label="Next request" title="Next request (J)" disabled={!next} onClick={() => next && select(next.id)}><Icon name="next" /></button>
         </nav>
         <DecisionTitle id={key}>{active.title}</DecisionTitle>
       </div>

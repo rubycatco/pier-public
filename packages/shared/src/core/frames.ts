@@ -452,7 +452,6 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
       })
       .nullish(),
     fresh_session: z.literal(true).optional(),
-    mcp: z.array(z.object({ name: z.string().regex(/^[a-z][a-z0-9_-]{0,39}$/), tools: z.array(z.string().min(1).max(100)).max(50) })).max(10).optional(),
   }),
   z.object({ type: z.literal("run:stop"), run_id: runId, reason: z.enum(["requested", "ended"]) }),
   z.object({ type: z.literal("workspace:settle"), task_ref: taskRefText, repo_path: absolutePath, path: absolutePath }),

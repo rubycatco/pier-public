@@ -129,15 +129,15 @@ export function packageNameFromModuleId(moduleId: string): string | null {
  * and lazy-loaded routes/panels. Grouping them into a dedicated chunk with
  * `includeDependenciesRecursively: false` ensures no lazy route imports from `index-*.js`,
  * so editing `Conversation` or one lazy page never invalidates unrelated lazy chunks.
- * Leave session dependencies (queryRefresh, receipts, taskReports, threadInbox and mergedPrs)
+ * Leave session dependencies (queryRefresh, receipts, taskReports, threadInbox, mergedPrs and the protocol's tldr)
  * to the bundler. Pulling any of them into shared-ui creates a cycle that can read the session's
  * routes and board filters before they initialize.
  */
 const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   // Keep shared panel constants out of a separate chunk too small for gzip.
   "packages/shared/src/protocol/panels.ts",
-  "packages/shared/src/protocol/tldr.ts",
   "packages/web/src/activityReturn.ts",
+  "packages/web/src/agents/agentUsage.ts",
   "packages/web/src/appearance.ts",
   "packages/web/src/channels/channelAddress.ts",
   "packages/web/src/channels/channelDetails.ts",
@@ -149,6 +149,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/docReview.ts",
   "packages/web/src/messages/draftFiles.ts",
   "packages/web/src/messages/drafts.ts",
+  "packages/web/src/messages/imagePreview.ts",
   "packages/web/src/messages/listEnd.ts",
   "packages/web/src/messages/messageRef.ts",
   "packages/web/src/messages/ownerRequests.ts",
@@ -159,6 +160,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/messages/sendPreview.ts",
   "packages/web/src/messages/stayAtEnd.ts",
   "packages/web/src/messages/threadPreviews.ts",
+  "packages/web/src/messages/threadSignals.ts",
   "packages/web/src/messages/threadTopic.ts",
   "packages/web/src/messages/tldrFold.ts",
   "packages/web/src/mobileSidebar.ts",
@@ -169,7 +171,10 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/recentPlaces.ts",
   "packages/web/src/saved/saved.ts",
   "packages/web/src/sidePane.ts",
+  "packages/web/src/tasks/ball.ts",
+  "packages/web/src/tasks/shortLine.ts",
   "packages/web/src/tasks/taskFormDrafts.ts",
+  "packages/web/src/tasks/taskLine.ts",
   "packages/web/src/tasks/waitingOptions.ts",
   "packages/web/src/twoFactor.ts",
   "packages/web/src/usage/conversationUsage.ts",
@@ -181,6 +186,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/DraftFiles.tsx",
   "packages/web/src/ui/decisionContextOpen.tsx",
   "packages/web/src/ui/FollowUpRow.tsx",
+  "packages/web/src/ui/ImagePreview.tsx",
   "packages/web/src/ui/LazyLater.tsx",
   "packages/web/src/ui/LazyPanels.tsx",
   "packages/web/src/ui/LazySlot.tsx",
@@ -197,14 +203,18 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/ReplyBar.tsx",
   "packages/web/src/ui/SecondFactorInput.tsx",
   "packages/web/src/ui/Segmented.tsx",
+  "packages/web/src/ui/ShortTaskLines.tsx",
   "packages/web/src/ui/SidePane.tsx",
   "packages/web/src/ui/SidebarOrder.tsx",
   "packages/web/src/ui/SidebarSection.tsx",
   "packages/web/src/ui/StopButton.tsx",
+  "packages/web/src/ui/TaskLink.tsx",
   "packages/web/src/ui/TaskReports.tsx",
+  "packages/web/src/ui/TaskStatusText.tsx",
   "packages/web/src/ui/TaskUpdates.tsx",
   "packages/web/src/ui/WaitingOptions.tsx",
   "packages/web/src/ui/Wakes.tsx",
+  "packages/web/src/ui/Who.tsx",
   "packages/web/src/ui/WorkingAgents.tsx",
   "packages/web/src/ui/announce.ts",
   "packages/web/src/ui/focusMessage.ts",
@@ -212,6 +222,7 @@ const SHARED_APP_UI_MODULES: ReadonlySet<string> = new Set([
   "packages/web/src/ui/pageIntents.ts",
   "packages/web/src/ui/savedActions.ts",
   "packages/web/src/ui/stayAtEnd.ts",
+  "packages/web/src/ui/useImageZoom.ts",
   "packages/web/src/ui/useKeepScroll.ts",
   "packages/web/src/ui/useLiveWork.ts",
   "packages/web/src/ui/useSortableList.ts",

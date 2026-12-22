@@ -114,41 +114,6 @@ describe("the Run proxy", () => {
     expect(JSON.stringify(server.received[0]?.headers)).not.toContain(runToken);
   });
 
-  it("passes on what the server's MCP entry answers: JSON, an empty 202 for a notification, and 405 for a stream (T-602)", async () => {
-    // The entry as the server answers it (server/src/http/mcpRoutes.ts), without the server.
-    const received: Received[] = [];
-    const entry = createServer((request, response) => {
-      const chunks: Buffer[] = [];
-      request.on("data", (chunk: Buffer) => chunks.push(chunk));
-      request.on("end", () => {
-        const body = Buffer.concat(chunks).toString("utf8");
-        received.push({ method: request.method ?? "", path: request.url ?? "", headers: request.headers, body });
-        if (request.method !== "POST") return void response.writeHead(405, { allow: "POST" }).end();
-        const message = JSON.parse(body) as { id?: number };
-        if (message.id === undefined) return void response.writeHead(202).end();
-        response.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ jsonrpc: "2.0", id: message.id, result: {} }));
-      });
-    });
-    await new Promise<void>((resolve) => entry.listen(0, "127.0.0.1", resolve));
-    cleanups.push(() => new Promise((resolve) => entry.close(() => resolve())));
-    const { proxy } = await proxyTo(`http://127.0.0.1:${(entry.address() as AddressInfo).port}`);
-    const runToken = proxy.registerRun(RUN_ID);
-
-    const answered = await call(proxy, runToken, "POST", "/api/mcp/sentry", { jsonrpc: "2.0", id: 1, method: "ping" });
-    expect([answered.status, answered.headers.get("content-type"), await answered.json()]).toEqual([200, "application/json", { jsonrpc: "2.0", id: 1, result: {} }]);
-    const noted = await call(proxy, runToken, "POST", "/api/mcp/sentry", { jsonrpc: "2.0", method: "notifications/initialized" });
-    expect([noted.status, await noted.text()]).toEqual([202, ""]);
-    const stream = await call(proxy, runToken, "GET", "/api/mcp/sentry");
-    expect([stream.status, await stream.text()]).toEqual([405, ""]);
-
-    // As the Run, by the runner's token: the session's own token goes no further than the proxy.
-    expect(received.map((each) => [each.method, each.path, each.headers.authorization, each.headers[RUN_ID_HEADER]])).toEqual([
-      ["POST", "/api/mcp/sentry", `Bearer ${RUNNER_TOKEN}`, RUN_ID],
-      ["POST", "/api/mcp/sentry", `Bearer ${RUNNER_TOKEN}`, RUN_ID],
-      ["GET", "/api/mcp/sentry", `Bearer ${RUNNER_TOKEN}`, RUN_ID],
-    ]);
-  });
-
   it("serves only tokens it handed out, only while their Run is registered, and only the API", async () => {
     const server = await fakeServer();
     const { proxy } = await proxyTo(server.url);

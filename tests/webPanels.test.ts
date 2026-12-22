@@ -1,7 +1,7 @@
 import type { Locator, Page } from "playwright";
 import { expect } from "vitest";
 
-import { ensureThreadForMessage } from "../packages/server/src/conversations/access.ts";
+import { threadOfKnownMessage } from "../packages/server/src/conversations/access.ts";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { insertTask } from "../packages/server/src/db/testing.ts";
 import { appendMessage } from "../packages/server/src/messages/appendMessage.ts";
@@ -585,7 +585,7 @@ describeWeb("Multi-model discussions and Task reviews", () => {
       const root = (await web.api<SendMessageResponse>("POST", messagesPath(`#${workspace.channelName}`), { content: "Should the column be split?" })).message;
       const asked = root.conv_seq;
       const thread = await web.database.db.transaction(async (tx) => {
-        const made = await ensureThreadForMessage(tx, workspace.channelId, { id: root.id, senderId: workspace.ownerId });
+        const made = await threadOfKnownMessage(tx, workspace.channelId, { id: root.id, senderId: workspace.ownerId });
         await appendMessage(tx, {
           conversationId: made.id,
           senderId: workspace.ownerId,

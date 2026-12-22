@@ -1,4 +1,3 @@
-@import "./icons.css" (forced-colors: none);
 @import "./portraits.css";
 
 @font-face {
@@ -9,6 +8,13 @@
 }
 
 html[data-theme="pixel-pier"] {
+  /* Small areas of color sit inside the silhouette. The outline follows the control. */
+  --icon-ink: var(--color-ink-950);
+  --icon-sky: var(--color-signal-300);
+  --icon-foam: var(--color-ink-50);
+  --icon-gold: var(--color-amber-300);
+  --icon-coral: var(--color-rose-400);
+  --icon-mint: var(--color-emerald-300);
   --sidebar: #e5f3fb;
   --active-row: #155487;
   --welcome: #e7f5ff;
@@ -39,6 +45,10 @@ html[data-theme="pixel-pier"] {
     --color-brand: #e0f4ff;
     --color-working: #c2abff;
     --color-beacon: #ff986d;
+    --icon-sky: var(--color-signal-400);
+    --icon-foam: var(--color-brand);
+    --icon-gold: #ffc67a;
+    --icon-coral: var(--color-beacon);
     --sidebar: #0c1b31;
     --active-row: #21578b;
     --welcome: #162f4b;

@@ -55,6 +55,7 @@ import {
   type ThreadsResponse,
   type TasksResponse,
   type ArchiveChannelResponse,
+  type DeleteThreadResponse,
   type PanelResponse,
   type TaskReviewRequestBody,
   type WakeResponse,
@@ -286,6 +287,9 @@ export function apiClient(app: ReturnType<typeof createApp> | Hono) {
       }),
     consult: (caller: Caller, body: ConsultRequestBody) =>
       call<PanelResponse>(caller.token, "POST", "/api/consult", { body, headers: credentials(caller) }),
+    /** `DELETE /api/conversations/<thread id>` (T-1493). */
+    deleteThread: (caller: AnyCaller, id: string) =>
+      call<DeleteThreadResponse>(bearerOf(caller), "DELETE", `/api/conversations/${encodeURIComponent(id)}`, { headers: credentials(caller) }),
     archiveChannel: (caller: Caller, id: string) =>
       call<ArchiveChannelResponse>(caller.token, "POST", `/api/channels/${encodeURIComponent(id)}/archive`, {
         body: {},

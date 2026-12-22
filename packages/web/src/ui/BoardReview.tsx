@@ -6,7 +6,7 @@ import { MAX_TASK_RESULT_LENGTH } from "@pier/shared/protocol";
 import { hashForTarget } from "../routeHash.ts";
 import { isPlainLeftClick } from "../routes.ts";
 import type { Review, ReviewAction, ReviewRow, ReviewSection } from "../tasks/boardReview.ts";
-import { DANGER_BUTTON, FIELD, LIST_PANEL, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { DANGER_BUTTON, FIELD, GROUP_HEADING, GROUP_ROWS, OUTLINE_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
@@ -139,16 +139,16 @@ function Section({ section, settings }: { readonly section: ReviewSection; reado
   const { id, title, gtd, hint, note, rows } = section;
   return (
     <section data-desk-section={`review-${id}`} aria-labelledby={`board-review-${id}`}>
-      <h2 id={`board-review-${id}`} className="mb-1 flex flex-wrap items-baseline gap-x-1.5 px-0.5 text-[15px] font-semibold text-ink-900 dark:text-ink-100">
+      <h2 id={`board-review-${id}`} className={GROUP_HEADING}>
         {title}
-        <span className="text-[13px] leading-5 font-medium text-ink-500 tabular-nums dark:text-ink-400">{rows.length}</span>
-        <span className="text-xs font-normal text-ink-500 dark:text-ink-400">{gtd} · {hint}</span>
+        <span className="text-[13px] font-medium text-ink-600 tabular-nums dark:text-ink-300">{rows.length}</span>
+        <span className="text-xs font-normal text-ink-600 dark:text-ink-300">{gtd} · {hint}</span>
       </h2>
-      {note && <p className="mb-1 px-0.5 text-xs text-ink-500 dark:text-ink-400">{note}</p>}
+      {note && <p className="px-2 py-1 text-xs text-ink-500 dark:text-ink-400">{note}</p>}
       {rows.length === 0 ? (
-        <p className="px-0.5 text-[13px] text-ink-500 dark:text-ink-400">None.</p>
+        <p className="px-2 py-1 text-[13px] text-ink-500 dark:text-ink-400">None.</p>
       ) : (
-        <ul className={LIST_PANEL}>
+        <ul className={GROUP_ROWS}>
           {rows.map((row) => <ReviewLine key={row.card.task.id} row={row} settings={settings} />)}
         </ul>
       )}
@@ -166,7 +166,7 @@ export function BoardReview({ review, settings }: { readonly review: Review; rea
     <div className="board-overview" data-board-review>
       <section data-desk-section="review-clear" aria-labelledby="board-review-clear">
         <p className="review-step" id="board-review-clear">Get clear</p>
-        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-0.5 text-sm text-ink-800 dark:text-ink-200">
+        <p className="flex flex-wrap items-center gap-x-2 gap-y-1 px-2 text-sm text-ink-800 dark:text-ink-200">
           {review.decisions === 0
             ? (settings.requestNote ?? "Nothing waits on you.")
             : `${review.decisions === 1 ? "1 decision waits" : `${review.decisions} decisions wait`} on you.`}

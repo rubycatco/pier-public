@@ -115,7 +115,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             aria-label={`Open ${pr.label} on GitHub for ${target}`}
           >
             <span className={`${OUTLINE_BUTTON} gap-1 px-1.5 text-[11px] @[34rem]:px-2 @[34rem]:text-xs`}>
-              {pr.label} <span aria-hidden>↗</span>
+              {pr.label} <Icon name="open" className="size-3" />
             </span>
           </a>
         )}

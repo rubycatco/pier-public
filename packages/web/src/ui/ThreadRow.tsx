@@ -1,43 +1,20 @@
-import { useCallback, useMemo } from "react";
+import { useCallback } from "react";
 
-import { summarizeThreadTopic, type InboxEntry, type MessageDto, type TaskDto } from "@pier/shared/protocol";
+import { summarizeThreadTopic, withoutTldrLabel, type InboxEntry, type MessageDto, type TaskDto } from "@pier/shared/protocol";
 
-import { MAX_VISIBLE_ORIGIN_TASKS, originTaskChips } from "../messages/activity.ts";
 import { unreadThreadHref } from "../messages/threadInbox.ts";
 import type { ThreadsPageRow } from "../messages/threadsPage.ts";
 import { oneLineTopic } from "../messages/threadTopic.ts";
 import { formatCompactSidebarTime } from "../time.ts";
+import { isClosed } from "../tasks/board.ts";
 import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge, Working } from "./bits.tsx";
+import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskReportLines } from "./TaskReports.tsx";
 import { useDisplayTimeZone, useSession } from "./session.ts";
 import { Who, WhoFace } from "./Who.tsx";
 
 /** As much of the message a thread is under as two lines of a phone's row hold. */
 const TITLE_CHARS = 160;
-
-/** The Tasks a thread led to and where each stands, as words in the row: the row itself is the link. */
-function TaskChips({ tasks }: { readonly tasks: readonly TaskDto[] }) {
-  const { me } = useSession();
-  const chips = useMemo(() => originTaskChips(tasks, me.handle), [tasks, me.handle]);
-  const hidden = chips.length - MAX_VISIBLE_ORIGIN_TASKS;
-  return (
-    <>
-      {chips.slice(0, MAX_VISIBLE_ORIGIN_TASKS).map((chip) => (
-        <span
-          key={chip.ref}
-          data-thread-task={chip.ref}
-          title={`${chip.ref}: ${chip.promptHeadline ?? chip.title}`}
-          className={`${CHIP} max-w-full min-w-0 gap-1 ${TONE[chip.tone]}`}
-        >
-          <span className="shrink-0 font-mono font-semibold tabular-nums">{chip.ref}</span>
-          <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
-          <span className="truncate">{chip.statusText}</span>
-        </span>
-      ))}
-      {hidden > 0 && <span className={`${CHIP} ${TONE.neutral}`}>+{hidden}</span>}
-    </>
-  );
-}
 
 /** Where the thread is: a channel's sign and name, or the direct conversation it was kept from, without a sign. */
 function Place({ place }: { readonly place: ThreadsPageRow["place"] }) {
@@ -61,6 +38,7 @@ export function ThreadRow({
   row,
   root,
   tasks,
+  tasksFresh,
   selected,
   onRegister,
   onReportSeen,
@@ -69,6 +47,7 @@ export function ThreadRow({
   readonly root: MessageDto | null | undefined;
   /** The Tasks made from `root` and those reporting in the thread (`tasksOfThread`). */
   readonly tasks: readonly TaskDto[];
+  readonly tasksFresh: boolean;
   readonly selected: boolean;
   onRegister(target: string, element: HTMLAnchorElement | null): void;
   /** One of its Task reports was seen here: the thread is read through it (T-1051). */
@@ -83,9 +62,12 @@ export function ThreadRow({
   const title = oneLineTopic(root ? summarizeThreadTopic(root.content, TITLE_CHARS) : undefined) ?? row.topic ?? row.latest?.text ?? row.target;
   // Whoever spoke last, a Task's report included (`latest` leaves those out).
   const last = row.entry.last_message;
+  // Open Tasks stand in rows whose columns line up down the list, so the place takes a column too, or a line of its own
+  // where the list is narrow. With closed ones alone, all of it stays side by side.
+  const inRows = tasks.some((task) => !isClosed(task.status));
   const face = row.latest?.sender ?? (last === undefined || last.by_server === true ? undefined : last.sender_handle);
   return (
-    <li>
+    <li className="@container/thread">
       <a
         ref={ref}
         href={unreadThreadHref(row.target, row.needsMeSeq)}
@@ -98,7 +80,7 @@ export function ThreadRow({
           selected ? "bg-ink-100 dark:bg-ink-800" : "hover:bg-ink-50 dark:hover:bg-ink-900"
         }`}
       >
-        <span className="row-span-3 pt-0.5">{face ? <WhoFace handle={face} size="small" /> : <span className="block size-7" />}</span>
+        <span className={`${row.reports !== undefined || row.latest !== undefined ? "row-span-3" : "row-span-2"} pt-0.5`}>{face ? <WhoFace handle={face} size="small" /> : <span className="block size-7" />}</span>
         <span
           className={`line-clamp-2 min-w-0 text-[15px] leading-5 break-words md:line-clamp-1 ${
             quiet ? "font-medium text-ink-600 dark:text-ink-300" : "font-semibold text-ink-950 dark:text-ink-50"
@@ -115,17 +97,21 @@ export function ThreadRow({
           )}
         </span>
         <span className="col-span-2 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-ink-500 dark:text-ink-400">
-          <Place place={row.place} />
-          {row.mentioned && !quiet && <span className={`${CHIP} ${TONE.signal}`}>Mentions you</span>}
-          <TaskChips tasks={tasks} />
-          {row.working.length > 0 && (
-            <span className="inline-flex min-w-0 items-center gap-1 font-medium text-working">
-              <Working label={`${row.working.join(", ")} at work in this thread`} />
-              <span aria-hidden className="truncate">{row.working.join(", ")} working</span>
-            </span>
-          )}
+          <span className={inRows ? "flex min-w-0 basis-full flex-wrap items-center gap-x-2 gap-y-1 @lg/thread:basis-30 @lg/thread:self-start @lg/thread:py-px" : "contents"}>
+            <Place place={row.place} />
+            {row.mentioned && !quiet && <span className={`${CHIP} ${TONE.signal}`}>Mentions you</span>}
+          </span>
+          <span className={inRows ? "flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1" : "contents"}>
+            <ShortTaskLines tasks={tasks} tasksFresh={tasksFresh} reports={row.reports} linked={false} />
+            {row.working.length > 0 && (
+              <span className="inline-flex min-w-0 items-center gap-1 font-medium text-working">
+                <Working label={`${row.working.join(", ")} at work in this thread`} />
+                <span aria-hidden className="truncate">{row.working.join(", ")} working</span>
+              </span>
+            )}
+          </span>
         </span>
-        <span className="col-span-2 min-w-0 text-[13px] leading-5 text-ink-600 dark:text-ink-300">
+        {(row.reports !== undefined || row.latest !== undefined) && <span className="col-span-2 min-w-0 text-[13px] leading-5 text-ink-600 dark:text-ink-300">
           {row.reports !== undefined ? (
             <TaskReportLines reports={row.reports} onSeen={quiet ? undefined : (seq) => onReportSeen(row.entry, seq)} />
           ) : row.latest !== undefined ? (
@@ -133,10 +119,10 @@ export function ThreadRow({
               <strong className="font-medium text-ink-800 dark:text-ink-100">
                 {row.latest.sender === me.handle ? "You" : <Who handle={row.latest.sender} size="icon" />}
               </strong>
-              : {row.latest.text}
+              : {withoutTldrLabel(row.latest.text)}
             </span>
           ) : null}
-        </span>
+        </span>}
       </a>
     </li>
   );

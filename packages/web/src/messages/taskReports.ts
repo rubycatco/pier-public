@@ -4,7 +4,7 @@
  * (`InboxEntry.task_reports`). A Task done or canceled is read by being seen; one that waits for a person is not.
  */
 
-import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
+import { summarizeThreadTopic, type InboxEntry, type TaskDto, type TaskReportDto } from "@pier/shared/protocol";
 
 /** How long a report must stay in view to count as seen, so that scrolling past reads nothing. */
 export const REPORT_SEEN_AFTER_MS = 1_000;
@@ -61,6 +61,19 @@ export function reportStillHolds(report: TaskReportDto, tasks: ReadonlyMap<strin
   if (report.status !== "waiting") return stillEnded(report, tasks);
   const task = tasks.get(report.task_ref.toUpperCase());
   return task === undefined || (task.status === "waiting" && (report.waiting_on === undefined || task.waiting_on === report.waiting_on));
+}
+
+/** More of a question than a report keeps: the server cuts it at 120 characters. */
+const QUESTION_CHARS = 500;
+
+/**
+ * Whether `reports` already give the question `task` asks now, for a line shown beside them (T-1525). A report opens as
+ * the question does, so one of an earlier question does not count.
+ */
+export function reportsGiveQuestion(reports: readonly TaskReportDto[], task: Pick<TaskDto, "ref" | "waiting_note">): boolean {
+  const asked = summarizeThreadTopic((task.waiting_note ?? "").replace(/^\s*TL;DR:\s+(?=.)/i, ""), QUESTION_CHARS);
+  return asked !== undefined && reports.some(({ status, task_ref, text }) =>
+    status === "waiting" && task_ref.toUpperCase() === task.ref.toUpperCase() && text !== "" && asked.startsWith(text.replace(/…$/, "")));
 }
 
 /** `one` and `other` as one list by their place in the thread, each report once. */

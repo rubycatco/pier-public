@@ -1,9 +1,8 @@
 import { createContext } from "react";
 
 /**
- * Whether message bodies here wrap their blocks for painting (T-1211): in a thread on a touch screen, where
- * `keepLongRepliesPainted` gives long replies layers of their own while the screen is narrow. Wide or narrow, the
- * blocks stay wrapped, so turning the phone never remounts them.
+ * Message lists on touch screens wrap blocks for painting in both orientations (T-1211, T-1488).
+ * `keepLongRepliesPainted` gives long messages their own layers only while the screen is narrow.
  */
 export const PaintGroupsContext = createContext(false);
 

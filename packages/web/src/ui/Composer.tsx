@@ -15,7 +15,6 @@ import {
 import { ApiError } from "../api/client.ts";
 import { enterKeyAction, pageFocusHold } from "../keyboard.ts";
 import { canSubmitDraft, draftContent, type Upload } from "../messages/draftFiles.ts";
-import { EMPTY_DRAFT } from "../messages/drafts.ts";
 import { archivedMentionNotice, channelMentionNotice, mentionedHandles } from "../messages/mention.ts";
 import { randomKey } from "../messages/sendAttempt.ts";
 import { PREVIEW_QUERY, PREVIEW_SETTLE_MS, previewKey, recipientsLine } from "../messages/sendPreview.ts";
@@ -54,8 +53,6 @@ export interface ComposerProps {
   /** Rejects when the message may not have been stored: the text stays, to be sent again. */
   onSend(content: string, idempotencyKey: string): Promise<void>;
 }
-
-const noopSubscribe = (): (() => void) => () => {};
 
 /** `value` once it has stayed the same for `ms`. */
 function useSettled<T>(value: T, ms: number): T {
@@ -117,21 +114,12 @@ export function Composer({
   const keyboardViewport = useKeyboardViewport();
   const maxHeightPx = computeComposerMaxHeightPx(keyboardViewport.keyboardOpen, keyboardViewport.visualHeightPx);
   const key = draftKey ?? target;
-  const legacyKey = legacyDraftKey !== undefined && legacyDraftKey !== key ? legacyDraftKey : undefined;
+  const legacyKey = legacyDraftKey !== key ? legacyDraftKey : undefined;
   const subscribe = useCallback((notify: () => void) => drafts.subscribe(key, notify), [drafts, key]);
   const getSnapshot = useCallback(() => drafts.get(key), [drafts, key]);
   const draft = useSyncExternalStore(subscribe, getSnapshot);
   const { text, sending, files, problem } = draft;
   const canSubmit = canSend && !sending && canSubmitDraft(draft);
-  const subscribeLegacy = useCallback(
-    (notify: () => void) => (legacyKey === undefined ? noopSubscribe() : drafts.subscribe(legacyKey, notify)),
-    [drafts, legacyKey],
-  );
-  const getLegacySnapshot = useCallback(
-    () => (legacyKey === undefined ? EMPTY_DRAFT : drafts.get(legacyKey)),
-    [drafts, legacyKey],
-  );
-  const legacyDraft = useSyncExternalStore(subscribeLegacy, getLegacySnapshot);
   const busyUploading = files.some((item) => item.state === "uploading");
   const box = useRef<HTMLTextAreaElement>(null);
 
@@ -229,7 +217,9 @@ export function Composer({
       drafts.finishSend(sentKey, attempt);
     } catch (error) {
       if (error instanceof ApiError && error.status === 0) reportNetworkFailure();
-      drafts.failSend(sentKey, attempt, `Not sent: ${messageOf(error)} Your draft is still here. Try sending it again.`);
+      const status = error instanceof ApiError ? error.status : undefined;
+      const retry = status === 400 ? " Change it before sending again." : status === 404 ? "" : " Try sending it again.";
+      drafts.failSend(sentKey, attempt, `Not sent: ${messageOf(error)} Your draft is still here.${retry}`);
     }
     if (sentKey === key) box.current?.focus({ preventScroll: true });
   };
@@ -251,48 +241,17 @@ export function Composer({
           {problem}
         </p>
       )}
-      {legacyKey !== undefined && draftContent(legacyDraft) !== "" && (
-        <div
-          data-legacy-draft-recovery={legacyKey}
-          className="mb-2 space-y-1.5 rounded-lg bg-ink-50 p-2.5 text-xs ring-1 ring-ink-200 ring-inset dark:bg-ink-900/80 dark:ring-ink-700"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-ink-700 dark:text-ink-200">
-              Unsent draft saved under {legacyKey}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={sending || busyUploading}
-                className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => {
-                  if (drafts.claimDraft(legacyKey, key, draftLabel)) {
-                    box.current?.focus({ preventScroll: true });
-                  }
-                }}
-              >
-                Restore
-              </button>
-              <button
-                type="button"
-                className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => copyDraftText(draftContent(legacyDraft))}
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => drafts.discard(legacyKey)}
-              >
-                Discard
-              </button>
-            </div>
-          </div>
-          <pre className="max-h-24 overflow-y-auto font-sans text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">
-            {draftContent(legacyDraft)}
-          </pre>
-        </div>
+      {legacyKey !== undefined && (
+        <UnsentDraft
+          draftKey={legacyKey}
+          legacy
+          restore={{
+            disabled: sending || busyUploading,
+            onClick: () => {
+              if (drafts.claimDraft(legacyKey, key, draftLabel)) box.current?.focus({ preventScroll: true });
+            },
+          }}
+        />
       )}
       {notice !== undefined && (
         <p
@@ -383,7 +342,6 @@ export function Composer({
   );
 }
 
-/** Read-only footer shown in place of `<Composer>` for archived channels and their threads, preserving any unsent draft for copy/discard. */
 /**
  * In place of the box to write in, under another two's direct conversation, or a thread under one, that the owner
  * looks on at (T-235): read-only, and reading it marks nothing read.
@@ -400,6 +358,7 @@ export function LookOnNotice({ between }: { readonly between: readonly [string, 
   );
 }
 
+/** Read-only footer shown in place of `<Composer>` for archived channels and their threads, preserving any unsent draft for copy/discard. */
 export function ArchivedComposerNotice({
   draftKey,
   legacyDraftKey,
@@ -414,85 +373,13 @@ export function ArchivedComposerNotice({
   /** Set for a thread kept under a direct message (T-669), which nothing is written to: the conversation to reply in. */
   readonly directParent?: string | undefined;
 }) {
-  const { drafts } = useSession();
-  const legacyKey = legacyDraftKey !== undefined && legacyDraftKey !== draftKey ? legacyDraftKey : undefined;
-  const subscribe = useCallback((notify: () => void) => drafts.subscribe(draftKey, notify), [drafts, draftKey]);
-  const getSnapshot = useCallback(() => drafts.get(draftKey), [drafts, draftKey]);
-  const text = draftContent(useSyncExternalStore(subscribe, getSnapshot));
-  const subscribeLegacy = useCallback(
-    (notify: () => void) => (legacyKey === undefined ? noopSubscribe() : drafts.subscribe(legacyKey, notify)),
-    [drafts, legacyKey],
-  );
-  const getLegacySnapshot = useCallback(
-    () => (legacyKey === undefined ? EMPTY_DRAFT : drafts.get(legacyKey)),
-    [drafts, legacyKey],
-  );
-  const legacyDraft = useSyncExternalStore(subscribeLegacy, getLegacySnapshot);
-
   return (
     <div
       data-archived-notice
       className="shrink-0 space-y-2 border-t border-ink-200/80 bg-ink-50/75 px-3 py-2.5 text-xs text-ink-600 sm:px-4 dark:border-ink-800 dark:bg-ink-900/60 dark:text-ink-400"
     >
-      {text !== "" && (
-        <div className="space-y-1.5 rounded-lg bg-white p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-ink-700 dark:text-ink-300">
-              {directParent === undefined ? "Unsent draft kept from before archiving" : "Unsent draft"}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => copyDraftText(text)}
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => drafts.discard(draftKey)}
-              >
-                Discard
-              </button>
-            </div>
-          </div>
-          <pre className="max-h-28 overflow-y-auto font-sans text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">
-            {text}
-          </pre>
-        </div>
-      )}
-      {legacyKey !== undefined && draftContent(legacyDraft) !== "" && (
-        <div
-          data-legacy-draft-recovery={legacyKey}
-          className="space-y-1.5 rounded-lg bg-white p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <span className="font-medium text-ink-700 dark:text-ink-300">
-              Unsent draft saved under {legacyKey}
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                className={`${OUTLINE_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => copyDraftText(draftContent(legacyDraft))}
-              >
-                Copy
-              </button>
-              <button
-                type="button"
-                className={`${QUIET_BUTTON} px-2 py-0.5 text-xs`}
-                onClick={() => drafts.discard(legacyKey)}
-              >
-                Discard
-              </button>
-            </div>
-          </div>
-          <pre className="max-h-28 overflow-y-auto font-sans text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">
-            {draftContent(legacyDraft)}
-          </pre>
-        </div>
-      )}
+      <UnsentDraft draftKey={draftKey} label={directParent === undefined ? "Unsent draft kept from before archiving" : "Unsent draft"} />
+      {legacyDraftKey && legacyDraftKey !== draftKey && <UnsentDraft draftKey={legacyDraftKey} legacy />}
       {directParent === undefined ? (
         <p className="text-center">
           {isThread ? "This thread is in an archived channel." : "This channel is archived."}
@@ -506,6 +393,43 @@ export function ArchivedComposerNotice({
           </a>
         </p>
       )}
+    </div>
+  );
+}
+
+/** Only a live composer supplies Restore. Archived and deleted threads keep their drafts in place. */
+export function UnsentDraft({ draftKey, label, legacy, deleted, restore }: {
+  readonly draftKey: string;
+  readonly label?: string;
+  readonly legacy?: boolean;
+  readonly deleted?: boolean;
+  readonly restore?: { readonly disabled: boolean; onClick(): void };
+}) {
+  const { drafts } = useSession();
+  const subscribe = useCallback((notify: () => void) => drafts.subscribe(draftKey, notify), [drafts, draftKey]);
+  const draft = useSyncExternalStore(subscribe, () => drafts.get(draftKey));
+  const text = draftContent(draft);
+  const warnAboutFiles = deleted === true && draft.files.length > 0;
+  if (!text && !warnAboutFiles) return null;
+  return (
+    <div
+      data-legacy-draft-recovery={legacy ? draftKey : undefined}
+      className={restore
+        ? "mb-2 space-y-1.5 rounded-lg bg-ink-50 p-2.5 text-xs ring-1 ring-ink-200 ring-inset dark:bg-ink-900/80 dark:ring-ink-700"
+        : "my-1 space-y-1.5 rounded-lg bg-white p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="min-w-0 font-medium break-words text-ink-700 dark:text-ink-300">
+          {label ?? `Unsent draft saved under ${draftKey}`}
+        </span>
+        <div className="flex items-center gap-1.5">
+          {restore && <button type="button" className={OUTLINE_BUTTON} {...restore}>Restore</button>}
+          <button type="button" className={OUTLINE_BUTTON} disabled={!text} onClick={() => copyDraftText(text)}>Copy</button>
+          <button type="button" className={QUIET_BUTTON} disabled={draft.sending} onClick={() => drafts.discard(draftKey)}>Discard</button>
+        </div>
+      </div>
+      {text && <pre className="max-h-28 overflow-y-auto font-sans text-xs break-words whitespace-pre-wrap text-ink-700 dark:text-ink-300">{text}</pre>}
+      {warnAboutFiles && <p>Files may no longer be available. Check the originals before sharing.</p>}
     </div>
   );
 }

@@ -54,6 +54,7 @@ import {
 } from "../time.ts";
 import { rememberFirstHandles } from "../agents/firstHandles.ts";
 import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
+import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
 import type { TaskOrigin } from "../tasks/newTask.ts";
 import type { BoardViewStore, TaskFormDraftStore } from "../tasks/taskFormDrafts.ts";
 
@@ -238,15 +239,6 @@ export function useAgentMcp(handle: string, enabled: boolean) {
   return useQuery({ queryKey: ["agent-mcp", handle], queryFn: () => api.agentMcp(handle), enabled, retry: false, staleTime: 60_000 });
 }
 
-/**
- * The grants to call remote MCP servers that hold (T-602). Read again when a Task changes and after one is revoked
- * here, and each minute while shown: one that expires, or is revoked from the command line, changes no Task.
- */
-export function useMcpGrants(enabled: boolean) {
-  const { api } = useSession();
-  return useQuery({ queryKey: ["mcp-grants"], queryFn: () => api.mcpGrants(), enabled, staleTime: 30_000, refetchInterval: 60_000 });
-}
-
 export function useWorkspaceUsage(period: WorkspaceUsagePeriod, timeZone: string, enabled = true) {
   const { api } = useSession();
   return useQuery({
@@ -332,13 +324,15 @@ export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
 export function useTimelineTasks(messages: readonly MessageDto[]): {
   readonly tasksByOrigin: ReadonlyMap<string, readonly TaskDto[]>;
   readonly tasksByRef: ReadonlyMap<string, TaskDto>;
+  /** False while the open list is loading, and once any list these came from failed to refresh. */
+  readonly tasksFresh: boolean;
 } {
   const { api } = useSession();
   const originBatches = useMemo(() => originMessageBatches(messages), [messages]);
   const refBatches = useMemo(() => timelineTaskRefBatches(messages), [messages]);
-  const open = useTasks("open").data?.tasks;
-  const waitingOnMe = useTasksWaitingOnMe().data?.tasks;
-  const closed = useTasks("closed").data?.tasks;
+  const open = useTasks("open");
+  const waitingOnMe = useTasksWaitingOnMe();
+  const closed = useTasks("closed");
 
   const originResults = useQueries({
     queries: originBatches.map(({ bucket, ids }) => ({
@@ -351,15 +345,18 @@ export function useTimelineTasks(messages: readonly MessageDto[]): {
 
   const originStamp = originResults.map((result) => `${result.status}:${result.dataUpdatedAt}`).join(",");
   const refStamp = refResults.map((result) => `${result.status}:${result.dataUpdatedAt}`).join(",");
+  const order = fetchOrder([...originResults, ...refResults, waitingOnMe, open, closed]);
 
-  return useMemo(() => {
+  const maps = useMemo(() => {
     const loadedMessageIds = new Set(messages.map((message) => message.id));
+    const freshest = freshestTasks([...originResults, ...refResults, waitingOnMe, open, closed]);
     const byRef = new Map<string, TaskDto>();
     const byOrigin = new Map<string, TaskDto[]>();
     const seenPerOrigin = new Map<string, Set<string>>();
 
-    const addTask = (task: TaskDto, fromOriginQuery: boolean): void => {
-      const ref = task.ref.toUpperCase();
+    const addTask = (held: TaskDto, fromOriginQuery: boolean): void => {
+      const ref = held.ref.toUpperCase();
+      const task = freshest.get(ref) ?? held;
       if (!byRef.has(ref)) byRef.set(ref, task);
       if (task.origin_message_id !== null && (fromOriginQuery || loadedMessageIds.has(task.origin_message_id))) {
         let seen = seenPerOrigin.get(task.origin_message_id);
@@ -382,12 +379,13 @@ export function useTimelineTasks(messages: readonly MessageDto[]): {
     for (const result of refResults) {
       for (const task of result.data?.tasks ?? []) addTask(task, false);
     }
-    for (const list of [waitingOnMe, open, closed]) {
-      for (const task of list ?? []) addTask(task, false);
+    for (const { data } of [waitingOnMe, open, closed]) {
+      for (const task of data?.tasks ?? []) addTask(task, false);
     }
 
     return { tasksByOrigin: byOrigin, tasksByRef: byRef };
-  }, [messages, open, waitingOnMe, closed, originStamp, refStamp]);
+  }, [messages, open.data, waitingOnMe.data, closed.data, originStamp, refStamp, order]);
+  return { ...maps, tasksFresh: open.data !== undefined && ![...originResults, ...refResults, waitingOnMe, open].some(({ isError }) => isError) };
 }
 
 // Everything about Docs is under the key `docs`: the server says only that some Doc changed.

@@ -113,12 +113,16 @@ describe("vendor chunk classification", () => {
   });
 
   it("identifies cross-route shared app UI modules without capturing entry-only or page-only modules", () => {
+    expect(isSharedAppUiModule("/repo/packages/web/src/agents/agentUsage.ts")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/mobileSidebar.ts")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/messages/repoPullLine.ts")).toBe(true);
+    expect(isSharedAppUiModule("/repo/packages/web/src/messages/threadSignals.ts")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/sync/queryRefresh.ts")).toBe(false);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/SidePane.tsx")).toBe(true);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/LazySlot.tsx")).toBe(true);
-    expect(isSharedAppUiModule("C:\\repo\\packages\\shared\\src\\protocol\\tldr.ts")).toBe(true);
+    expect(isSharedAppUiModule("C:\\repo\\packages\\shared\\src\\protocol\\panels.ts")).toBe(true);
+    // The session reads it too.
+    expect(isSharedAppUiModule("/repo/packages/shared/src/protocol/tldr.ts")).toBe(false);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/Workspace.tsx")).toBe(false);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/LazyRoutes.tsx")).toBe(false);
     expect(isSharedAppUiModule("/repo/packages/web/src/ui/Board.tsx")).toBe(false);

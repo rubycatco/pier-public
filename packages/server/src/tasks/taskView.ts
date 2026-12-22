@@ -8,14 +8,15 @@
  * Task still requires its own check (taskPrs.ts).
  */
 
-import { and, asc, desc, eq, inArray, sql, type SQL } from "drizzle-orm";
-import { alias } from "drizzle-orm/pg-core";
+import { and, asc, desc, eq, inArray, isNotNull, sql, type SQL } from "drizzle-orm";
+import { alias, QueryBuilder } from "drizzle-orm/pg-core";
 
 import {
   heldUpBy,
   taskNumberOf,
   taskRef,
   type ConversationDto,
+  type TaskActivePanelDto,
   type TaskActiveRunDto,
   type TaskQueuedWakeDto,
   type TaskDecisionDto,
@@ -26,13 +27,24 @@ import {
 
 import { isRootOfConversation, messageVisibleTo, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversations, messages, readStates, runs, taskDecisions, taskDependencies, tasks, taskWorkspaces } from "../db/schema.ts";
+import {
+  actors,
+  conversations,
+  messages,
+  panelRuns,
+  panels,
+  readStates,
+  runs,
+  taskDecisions,
+  taskDependencies,
+  tasks,
+  taskWorkspaces,
+} from "../db/schema.ts";
 import { TaskNotFoundError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { annotateMergedPrs, mergedPrsOf, type LiveReleases } from "../release.ts";
 import type { RunActivityReader } from "../runs/runActivity.ts";
 import type { WaitingWakesReader } from "../runs/waitingWakes.ts";
-import { activePanelsOfTasks } from "../panels/panelView.ts";
 import { watchedPrsByRoom } from "./prWatch.ts";
 import { quietSinceOf } from "./quietSince.ts";
 import { waitingActionDto } from "./waitingAction.ts";
@@ -59,6 +71,40 @@ const runAgent = alias(actors, "run_agent");
 const dependency = alias(tasks, "dependency");
 const waitingEvent = alias(messages, "waiting_event");
 const waitingForRead = alias(readStates, "waiting_for_read");
+const lastRun = alias(runs, "last_run");
+
+/**
+ * When the agent that has an open Task went quiet on it, as Pier's check-in reads it (`quietSinceOf`): from its last Run
+ * on the Task. A Task's Runs are in its workroom (`Need.taskId`, runs/wake.ts), which lets this use the index on agent
+ * and conversation; evaluated only for the rows the list returns. Null when none went quiet, and for a closed Task.
+ */
+const lastRunQuietSince = new QueryBuilder()
+  .select({ quietSince: quietSinceOf(lastRun) })
+  .from(lastRun)
+  .where(and(
+    eq(lastRun.taskId, tasks.id), eq(lastRun.agentId, tasks.assigneeId), eq(lastRun.targetConversationId, tasks.workroomConversationId),
+  ))
+  .orderBy(desc(lastRun.startedAt))
+  .limit(1);
+const quietSince = sql<Date | null>`CASE WHEN ${tasks.status} NOT IN ('done', 'canceled') THEN (${lastRunQuietSince}) END`.mapWith(runs.endedAt);
+
+/**
+ * The review panel running on each Task, with its first run's runtime. A Task has at most one running panel
+ * (`uq_running_task_panel`); `DISTINCT ON` keeps it one row even were a panel to have two first runs.
+ */
+const activePanel = new QueryBuilder()
+  .selectDistinctOn([panels.taskId], {
+    taskId: panels.taskId,
+    id: panels.id,
+    trigger: panels.trigger,
+    runtime: panelRuns.runtime,
+    startedAt: panels.createdAt,
+  })
+  .from(panels)
+  .innerJoin(panelRuns, and(eq(panelRuns.panelId, panels.id), eq(panelRuns.ordinal, 0)))
+  .where(and(isNotNull(panels.taskId), eq(panels.status, "running")))
+  .orderBy(panels.taskId, asc(panelRuns.startedAt), asc(panelRuns.id))
+  .as("active_panel");
 
 /** A condition on `tasks` that picks the Task a reference names: `T-42` or its id. */
 export function namedBy(reference: string): SQL | undefined {
@@ -104,6 +150,11 @@ export async function findTasks(
       mergedPrs: tasks.mergedPrs,
       createdAt: tasks.createdAt,
       updatedAt: tasks.updatedAt,
+      quietSince,
+      activePanelId: activePanel.id,
+      activePanelTrigger: activePanel.trigger,
+      activePanelRuntime: activePanel.runtime,
+      activePanelStartedAt: activePanel.startedAt,
     })
     .from(tasks)
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
@@ -117,6 +168,7 @@ export async function findTasks(
       eq(waitingForRead.actorId, tasks.waitingForId), eq(waitingForRead.targetKind, "conv"),
       eq(waitingForRead.targetId, tasks.workroomConversationId),
     ))
+    .leftJoin(activePanel, eq(activePanel.taskId, tasks.id))
     .where(and(where, visibleTo(actorId)))
     .orderBy(desc(tasks.taskNumber))
     .limit(limit);
@@ -133,9 +185,7 @@ export async function findTasks(
   ));
   const decisions = await decisionsOf(db, ids);
   const activeRuns = await activeRunsOf(db, rows, live.runActivity);
-  const activePanels = await activePanelsOfTasks(db, ids);
   const queuedWakes = await queuedWakesOf(db, rows, live.waitingWakes);
-  const quiet = await quietSinceByTask(db, rows.flatMap((row) => (row.status !== "done" && row.status !== "canceled" ? [row.id] : [])));
 
   return rows.map((row) => {
     const dependsOn = dependencies.get(row.id) ?? [];
@@ -169,9 +219,9 @@ export async function findTasks(
       merged_prs: mergedPrsOf(row.mergedPrs, watched.get(row.workroomConversationId)?.merged, live.releases),
       watched_prs: Array.from(watched.get(row.workroomConversationId)?.open ?? [], ([pr, last_event_at]) => ({ pr, last_event_at })),
       active_run: activeRuns.get(row.id) ?? null,
-      active_panel: activePanels.get(row.id) ?? null,
+      active_panel: activePanelOf(row),
       queued_wake: activeRuns.has(row.id) ? null : (queuedWakes.get(row.id) ?? null),
-      quiet_since: quiet.get(row.id)?.toISOString() ?? null,
+      quiet_since: row.quietSince?.toISOString() ?? null,
       created_at: row.createdAt.toISOString(),
       updated_at: row.updatedAt.toISOString(),
     };
@@ -347,19 +397,19 @@ async function activeRunsOf(
   return byTask;
 }
 
-/** What waits longest in each Task's workroom for an agent that got no Run there in the last pass. */
-/** When each open Task's agent went quiet on it, as Pier's check-in reads it (`quietSinceOf`); left out when none did. */
-async function quietSinceByTask(db: DbPool, ids: readonly string[]): Promise<Map<string, Date>> {
-  if (ids.length === 0) return new Map();
-  const last = await db
-    .selectDistinctOn([runs.taskId], { taskId: runs.taskId, quietSince: quietSinceOf(runs).mapWith(runs.endedAt) })
-    .from(runs)
-    .innerJoin(tasks, and(eq(tasks.id, runs.taskId), eq(tasks.assigneeId, runs.agentId)))
-    .where(inArray(runs.taskId, [...ids]))
-    .orderBy(runs.taskId, desc(runs.startedAt));
-  return new Map(last.flatMap(({ taskId, quietSince }) => (taskId === null || quietSince === null ? [] : [[taskId, quietSince]])));
+/** The panel the list's row found running on its Task (`activePanel`). */
+function activePanelOf(row: {
+  readonly activePanelId: string | null;
+  readonly activePanelTrigger: TaskActivePanelDto["trigger"] | null;
+  readonly activePanelRuntime: string | null;
+  readonly activePanelStartedAt: Date | null;
+}): TaskActivePanelDto | null {
+  const { activePanelId: id, activePanelTrigger: trigger, activePanelRuntime: runtime, activePanelStartedAt: startedAt } = row;
+  if (id === null || trigger === null || runtime === null || startedAt === null) return null;
+  return { id, trigger, runtime, started_at: startedAt.toISOString() };
 }
 
+/** What waits longest in each Task's workroom for an agent that got no Run there in the last pass. */
 async function queuedWakesOf(
   db: DbPool,
   taskRows: readonly { readonly id: string; readonly workroomConversationId: string }[],

@@ -245,9 +245,7 @@ export function Chain({
                 )}
                 {row.sources.length > 3 && <span className={NOTE}>+{row.sources.length - 3}</span>}
               </span>
-              <span aria-hidden="true" className="text-ink-400">
-                →
-              </span>
+              <Icon name="right" className="size-3.5 text-ink-400" />
               <span className="inline-flex items-center gap-1 font-medium">
                 {row.run.runtime !== null && <RuntimeIcon runtime={row.run.runtime} />}
                 {row.run.agent_handle}

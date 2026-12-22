@@ -34,6 +34,7 @@ import { appendTaskLink, docLinkFor, docSourceOf, homeFromDoc, labelsFromDoc } f
 import { outcomeToInherit } from "./inheritOutcome.ts";
 import { getTask } from "./taskView.ts";
 import type { TaskChange } from "./updateTask.ts";
+import { isThreadDeletedMark } from "../conversations/threadDeletedMark.ts";
 
 /**
  * Creates a Task and its workroom.
@@ -130,7 +131,13 @@ export async function createTask(tx: DbTx, creator: Actor, body: CreateTaskBody)
   // whoever makes it too until commit), then conversations, all of them in one call.
   if (dependsOn.length > 0) await lockDependencyGraph(tx);
   const reportTo = origin === undefined ? undefined : await findOrigin(tx, origin.messageId);
-  await lockConversationsInOrder(tx, [workroom.id, ...(reportTo?.lockIds ?? []), ...(link === undefined ? [] : [link.doc.conversationId])]);
+  await lockConversationsInOrder(tx, [
+    workroom.id,
+    ...(origin?.lockIds ?? []),
+    ...(reportTo?.lockIds ?? []),
+    ...(link === undefined ? [] : [link.doc.conversationId]),
+  ]);
+  if (origin !== undefined && body.from_message !== undefined) await refuseDeletedOrigin(tx, origin.messageId, body.from_message);
   if (homeId !== null) {
     // Share-lock the Home row so archiving it concurrently serializes with creating a Task there: archiving that
     // came first is seen here and undoes the whole creation.
@@ -216,17 +223,44 @@ async function originOf(
   tx: DbTx,
   actorId: string,
   from: { readonly target: string; readonly seq: number },
-): Promise<{ readonly messageId: string; readonly senderId: string; readonly homeId: string | null; readonly direct: boolean }> {
+): Promise<{
+  readonly messageId: string;
+  readonly senderId: string;
+  readonly homeId: string | null;
+  readonly direct: boolean;
+  /** The message's conversation, and the one it is under when it is a thread: locked before the Task is made. */
+  readonly lockIds: readonly string[];
+}> {
   const conversation = await findConversation(tx, actorId, parseTarget(from.target));
   if (conversation === undefined) throw new ConversationNotFoundError(from.target);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(from.target);
   const [origin] = await tx
-    .select({ id: messages.id, senderId: messages.senderId })
+    .select({ id: messages.id, senderId: messages.senderId, metadata: messages.metadata })
     .from(messages)
     .where(and(eq(messages.conversationId, conversation.id), eq(messages.convSeq, from.seq)));
   if (origin === undefined) throw new InvalidRequestError(`${from.target} has no message ${from.seq}.`);
+  if (isThreadDeletedMark(origin.metadata)) throw new ConversationNotFoundError(`${from.target}:${from.seq}`, originDeletedText(from));
   // A message in the workroom of a Task, or the conversation of a Doc, without a Home: the new Task has none either.
   const homeless = (conversation.kind === "task" || conversation.kind === "doc") && conversation.rootId === conversation.id;
   const [rootRow] = await tx.select({ kind: conversations.kind }).from(conversations).where(eq(conversations.id, conversation.rootId));
-  return { messageId: origin.id, senderId: origin.senderId, homeId: homeless ? null : conversation.rootId, direct: rootRow?.kind === "dm" };
+  return {
+    messageId: origin.id,
+    senderId: origin.senderId,
+    homeId: homeless ? null : conversation.rootId,
+    direct: rootRow?.kind === "dm",
+    lockIds: [conversation.id, conversation.rootId],
+  };
+}
+
+const originDeletedText = (from: { readonly target: string; readonly seq: number }): string =>
+  `Message ${from.seq} of ${from.target} was deleted with its thread, so no Task can come from it. Make the Task without --from-msg, or from another message.`;
+
+/**
+ * Refuses to make a Task from a message the owner deleted, with its thread, after it was read (conversations/
+ * threadDelete.ts): read again under the lock of its conversation, which the deletion holds until it commits. Without
+ * this, a message gone meanwhile would fail the Task's foreign key, and the mark left in its place would be missed.
+ */
+async function refuseDeletedOrigin(tx: DbTx, messageId: string, from: { readonly target: string; readonly seq: number }): Promise<void> {
+  const [still] = await tx.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, messageId));
+  if (still === undefined || isThreadDeletedMark(still.metadata)) throw new ConversationNotFoundError(`${from.target}:${from.seq}`, originDeletedText(from));
 }

@@ -491,7 +491,7 @@ describe("authorization at the operation", () => {
       await expect(carryOut(tx, {
         kind: "create_agent", handle: fresh("nope"), model: null, effort: null, runtime: "claude",
         runner: { id: workspace.runnerId, name: "local" }, channels: [],
-      }, { approvedBy: caller, askedBy: peer.handle, eventId: randomUUID(), decisionId: randomUUID(), pausesRunners: false, now: new Date() })).rejects.toThrow(ForbiddenError);
+      }, { approvedBy: caller, askedBy: peer.handle, eventId: randomUUID(), pausesRunners: false, now: new Date() })).rejects.toThrow(ForbiddenError);
       await expect(prepareAction(tx, { ...peer, kind: "agent", role: "member" }, {
         kind: "create_agent", handle: fresh("nope"), runtime: "claude",
       })).rejects.toThrow(ForbiddenError);

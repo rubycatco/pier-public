@@ -3,7 +3,7 @@
  * its page, and the server version summary.
  */
 
-import type { TaskMergedPrDto, TaskStatus, TasksResponse } from "@pier/shared/protocol";
+import type { TaskDto, TaskMergedPrDto, TaskStatus, TasksResponse } from "@pier/shared/protocol";
 
 export type MergedPrChipTone = "neutral" | "sea";
 
@@ -58,6 +58,16 @@ export function mergedPrRelease(prs: readonly TaskMergedPrDto[]) {
     allUnlisted: prs.length > 0 && unlistedCount === prs.length,
     unlistedCount,
   };
+}
+
+/** A merged PR from an untracked repository tells us nothing about the current build. */
+export function releaseLabel(task: TaskDto | undefined): string | undefined {
+  if (task?.status !== "done" || !task.merged_prs?.length) return undefined;
+  const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(task.merged_prs);
+  if (allOnServer) return "Live";
+  if (allUnlisted) return "Not live yet";
+  if (unlistedCount > 0) return `${unlistedCount} ${unlistedCount === 1 ? "PR" : "PRs"} not live yet`;
+  return undefined;
 }
 
 /**

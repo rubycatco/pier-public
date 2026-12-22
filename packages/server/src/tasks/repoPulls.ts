@@ -27,7 +27,7 @@ import { alias } from "drizzle-orm/pg-core";
 import { REPO_PULLS_MAX_REPOS, type RepoPullsFrame } from "@pier/shared/protocol";
 
 import { humanOwnerRows } from "../auth/permissions.ts";
-import { ensureThreadForMessage } from "../conversations/access.ts";
+import { threadOfKnownMessage } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversations, messages, tasks, type ChannelRepo } from "../db/schema.ts";
@@ -251,7 +251,7 @@ export async function writeChannelPulls(
       const root = await appendMessage(tx, event(channelId, senderId, rootContent(repo, day), { [REPO_DAY_KEY]: { repo, day } }));
       written.add(channelId);
       // Followed by nobody: the server's root would otherwise have the owner follow it.
-      const thread = await ensureThreadForMessage(tx, channelId, { id: root.id, senderId }, { deferFollow: true });
+      const thread = await threadOfKnownMessage(tx, channelId, { id: root.id, senderId }, { deferFollow: true });
       // Nobody else knows of it before this commits.
       await lockConversationsInOrder(tx, [thread.id]);
       threads.set(day, { rootId: root.id, threadId: thread.id });

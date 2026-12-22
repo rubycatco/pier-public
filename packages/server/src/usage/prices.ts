@@ -128,13 +128,29 @@ const V2026_12_12: PriceList = {
   }),
 };
 
+/**
+ * `2026-12-12` with Claude Opus 5.6 and Claude Sonnet 5.6, released on 2026-12-21 and read from
+ * https://platform.claude.com/docs/en/about-claude/pricing that day. They cost what Claude Opus 5.5 and Claude Sonnet
+ * 5.5 do, cache reads at 0.05 times the input rate included; the page's other Claude rows had not changed.
+ */
+const V2026_12_21: PriceList = {
+  source: `${V2026_12_12.source} https://platform.claude.com/docs/en/about-claude/pricing (2026-12-21)`,
+  boundsUnsplitInput: true,
+  models: Object.freeze({
+    ...V2026_12_12.models,
+    "claude-opus-5-6": price(4, 5, 0.2, 20),
+    "claude-sonnet-5-6": price(2, 2.5, 0.1, 10),
+  }),
+};
+
 export const PRICE_LISTS: Readonly<Record<string, PriceList>> = Object.freeze({
   "2026-12-07": V2026_12_07,
   "2026-12-12": V2026_12_12,
+  "2026-12-21": V2026_12_21,
 });
 
 /** What a Run created now is stamped with. */
-export const CURRENT_PRICE_VERSION = "2026-12-12";
+export const CURRENT_PRICE_VERSION = "2026-12-21";
 
 /**
  * A provider's prefix that a runtime puts before a model it lists, each only before that provider's own models, so

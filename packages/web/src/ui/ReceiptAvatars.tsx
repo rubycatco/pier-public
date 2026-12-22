@@ -15,7 +15,7 @@ import {
   thinkingInThread,
   type ReceiptAvatar,
 } from "../messages/receipts.ts";
-import { Avatar, formatTime } from "./bits.tsx";
+import { Icon, Avatar, formatTime } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
@@ -171,9 +171,7 @@ const BADGE =
 function ReadBadge() {
   return (
     <span aria-hidden="true" className={`${BADGE} bg-emerald-600 text-white dark:bg-emerald-500 dark:text-ink-950`}>
-      <svg viewBox="0 0 8 8" className="size-[7px]" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
-        <path d="M1.4 4.2 3.2 6 6.6 2.2" />
-      </svg>
+      <Icon name="checkTiny" className="size-[7px]" />
     </span>
   );
 }
@@ -182,7 +180,7 @@ function ReadBadge() {
 function ThinkingBadge() {
   return (
     <span aria-hidden="true" data-receipt-spinner="" className={`${BADGE} bg-white dark:bg-ink-900`}>
-      <span className="size-[9px] rounded-full border-[1.5px] border-working/25 border-t-working border-r-working motion-safe:animate-spin" />
+      <Icon name="spinner" className="size-[9px] text-working motion-safe:animate-spin" />
     </span>
   );
 }

@@ -164,11 +164,12 @@ export async function getAgentMcp(db: DbPool, actor: Actor, handle: string, runL
       conversationKind: conversations.kind,
       conversationName: conversations.name,
       conversationTarget: targetFor(actor.id),
-      conversationVisible: sql<boolean>`${visibleTo(actor.id)}`,
+      conversationVisible: sql<boolean>`coalesce(${visibleTo(actor.id)}, false)`,
     })
     .from(runs)
-    .innerJoin(conversations, eq(conversations.id, runs.targetConversationId))
-    .innerJoin(root, isRootOfConversation)
+    // Left: a Run of a deleted thread has no conversation, and is counted as one in a conversation not seen (T-1493).
+    .leftJoin(conversations, eq(conversations.id, runs.targetConversationId))
+    .leftJoin(root, isRootOfConversation)
     .innerJoin(runners, eq(runners.id, runs.runnerId))
     .where(where)
     .orderBy(desc(runs.startedAt), desc(runs.id))
@@ -178,9 +179,10 @@ export async function getAgentMcp(db: DbPool, actor: Actor, handle: string, runL
     runnerId: run.runnerId,
     runnerName: run.runnerName,
     runtime: run.runtime,
-    conversation: run.conversationVisible
-      ? { id: run.conversationId, kind: run.conversationKind, name: run.conversationName, target: run.conversationTarget }
-      : null,
+    conversation:
+      run.conversationVisible && run.conversationId !== null && run.conversationKind !== null
+        ? { id: run.conversationId, kind: run.conversationKind, name: run.conversationName, target: run.conversationTarget }
+        : null,
   }));
   const total = counted?.total ?? 0;
   const answers = await askMachines(read, runLogs, Date.now() + DEADLINE_MS);

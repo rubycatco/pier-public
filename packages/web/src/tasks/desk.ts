@@ -120,7 +120,7 @@ export function phoneStep({ card, ball }: DeskRow): {
   const { kind, next, waitingOn } = ball;
   switch (kind) {
     case "working":
-      return next === "Running command" || next === "Working on it" ? { workingDots: true } : { caption: next };
+      return next === "Working on it" ? { workingDots: true } : { caption: next };
     case "agent":
     case "person":
       return card.task.status === "waiting" ? { showNext: true, waitingForReply: true } : { caption: "To act" };

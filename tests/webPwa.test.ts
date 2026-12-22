@@ -320,7 +320,7 @@ describeWeb("iOS Home Screen PWA shell, touch UX, and draft resilience in WebKit
       await threadComposer.fill("draft in the other tab");
 
       await endAllSignInsIn(3 * 24 * 60 * 60 * 1_000 - 60_000);
-      // Back in view, the page asks again when its sign-in ends (at most every 5 seconds).
+      // Back in view, the page's own refresh asks again when its sign-in ends (at most once a second).
       const notice = page.getByRole("status").filter({ hasText: "Your sign-in on this device ends in 3 days. Notifications here stop then." });
       await expect.poll(async () => {
         await page.evaluate(`document.dispatchEvent(new Event("visibilitychange", { bubbles: true }))`);

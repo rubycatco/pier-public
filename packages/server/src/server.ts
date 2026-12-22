@@ -4,7 +4,6 @@
  * as a process; tests and the smoke check run it in theirs.
  */
 
-import type { McpConnections } from "./mcp/connections.ts";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 
@@ -69,8 +68,6 @@ export interface ServerOptions {
   readonly twoFactorKeyPath?: string | undefined;
   readonly attachmentsRoot?: string | undefined;
   readonly attachmentStore?: FileStore | undefined;
-  /** The remote MCP servers this server calls for agents. Without it there is none. */
-  readonly mcp?: McpConnections | undefined;
   /** Bundled release metadata and changelog; defaults to `release/manifest.json` when present. */
   readonly release?: RuntimeRelease | undefined;
   /** How often daemons are asked how the Tasks' pull requests stand (T-209). Default `PR_WATCH_INTERVAL_MS`. */
@@ -288,7 +285,6 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     onTraced: tracesChanged,
     runActivity,
     waitingWakes,
-    mcp: options.mcp,
     ...(options.orchestrator === undefined ? {} : { config: options.orchestrator }),
   });
   const panels = createPanels({
@@ -371,6 +367,11 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     onInboxChanged: (actorId) => browsers.inboxChanged(actorId),
     onLaterChanged: (actorId) => { browsers.inboxChanged(actorId); browsers.tasksChanged(); },
     onChannelRenamed: (conversationId) => browsers.channelRenamed(conversationId),
+    onThreadDeleted: (deleted) => {
+      browsers.threadDeleted(deleted);
+      // What woke agents there is gone with it; the orchestrator's next pass reads what is left.
+      orchestrator.taskChanged();
+    },
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
     onRunEnded: (run) => orchestrator.runEnded(run),
     onRunsChanged: () => browsers.runsChanged(),
@@ -396,7 +397,6 @@ export function createPierApp(options: Omit<ServerOptions, "port">, primary?: Pr
     twoFactorKey: options.twoFactorKey ?? (options.twoFactorKeyPath === undefined ? undefined : twoFactorKeyFile(options.twoFactorKeyPath)),
     attachmentsRoot: options.attachmentsRoot,
     attachmentStore: options.attachmentStore,
-    mcp: options.mcp,
     runnerPackage: options.runnerPackage,
     emailSender: options.emailSender,
     githubWebhook: { keys: githubWebhookKeys({ envSecret: options.githubWebhookSecret, store: databaseWebhookSecretStore(options.db) }), ring: () => prWatch.soon() },

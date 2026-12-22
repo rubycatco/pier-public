@@ -59,7 +59,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
   const [shown, setShown] = useState<{ readonly queue: typeof queue; readonly items: readonly ThreadsPageItem[] }>({ queue: [], items: [] });
   if (shown.queue !== queue) setShown({ queue, items: threadsForVisit(shown.items, queue) });
   const everyThread = useMemo(() => allThreadsPage(history.data?.pages), [history.data]);
-  const items = all ? everyThread : shown.items;
+  const candidates = all ? everyThread : shown.items;
   // What is unread, in either view.
   const summary = describeThreadsPage(shown.items);
   const source = all ? history : inbox;
@@ -109,10 +109,17 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
       watch.current = null;
     };
   }, []);
+  const [started, setStarted] = useState<{ readonly opening: string | undefined }>();
+  // The rows ask for the messages their threads are under only once the thread being read has its own: it goes to
+  // the server first, however long the list.
+  const reading = selected ?? started?.opening;
+  const [letGo, setLetGo] = useState(false);
+  const { roots, asking } = useThreadRoots(candidates, near, !letGo, reading, channelIds);
+  // A row read on this visit survives disappearing from the unread inbox. A deleted row must not.
+  const items = useMemo(() => candidates.filter((item) => !roots.get(item.target)?.thread_deleted), [candidates, roots]);
   const targets = useMemo(() => items.map((item) => item.target), [items]);
 
   // On a wide screen the first thread opens once when the page does. The workspace chooses the layout.
-  const [started, setStarted] = useState<{ readonly opening: string | undefined }>();
   useEffect(() => {
     if (started !== undefined || !loaded) return;
     const first = items[0]?.target;
@@ -122,11 +129,6 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
     const link = rows.current.get(opening ?? "");
     if (link !== undefined) step(link.getAttribute("href")!);
   }, [started, wide, loaded, items, open, step]);
-  // The rows ask for the messages their threads are under only once the thread being read has its own: it goes to
-  // the server first, however long the list.
-  const reading = selected ?? started?.opening;
-  const [letGo, setLetGo] = useState(false);
-  const { roots, asking } = useThreadRoots(items, near, !letGo, reading, channelIds);
   // Let go once the rows near the view are known too, so their Tasks are asked for once, with all of theirs.
   if (!letGo && started !== undefined && (near.size > 0 || targets.length === 0) && (reading === undefined || !targets.includes(reading) || roots.has(reading))) {
     setLetGo(true);
@@ -222,6 +224,7 @@ export function Threads({ all = false }: { readonly all?: boolean | undefined })
                   row={row}
                   root={root}
                   tasks={tasksOfThread(root?.id, row.entry.task_reports, tasks)}
+                  tasksFresh={tasks.fresh}
                   selected={row.target === selected}
                   onRegister={register}
                   onReportSeen={onReportSeen}

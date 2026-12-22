@@ -7,7 +7,6 @@
  * reader has read to.
  */
 
-import { parseArgs } from "node:util";
 
 import {
   REFS_PATH,
@@ -20,6 +19,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { UsageError, type Client } from "./api.ts";
+import { parseArgs } from "./arguments.ts";
 
 /** How long the server keeps the records: wakeTraces.ts TRACE_RETENTION_MS. */
 const KEPT = "Records are kept for 7 days";

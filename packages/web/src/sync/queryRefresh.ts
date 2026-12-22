@@ -20,8 +20,9 @@
  * when all that asked for it meanwhile had that one cause, and `followup` when they had several or one not known.
  */
 
-import { QueryCache, type Query, type QueryClient, type QueryFilters } from "@tanstack/react-query";
+import { QueryCache, QueryClient, type Query, type QueryFilters } from "@tanstack/react-query";
 import type { FetchCause, FirstFetchCause } from "@pier/shared/protocol";
+import { ApiError } from "../api/client.ts";
 import { currentFetchCause, withFetchCause } from "../api/fetchCause.ts";
 
 export interface QueryRefresher {
@@ -73,7 +74,8 @@ interface Asked {
 
 /**
  * The query cache of the page: the query library's own refetches, when the browser comes back online and when the
- * page comes into view, say so on the wire (T-1351).
+ * page comes into view, say so on the wire (T-1351). Since T-1460 these are only a query that asks for them itself
+ * and a fetch that waited for the network.
  */
 export class CausedQueryCache extends QueryCache {
   override onFocus(): void {
@@ -84,6 +86,28 @@ export class CausedQueryCache extends QueryCache {
     withFetchCause("reconnect", () => super.onOnline());
   }
 }
+
+/** What the server refused will be refused again; anything else is worth two more tries. */
+const retryUnlessRefused = (failures: number, error: unknown): boolean =>
+  failures < 2 && !(error instanceof ApiError && error.status >= 400 && error.status < 500);
+
+/**
+ * How the page's queries behave unless one says otherwise. Not fetched again by the query library when the page
+ * comes into view or the browser back online (T-1460): the page's own refresh does that, once the socket has
+ * answered (`resume`) or once `/api/me` has confirmed who is signed in (`verified`). With both, each list was
+ * fetched twice, and the first time before that check. A query that must be read whenever the page comes into
+ * view asks for it (`refetchOnWindowFocus: "always"`).
+ */
+export const PAGE_QUERY_DEFAULTS = {
+  retry: retryUnlessRefused,
+  staleTime: 5_000,
+  refetchOnWindowFocus: false,
+  refetchOnReconnect: false,
+} as const;
+
+/** The query client of a signed-in page. */
+export const createPageQueryClient = (): QueryClient =>
+  new QueryClient({ queryCache: new CausedQueryCache(), defaultOptions: { queries: PAGE_QUERY_DEFAULTS } });
 
 export function createQueryRefresher(queries: QueryClient, options: QueryRefresherOptions = {}): QueryRefresher {
   const cache = queries.getQueryCache();
@@ -173,8 +197,22 @@ export function queryRefresherOf(queries: QueryClient): QueryRefresher {
 /** Exact so a change of a background process's links does not fetch every agent's Run history. */
 export const LIVE_RUNS = { queryKey: ["runs"], exact: true } as const;
 
+/** Every query but the open conversations' timelines, which catch up by their own reads (`catchUpOpenTimelines`). */
+export const ALL_BUT_TIMELINES: QueryFilters = { predicate: (query) => query.queryKey[0] !== "timeline" };
+
 /** A query and all the more specific queries with the same prefix. */
 export const queryPrefix = (...queryKey: string[]): QueryFilters => ({ queryKey });
+
+/** A DM's id arrives with its first preview. During that fetch we do not know yet which one changed. */
+export const mobilePreviewQuery = (id: string): QueryFilters => ({
+  queryKey: ["mobile-preview"],
+  predicate: ({ queryKey: [, target], state }) => {
+    if (target === id) return true;
+    if (typeof target !== "string" || !target.startsWith("@")) return false;
+    const preview = state.data as { id: string } | undefined;
+    return preview === undefined || preview.id === id;
+  },
+});
 
 /** A profile change affects rosters, archived agents, detail cards and the usage table. */
 export function refreshActorQueries(refresher: QueryRefresher): Promise<void> {

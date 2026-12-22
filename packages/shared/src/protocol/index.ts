@@ -38,7 +38,6 @@ export * from "./docs.ts";
 export * from "./later.ts";
 export * from "./links.ts";
 export * from "./manage.ts";
-export * from "./mcp.ts";
 export * from "./mentions.ts";
 export * from "./obligations.ts";
 export * from "./outcome.ts";

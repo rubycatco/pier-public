@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { UsageError, type Client } from "./api.ts";
-import { taskCommand } from "./task.ts";
+import { TASK_HELP, taskCommand } from "./task.ts";
 
 const fail = (): never => {
   throw new Error("not used");
@@ -99,5 +99,30 @@ describe("a Task made from a Doc (T-897)", () => {
     await expect(taskCommand(context, ["create", "x", "--quote", "then ship."])).rejects.toThrow(UsageError);
     await expect(taskCommand(context, ["create", "x", "--from-doc", "D-7", "--from-msg", "general:3"])).rejects.toThrow(UsageError);
     await expect(taskCommand(context, ["create", "x", "--from-doc", "plan"])).rejects.toThrow(UsageError);
+  });
+});
+
+describe("the option names agents guess for a Task (T-1498)", () => {
+  it("gives the Task to --assignee as to --assign, when it is made and when it is changed", async () => {
+    const { sent, context } = creating({});
+    const client: Client = { ...context.client, patch: context.client.post };
+    for (const option of ["--assign", "--assignee"]) {
+      await taskCommand(context, ["create", "Fix it", option, "@ada"]);
+      await taskCommand({ ...context, client }, ["update", "T-9", option, "@ada"]);
+    }
+    expect(sent).toEqual([{ title: "Fix it", assignee: "@ada" }, { assignee: "@ada" }, { title: "Fix it", assignee: "@ada" }, { assignee: "@ada" }]);
+    expect(() => taskCommand(context, ["update", "T-9", "--assignee", "@ada", "--unassign"])).toThrow(UsageError);
+  });
+
+  it("asks for at most --limit Tasks", async () => {
+    const { context } = creating({});
+    const read: string[] = [];
+    const get = <T>(path: string): Promise<T> => {
+      read.push(path);
+      return Promise.resolve({ tasks: [], truncated: false } as T);
+    };
+    await taskCommand({ ...context, client: { ...context.client, get } }, ["list", "--status", "all", "--limit", "6"]);
+    expect(read).toEqual(["/api/tasks?status=all&limit=6"]);
+    expect(TASK_HELP).toContain("--limit <n>");
   });
 });

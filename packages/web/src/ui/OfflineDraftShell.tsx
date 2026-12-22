@@ -9,7 +9,7 @@ import { isCoarsePointer } from "../pwa/viewport.ts";
 import { hashForTarget, navigateHash, targetFromHash } from "../routes.ts";
 import { loadSessionKey, SESSION_KEY, type SessionActorHint } from "../session.ts";
 import { clearPersistedTaskFormDrafts } from "../tasks/taskFormDrafts.ts";
-import { Avatar, FIELD, HEADER, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
+import { Icon, Avatar, FIELD, HEADER, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark } from "./bits.tsx";
 
 type Actor = MeResponse["actor"];
 
@@ -195,7 +195,7 @@ export function OfflineDraftShell({
             {draft.files.map((file) => (
               <li key={file.id} className="flex shrink-0 items-center gap-2 rounded-md border border-ink-300 px-2 py-1 dark:border-ink-700">
                 {file.name}
-                <button type="button" className={QUIET_BUTTON} aria-label={`Remove ${file.name}`} onClick={() => drafts.removeFile(selectedTarget, file.id)}>×</button>
+                <button type="button" className={QUIET_BUTTON} aria-label={`Remove ${file.name}`} onClick={() => drafts.removeFile(selectedTarget, file.id)}><Icon name="close" className="size-3.5" /></button>
               </li>
             ))}
           </ul>

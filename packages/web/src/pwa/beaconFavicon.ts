@@ -6,8 +6,9 @@ export const STATIC_FAVICON_HREF = "/favicon.svg";
 
 /** The first dot in the Morse letter P (.--.) is the beacon. The path draws the other three symbols. */
 export const SMALL_CALLSIGN = {
-  path: "M10 2H24V4Q24 10 18 10H10ZM14 14V22H0V20Q0 14 6 14ZM16 18a4 4 0 1 0 8 0a4 4 0 1 0 -8 0Z",
-  beaconY: 6,
+  tile: "M3 0H13V1H15V3H16V13H15V15H13V16H3V15H1V13H0V3H1V1H3Z",
+  path: "M7 3H14V5H13V6H12V7H7ZM4 9H9V13H2V11H3V10H4ZM11 9H13V10H14V12H13V13H11V12H10V10H11Z",
+  dot: "M3 3H5V4H6V6H5V7H3V6H2V4H3Z",
 };
 
 export type BeaconFaviconState = "quiet" | "working" | "attention";
@@ -45,13 +46,16 @@ export function deriveBeaconFaviconState(input: BeaconFaviconInput): BeaconFavic
   return "quiet";
 }
 
-/** Only the first dot changes size and color. A ring signals that the viewer needs to act. */
+/** Keep the signal visible at 16px. Attention adds a one-pixel ring around the center dot. */
+const BEACON_PATHS: Record<BeaconFaviconState, string> = {
+  quiet: "M3 4H5V6H3Z",
+  working: SMALL_CALLSIGN.dot,
+  attention: "M2 2H5V3H6V6H5V7H2V6H1V3H2ZM2 3H5V6H2ZM3 4H4V5H3Z",
+};
+
 export function buildBeaconFaviconSvg(state: BeaconFaviconState): string {
-  const { path, beaconY } = SMALL_CALLSIGN;
-  const color = BEACON_FAVICON_COLORS[state];
-  const radius = state === "quiet" ? 2.8 : state === "working" ? 4 : 2.4;
-  const ring = state === "attention" ? `<circle cx="4" cy="${beaconY}" r="4.22" fill="none" stroke="${color}" stroke-width="1.46"/>` : "";
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${TILE_FILL}"/><g transform="translate(4 4)"><path d="${path}" fill="#ffece3"/>${ring}<circle cx="4" cy="${beaconY}" r="${radius}" fill="${color}"/></g></svg>`;
+  const { tile, path } = SMALL_CALLSIGN;
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16" shape-rendering="crispEdges"><path fill="${TILE_FILL}" d="${tile}"/><path fill="#ffece3" d="${path}"/><path fill-rule="evenodd" fill="${BEACON_FAVICON_COLORS[state]}" d="${BEACON_PATHS[state]}"/></svg>`;
 }
 
 /** Encodes the dynamic beacon SVG as a CSP-safe `data:image/svg+xml` URL. */

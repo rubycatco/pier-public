@@ -5,7 +5,7 @@ import { BACKGROUND_OUTPUT_LIMITS, type BackgroundOutputResponse, type Conversat
 
 import { ApiError } from "../api/client.ts";
 import { backgroundStrip, isRunning, standingOf, type BackgroundTone } from "../runs/backgroundStrip.ts";
-import { formatTime, QUIET_BUTTON } from "./bits.tsx";
+import { Icon, formatTime, QUIET_BUTTON } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, usePageVisible, useRuns, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
@@ -87,9 +87,7 @@ export function BackgroundStrip({ conversationId }: { readonly conversationId: s
         onClick={() => setExpanded((now) => !now)}
         className="flex w-full min-w-0 items-center gap-2 px-4 py-1.5 text-left text-xs text-ink-600 transition-colors hover:bg-ink-100/70 dark:text-ink-300 dark:hover:bg-ink-800/60"
       >
-        <span aria-hidden="true" className="shrink-0 text-[10px] text-ink-400">
-          {expanded ? "▾" : "▸"}
-        </span>
+        <Icon name={expanded ? "chevronDown" : "next"} className="size-2.5 text-ink-400" />
         {expanded ? (
           <span className="min-w-0 flex-1 truncate font-medium text-ink-800 dark:text-ink-100">Background processes</span>
         ) : (

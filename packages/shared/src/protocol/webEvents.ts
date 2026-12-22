@@ -56,6 +56,18 @@ export interface ChannelRenamedEvent {
 }
 
 /**
+ * The owner deleted a thread under a message of `conversation_id`, a conversation this actor may see (T-1493): the
+ * thread `thread_id` is gone, and the message at `root_seq` is now an event without its text. A page that shows either
+ * reads them again; one that missed this, as while it was offline, reads what it shows again on `ready`.
+ */
+export interface ThreadDeletedEvent {
+  readonly type: "thread:deleted";
+  readonly conversation_id: string;
+  readonly thread_id: string;
+  readonly root_seq: number;
+}
+
+/**
  * Someone a message was meant for received or read it: the receipts of the conversation's messages changed,
  * not the messages. `GET /api/conversations/:target/receipts` has them.
  */
@@ -127,6 +139,7 @@ export type WebServerFrame =
   | ConversationUpdatedEvent
   | ReceiptsUpdatedEvent
   | ChannelRenamedEvent
+  | ThreadDeletedEvent
   | RunStatusEvent
   | TaskUpdatedEvent
   | DocUpdatedEvent

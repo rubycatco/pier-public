@@ -11,14 +11,15 @@ import type { DocDto } from "@pier/shared/protocol";
 import { openFrom } from "../backTo.ts";
 import { hashForBoard, isPlainLeftClick } from "../routes.ts";
 import { doneLabel, workStatus, type WorkBall, type WorkRow } from "../tasks/byWork.ts";
-import { REF } from "./bits.tsx";
+import type { IconName } from "./icons.ts";
+import { Icon, REF } from "./bits.tsx";
 import { useSession } from "./session.ts";
 
-const BALL: Readonly<Record<WorkBall, { readonly mark: string; readonly words: string; readonly tone: string }>> = {
-  running: { mark: "●", words: "At work", tone: "text-working dark:text-purple-300" },
-  waiting: { mark: "◐", words: "Waiting", tone: "text-sky-800 dark:text-sky-300" },
-  nobody: { mark: "○", words: "Nobody on it", tone: "text-amber-800 dark:text-amber-300" },
-  unknown: { mark: "○", words: "Not known here yet", tone: "text-ink-500 dark:text-ink-400" },
+const BALL: Readonly<Record<WorkBall, { readonly mark: IconName; readonly words: string; readonly tone: string }>> = {
+  running: { mark: "dot", words: "At work", tone: "text-working dark:text-purple-300" },
+  waiting: { mark: "working", words: "Waiting", tone: "text-sky-800 dark:text-sky-300" },
+  nobody: { mark: "todo", words: "Nobody on it", tone: "text-amber-800 dark:text-amber-300" },
+  unknown: { mark: "todo", words: "Not known here yet", tone: "text-ink-500 dark:text-ink-400" },
 };
 
 /** Phrases a row shows before the rest is counted; all of them are in its tooltip. */
@@ -78,9 +79,7 @@ export function WorkHeading({
         }}
         className="flex min-w-0 gap-2.5 rounded-md px-1 py-1 transition-colors outline-none hover:bg-ink-100 focus-visible:ring-2 focus-visible:ring-signal-500 dark:hover:bg-ink-800/60"
       >
-        <span aria-hidden="true" className={`w-4 shrink-0 text-center text-[15px] leading-5 ${ball.tone}`}>
-          {ball.mark}
-        </span>
+        <Icon name={ball.mark} className={`h-5 w-4 p-0.5 ${ball.tone}`} />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-baseline gap-2">
             <span className={REF}>{row.doc}</span>

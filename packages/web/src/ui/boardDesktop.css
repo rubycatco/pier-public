@@ -10,7 +10,7 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: .375rem;
-  padding: .625rem .1875rem;
+  padding: .625rem .5rem;
   overflow-wrap: anywhere;
 
   .board-request-title { font-size: .875rem; line-height: 1.35; }
@@ -51,7 +51,7 @@
     align-items: center;
     grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
     column-gap: 1.125rem;
-    padding-inline: .1875rem;
+    padding-inline: .5rem;
   }
   .board-request-head > span[aria-hidden] { display: block; }
   .board-request {

@@ -221,7 +221,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   // one after the other. Where a Run works never changes, so it is read before the Run is held.
   const [where] = await tx.select({ conversationId: runs.targetConversationId }).from(runs).where(eq(runs.id, agent.run.id));
   const [task] =
-    where === undefined
+    where?.conversationId == null
       ? []
       : await tx
           .select({ number: tasks.taskNumber, status: tasks.status })

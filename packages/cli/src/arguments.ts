@@ -1,8 +1,44 @@
-/** What several commands take alike: conversations named in their arguments, and no more arguments than they use. */
+/** What several commands take alike: options and their values, conversations named in arguments, and no more arguments than they use. */
+
+import { parseArgs as parseNodeArgs, type ParseArgsConfig } from "node:util";
 
 import { DOC_REF_PATTERN, parseRef, TASK_REF_PATTERN, UUID_PATTERN } from "@pier/shared/protocol";
 
 import { UsageError } from "./api.ts";
+
+/** An argument written as an option is: `--new`, `--new=text`, `-f`, or the `--` that ends them. A list item is not. */
+const READS_AS_OPTION = /^(?:--|--?[A-Za-z][\w-]*(?:=[^]*)?)$/;
+
+/**
+ * Node's `parseArgs`, which refuses `--old "- item"` because the value starts with a dash, as each item of a Markdown
+ * list does (T-1498). Here such a value is taken as it is, unless it reads as an option: then the value may have been
+ * left out, and Node's error says so and how to give that text all the same (`--old=--new`).
+ */
+export const parseArgs: typeof parseNodeArgs = (config) =>
+  parseNodeArgs(config?.args === undefined ? config : { ...config, args: withDashedValues(config.args, config.options ?? {}) });
+
+/** The arguments with each value that starts with a dash joined to its option, `--old=- item`, the form Node takes. */
+function withDashedValues(args: readonly string[], options: NonNullable<ParseArgsConfig["options"]>): string[] {
+  const optionOf = new Map<string, string>(
+    Object.entries(options).flatMap(([name, { type, short }]) =>
+      type !== "string" ? [] : [[`--${name}`, name] as const, ...(short === undefined ? [] : [[`-${short}`, name] as const])],
+    ),
+  );
+  const joined: string[] = [];
+  for (let at = 0; at < args.length; at += 1) {
+    const argument = args[at] ?? "";
+    if (argument === "--") return [...joined, ...args.slice(at)];
+    const name = optionOf.get(argument);
+    const value = args[at + 1];
+    if (name !== undefined && value !== undefined && value.length > 1 && value.startsWith("-") && !READS_AS_OPTION.test(value)) {
+      joined.push(`--${name}=${value}`);
+      at += 1;
+    } else {
+      joined.push(argument);
+    }
+  }
+  return joined;
+}
 
 /**
  * A conversation as the server names it: `#general`, `#general:12`, `@handle`, `@handle:12`,

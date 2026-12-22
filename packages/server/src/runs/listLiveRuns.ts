@@ -9,6 +9,7 @@ import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
 import { listLivePanelRuns } from "../panels/panelView.ts";
 import { listLimits } from "./credentialLimits.ts";
+import { lastSaidIn, toLastSaid } from "./lastSaid.ts";
 import { isLive } from "./liveRun.ts";
 import type { RunActivityReader } from "./runActivity.ts";
 import { sideQuestionAvailability } from "./sideQuestions.ts";
@@ -60,6 +61,7 @@ export async function listLiveRuns(
       conversationName: conversations.name,
       conversationTarget: targetFor(actor.id),
       conversationVisible: sql<boolean>`${visibleTo(actor.id)}`,
+      lastSaid: lastSaidIn(db),
     })
     .from(runs)
     .innerJoin(actors, eq(actors.id, runs.agentId))
@@ -107,6 +109,7 @@ export async function listLiveRuns(
           }),
           activity: current?.summary ?? null,
           last_activity_at: current?.lastActivityAt ?? null,
+          last_said: row.conversationVisible ? toLastSaid(row.lastSaid) : null,
         },
       ];
     }),

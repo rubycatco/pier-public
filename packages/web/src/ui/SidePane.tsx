@@ -7,6 +7,7 @@ import {
   useSyncExternalStore,
   type CSSProperties,
   type ReactNode,
+  type Ref,
 } from "react";
 
 import {
@@ -43,14 +44,14 @@ export function PanePageLink({ href, label }: { readonly href: string; readonly 
 export interface SidePaneProps {
   readonly ariaLabel: string;
   readonly title: string;
+  /** On a wide screen `subtitle` already names the pane, and the title is only read aloud. */
+  readonly titleQuiet?: boolean;
   /** Shown after the title in the header, such as a link to the parent channel or a message number. */
   readonly subtitle?: ReactNode;
   /** Shown on the right before the maximize and close buttons. */
   readonly headerExtra?: ReactNode;
-  /**
-   * What a phone's header has no room for, in a "More" menu before the close button. A pane passes it only on a
-   * phone (`useCompactViewport`), and shows the same things in `subtitle` or `headerExtra` on wider screens (T-853).
-   */
+  /** Secondary actions, including those that only move into More on a phone. */
+  readonly moreTrigger?: Ref<HTMLButtonElement> | undefined;
   readonly more?: readonly MenuAction[] | undefined;
   /** For narrow screens when closing the pane navigates to a fragment URL (such as a thread returning to its channel). */
   readonly backHref?: string | undefined;
@@ -72,9 +73,11 @@ const PHONE_TAP = "relative max-sm:after:absolute max-sm:after:-inset-2";
 export function SidePane({
   ariaLabel,
   title,
+  titleQuiet = false,
   subtitle,
   headerExtra,
   more,
+  moreTrigger,
   backHref,
   backLabel,
   maximized,
@@ -160,11 +163,11 @@ export function SidePane({
             <Icon name="back" />
           </button>
         )}
-        <h2 className={`min-w-0 truncate ${PAGE_TITLE}`}>{title}</h2>
+        <h2 className={`min-w-0 truncate ${PAGE_TITLE} ${titleQuiet ? "lg:sr-only" : ""}`}>{title}</h2>
         {subtitle}
         <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:gap-4">
           {headerExtra}
-          {more !== undefined && <MoreMenu label={`More for ${title}`} actions={more} align="end" triggerClassName={PHONE_TAP} />}
+          {more !== undefined && <MoreMenu triggerRef={moreTrigger} label={`More for ${title}`} actions={more} align="end" triggerClassName={PHONE_TAP} />}
           {!maximized && (
             <button
               type="button"

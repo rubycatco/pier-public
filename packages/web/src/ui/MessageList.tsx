@@ -12,7 +12,7 @@ import {
   type RefObject,
 } from "react";
 
-import type { ActorDto, ConversationDto, InboxEntry, MessageDto, ReceiptDto, TaskDto } from "@pier/shared/protocol";
+import type { ActorDto, ConversationDto, InboxEntry, MessageDto, ReceiptDto, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { fingerTriggerTitle } from "../agents/fingerCard.ts";
 import { isUnauthenticatedError } from "../api/client.ts";
@@ -20,8 +20,6 @@ import { isUnauthenticatedError } from "../api/client.ts";
 import {
   buildTimelineItems,
   formatHourMinute,
-  MAX_VISIBLE_ORIGIN_TASKS,
-  originTaskChips,
   parseJoinEvent,
   visibleOriginTasks,
   type ActivityEntry,
@@ -108,15 +106,17 @@ import {
 } from "./session.ts";
 import { keepLongRepliesPainted } from "./longReplyPaint.ts";
 import { ImageSizesContext } from "./Attachments.tsx";
+import { UnsentDraft } from "./Composer.tsx";
 import { CollapsibleMessageBody, MessageTime } from "./MessageBody.tsx";
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { canceledReminder } from "../messages/followUps.ts";
 import { CanceledReminder, FollowUpRow, showsFollowUp } from "./FollowUpRow.tsx";
-import { ActivitySummary, flashRow, ReleaseRow, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import { ActivitySummary, flashRow, JumpDown, ReleaseRow, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
 import { ReceiptAvatars, useUnwokenMessage } from "./ReceiptAvatars.tsx";
 import { ReplyBar, type ThreadSummary } from "./ReplyBar.tsx";
+import { ShortTaskLines } from "./ShortTaskLines.tsx";
 import { TaskLink, TaskSidebarContext } from "./TaskLink.tsx";
 import { answerButtonLabel, questionsAsked } from "../tasks/questionCard.ts";
 import { offeredOptions } from "../tasks/waitingOptions.ts";
@@ -134,6 +134,8 @@ function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): b
 
 /** Threads under the messages of a channel: reply counts, unread signals, active Runs, and how to open one. */
 export interface ThreadControls {
+  /** An open channel or DM may also have drafts saved under its name by the offline page. */
+  readonly draftParent?: string | undefined;
   counts(message: MessageDto): ThreadReplyCounts;
   inbox?(seq: number): InboxEntry | undefined;
   working?(seq: number): ThreadWorkingSummary | undefined;
@@ -255,57 +257,6 @@ export function MessageMoreMenu({
       triggerClassName={triggerClassName}
       actions={actions}
     />
-  );
-}
-
-const QUIET_LINK = "inline-flex min-w-0 max-w-full items-center gap-1 rounded py-px text-[11px] font-medium no-underline hover:underline";
-
-/** Live status badges for the Tasks spawned from a message, folding past 3 into `+N`. */
-export function OriginTaskChips({
-  tasks,
-  myHandle,
-}: {
-  readonly tasks: readonly TaskDto[];
-  readonly myHandle: string;
-}) {
-  const chips = useMemo(() => originTaskChips(tasks, myHandle), [tasks, myHandle]);
-  const [showAll, setShowAll] = useState(false);
-  if (chips.length === 0) return null;
-  const shown = showAll ? chips : chips.slice(0, MAX_VISIBLE_ORIGIN_TASKS);
-  const hidden = chips.length - MAX_VISIBLE_ORIGIN_TASKS;
-
-  return (
-    <>
-      {shown.map((chip) => (
-        <TaskLink
-          key={chip.ref}
-          taskRef={chip.ref}
-          data-origin-task={chip.ref}
-          title={chip.promptHeadline !== undefined ? `${chip.ref}: ${chip.promptHeadline}` : `${chip.ref}: ${chip.title}`}
-          className={chip.tone === "neutral"
-            ? `${QUIET_LINK} text-ink-600 dark:text-ink-300`
-            : `${CHIP} max-w-full min-w-0 gap-1 no-underline ${TONE[chip.tone]}`}
-        >
-          {chip.waitingOnMe && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-amber-500" />}
-          {chip.tone === "sea" && <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-sky-500" />}
-          <span className="shrink-0 font-mono font-semibold tabular-nums">{chip.ref}</span>
-          <span aria-hidden="true" className="shrink-0 opacity-50">
-            ·
-          </span>
-          <span className="truncate">{chip.statusText}</span>
-        </TaskLink>
-      ))}
-      {hidden > 0 && (
-        <button
-          type="button"
-          aria-expanded={showAll}
-          onClick={() => setShowAll((now) => !now)}
-          className={`${CHIP} cursor-pointer ${TONE.neutral} hover:bg-ink-100 dark:hover:bg-ink-800`}
-        >
-          {showAll ? "Show less" : `+${hidden}`}
-        </button>
-      )}
-    </>
   );
 }
 
@@ -477,7 +428,7 @@ function EventRow({
               <span className="mt-1.5 size-1 rounded-full bg-ink-300 dark:bg-ink-600" />
             )}
           </span>
-          <p className="min-w-0 flex-1 break-words whitespace-pre-line">
+          <div className="min-w-0 flex-1 break-words whitespace-pre-line">
             {/* What the server recorded on its own is its own line, not the actor it is stored under. */}
             <span className={serverLine ? "sr-only" : "font-medium text-ink-500 dark:text-ink-400"}>
               {message.by_server === true ? "Pier server" : <Who handle={message.sender_handle} />}
@@ -509,8 +460,13 @@ function EventRow({
               </>
             )}{" "}
             · <MessageTime at={message.created_at} />
-            {threads && <EventThreadLink message={message} threads={threads} />}
-          </p>
+            {message.thread_deleted ? (
+              <>
+                <UnsentDraft draftKey={`${message.conversation_id}:${message.conv_seq}`} deleted />
+                {threads?.draftParent && <UnsentDraft draftKey={`${threads.draftParent}:${message.conv_seq}`} legacy deleted />}
+              </>
+            ) : threads && <EventThreadLink message={message} threads={threads} />}
+          </div>
         </>
       )}
       {(!coarsePointer || touchSelected) && menu}
@@ -782,7 +738,7 @@ function ActivityGroupRows({
   const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, false, reveal);
   return (
     <>
-      <li ref={anchor} data-conv-seq={expanded ? undefined : entries[0]?.message.conv_seq} className="px-3 py-0.5 sm:px-4">
+      <li ref={anchor} data-conv-seq={expanded ? undefined : entries[0]?.message.conv_seq} className="flex gap-2.5 px-3 py-0.5 sm:gap-3 sm:px-4">
         <ActivitySummary
           entries={entries}
           summary={summary}
@@ -791,6 +747,8 @@ function ActivityGroupRows({
           expanded={expanded}
           toggle={toggle}
         />
+        {/* As wide as the menu of the rows around it, so their times line up. */}
+        {!coarsePointer && <span aria-hidden="true" className="w-6 shrink-0" />}
       </li>
       {expanded && entries.map((entry) => (
         <ActivityRow
@@ -821,6 +779,7 @@ interface ChatRowProps {
   readonly isLatestOwnReceiptMessage: boolean;
   readonly unwokenMessageId: string | undefined;
   readonly originTasks: readonly TaskDto[] | undefined;
+  readonly tasksFresh: boolean;
   readonly tasksByRef: ReadonlyMap<string, TaskDto>;
   readonly threads?: ThreadControls | undefined;
   /** Optional fragment link for copying a link to the enclosing thread when inside `Thread.tsx`. */
@@ -846,6 +805,7 @@ function ChatRow({
   isLatestOwnReceiptMessage,
   unwokenMessageId,
   originTasks,
+  tasksFresh,
   tasksByRef,
   threads,
   enclosingThreadHash,
@@ -959,6 +919,17 @@ function ChatRow({
     </MemberFingerPopover>
   );
 
+  /** The row under the text and the reply bar. `reports` are the Task reports that bar shows. */
+  const otherChips = (reports?: readonly TaskReportDto[]) => hasOtherChips && (
+    <div className={`${hasPersistentChips && !hasPersistentThreadLink ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden`}>
+      {threads !== undefined && threadWorking !== undefined && (
+        <ThreadWorkingIndicator working={threadWorking} threads={threads} />
+      )}
+      {hasOriginTasks && <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} reports={reports} />}
+      {!phoneChannel && receipts}
+    </div>
+  );
+
   return (
     <li
       ref={rowRef}
@@ -1051,39 +1022,30 @@ function ChatRow({
             No agent was woken. Mention one with @.
           </p>
         )}
-        {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined && (
-          <div className={phoneChannel ? "mt-2 flex" : "mt-1.5 flex"}>
-            <ReplyBar
-              seq={message.conv_seq}
-              href={threadHref}
-              presentation={threadPresentation}
-              summary={threadSummary}
-              tasks={tasksByRef}
-              inbox={threads.inbox?.(message.conv_seq)}
-              actors={actors}
-              open={threadOpen}
-              after={coarsePointer && continued ? (
-                <MessageMoreMenu
-                  message={message}
-                  selected={receiptsOpen}
-                  onReceipts={rowOnReceipts}
-                  copyText={text}
-                  copyLink={copyLink}
-                  variant="touchBar"
-                />
-              ) : undefined}
-            />
-          </div>
-        )}
-        {hasOtherChips && (
-          <div className={`${hasPersistentThreadLink ? "mt-1" : hasPersistentChips ? "mt-1.5" : "mt-1"} flex flex-wrap items-center gap-x-3 gap-y-1 empty:hidden`}>
-            {threads !== undefined && threadWorking !== undefined && (
-              <ThreadWorkingIndicator working={threadWorking} threads={threads} />
-            )}
-            {hasOriginTasks && <OriginTaskChips tasks={originTasks} myHandle={me.handle} />}
-            {!phoneChannel && receipts}
-          </div>
-        )}
+        {hasPersistentThreadLink && threads !== undefined && threadHref !== undefined && threadPresentation !== undefined ? (
+          <ReplyBar
+            className={phoneChannel ? "mt-2" : "mt-1.5"}
+            seq={message.conv_seq}
+            href={threadHref}
+            presentation={threadPresentation}
+            summary={threadSummary}
+            tasks={tasksByRef}
+            inbox={threads.inbox?.(message.conv_seq)}
+            actors={actors}
+            open={threadOpen}
+            after={coarsePointer && continued ? (
+              <MessageMoreMenu
+                message={message}
+                selected={receiptsOpen}
+                onReceipts={rowOnReceipts}
+                copyText={text}
+                copyLink={copyLink}
+                variant="touchBar"
+              />
+            ) : undefined}
+            below={otherChips}
+          />
+        ) : otherChips()}
         {showTouchActionRow && (
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             {isStarterThread && threadPresentation !== undefined && threads !== undefined && (
@@ -1270,6 +1232,7 @@ function measureRenderedRows(listElement: HTMLOListElement | null): RowBox[] {
 }
 
 export interface LocateMessageRequest {
+  readonly deletedRoot?: MessageDto | undefined;
   readonly seq: number;
   readonly nonce: number;
 }
@@ -1331,10 +1294,9 @@ export function MessageList({
   const coarsePointer = useCoarsePointer();
   const kind = timeline.conversation?.kind;
   const compact = useCompactViewport();
-  // A touch thread renders its replies in paint groups whichever way the phone is turned, so turning it never
-  // remounts a reply's blocks; only a narrow one asks WebKit for layers (T-1211).
-  const touchThread = coarsePointer && kind === "thread";
-  const phoneThread = compact && touchThread;
+  // Keep paint groups on touch screens in both orientations so turning the phone never remounts
+  // a message's blocks. Only narrow screens need the layer hints (T-1211, T-1488).
+  const paintLongMessages = compact && coarsePointer;
   const phoneChannel = compact && (kind === "channel" || kind === "private");
   const [touchActiveSeq, setTouchActiveSeq] = useState<number | undefined>();
   const toggleTouchActiveSeq = useCallback((seq: number): void => {
@@ -1370,9 +1332,9 @@ export function MessageList({
   const newLine = useRef<HTMLLIElement>(null);
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
-    if (!phoneThread || box.current === null || list.current === null) return;
+    if (!paintLongMessages || box.current === null || list.current === null) return;
     return keepLongRepliesPainted(box.current, list.current);
-  }, [phoneThread]);
+  }, [paintLongMessages]);
   const handledLocateNonceRef = useRef<number | undefined>(undefined);
   const [locatedSeq, setLocatedSeq] = useState<number | undefined>(undefined);
   const locateTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1425,7 +1387,7 @@ export function MessageList({
   const visible = usePageVisible() && !covered;
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
-  const { tasksByOrigin, tasksByRef } = useTimelineTasks(timeline.messages);
+  const { tasksByOrigin, tasksByRef, tasksFresh } = useTimelineTasks(timeline.messages);
   const items = useMemo(
     () =>
       buildTimelineItems(timeline.messages, {
@@ -1442,6 +1404,8 @@ export function MessageList({
   const livePreferredSeq = threads?.open;
 
   const first = firstSeq(timeline);
+  const detached = locateRequest?.deletedRoot;
+  const detachedRef = useRef<HTMLOListElement>(null);
   const last = lastSeq(timeline);
   const lastMessage = timeline.messages.at(-1);
   const lastIsMine = lastMessage?.sender_id === myId && lastMessage.by_server !== true;
@@ -1614,7 +1578,8 @@ export function MessageList({
     const scroller = box.current;
     if (scroller === null || !isShown(scroller)) return;
     const seq = locateRequest.seq;
-    const row = list.current?.querySelector<HTMLElement>(`li[data-conv-seq="${seq}"], li[data-reply-seq="${seq}"], li[data-folded-seqs~="${seq}"]`);
+    const rows = seq < first ? detachedRef : list;
+    const row = rows.current?.querySelector<HTMLElement>(`li[data-conv-seq="${seq}"], li[data-reply-seq="${seq}"], li[data-folded-seqs~="${seq}"]`);
     if (row === null || row === undefined) return;
     handledLocateNonceRef.current = locateRequest.nonce;
 
@@ -1634,7 +1599,7 @@ export function MessageList({
     locateTimerRef.current = setTimeout(() => {
       setLocatedSeq((current) => (current === locateRequest.seq ? undefined : current));
     }, 1_800);
-  }, [locateRequest, shown, items, place, syncStayAtEnd, captureAnchor]);
+  }, [locateRequest, first, shown, items, place, syncStayAtEnd, captureAnchor]);
 
   // Later messages were added below: follow them if the end was in view, or the user wrote a new chat message.
   useLayoutEffect(() => {
@@ -1783,6 +1748,20 @@ export function MessageList({
         <div ref={box} onScroll={onScroll} data-message-scroller className={`relative h-full overflow-y-auto overscroll-contain pb-2 ${fullWidth ? "chat-stream" : ""}`}>
           {top}
           {head}
+          {/* A very old deleted root sits above Load earlier until its own page arrives. Keep the loaded range contiguous. */}
+          {detached && detached.conversation_id === timeline.conversation?.id && detached.conv_seq < first && (
+            <ol ref={detachedRef} className={fullWidth ? undefined : "mx-auto max-w-5xl"}>
+              <EventRow
+                entry={{ kind: "event", message: detached }}
+                threads={threads}
+                inThread={false}
+                onUserBodyResize={onUserBodyResize}
+                coarsePointer={coarsePointer}
+                touchSelected={touchActiveSeq === detached.conv_seq}
+                onTouchSelect={toggleTouchActiveSeq}
+              />
+            </ol>
+          )}
           {timeline.hasEarlier ? (
             <div
               ref={preambleRef}
@@ -1804,7 +1783,7 @@ export function MessageList({
           ) : null}
           <ImageSizesContext value={timeline.image_sizes}>
           <LiveRequestsContext value={liveRequestStates}>
-          <PaintGroupsContext value={touchThread}>
+          <PaintGroupsContext value={coarsePointer}>
           <ol ref={list} className={fullWidth ? undefined : "mx-auto max-w-5xl"} aria-label={`Messages in ${title}`}>
             {items.flatMap((item, index) => {
               const itemSeq =
@@ -1828,6 +1807,7 @@ export function MessageList({
                     isLatestOwnReceiptMessage={item.message.id === latestReceiptMsgId}
                     unwokenMessageId={unwokenMessageId}
                     originTasks={visibleOriginTasks(tasksByOrigin.get(item.message.id), items[index + 1])}
+                    tasksFresh={tasksFresh}
                     tasksByRef={tasksByRef}
                     threads={threads}
                     enclosingThreadHash={enclosingThreadHash}
@@ -1909,7 +1889,8 @@ export function MessageList({
                 : "bg-white text-ink-700 ring-ink-300 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-600"
             }`}
           >
-            {last > seenSeq ? "New messages ↓" : "Jump to the newest ↓"}
+            {last > seenSeq ? "New messages" : "Jump to the newest"}
+            <span className="ml-1"><JumpDown /></span>
           </button>
         )}
       </div>

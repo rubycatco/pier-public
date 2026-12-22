@@ -45,23 +45,11 @@ export interface OpenSessionOptions {
   /** `T-42` when the session serves a Task. */
   readonly taskRef?: string;
   /**
-   * MCP servers reached over HTTP that this session is given, on a new session and a continued one alike (T-602).
-   * A runtime that cannot take one with a header for a single session is given none, and says so in the daemon's log.
-   */
-  readonly mcpServers?: readonly McpServerEntry[];
-  /**
    * The Run's directory, where its runtime is started in a sandbox of its own that lets its processes signal only
    * each other and change no main checkout of a repository with a Task worktree under `pierHome`
    * (runtime/signalSandbox.ts). Given only where that is possible: on macOS.
    */
   readonly signalSandbox?: { readonly directory: string; readonly pierHome: string };
-}
-
-/** One MCP server a session is given: its name there, where it is, and the headers each request to it carries. */
-export interface McpServerEntry {
-  readonly name: string;
-  readonly url: string;
-  readonly headers: Readonly<Record<string, string>>;
 }
 
 /** What a session's root agent is doing right now in an open turn, and when the runtime last reported in it. */

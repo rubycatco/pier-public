@@ -4,7 +4,6 @@
  */
 
 import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
-import type { McpConnectionName } from "./mcp.ts";
 import type { TaskActivePanelDto } from "./panels.ts";
 import type { NotWoken } from "./wakes.ts";
 
@@ -167,10 +166,9 @@ export interface TaskWaitingQuestion {
 
 /**
  * What an admin agent may ask an owner to approve, for the server to do once approved (docs/DESIGN.md §4.5, item 6):
- * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause. One kind is not an
- * admin agent's: `grant_mcp`, which the agent that has the Task asks from the Task's own Run, for itself (`mcp.ts`).
+ * make an agent; change an agent's model, effort or runner; pause a runner, or lift its pause.
  */
-export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner", "grant_mcp"] as const;
+export const TASK_WAITING_ACTION_KINDS = ["create_agent", "update_agent", "pause_runner", "resume_runner"] as const;
 export type TaskWaitingActionKind = (typeof TASK_WAITING_ACTION_KINDS)[number];
 
 /**
@@ -203,14 +201,7 @@ export type TaskWaitingActionRequest =
       /** Renames the agent; its old handle still names it. */ readonly new_handle?: string | undefined;
     }
   | { readonly kind: "pause_runner"; readonly runner: string; readonly reason?: string | undefined }
-  | { readonly kind: "resume_runner"; readonly runner: string }
-  | {
-      /** Let the asking agent call these tools of a connection: in this Task, or with `for_agent` wherever it works. */
-      readonly kind: "grant_mcp";
-      readonly connection: McpConnectionName;
-      readonly tools: readonly string[];
-      readonly for_agent?: boolean | undefined;
-    };
+  | { readonly kind: "resume_runner"; readonly runner: string };
 
 /** What approving the request a Task waits for has the server do, when it does anything: its note says it in full. */
 export interface TaskWaitingActionDto {

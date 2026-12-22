@@ -13,7 +13,7 @@ export function ThreadMark({ mark, open }: { readonly mark: ThreadUnreadMark | u
     : open ? "text-signal-200" : "text-signal-600 dark:text-signal-400";
   return (
     <span role="img" aria-label={label} title={label} data-thread-mark={mark.mentioned ? "mentioned" : "unread"} className={`relative inline-flex shrink-0 ${tone}`}>
-      <Icon name="thread" className="size-3.5" />
+      <Icon name="thread" monochrome className="size-3.5" />
       <span aria-hidden="true" className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-current" />
     </span>
   );

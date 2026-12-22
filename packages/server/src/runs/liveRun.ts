@@ -5,6 +5,7 @@ import { ACTIVE_RUN_STATUSES, type ActiveRunStatus, type ActorKind, type RunStat
 import type { DbTx } from "../db/client.ts";
 import { runs } from "../db/schema.ts";
 import { RunFencedError } from "../errors.ts";
+import { withActiveTarget } from "./activeTarget.ts";
 
 /** A live Run has a runtime process; an `idle` one is waiting for its next delivery. */
 export function isLive(status: RunStatus): status is ActiveRunStatus {
@@ -27,7 +28,7 @@ export async function holdRunLive(
     .where(eq(runs.id, runId))
     .for("share");
   if (run === undefined || !isLive(run.status)) throw new RunFencedError(runId);
-  return run;
+  return withActiveTarget(run);
 }
 
 /**

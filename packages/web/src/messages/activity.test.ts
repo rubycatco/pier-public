@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { MessageDto, TaskDto } from "@pier/shared/protocol";
+import { MAX_ORIGIN_MESSAGES_QUERIED, type MessageDto, type TaskDto } from "@pier/shared/protocol";
 
 import {
   buildTimelineItems,
@@ -10,9 +10,7 @@ import {
   groupedRemovals,
   groupedTaskUpdates,
   originMessageBatches,
-  originTaskChips,
   parseJoinEvent,
-  releaseLabel,
   timelineTaskRefBatches,
   visibleOriginTasks,
   type TimelineItem,
@@ -72,88 +70,6 @@ function makeMessage(
   };
 }
 
-describe("originTaskChips", () => {
-  it("puts Tasks waiting on the signed-in user first in amber, ahead of open and closed Tasks, and clears amber after approval", () => {
-    const done = makeTask({ ref: "T-38", status: "done" });
-    const working = makeTask({ ref: "T-39", status: "in_progress" });
-    const askingAgent = makeTask({
-      ref: "T-40",
-      status: "waiting",
-      waiting_on: "answer",
-      waiting_for: "tibo",
-      waiting_for_kind: "agent",
-    });
-    const waitingMe = makeTask({
-      ref: "T-41",
-      status: "waiting",
-      waiting_on: "approval",
-      waiting_for: "marlow",
-      waiting_for_kind: "human",
-    });
-
-    const chips = originTaskChips([done, working, askingAgent, waitingMe], "marlow");
-    expect(chips.map((chip) => [chip.ref, chip.statusText, chip.tone, chip.waitingOnMe])).toEqual([
-      ["T-41", "Waiting on you", "amber", true],
-      ["T-39", "In progress", "sea", false],
-      ["T-40", "Asking @tibo", "sea", false],
-      ["T-38", "Done ✓", "neutral", false],
-    ]);
-
-    // After approval, the Task returns to in_progress without a new projection: amber is withdrawn immediately.
-    const approved = makeTask({ ref: "T-41", status: "in_progress" });
-    expect(originTaskChips([approved], "marlow")).toEqual([
-      {
-        ref: "T-41",
-        title: "Task T-41",
-        statusText: "In progress",
-        tone: "sea",
-        waitingOnMe: false,
-      },
-    ]);
-
-    // When waiting_by is populated from the waiting event's author, the origin chip names who is asking.
-    const askedByScout = makeTask({
-      ref: "T-48",
-      status: "waiting",
-      waiting_on: "answer",
-      waiting_for: "marlow",
-      waiting_for_kind: "human",
-      waiting_by: "scout",
-      waiting_note: "要我合并 PR #81 吗？",
-    });
-    expect(originTaskChips([askedByScout], "marlow")).toEqual([
-      {
-        ref: "T-48",
-        title: "Task T-48",
-        statusText: "@scout asks you",
-        tone: "amber",
-        waitingOnMe: true,
-        promptHeadline: "要我合并 PR #81 吗？",
-      },
-    ]);
-  });
-});
-
-const done = (prs: TaskDto["merged_prs"]) => makeTask({ ref: "T-41", status: "done", merged_prs: prs });
-
-describe("release labels", () => {
-  const merged = { repo: "org/app", number: 1, merge_commit: "abcdef", url: "https://example.com/1" };
-  const live = { ...merged, deployed: true };
-  const absent = { ...merged, number: 2, deployed: false };
-  it("only calls the whole Task live when the build lists every recorded PR", () => {
-    expect(releaseLabel(undefined)).toBeUndefined();
-    expect(releaseLabel(done([]))).toBeUndefined();
-    expect(releaseLabel(done([merged]))).toBeUndefined();
-    expect(releaseLabel(done([live, merged]))).toBeUndefined();
-    expect(releaseLabel(done([live]))).toBe("Live");
-    expect(releaseLabel(done([absent]))).toBe("Not live yet");
-    expect(releaseLabel(done([absent, live]))).toBe("1 PR not live yet");
-    expect(releaseLabel(done([absent, merged]))).toBe("1 PR not live yet");
-    expect(releaseLabel({ ...done([live]), status: "todo" })).toBeUndefined();
-    expect(originTaskChips([done([live])], "marlow")[0]?.statusText).toBe("Done · Live");
-  });
-});
-
 const seqs = (items: ReturnType<typeof buildTimelineItems>) => items.map((item) => (item.kind === "activity" ? item.entry.message.conv_seq : item.kind));
 
 describe("buildTimelineItems", () => {
@@ -176,7 +92,7 @@ describe("buildTimelineItems", () => {
   });
 
   it("only omits a duplicate chip when the adjacent result gives the reader the same direct link", () => {
-    const tasks = [done([]), makeTask({ ref: "T-20", status: "waiting" })];
+    const tasks = [makeTask({ ref: "T-41", status: "done", merged_prs: [] }), makeTask({ ref: "T-20", status: "waiting" })];
     const options = { newFrom: undefined, myHandle: "marlow", tasksByRef: new Map() };
     const result = makeMessage(1, "projection", "T-41 is done: Receipts");
     const [row] = buildTimelineItems([result], options);
@@ -437,6 +353,16 @@ describe("buildTimelineItems", () => {
       { bucket: 1, ids: ["uuid-51"] },
     ]);
     expect(timelineTaskRefBatches(messages)).toEqual([["T-3", "T-12"]]);
+  });
+
+  it("buckets origin message ids by as many as the server takes at once unless told otherwise", () => {
+    const messages = Array.from({ length: 101 }, (_, index) => makeMessage(index + 1, "chat", "x", { id: `uuid-${index + 1}` }));
+    const batches = originMessageBatches(messages);
+    expect(MAX_ORIGIN_MESSAGES_QUERIED).toBe(100);
+    expect(batches.map(({ bucket, ids }) => [bucket, ids.length, ids[0], ids.at(-1)])).toEqual([
+      [0, 100, "uuid-1", "uuid-100"],
+      [1, 1, "uuid-101", "uuid-101"],
+    ]);
   });
 
   it("fills release titles from the timeline's Tasks and looks up every Task a release names", () => {

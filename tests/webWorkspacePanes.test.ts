@@ -90,6 +90,8 @@ describeWeb("Workspace detail panels", () => {
       await main.click();
       await main.fill("Channel draft.");
       expect(await layout()).toBe("docked");
+      // Beside the channel its header is one row (T-1496).
+      expect((await panel.locator("header").first().boundingBox())!.height).toBeLessThan(50);
       await resize(1279);
       await expect.poll(layout).toBe("floating");
       await resize(1280);

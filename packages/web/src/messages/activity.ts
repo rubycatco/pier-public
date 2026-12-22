@@ -1,7 +1,6 @@
 /**
- * Pure presentation logic for Task status chips under origin messages and
- * compact, grouped activity rows (`projection` and `event` messages) inside a
- * conversation timeline.
+ * Pure presentation logic for compact, grouped activity rows (`projection` and `event` messages) inside a
+ * conversation timeline, and which Tasks to ask for beside its messages.
  */
 
 import {
@@ -12,9 +11,8 @@ import {
   type TaskDto,
 } from "@pier/shared/protocol";
 
-import { asksAnAgent, statusLabel } from "../tasks/board.ts";
-import { mergedPrRelease } from "../tasks/mergedPrs.ts";
-import { splitWaitingPrompt } from "../tasks/waitingPrompt.ts";
+import { statusLabel } from "../tasks/board.ts";
+import { releaseLabel } from "../tasks/mergedPrs.ts";
 import {
   formatDayDivider,
   formatHourMinute,
@@ -29,21 +27,6 @@ import { parseTaskWait, type TaskWait } from "./taskWait.ts";
 
 /** Messages of one sender this close together are shown under one name. */
 export const SAME_BREATH_MS = 5 * 60_000;
-
-/** How many origin Task chips appear beside `ThreadLink` before folding into `+N`. */
-export const MAX_VISIBLE_ORIGIN_TASKS = 3;
-
-export type TaskChipTone = "amber" | "sea" | "neutral";
-
-export interface OriginTaskChip {
-  readonly ref: string;
-  readonly title: string;
-  readonly statusText: string;
-  readonly tone: TaskChipTone;
-  readonly waitingOnMe: boolean;
-  /** Primary one-line prompt when the Task waits on someone, for hover context. */
-  readonly promptHeadline?: string | undefined;
-}
 
 export interface ProjectionEntry {
   readonly kind: "projection";
@@ -136,98 +119,14 @@ export function visibleOriginTasks(tasks: readonly TaskDto[] | undefined, next: 
   return tasks.filter((task) => task.ref !== entry.parsed.ref || task.status !== entry.parsed.projectedStatus);
 }
 
-function originSortTier(task: TaskDto, myHandle: string): number {
-  if (waitsForMe(task, myHandle)) return 0;
-  return isClosedStatus(task.status) ? 2 : 1;
-}
-
-/**
- * Compact status chips for the Tasks that came from one origin message. Tasks
- * waiting on the signed-in person come first so `+N` folding never hides them.
- */
-export function originTaskChips(tasks: readonly TaskDto[], myHandle: string): OriginTaskChip[] {
-  const seen = new Set<string>();
-  const unique: TaskDto[] = [];
-  for (const task of tasks) {
-    const key = task.ref.toUpperCase();
-    if (seen.has(key)) continue;
-    seen.add(key);
-    unique.push(task);
-  }
-  const sorted = unique.toSorted((one, other) => {
-    const tier = originSortTier(one, myHandle) - originSortTier(other, myHandle);
-    if (tier !== 0) return tier;
-    return (taskNumberOf(one.ref) ?? 0) - (taskNumberOf(other.ref) ?? 0);
-  });
-
-  return sorted.map((task): OriginTaskChip => {
-    const mine = waitsForMe(task, myHandle);
-    if (mine) {
-      const promptHeadline = splitWaitingPrompt(task.waiting_note).headline?.split("\n")[0] ?? undefined;
-      const statusText =
-        task.waiting_by != null
-          ? task.waiting_on === "approval"
-            ? `@${task.waiting_by} asks approval`
-            : `@${task.waiting_by} asks you`
-          : "Waiting on you";
-      return {
-        ref: task.ref,
-        title: task.title,
-        statusText,
-        tone: "amber",
-        waitingOnMe: true,
-        ...(promptHeadline === undefined ? {} : { promptHeadline }),
-      };
-    }
-    if (asksAnAgent(task)) {
-      return {
-        ref: task.ref,
-        title: task.title,
-        statusText: `Asking @${task.waiting_for ?? "agent"}`,
-        tone: "sea",
-        waitingOnMe: false,
-      };
-    }
-    if (task.status === "waiting") {
-      return {
-        ref: task.ref,
-        title: task.title,
-        statusText: task.waiting_for !== null ? `Waiting on @${task.waiting_for}` : "Waiting",
-        tone: "neutral",
-        waitingOnMe: false,
-      };
-    }
-    if (task.status === "in_progress") {
-      return { ref: task.ref, title: task.title, statusText: "In progress", tone: "sea", waitingOnMe: false };
-    }
-    if (task.status === "done") {
-      const release = releaseLabel(task);
-      const statusText = release === undefined ? "Done ✓" : `Done · ${release}`;
-      return { ref: task.ref, title: task.title, statusText, tone: "neutral", waitingOnMe: false };
-    }
-    if (task.status === "canceled") {
-      return { ref: task.ref, title: task.title, statusText: "Canceled", tone: "neutral", waitingOnMe: false };
-    }
-    if (task.status === "backlog") {
-      return { ref: task.ref, title: task.title, statusText: "Backlog", tone: "neutral", waitingOnMe: false };
-    }
-    return {
-      ref: task.ref,
-      title: task.title,
-      statusText: task.blocked ? "Blocked" : "To do",
-      tone: "neutral",
-      waitingOnMe: false,
-    };
-  });
-}
-
 /**
  * Deterministic `conv_seq` buckets of chat message ids to query `GET /api/tasks?origin_message_id=...`.
  * Bucketing by `conv_seq` keeps earlier pages' query keys stable as new messages arrive or older pages load.
+ * As many as the server takes at once (T-1460): each bucket is a list fetched again on every change to a Task.
  */
 export function originMessageBatches(
   messages: readonly MessageDto[],
-  bucketSize = 50,
+  bucketSize = MAX_ORIGIN_MESSAGES_QUERIED,
 ): { readonly bucket: number; readonly ids: readonly string[] }[] {
   const size = Math.min(Math.max(1, bucketSize), MAX_ORIGIN_MESSAGES_QUERIED);
   const byBucket = new Map<number, string[]>();
@@ -296,16 +195,6 @@ function runFailure(content: string): EventEntry["failure"] {
   if (/^Run failed \d+ times in a row \([\s\S]*\)\. Pier has stopped retrying(?: the messages up to \[\d+\] here)?; a new message starts a new attempt\.$/.test(content)) {
     return "stopped";
   }
-  return undefined;
-}
-
-/** A merged PR from an untracked repository tells us nothing about the current build. */
-export function releaseLabel(task: TaskDto | undefined): string | undefined {
-  if (task?.status !== "done" || !task.merged_prs?.length) return undefined;
-  const { allOnServer, allUnlisted, unlistedCount } = mergedPrRelease(task.merged_prs);
-  if (allOnServer) return "Live";
-  if (allUnlisted) return "Not live yet";
-  if (unlistedCount > 0) return `${unlistedCount} ${unlistedCount === 1 ? "PR" : "PRs"} not live yet`;
   return undefined;
 }
 
@@ -776,6 +665,7 @@ export function buildTimelineItems(
     if (
       entry.failure !== undefined ||
       follow?.start !== undefined ||
+      message.thread_deleted ||
       parseJoinEvent(message.content) !== undefined ||
       message.by_server === true ||
       wait !== undefined ||

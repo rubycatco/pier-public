@@ -499,13 +499,16 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       {
         name: "Icon",
         from: "ui/bits.tsx",
-        use: "A Lucide icon by its name in ui/icons.ts, all shown here, as tall as the text unless sized. Decorative: the control around it says what it does.",
-        code: `<Icon name="task" />\n<Icon name="backlink" className="size-3.5" />`,
+        use: "Use a named pixel icon at 16px or 14px. The parent control provides its accessible name. Use monochrome when the icon carries a status color.",
+        code: `<Icon name="docs" />\n<Icon name="thread" monochrome className="size-3.5 text-red-600" />`,
         sample: (
           <span className="flex flex-wrap gap-2 text-ink-600 dark:text-ink-300">
             {(Object.keys(ICONS) as IconName[]).map((name) => (
               <span key={name} className="flex w-20 flex-col items-center gap-1">
-                <Icon name={name} />
+                <span className="flex items-center gap-1">
+                  <Icon name={name} />
+                  <Icon name={name} className="size-3.5" monochrome />
+                </span>
                 <code className="font-mono text-[10px]">{name}</code>
               </span>
             ))}

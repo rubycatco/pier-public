@@ -94,7 +94,7 @@ export async function getConversationPeers(db: DbPool, actor: Actor, target: str
   const kindOf = kind === null ? eq(conversations.id, conversation.id) : eq(conversations.kind, kind);
   const windowRuns = await db
     .select({
-      conversationId: runs.targetConversationId,
+      conversationId: conversations.id,
       sessionStart: runs.sessionStart,
       inputTokens: runs.inputTokens,
       inputNewTokens: runs.inputNewTokens,

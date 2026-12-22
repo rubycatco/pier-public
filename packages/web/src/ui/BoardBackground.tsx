@@ -1,9 +1,8 @@
-import { ChevronDown, SquareTerminal } from "lucide-react";
 import { useState } from "react";
 
 import { hashForTarget } from "../routes.ts";
 import type { BoardBackground, BoardProcess, RowBackground } from "../tasks/boardBackground.ts";
-import { LINK, LIST_PANEL } from "./bits.tsx";
+import { Icon, LINK, LIST_PANEL } from "./bits.tsx";
 import { TaskLink } from "./TaskLink.tsx";
 import { Who } from "./Who.tsx";
 
@@ -18,7 +17,7 @@ const FOCUS = "rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2
 export function ProcessHint({ row, taskRef }: { readonly row: RowBackground; readonly taskRef: string }) {
   return (
     <div data-board-process-hint className={`mt-0.5 flex min-w-0 items-center gap-1.5 text-xs leading-[18px] tabular-nums ${MUTED}`}>
-      <SquareTerminal aria-hidden="true" className="size-3.5 shrink-0" />
+      <Icon name="runs" className="size-3.5" />
       {row.shown.map(({ name, id, origin, standing }) => {
         const status = standing.tone === "failed" ? "Failed" : standing.tone === "quiet" ? "Offline" : standing.text;
         return (
@@ -91,8 +90,8 @@ export function BackgroundFold({ background }: { readonly background: BoardBackg
   return (
     <details data-board-background className={`group/bg min-w-0 ${MUTED}`} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary title="What agents started with pier bg. Ended ones stay listed for a day." className="flex cursor-pointer list-none flex-wrap items-center gap-x-1.5 rounded-md px-1 py-1 text-sm font-medium max-sm:px-0.5 max-sm:py-1.5 max-sm:text-xs tabular-nums select-none hover:text-ink-900 dark:hover:text-white [&::-webkit-details-marker]:hidden">
-        <ChevronDown aria-hidden="true" className="size-3.5 -rotate-90 transition-transform group-open/bg:rotate-0 max-sm:order-last max-sm:ml-auto" />
-        <SquareTerminal aria-hidden="true" className="size-3.5" />
+        <Icon name="chevronDown" className="size-3.5 -rotate-90 transition-transform group-open/bg:rotate-0 max-sm:order-last max-sm:ml-auto" />
+        <Icon name="runs" className="size-3.5" />
         <span>Background<span className="max-sm:hidden"> processes</span></span>
         {counts.map(([label, count, tone]) => <span key={label} className={`text-xs ${tone}`}>·&nbsp; {count} {label}</span>)}
       </summary>

@@ -22,11 +22,19 @@ import {
 } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
-import { ensureThreadForMessage, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
+import { ensureThreadForMessage, isRootOfConversation, isThreadDeleted, root, visibleTo } from "../conversations/access.ts";
+import { threadDeletedText } from "../conversations/threadDeletedMark.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { conversations, messages, obligations, panelRuns, panels, runs } from "../db/schema.ts";
-import { ConversationArchivedError, ForbiddenError, InvalidRequestError, RunnerUnavailableError, TaskConflictError } from "../errors.ts";
+import {
+  ConversationArchivedError,
+  ConversationNotFoundError,
+  ForbiddenError,
+  InvalidRequestError,
+  RunnerUnavailableError,
+  TaskConflictError,
+} from "../errors.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { selectConsultSlot, type ConsultRunnerEnvironment, type ConsultSlot } from "./consultRunners.ts";
 import { loadPanelDto } from "./panelView.ts";
@@ -171,7 +179,13 @@ export async function createConsult(
       if (before !== undefined) return before;
       // A Run in a channel itself records the consult beside its answer, in the thread of the message it answers.
       const topic = runsIn.id === runsIn.rootId ? await messageTurnAnswers(tx, actor.id, runId, runsIn.id) : undefined;
-      const place = topic === undefined ? runsIn : await channelOf(tx, actor, (await ensureThreadForMessage(tx, runsIn.id, topic)).id);
+      const topicThread = topic === undefined ? undefined : await ensureThreadForMessage(tx, runsIn.id, topic);
+      // The owner deleted the thread of the message the turn answers (conversations/threadDelete.ts): nothing goes there.
+      if (topicThread !== undefined && isThreadDeleted(topicThread)) {
+        const target = `#${runsIn.rootName ?? runsIn.rootId}`;
+        throw new ConversationNotFoundError(target, threadDeletedText(`the message this turn answers in ${target}`));
+      }
+      const place = topicThread === undefined ? runsIn : await channelOf(tx, actor, topicThread.id);
 
       // Take the conversations' locks as a message written there would, then read the advisors and archive state under them.
       // The channel's is among them wherever the consult goes, so the same key asked at once is found here by the later one.

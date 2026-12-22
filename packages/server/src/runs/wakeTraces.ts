@@ -64,8 +64,21 @@ export async function writeTraces(executor: DbPool | DbTx, entries: readonly Tra
   if (entries.length === 0) return 0;
   try {
     return await executor.transaction(async (tx) => {
+      // A thread the owner deleted takes its records with it (conversations/threadDelete.ts): what is about it, or
+      // came of a message that went with it, is left out here rather than fail the rest. What is kept is held (KEY
+      // SHARE, in id order) until written, so a deletion under way is waited for rather than met by the insert.
+      const named = [...new Set(entries.flatMap((entry) => (entry.conversationId == null ? [] : [entry.conversationId])))];
+      const there =
+        named.length === 0
+          ? new Set<string>()
+          : new Set(
+              (await tx.select({ id: conversations.id }).from(conversations).where(inArray(conversations.id, named)).orderBy(asc(conversations.id)).for("key share")).map(
+                (row) => row.id,
+              ),
+            );
       let written = 0;
       for (const entry of entries) {
+        if (entry.conversationId != null && !there.has(entry.conversationId)) continue;
         const [row] = await tx
           .insert(wakeTraces)
           .values({
@@ -85,9 +98,12 @@ export async function writeTraces(executor: DbPool | DbTx, entries: readonly Tra
         if (row === undefined) continue;
         written += 1;
         for (const sources of inChunks([...new Set(entry.sources ?? [])])) {
+          // Held until written: one a deletion holds is waited for, and left out once gone.
+          const kept = await tx.select({ id: messages.id }).from(messages).where(inArray(messages.id, sources)).orderBy(asc(messages.id)).for("key share");
+          if (kept.length === 0) continue;
           await tx
             .insert(wakeTraceSources)
-            .values(sources.map((messageId) => ({ traceId: row.id, messageId })))
+            .values(kept.map((message) => ({ traceId: row.id, messageId: message.id })))
             .onConflictDoNothing();
         }
       }

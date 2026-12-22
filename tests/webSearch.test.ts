@@ -1,12 +1,16 @@
 /**
  * End-to-end WebKit check of the search page (`#/search`, T-247): the sidebar's Search entry and `/` open it, typed
  * words land in the fragment, the Docs and the messages that hold every word are listed, each leads to its Doc or
- * its message, Back returns to the search, and a phone reaches it from the Channels list's filter.
+ * its message, Back returns to the search, and a phone reaches it from the Channels list's filter. A message with
+ * pictures shows them small, and neither a message nor a Doc shows its Markdown source (T-1521).
  */
 
 import { expect } from "vitest";
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
+
+/** A 1×1 PNG. */
+const PIXEL = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==", "base64");
 
 describeWeb("Search in WebKit", () => {
   it("finds messages and Docs, links to each, and keeps the search in the URL", async ({ web }) => {
@@ -88,6 +92,59 @@ describeWeb("Search in WebKit", () => {
     } finally {
       await wide.close();
       await phone.close();
+    }
+  }, 60_000);
+
+  it("shows a found message's pictures small and its text without Markdown", async ({ web }) => {
+    const { api, browser, server, signIn, workspace } = web;
+    const channel = `#${workspace.channelName}`;
+    const picture = async (name: string): Promise<string> => {
+      const response = await fetch(`${server.url}/api/attachments?${new URLSearchParams({ to: channel, name }).toString()}`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${workspace.owner.token}`, "content-type": "image/png" },
+        body: new Uint8Array(PIXEL),
+      });
+      expect(response.status).toBe(201);
+      return ((await response.json()) as { attachment: { markdown: string } }).attachment.markdown;
+    };
+    const names = ["pier-day.png", "pier-dusk.png", "pier-fog.png", "lantern.png"];
+    const pictures = await Promise.all(names.map(picture));
+    const { message } = await api<{ message: { conv_seq: number } }>(
+      "POST",
+      `/api/conversations/${encodeURIComponent(channel)}/messages`,
+      { content: `Drafts of the **cover**:\n\n| Day | Dusk |\n|---|---|\n| ${pictures[0]} | ${pictures[1]} |\n\n${pictures[2]}\n${pictures[3]}` },
+    );
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/search?q=cover`, { waitUntil: "networkidle" });
+      const row = page.locator(`[data-search-message="${channel}:${message.conv_seq}"]`);
+      await row.getByText("Drafts of the cover: Day · Dusk", { exact: true }).waitFor();
+      expect(await row.locator("mark").allInnerTexts()).toEqual(["cover"]);
+      const shown = () => row.locator("img[src^='blob:']").evaluateAll((images) => images.map((image) => image.getAttribute("alt")));
+      await expect.poll(shown).toEqual(names.slice(0, 3));
+      expect(await row.locator("[data-search-images]").innerText()).toBe("+1");
+      expect(await row.innerText()).not.toMatch(/\/api\/|\||\*/);
+      // The three pictures and the count fit in the row, on a small phone too: the list would clip what does not.
+      const fits = () => row.locator("[data-search-images]").evaluate((strip) => strip.scrollWidth <= strip.clientWidth);
+      expect(await fits()).toBe(true);
+      await page.setViewportSize({ width: 320, height: 640 });
+      await expect.poll(fits).toBe(true);
+      const widths = await row.locator("img").evaluateAll((images) => images.map((image) => image.getBoundingClientRect().width));
+      expect(Math.min(...widths)).toBeGreaterThan(64);
+      await page.setViewportSize({ width: 375, height: 812 });
+
+      // A picture is found by its file name, which is marked, and comes first.
+      await page.locator("[data-search-input]").fill("lantern");
+      await expect.poll(() => row.locator("mark").allInnerTexts()).toEqual(["lantern"]);
+      await expect.poll(shown).toEqual(["lantern.png", ...names.slice(0, 2)]);
+
+      // The pictures are part of the row's link.
+      await row.locator("img").first().click();
+      await expect.poll(() => page.evaluate("location.hash")).toBe(`#/c/${workspace.channelName}?m=${message.conv_seq}`);
+    } finally {
+      await context.close();
     }
   }, 60_000);
 });

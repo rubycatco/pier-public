@@ -9,7 +9,6 @@ import type {
   RunDto,
   RunnerDto,
 } from "@pier/shared/protocol";
-import { Clock as ClockIcon } from "lucide-react";
 import { assignedAgents, buildComputerMap, cardMarks, runtimeRows, placeAttention, type MapAgent, type MapRuntime } from "../manage/computerMap.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { computerDevice } from "../manage/computerDevice.ts";
@@ -257,7 +256,7 @@ function Meter({ ratio, tone }: { readonly ratio: number; readonly tone: string 
 }
 
 function Clock() {
-  return <ClockIcon aria-hidden="true" className="size-3 shrink-0" />;
+  return <Icon name="clock" className="size-3" />;
 }
 
 /** Slots and quota share the first line when there is room. The agents on this runtime follow. */
@@ -450,7 +449,7 @@ function Marks({ name, items, className }: { readonly name: string; readonly ite
     <ul className={className} aria-label={`Needs attention on ${name}`}>
       {items.map((item) => (
         <li key={item.key} className={`${CHIP} gap-1 ${TONE[item.tone]}`} title={item.title}>
-          {item.tone === "neutral" ? <span aria-hidden="true">↑</span> : <Warning />}
+          {item.tone === "neutral" ? <Icon name="send" className="size-3" /> : <Warning />}
           {item.text}
         </li>
       ))}

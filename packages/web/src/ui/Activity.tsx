@@ -376,7 +376,9 @@ export function Activity({ taskRef }: ActivityProps) {
                       : "bg-white text-ink-700 shadow-2xs ring-1 ring-ink-200/90 hover:bg-ink-50 hover:text-ink-900 dark:bg-ink-800/70 dark:text-ink-200 dark:ring-ink-700 dark:hover:bg-ink-800 dark:hover:text-white"
                   }`}
                 >
-                  <span aria-hidden className="activity-check md:hidden" />
+                  <span aria-hidden className="activity-check md:hidden">
+                    {filter.onlyAttention && <Icon name="check" className="size-3" />}
+                  </span>
                   <span>Unread &amp; waiting</span>
                 </button>
               </div>

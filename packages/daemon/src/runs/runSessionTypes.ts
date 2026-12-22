@@ -3,15 +3,13 @@
  * `runSupervisor.ts` and a Run's own process (`host/`) see.
  */
 
-import type { RunDeliverFrame, RunLogEntry } from "@pier/shared/protocol";
+import type { RunLogEntry } from "@pier/shared/protocol";
 
 import type { SessionGuides, GuideState } from "../guide/sessionGuides.ts";
 import type { AgentMemory } from "../memory/agentMemory.ts";
 import type { RunReleases } from "../release/sessionReleases.ts";
 import type { SignInGate } from "../runtime/loginGate.ts";
-import type { McpServerEntry, ModelUsage, RunUsage, RuntimeDriver, TurnOutcome } from "../runtime/runtimeSession.ts";
-
-export type McpCallable = NonNullable<RunDeliverFrame["mcp"]>[number];
+import type { ModelUsage, RunUsage, RuntimeDriver, TurnOutcome } from "../runtime/runtimeSession.ts";
 
 export interface RunSessionOptions {
   readonly driver: RuntimeDriver;
@@ -31,8 +29,6 @@ export interface RunSessionOptions {
   readonly effort?: string;
   /** The runtime session of an earlier Run to continue. */
   readonly resume?: string;
-  /** The server's entry for a remote MCP server the Run may call (`Delivery.mcp`), as a session is given it. */
-  readonly mcpEntry?: (connection: string) => McpServerEntry;
   /** The gate of the runtime's sign-in, where Pier may switch it: sessions are opened through it. */
   readonly login?: SignInGate;
   /** The agent's memory: shown to the session, and brought up to date around each of its turns. */
@@ -133,11 +129,6 @@ export interface Delivery {
    * session is quiet; otherwise the delivery goes to it like any other.
    */
   readonly freshSession?: boolean;
-  /**
-   * The remote MCP servers the Run may call now, each with its tools. A session is opened with the entry for each; one
-   * open that has not read a tool it now may call is closed and continued before the turn, when it is quiet.
-   */
-  readonly mcp?: readonly McpCallable[];
 }
 
 export type DeliveryResult =

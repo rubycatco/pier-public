@@ -4,7 +4,6 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { parseArgs } from "node:util";
 
 import {
   formatMinute as minute,
@@ -18,6 +17,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { answerLost, UsageError, type Client } from "./api.ts";
+import { parseArgs } from "./arguments.ts";
 import { formatRunActivity, table } from "./format.ts";
 
 export interface PanelCliContext {

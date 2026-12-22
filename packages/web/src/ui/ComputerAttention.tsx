@@ -1,11 +1,10 @@
-import { TriangleAlert } from "lucide-react";
 import type { ComputerAttention } from "../manage/computerSummary.ts";
 import type { summarizeComputerSlotGroups } from "../manage/manageView.ts";
 import { limitNote } from "../agents/agentDetails.ts";
-import { CHIP, formatTime, RuntimeIcon, TONE } from "./bits.tsx";
+import { Icon, CHIP, formatTime, RuntimeIcon, TONE } from "./bits.tsx";
 
 export function Warning() {
-  return <TriangleAlert aria-hidden="true" className="size-3.5 shrink-0" />;
+  return <Icon name="warning" className="size-3.5" />;
 }
 
 /**
@@ -28,7 +27,7 @@ export function AttentionChips({
     <ul className={className} aria-label={`Needs attention on ${name}`}>
       {items.map((item) => (
         <li key={item.key} className={`${CHIP} gap-1 ${TONE[item.tone]}`} title={item.title}>
-          {item.tone === "neutral" ? <span aria-hidden="true">↑</span> : <Warning />}
+          {item.tone === "neutral" ? <Icon name="send" className="size-3" /> : <Warning />}
           {item.text}
         </li>
       ))}

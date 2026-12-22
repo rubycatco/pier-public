@@ -47,33 +47,7 @@ export function DocStatusMark({
       data-doc-status={status}
       className={`inline-flex shrink-0 items-center ${STATUS_MARK_TONE[status]} ${className}`}
     >
-      <svg viewBox="0 0 14 14" className="aspect-square w-full" aria-hidden="true">
-        {status === "working" && (
-          <>
-            <circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" />
-            <path d="M7 3.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
-          </>
-        )}
-        {status === "settled" && (
-          <>
-            <circle cx="7" cy="7" r="6.5" fill="currentColor" />
-            <path
-              d="M4.25 7.25 6.1 9.1 9.75 5.2"
-              fill="none"
-              strokeWidth="1.6"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="stroke-white dark:stroke-ink-950"
-            />
-          </>
-        )}
-        {status === "archived" && (
-          <>
-            <circle cx="7" cy="7" r="5.75" fill="none" stroke="currentColor" strokeWidth="1.5" strokeDasharray="2.2 1.6" />
-            <path d="M4.75 7h4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
-          </>
-        )}
-      </svg>
+      <Icon name={status} className="aspect-square w-full" />
     </span>
   );
 }

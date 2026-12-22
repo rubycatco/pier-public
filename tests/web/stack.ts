@@ -9,7 +9,6 @@ import { webkit, type Page } from "playwright";
 
 import { createPgliteDatabase, seedWorkspace, type WorkspaceNames } from "../../packages/server/src/db/testing.ts";
 import type { EmailSender } from "../../packages/server/src/email/sender.ts";
-import type { McpConnections } from "../../packages/server/src/mcp/connections.ts";
 import type { RuntimeRelease } from "../../packages/server/src/release.ts";
 import { startServer } from "../../packages/server/src/server.ts";
 
@@ -23,8 +22,6 @@ export interface WebStackOptions {
   readonly writableWebRoot?: boolean;
   /** Fixed names for the seeded owner, agent and channel; random by default. */
   readonly names?: WorkspaceNames;
-  /** The remote MCP servers the server calls for agents; none by default. */
-  readonly mcp?: McpConnections;
   /** How the server sends email; none by default, so email is off. */
   readonly emailSender?: EmailSender;
 }
@@ -53,7 +50,6 @@ export async function startWebStack(options: WebStackOptions) {
     attachmentsRoot,
     twoFactorKeyPath: join(tempRoot, "two-factor.key"),
     release: options.release,
-    mcp: options.mcp,
     emailSender: options.emailSender,
     orchestrator: { reconcileIntervalMs: 600_000 },
   });

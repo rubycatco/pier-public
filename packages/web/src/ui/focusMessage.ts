@@ -6,9 +6,10 @@
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
+import type { MessageDto } from "@pier/shared/protocol";
 import type { Api } from "../api/client.ts";
 import { lastSeq, type Timeline } from "../messages/timeline.ts";
-import { loadEarlierToSeq, timelineKey } from "../messages/timelineStore.ts";
+import { distantDeletedRoot, loadEarlierToSeq, timelineKey } from "../messages/timelineStore.ts";
 import { toasts } from "./kit.tsx";
 import { useSession } from "./session.ts";
 
@@ -33,7 +34,7 @@ export async function bringIntoView(api: Api, queries: QueryClient, target: stri
  * `?m=<seq>` (T-212): once the conversation `target` is loaded, bring message `seq` into view, loading earlier pages as
  * needed, and hand the message to scroll to to `locate`. Once per `seq`, so the list's own updates do not repeat it.
  */
-export function useFocusMessage(target: string, seq: number | undefined, loaded: boolean, locate: (seq: number) => void): void {
+export function useFocusMessage(target: string, seq: number | undefined, loaded: boolean, locate: (seq: number, deletedRoot?: MessageDto) => void): void {
   const { api } = useSession();
   const queries = useQueryClient();
   const focusedRef = useRef<number | undefined>(undefined);
@@ -46,6 +47,11 @@ export function useFocusMessage(target: string, seq: number | undefined, loaded:
     }
     if (!loaded || focusedRef.current === seq) return;
     focusedRef.current = seq;
+    const deleted = distantDeletedRoot(queries, target, seq);
+    if (deleted) {
+      locateRef.current(seq, deleted);
+      return;
+    }
     void bringIntoView(api, queries, target, seq).then(
       (found) => {
         if (found !== undefined) locateRef.current(found);

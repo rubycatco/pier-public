@@ -333,6 +333,13 @@ export class RunNotFoundError extends ApiError {
   }
 }
 
+/** Other work in the same place kept a change from being made, even when tried again: nothing was changed (T-1493). */
+export class TryAgainError extends ApiError {
+  override readonly name = "TryAgainError";
+  readonly code = "INVALID_REQUEST";
+  readonly status = 409;
+}
+
 /** The machine a Run is on cannot be asked right now: its daemon is not connected, or did not answer in time. */
 export class RunnerUnavailableError extends ApiError {
   override readonly name = "RunnerUnavailableError";

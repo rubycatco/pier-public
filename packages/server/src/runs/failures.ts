@@ -89,7 +89,8 @@ export async function waitsAfterFailures(
     .where(isUnsettledFailure)
     .groupBy(runs.agentId, runs.targetConversationId)
     .having(gt(until, now));
-  const waits = new Map(rows.map((row) => [placeOf(row.agentId, row.conversationId), row.until]));
+  // A Run of a deleted thread has no place (T-1493); deleting it dropped its retries.
+  const waits = new Map(rows.flatMap((row) => (row.conversationId === null ? [] : [[placeOf(row.agentId, row.conversationId), row.until] as const])));
   return ({ agentId, conversationId }) => waits.get(placeOf(agentId, conversationId)) ?? undefined;
 }
 

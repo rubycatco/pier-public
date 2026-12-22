@@ -22,7 +22,8 @@ import type { Actor } from "../auth/tokens.ts";
 import type { VisibleConversation } from "../conversations/access.ts";
 import type { DbTx } from "../db/client.ts";
 import { conversations, messages, readStates } from "../db/schema.ts";
-import { InvalidRequestError } from "../errors.ts";
+import { ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
+import { heldConversations } from "../conversations/readState.ts";
 import { byPlace, conversationDto, resolve, sourcesOf, writtenForms } from "./refs.ts";
 
 export type RefsWithRead = "all" | "new";
@@ -32,6 +33,11 @@ export async function refsWithRead(tx: DbTx, reader: Actor, conversation: Visibl
     throw new InvalidRequestError(
       `refs= comes with a Task, a Doc or a thread, and ${conversation.target} is none of them. pier read <message> --refs lists what refers to a message.`,
     );
+  }
+  // A thread deleted meanwhile keeps no read state, nor the message it was under (conversations/readState.ts,
+  // `heldConversations`): held before either is read.
+  if (conversation.kind === "thread" && !(await heldConversations(tx, [conversation.id])).has(conversation.id)) {
+    throw new ConversationNotFoundError(conversation.target);
   }
   // What is referred to is the message a thread is under, named by its conversation's id: a thread's own target
   // names that message only while its channel is not archived (`targetFor`), and is the thread's bare id after.

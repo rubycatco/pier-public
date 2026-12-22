@@ -382,7 +382,7 @@ export function useReferenceActions(
   if (scope !== undefined) {
     actions.push({ label: "Mentioned in", handsOffFocus: true, onSelect: () => scope.openRefs(reference, triggerRef.current) });
     const home = scope.taskHome;
-    if (home !== undefined) actions.push({
+    if (home !== undefined && !message.thread_deleted) actions.push({
       label: "New Task…",
       handsOffFocus: true,
       onSelect: () => open({ start: { kind: "message", home, message, reference }, finalFocus: triggerRef }),

@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
 import type { ConversationKind } from "@pier/shared/protocol";
 
@@ -7,6 +7,24 @@ import { conversations, readStates } from "../db/schema.ts";
 
 const ofConversation = (actorId: string, conversationId: string) =>
   and(eq(readStates.actorId, actorId), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversationId));
+
+/**
+ * Of these conversations, those still there, each held against being deleted until this transaction ends (KEY SHARE on
+ * its row). `read_states.target_id` has no foreign key, so whatever writes a read cursor or a follow of a thread holds
+ * the thread first: the owner's deleting it (threadDelete.ts) takes the row FOR UPDATE before it deletes the thread's
+ * read states, so such a write either commits before and is deleted with them, or comes after and writes nothing.
+ * Holding it conflicts with nothing else: writing a message takes only FOR NO KEY UPDATE.
+ */
+export async function heldConversations(tx: DbTx, conversationIds: readonly string[]): Promise<Set<string>> {
+  if (conversationIds.length === 0) return new Set();
+  const rows = await tx
+    .select({ id: conversations.id })
+    .from(conversations)
+    .where(inArray(conversations.id, [...new Set(conversationIds)]))
+    .orderBy(conversations.id)
+    .for("key share");
+  return new Set(rows.map((row) => row.id));
+}
 
 /** How far the actor has read this conversation without a gap; 0 when never. */
 export async function lastReadSeq(db: DbPool, actorId: string, conversationId: string): Promise<number> {
@@ -28,6 +46,8 @@ export async function advanceReadCursor(
   conversation: { readonly id: string; readonly kind: ConversationKind },
   seq: number,
 ): Promise<number> {
+  // Only a thread is ever deleted: held as `heldConversations` says, and gone, nothing is written.
+  if (conversation.kind === "thread" && !(await heldConversations(tx, [conversation.id])).has(conversation.id)) return seq;
   const [state] = await tx
     .insert(readStates)
     .values({
@@ -60,6 +80,7 @@ export const isFollowedByChoice = (kind: ConversationKind): boolean =>
  */
 export async function follow(tx: DbTx, actorIds: readonly string[], conversationId: string): Promise<void> {
   if (actorIds.length === 0) return;
+  if (!(await heldConversations(tx, [conversationId])).has(conversationId)) return;
   await tx
     .insert(readStates)
     .values(actorIds.map((actorId) => ({ actorId, targetKind: "conv" as const, targetId: conversationId, following: true })))
@@ -80,6 +101,7 @@ export async function follow(tx: DbTx, actorIds: readonly string[], conversation
  */
 export async function notFollowing(tx: DbTx, actorIds: readonly string[], conversationId: string): Promise<void> {
   if (actorIds.length === 0) return;
+  if (!(await heldConversations(tx, [conversationId])).has(conversationId)) return;
   await tx
     .insert(readStates)
     .values(actorIds.map((actorId) => ({ actorId, targetKind: "conv" as const, targetId: conversationId, following: false })))
@@ -88,6 +110,7 @@ export async function notFollowing(tx: DbTx, actorIds: readonly string[], conver
 
 /** Stops the actor following a thread: its replies no longer reach the actor's inbox, nor wake it unless they name it. */
 export async function unfollow(tx: DbTx, actorId: string, conversationId: string): Promise<void> {
+  if (!(await heldConversations(tx, [conversationId])).has(conversationId)) return;
   await tx
     .insert(readStates)
     .values({ actorId, targetKind: "conv", targetId: conversationId, following: false })

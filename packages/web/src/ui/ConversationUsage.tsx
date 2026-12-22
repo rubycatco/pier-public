@@ -73,7 +73,7 @@ export function ConversationUsageBadge({ conversationId, className = "" }: { rea
           <Icon name="runs" />
           <span className="whitespace-nowrap">
             {usage.text.spent}
-            <span className="max-sm:hidden"> · {usage.text.runs}</span>
+            <span className="max-sm:hidden @max-xl/pane:hidden"> · {usage.text.runs}</span>
           </span>
         </button>
       </Tip>

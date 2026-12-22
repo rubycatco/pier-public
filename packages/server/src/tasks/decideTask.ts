@@ -24,8 +24,7 @@ import { actors, taskDecisions, tasks } from "../db/schema.ts";
 import { ForbiddenError, TaskConflictError, TaskNotFoundError } from "../errors.ts";
 import { namedBy, visibleTaskIds } from "./taskView.ts";
 import { updateTask, type TaskChange } from "./updateTask.ts";
-import type { McpConnections } from "../mcp/connections.ts";
-import { carryOut, decidesHandles, heldActionOfEvent, isAdminAction, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
+import { carryOut, decidesHandles, heldActionOfEvent, lockRunsFirst, type CarriedOut } from "./waitingAction.ts";
 import { lockActorHandles } from "../actors/handles.ts";
 
 /** A decision, and what doing an admin agent's approved request came to, which the caller tells the orchestrator of. */
@@ -37,8 +36,6 @@ export interface TaskDecided extends TaskChange {
 export interface DecideContext {
   readonly pausesRunners: boolean;
   readonly now?: Date | undefined;
-  /** The remote MCP servers this server calls, for a request that asks for a grant. */
-  readonly mcp?: McpConnections | undefined;
 }
 
 /**
@@ -76,63 +73,41 @@ export async function decideTask(
     throw new TaskConflictError(`Approving ${ref} has the server do what it asks: approve it on its page, which shows the values, or name the request you saw (waiting_event_id).`);
   }
 
-  const [recorded] = await tx
-    .insert(taskDecisions)
-    .values({
-      taskId: task.id,
-      decision,
-      request: task.waitingNote,
-      requestedBy: task.assigneeId,
-      decidedBy: actor.id,
-      note: body.note ?? null,
-    })
-    .returning({ id: taskDecisions.id });
+  await tx.insert(taskDecisions).values({
+    taskId: task.id,
+    decision,
+    request: task.waitingNote,
+    requestedBy: task.assigneeId,
+    decidedBy: actor.id,
+    note: body.note ?? null,
+  });
   const why = body.note === undefined ? "" : ` (${decision === "approved" ? "note" : "reason"}: ${body.note})`;
   let carriedOut: CarriedOut | undefined;
   if (decision === "approved" && asked !== undefined) {
     // Runs before the agent's row, the order everywhere else (a Run's end locks its row, then its agent's): the Task's
     // Run, which updateTask below locks too, and the Runs of the agent the request changes, in one ascending order.
     await lockRunsFirst(tx, task.id, asked.held);
-    carriedOut = await doWhatWasAsked(
-      tx,
-      actor,
-      asked,
-      { eventId: task.waitingEventId, decisionId: recorded!.id, assigneeId: task.assigneeId },
-      context,
-    );
+    carriedOut = await doWhatWasAsked(tx, actor, asked, task.waitingEventId, context);
   }
   const outcome = carriedOut === undefined ? "" : `\n\n${carriedOut.done ? "Done" : "Not done"}: ${carriedOut.said}`;
   const change = await updateTask(tx, actor, ref, { status: "in_progress" }, { lead: `${decision}${task.waitingNote === null ? "" : `: ${task.waitingNote}`}${why}${outcome}` });
   return { ...change, carriedOut };
 }
 
-/**
- * Does what was asked, unless whoever asked may no longer ask it: an admin agent that is no admin any more, or, for a
- * grant, an agent that no longer has the Task or asked for another than itself.
- */
+/** Does what the admin agent asked, unless it is no admin any more. */
 async function doWhatWasAsked(
   tx: DbTx,
   actor: Actor,
   asked: NonNullable<Awaited<ReturnType<typeof heldActionOfEvent>>>,
-  request: {
-    readonly eventId: string | null;
-    readonly decisionId: string;
-    readonly assigneeId: string | null;
-  },
+  eventId: string | null,
   context: DecideContext,
 ): Promise<CarriedOut> {
   const [asker] = await tx.select({ handle: actors.handle, kind: actors.kind, role: actors.role }).from(actors).where(eq(actors.id, asked.askedById));
-  const held = asked.held;
-  const forItself =
-    held.kind === "grant_mcp" && asker?.kind === "agent" && held.agent.id === asked.askedById && request.assigneeId === asked.askedById;
-  if (asker === undefined || !(isAdminAction(held.kind) ? isAdminAgent(asker) : forItself)) {
-    const whom = `@${asker?.handle ?? "the agent that asked"}`;
-    return { done: false, said: isAdminAction(held.kind) ? `${whom} is no admin any more, so nothing was done.` : `${whom} no longer has this Task, so nothing was given.` };
+  if (asker === undefined || !isAdminAgent(asker)) {
+    return { done: false, said: `@${asker?.handle ?? "the agent that asked"} is no admin any more, so nothing was done.` };
   }
   return carryOut(tx, asked.held, {
-    eventId: request.eventId ?? "",
-    decisionId: request.decisionId,
-    mcp: context.mcp,
+    eventId: eventId ?? "",
     askedBy: asker.handle,
     approvedBy: actor,
     pausesRunners: context.pausesRunners,

@@ -316,12 +316,15 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       await expect.poll(async () => (await liveSlot(taskA.ref).getAttribute("data-task-live-state")) ?? "").toBe("working");
       expect((await card(taskA.ref).textContent()) ?? "").toContain("Running pnpm test");
       expect(await card(taskA.ref).locator('[role="status"]').count()).toBeGreaterThanOrEqual(1);
-      // Short statuses use the right edge so long titles fit in Working and Waiting.
+      // One line a Task (T-1536): who, the title, then how it stands. A title too long for it is whole on a hover.
       for (const task of [taskA, dependent]) {
         const line = card(task.ref);
         const title = line.locator("[data-task-card]");
-        expect(await title.evaluate((link) => link.scrollWidth <= link.clientWidth)).toBe(true);
-        expect((await line.locator(".overview-status").boundingBox())!.x).toBeGreaterThan((await line.locator(".overview-who").boundingBox())!.x);
+        expect(await title.getAttribute("title")).toBe(task.title);
+        const [who, named, status] = await Promise.all([".overview-who", "[data-task-card]", ".overview-status"].map(async (cell) => (await line.locator(cell).boundingBox())!));
+        expect(named!.height).toBeLessThanOrEqual(20);
+        expect(who!.x + who!.width).toBeLessThanOrEqual(named!.x);
+        expect(named!.x + named!.width).toBeLessThanOrEqual(status!.x);
       }
       // nobody is still on taskB (even with an idle Run).
       await expect.poll(async () => (await liveSlot(taskB.ref).getAttribute("data-task-live-state")) ?? "").toBe("nobody");

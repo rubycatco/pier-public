@@ -23,7 +23,7 @@
  * owns all Runs: the only one, or the primary of several, its writes fenced on its term (ha/, T-849).
  */
 
-import { and, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNotNull, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 
 import {
   ACTIVE_RUN_STATUSES,
@@ -47,11 +47,9 @@ import {
   type WorkspaceSettledFrame,
   taskRef,
   FRESH_SESSION_FEATURE,
-  MCP_ENTRY_FEATURE,
   STEER_FEATURE,
   PANEL_RUN_FEATURE,
   TASK_REPO_LABEL,
-  type RunDeliverFrame,
 } from "@pier/shared/protocol";
 
 import { operations, timeTick } from "../slowOperations.ts";
@@ -63,7 +61,7 @@ import { runnerKeyOf } from "../actors/handles.ts";
 import { actors, conversations, messages, panelRuns, readStates, runners, runs, tasks, type SessionStart } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { markReadMessages, markReceived, type ReceiptChanges } from "../messages/receipts.ts";
-import { composeDelivery, type Delivery } from "./composeDelivery.ts";
+import { carriedBy, composeDelivery, type Delivery } from "./composeDelivery.ts";
 import { disabledRuntimesOf, slotCounter } from "./runnerConfig.ts";
 import { createRunActivityRegistry, type RunActivityRegistry } from "./runActivity.ts";
 import { liftPause, pauseColumns, pauseOf, protocolsOf, setPause, speaksWith, type LiftOutcome, type PauseChange, type PauseOutcome, type PauseToLift } from "./runnerPause.ts";
@@ -121,9 +119,8 @@ import {
   type Need,
 } from "./wake.ts";
 import { agentsWokenBy } from "./notWoken.ts";
+import { withActiveTarget } from "./activeTarget.ts";
 import { letSteerGo, steerNamed } from "./namedSteer.ts";
-import { NO_MCP_CONNECTIONS, type McpConnections } from "../mcp/connections.ts";
-import { callableConnections } from "../mcp/grants.ts";
 
 export interface OrchestratorConfig extends FailurePolicy, LimitPolicy {
   /** A Run whose daemon reports nothing for this long is ended as failed. */
@@ -157,8 +154,6 @@ export const DEFAULT_ORCHESTRATOR_CONFIG: OrchestratorConfig = {
 };
 
 export interface OrchestratorOptions {
-  /** The remote MCP servers this server calls for agents (mcp/connections.ts). Without it there is none. */
-  readonly mcp?: McpConnections | undefined;
   readonly db: DbPool;
   /** Sends a frame to the runner's daemon. False when it has no connection. */
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
@@ -288,6 +283,7 @@ function answeredBy(need: Need, delivery: Delivery, handed: ReadonlyMap<string, 
 /**
  * Returns the governing channel id when `conversationId` is a channel, private channel, or thread under one.
  * Docs and Task workrooms stay operational when their Home channel is archived, so they are intentionally excluded.
+ * Also undefined for a thread deleted since it was weighed: `stillCarried` then finds it gone.
  */
 async function channelRootOf(executor: DbPool | DbTx, conversationId: string): Promise<string | undefined> {
   const [row] = await executor
@@ -302,6 +298,22 @@ async function channelRootOf(executor: DbPool | DbTx, conversationId: string): P
     : undefined;
 }
 
+/**
+ * Whether the conversation, and every message whose words `delivery` carries or that caused it, are still there, held
+ * so until the transaction ends. The owner may have deleted a thread since the delivery was put together
+ * (conversations/threadDelete.ts), taking its messages and the words of the one it was under: then this pass hands
+ * nothing over, and the next one puts together what is there. Taken last, after every other lock, as the deletion
+ * takes these rows last (its L6), and compared by id, not number: the message a thread was under keeps its number.
+ */
+async function stillCarried(tx: DbTx, conversationId: string, delivery: Delivery): Promise<boolean> {
+  const [conversation] = await tx.select({ id: conversations.id }).from(conversations).where(eq(conversations.id, conversationId)).for("key share");
+  if (conversation === undefined) return false;
+  const ids = carriedBy(delivery);
+  if (ids.length === 0) return true;
+  const held = await tx.select({ id: messages.id }).from(messages).where(inArray(messages.id, ids)).orderBy(asc(messages.id)).for("key share");
+  return held.length === ids.length;
+}
+
 export function createOrchestrator({
   db,
   send,
@@ -313,7 +325,6 @@ export function createOrchestrator({
   waitingWakes = createWaitingWakesRegistry(),
   onReceiptsChanged,
   onTraced,
-  mcp = NO_MCP_CONNECTIONS,
 }: OrchestratorOptions): Orchestrator {
   const config: OrchestratorConfig = { ...DEFAULT_ORCHESTRATOR_CONFIG, ...overrides };
   const traces = createTraceRecorder({ db, now: () => config.now(), onRecorded: onTraced });
@@ -326,7 +337,7 @@ export function createOrchestrator({
    * (`runner:draining`), whether it speaks a protocol version of the server's, and its pause (runnerPause.ts).
    */
   // `drain`: its daemon's last `runner:drain` for the pause it is under now, on this connection (T-737).
-  const readyRunners = new Map<string, { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; mcpEntry: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined }>();
+  const readyRunners = new Map<string, { disabled: readonly string[]; draining: boolean; speaks: boolean; idleDefault: number | undefined; freshSession: boolean; steers: boolean; pause: RunnerPauseDto | undefined; pauseKnown: boolean; drain?: RunnerDrain | undefined }>();
   let queue: Promise<unknown> = Promise.resolve();
   let timer: NodeJS.Timeout | undefined;
   let passWaiting = false;
@@ -588,8 +599,6 @@ export function createOrchestrator({
     if (delivery === undefined) return;
     const { resume, sessionStart, why } = decision;
     const channelRootId = need.taskId === null ? await channelRootOf(db, need.conversationId) : undefined;
-    // Asked before the Run exists: nothing waits between creating it and telling its daemon.
-    const callable = await mcpOf(runnerId, agent.id, task?.id ?? null);
     const run = await db.transaction(async (tx) => {
       // L0 shared with `archiveChannel` (exclusive): if the channel or thread's parent channel was archived
       // concurrently, wait for its commit and decline to start a Run; otherwise `archiveChannel` waits and fences it.
@@ -643,6 +652,8 @@ export function createOrchestrator({
           .limit(1);
         if (stillToDo === undefined) return null;
       }
+      // Last: what the delivery carries may have gone with a thread the owner deleted since (T-1493).
+      if (!(await stillCarried(tx, need.conversationId, delivery))) return null;
       const [created] = await tx
         .insert(runs)
         .values({
@@ -690,7 +701,7 @@ export function createOrchestrator({
       ...(task === undefined ? {} : { task_ref: taskRef(task.taskNumber) }),
       ...(task?.labels[TASK_REPO_LABEL] === undefined ? {} : { repo: task.labels[TASK_REPO_LABEL] }),
     });
-    sendDelivery(runnerId, run.id, delivery, { mcp: callable });
+    sendDelivery(runnerId, run.id, delivery);
     await traces.record([
       {
         step: "run_started",
@@ -750,7 +761,6 @@ export function createOrchestrator({
 
     const now = config.now();
     const channelRootId = run.taskId === null ? await channelRootOf(db, conversationId) : undefined;
-    const callable = await mcpOf(run.runnerId, agent.id, run.taskId);
     const updated = await db.transaction(async (tx) => {
       if (channelRootId !== undefined) {
         await lockChannelArchiveShared(tx, channelRootId);
@@ -760,6 +770,10 @@ export function createOrchestrator({
           .where(eq(conversations.id, channelRootId));
         if (open === undefined || open.archivedAt !== null) return [];
       }
+      // The Run's row before what the delivery carries, in the order a thread's deletion locks them (T-1493).
+      const [stillLive] = await tx.select({ id: runs.id }).from(runs).where(and(eq(runs.id, run.id), eq(runs.status, run.status))).for("update");
+      if (stillLive === undefined) return [];
+      if (!(await stillCarried(tx, conversationId, delivery))) return [];
       return tx
         .update(runs)
         .set({
@@ -776,7 +790,7 @@ export function createOrchestrator({
     if (startsTurn && agent.runtime !== null) slots.take(run.runnerId, agent.runtime, forTask);
     if (startsTurn) onRunsChanged?.();
 
-    sendDelivery(run.runnerId, run.id, delivery, { freshSession, mcp: callable });
+    sendDelivery(run.runnerId, run.id, delivery, { freshSession });
     if (freshSession) console.info(`@${agent.handle}: a new session asked of Run ${run.id}: woken only by its own --every wake, context ${run.lastContextTokens} tokens`);
     await traces.record([
       {
@@ -798,14 +812,7 @@ export function createOrchestrator({
     return undefined;
   }
 
-  /**
-   * The remote MCP servers a Run may call something of now, for its daemon to give its session the entry for
-   * (mcp/entry.ts). Nothing for a server with no connection, or a daemon that does not say `mcp_entry`.
-   */
-  const mcpOf = async (runnerId: string, agentId: string, taskId: string | null): Promise<RunDeliverFrame["mcp"]> =>
-    mcp.all().length === 0 || readyRunners.get(runnerId)?.mcpEntry !== true ? undefined : callableConnections(db, mcp, agentId, taskId, config.now());
-
-  function sendDelivery(runnerId: string, runId: string, delivery: Delivery, { freshSession = false, mcp: callable = undefined as RunDeliverFrame["mcp"] } = {}): void {
+  function sendDelivery(runnerId: string, runId: string, delivery: Delivery, { freshSession = false } = {}): void {
     send(runnerId, {
       type: "run:deliver",
       run_id: runId,
@@ -817,7 +824,6 @@ export function createOrchestrator({
       delivery_seq: deliverySeqOf(delivery.pending),
       guide: delivery.guide,
       ...(freshSession ? { fresh_session: true as const } : {}),
-      ...(callable === undefined ? {} : { mcp: callable }),
     });
   }
 
@@ -1009,7 +1015,8 @@ export function createOrchestrator({
         lastContextTokens: runs.lastContextTokens,
       })
       .from(runs)
-      .where(and(where, inArray(runs.status, ACTIVE_RUN_STATUSES)));
+      .where(and(where, inArray(runs.status, ACTIVE_RUN_STATUSES)))
+      .then((rows) => rows.map(withActiveTarget));
   }
 
   // --- What daemons report ---
@@ -1031,9 +1038,8 @@ export function createOrchestrator({
     // is shutting down and connects again has thought better of it; a pause stays, and until it is read, the runner
     // takes nothing, not even what is sent outside the queue.
     const freshSession = features?.includes(FRESH_SESSION_FEATURE) === true;
-    const mcpEntry = features?.includes(MCP_ENTRY_FEATURE) === true;
     const steers = features?.includes(STEER_FEATURE) === true;
-    const ready = { disabled: [] as readonly string[], idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, mcpEntry, steers, pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
+    const ready = { disabled: [] as readonly string[], idleDefault, draining: false, speaks: speaksWith(protocolsOf(protocols)), freshSession, steers, pause: undefined as RunnerPauseDto | undefined, pauseKnown: false };
     readyRunners.set(runnerId, ready);
     const [row] = await db
       .update(runners)
@@ -1270,7 +1276,7 @@ export function createOrchestrator({
    */
   async function recordTurnEnd(
     frame: RunTurnEndFrame,
-    run: { readonly agentId: string; readonly conversationId: string; readonly advances: boolean; readonly through: number },
+    run: { readonly agentId: string; readonly conversationId: string | null; readonly advances: boolean; readonly through: number },
     wasLive: boolean,
   ): Promise<void> {
     const dedupeKey =

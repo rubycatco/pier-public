@@ -11,7 +11,7 @@ import { isInboxMessageUnreadSql } from "../inbox/needsMe.ts";
 import { notWrittenBy } from "../messages/byServer.ts";
 import { markReadThrough, markReadThroughMany, type ReceiptChanges } from "../messages/receipts.ts";
 import { findConversation, isRootOfConversation, parseTarget, root, visibleTo } from "./access.ts";
-import { advanceReadCursor } from "./readState.ts";
+import { advanceReadCursor, heldConversations } from "./readState.ts";
 
 const BATCH_CHUNK_SIZE = 500;
 const docRead = alias(readStates, "doc_read");
@@ -125,7 +125,13 @@ export async function markAllRead(
   const changes = options.changes ?? new Set();
   await db.transaction(async (tx) => {
     for (let offset = 0; offset < snapshot.length; offset += BATCH_CHUNK_SIZE) {
-      const chunk = snapshot.slice(offset, offset + BATCH_CHUNK_SIZE);
+      // A thread deleted since the snapshot keeps no read state (readState.ts, `heldConversations`).
+      const there = await heldConversations(
+        tx,
+        snapshot.slice(offset, offset + BATCH_CHUNK_SIZE).map((entry) => entry.id),
+      );
+      const chunk = snapshot.slice(offset, offset + BATCH_CHUNK_SIZE).filter((entry) => there.has(entry.id));
+      if (chunk.length === 0) continue;
       await tx
         .insert(readStates)
         .values(

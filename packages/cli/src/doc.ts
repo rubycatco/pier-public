@@ -1,7 +1,6 @@
 /** `pier doc ...`: Docs, read whole and changed by quoting what to replace. */
 
 import { readFileSync } from "node:fs";
-import { parseArgs } from "node:util";
 
 import {
   docStructure,
@@ -36,7 +35,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { ApiError, UsageError, type Client } from "./api.ts";
-import { atMost, conversationTarget } from "./arguments.ts";
+import { atMost, conversationTarget, parseArgs } from "./arguments.ts";
 import {
   formatAudience,
   formatComment,
@@ -69,7 +68,7 @@ export const DOC_HELP = `Usage: pier doc <command> [options]
       --home <target>              only those whose Home is this channel or direct conversation
       --archived                   only archived ones
   show <D-n>                     A Doc's text as it is now, its open comments, the Tasks each
-                                 pier-view block in it selects (pier manual task-views), and how far
+                                 pier-view block in it selects (pier manual docs), and how far
                                  the Tasks labelled outcome=<the Doc> have got
       --blame                      who last changed each block, and in which version
       --outline                    only its opening, its numbered sections and its Tasks' progress

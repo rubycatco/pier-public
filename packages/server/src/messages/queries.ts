@@ -11,6 +11,7 @@ import { isByServer } from "./byServer.ts";
 import { mentionAllOf } from "./mentionAll.ts";
 import { panelConclusionOf } from "../panels/materials.ts";
 import { requestDecisionOf, requestDtoOf, requestStandingSql, type RequestStanding } from "./requestStanding.ts";
+import { isThreadDeletedMark } from "../conversations/threadDeletedMark.ts";
 
 /** A message as the API returns it, before its field names are put on the wire. */
 export interface MessageRow {
@@ -97,6 +98,8 @@ export function toMessageDto(row: MessageRow): MessageDto {
       : {}),
     ...(isByServer(row.metadata) ? { by_server: true as const } : {}),
     ...(wakeReturn === undefined ? {} : { wake_return: wakeReturn }),
+    // The event left where a deleted thread's message was (conversations/threadDelete.ts): nothing is said under it.
+    ...(isThreadDeletedMark(row.metadata) ? { thread_deleted: true as const } : {}),
     ...(request === undefined ? {} : { request }),
     ...(requestDecision === undefined ? {} : { request_decision: requestDecision }),
     ...(panel === undefined ? {} : { panel }),

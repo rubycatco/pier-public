@@ -70,6 +70,12 @@ export interface MessageDto {
    * of these fold into one line (`foldWakeReturns`). Absent on any other message, and from an older server.
    */
   readonly wake_return?: number | undefined;
+  /**
+   * On the event left where a thread's first message was, after the owner deleted the thread (T-1493): the message's
+   * text and its thread are gone, and nothing can be said under it again, so no reply is offered. Absent on any other
+   * message, and from an older server.
+   */
+  readonly thread_deleted?: true | undefined;
   readonly created_at: string;
   /**
    * How many replies the thread under this message has, when it has one. The
@@ -94,6 +100,33 @@ export interface MessageDto {
   readonly request_decision?: RequestDecisionDto | undefined;
   /** On a `by_server` event card settled by a panel (`panels.ts`), including retired `pier discuss` ones: its provenance and model results. */
   readonly panel?: PanelConclusionDto | undefined;
+}
+
+/**
+ * `DELETE /api/conversations/:id` (T-1493): the owner, signed in to the web page, deleted the thread `id` for good: its
+ * replies, the text of the message it was under, and the attachments nothing else links to. In the message's place is
+ * `event`, which has none of its text. What was kept, and why, is in the counts.
+ */
+export interface DeleteThreadResponse {
+  /** The channel or direct conversation the thread was under. */
+  readonly conversation_id: string;
+  /** The `conv_seq` its message had, which `event` has now. */
+  readonly root_seq: number;
+  readonly event: MessageDto;
+  /** The thread's messages deleted, its replies and the Tasks' reports in it. */
+  readonly messages: number;
+  /** Attachments deleted, rows and files. */
+  readonly attachments: number;
+  /** Attachments the thread's messages had that something else still links to: kept, in the conversation above. */
+  readonly attachments_kept: number;
+  /** Files of deleted attachments that could not be taken out of storage now; nothing refers to them any more. */
+  readonly files_not_removed: number;
+  /** Tasks made from its messages: they stay, without where they came from, and report only in their own conversations. */
+  readonly tasks_unlinked: number;
+  /** Runs that worked in it: they stay, with what they spent, and name no conversation now. */
+  readonly runs_kept: number;
+  /** Wakes set in it that had not come yet: called off. */
+  readonly wakes_canceled: number;
 }
 
 /** `GET /api/conversations/:target/threads`: the threads under the messages of a channel or a DM, newest message first. */

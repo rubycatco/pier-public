@@ -46,6 +46,10 @@ function makeRun(partial: Partial<RunDto> & Pick<RunDto, "id" | "agent_handle" |
   };
 }
 
+const live = (runs: readonly RunDto[]) => ({
+  me: "marlow", viewerKind: "human" as const, agents: new Set(["max", "tibo"]), runs, queued: [], wakes: [], tasksFresh: true, now: NOW_MS, zone: "UTC",
+});
+
 function makeTask(partial: Partial<TaskDto> & Pick<TaskDto, "id" | "ref" | "title" | "status">): TaskDto {
   return {
     waiting_on: null,
@@ -329,22 +333,21 @@ describe("channel active Tasks, Docs, and Open in Board view", () => {
       truncated: false,
       channelId: DEV_HOME.id,
       channelTarget: "#dev",
-      myHandle: "marlow",
-      runs: [
+      live: live([
         makeRun({
           id: "run-60",
           agent_handle: "max",
           status: "running",
           conversation: { id: "workroom-t-60", kind: "task", name: null, target: "T-60" },
         }),
-      ],
+      ]),
     });
 
-    expect(result.items.map((item) => [item.task.ref, item.statusText, item.tone, item.working])).toEqual([
-      ["T-5", "Waiting on you", "amber", false],
-      ["T-58", "Waiting for an answer from @alice", "amber", false],
-      ["T-60", "In progress", "sea", true],
-      ["T-59", "Asking @tibo", "sea", false],
+    expect(result.items.map(({ task, waitsOnMe, line }) => [task.ref, waitsOnMe, line.who, line.text, line.mark])).toEqual([
+      ["T-5", true, "max", "asks for approval: Approve or decline", "you"],
+      ["T-58", false, "alice", "to answer: Answer", "waiting"],
+      ["T-60", false, "max", "working on it", "working"],
+      ["T-59", false, "tibo", "to answer: Answer", "waiting"],
     ]);
     expect(result.truncatedNote).toBeNull();
   });
@@ -356,8 +359,7 @@ describe("channel active Tasks, Docs, and Open in Board view", () => {
       truncated: true,
       channelId: DEV_HOME.id,
       channelTarget: "#dev",
-      myHandle: "marlow",
-      runs: [],
+      live: live([]),
     });
     expect(emptyTruncatedTasks.emptyNote).toBe("None among the latest 200 open Tasks.");
 
@@ -367,8 +369,7 @@ describe("channel active Tasks, Docs, and Open in Board view", () => {
       truncated: true,
       channelId: DEV_HOME.id,
       channelTarget: "#dev",
-      myHandle: "marlow",
-      runs: [],
+      live: live([]),
     });
     expect(nonEmptyTruncatedTasks.truncatedNote).toBe("From the latest 200 open Tasks.");
 

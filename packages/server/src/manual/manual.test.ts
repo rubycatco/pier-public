@@ -10,7 +10,7 @@ import { API_ERROR_CODES } from "@pier/shared/protocol";
 import type { Database } from "../db/client.ts";
 import { createPgliteDatabase, seedWorkspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
-import { loadManual, manualIndex, parseManualTopic } from "./manual.ts";
+import { loadManual, manualIndex, MERGED_TOPICS, parseManualTopic } from "./manual.ts";
 
 describe("a manual topic's file", () => {
   it("is front matter with a title and a description, then the Markdown", () => {
@@ -59,6 +59,19 @@ describe("the repository's manual", () => {
     for (const [, code] of topic.body.matchAll(/`([A-Z]+(?:_[A-Z]+)+)`/g)) {
       if (!code!.startsWith("PIER_")) expect(API_ERROR_CODES, `${topic.id} names ${code}`).toContain(code);
     }
+    for (const [, id] of topic.body.matchAll(/`pier manual ([a-z-]+)`/g)) {
+      expect(topics.map((entry) => entry.id), `${topic.id} sends readers to ${id}`).toContain(id);
+    }
+  });
+});
+
+describe("topics that became part of another one", () => {
+  it("are gone themselves, and lead to one that is there", () => {
+    const ids = loadManual().map((topic) => topic.id);
+    for (const [old, now] of MERGED_TOPICS) {
+      expect(ids).not.toContain(old);
+      expect(ids).toContain(now);
+    }
   });
 });
 
@@ -82,9 +95,9 @@ describe("GET /api/manual", () => {
     const index = await get("/api/manual", agent.token);
     expect([index.status, index.type]).toEqual([200, "text/markdown; charset=utf-8"]);
     expect(index.text).toMatch(/^# Pier manual\n/);
-    expect(index.text).toContain("- `hops`: ");
+    expect(index.text).toContain("- `waking`: ");
 
-    const topic = await get("/api/manual/hops", agent.token);
+    const topic = await get("/api/manual/waking", agent.token);
     expect([topic.status, topic.type]).toEqual([200, "text/markdown; charset=utf-8"]);
     expect(topic.text).toMatch(/^# /);
     expect(topic.text).not.toContain("description:");
@@ -92,10 +105,16 @@ describe("GET /api/manual", () => {
     expect((await get("/api/manual")).status).toBe(401);
   });
 
+  it("answers a topic that became part of another one with that one", async () => {
+    const { agent } = await database.db.transaction(seedWorkspace);
+    const topic = await get("/api/manual/hops", agent.token);
+    expect(topic).toEqual(await get("/api/manual/waking", agent.token));
+  });
+
   it("says how to find the topics when there is no such one", async () => {
     const { agent } = await database.db.transaction(seedWorkspace);
-    const missing = await get("/api/manual/hop", agent.token);
+    const missing = await get("/api/manual/hopping", agent.token);
     expect(missing.status).toBe(404);
-    expect(JSON.parse(missing.text)).toEqual({ error: { code: "NOT_FOUND", message: 'The manual has no topic "hop". `pier manual` lists the topics.' } });
+    expect(JSON.parse(missing.text)).toEqual({ error: { code: "NOT_FOUND", message: 'The manual has no topic "hopping". `pier manual` lists the topics.' } });
   });
 });

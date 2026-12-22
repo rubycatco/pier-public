@@ -50,7 +50,8 @@ import {
 } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
-import { attachments, conversations } from "../db/schema.ts";
+import { attachments, conversations, messages } from "../db/schema.ts";
+import { isThreadDeletedMark, threadDeletedText } from "../conversations/threadDeletedMark.ts";
 import { AttachmentNotFoundError, AttachmentTooLargeError, ConversationArchivedError, ConversationNotFoundError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
@@ -140,14 +141,16 @@ async function uploadTarget(tx: DbTx, uploader: Actor, to: string) {
   if (uploader.run !== undefined) await holdRunLive(tx, uploader.run.id);
   const target = parseTarget(to);
   if (target.type === "dm") await ensureDirectConversation(tx, uploader.id, target.handle);
-  const conversation =
-    (await findConversation(tx, uploader.id, target)) ??
-    (target.type === "thread" ? (await threadRootMessage(tx, uploader.id, target)).parent : undefined);
+  const found = await findConversation(tx, uploader.id, target);
+  // No thread yet: the file goes to the conversation it would be under, and the message it would be under is kept, to be
+  // read again once that conversation is locked (`createAttachment`).
+  const under = found === undefined && target.type === "thread" ? await threadRootMessage(tx, uploader.id, target) : undefined;
+  const conversation = found ?? under?.parent;
   if (conversation === undefined) throw new ConversationNotFoundError(to);
   if (conversation.archivedAt !== null) throw new ConversationArchivedError(to);
   // A thread under a direct message is kept to read only (T-669); what is attached there already still downloads.
   refuseDirectThread(conversation, to);
-  return conversation;
+  return { conversation, underMessageId: under?.message.id };
 }
 
 /** Records stored bytes as an attachment of the conversation `to` names, which the uploader must be able to see. */
@@ -163,9 +166,14 @@ export async function createAttachment(
     readonly size?: PictureSize | undefined;
   },
 ): Promise<AttachmentDto> {
-  const conversation = await uploadTarget(tx, uploader, upload.to);
+  const { conversation, underMessageId } = await uploadTarget(tx, uploader, upload.to);
   await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
   await assertNotArchived(tx, conversation, upload.to);
+  if (underMessageId !== undefined) {
+    // The owner may have deleted the thread under it meanwhile (conversations/threadDelete.ts), which holds this lock.
+    const [under] = await tx.select({ metadata: messages.metadata }).from(messages).where(eq(messages.id, underMessageId));
+    if (under === undefined || isThreadDeletedMark(under.metadata)) throw new ConversationNotFoundError(upload.to, threadDeletedText(upload.to));
+  }
 
   const [row] = await tx
     .insert(attachments)
@@ -232,12 +240,25 @@ export async function linkedPictureSizes(db: DbPool, actor: Actor, texts: readon
 }
 
 /**
- * `POST /api/attachments?to=<target>&name=<file name>` with the file as the
- * body, and `GET /api/attachments/<id>[/<file name>][?preview=1]`. Mounted behind
- * the API's authentication.
+ * The files of attachments, each named by its SHA-256 and shared by every attachment of the same bytes. Putting one in
+ * place and recording it, making its preview, and taking it away when no attachment uses it happen for one file at a
+ * time, in the one server process that writes the files: otherwise one could remove what another just recorded, or
+ * make a preview of a file just taken away.
  */
-export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { db, store }: { db: DbPool; store: FileStore }): void {
-  /** For each file name (its SHA-256), the work on it last queued; each waits for the one before. One server process writes the files. */
+export interface AttachmentFiles {
+  readonly store: FileStore;
+  underLock<T>(key: string, work: () => Promise<T>): Promise<T>;
+  /** Makes a picture's preview (preview.ts), unless no attachment uses the file any more: then answers false. */
+  ensurePreview(key: string): Promise<boolean>;
+  /**
+   * After attachments were deleted (conversations/threadDelete.ts, T-1493): takes away each file, with its preview,
+   * that no attachment uses by then. Answers how many could not be taken away; their failures are logged.
+   */
+  removeUnused(keys: readonly string[]): Promise<number>;
+}
+
+export function attachmentFiles(db: DbPool, store: FileStore): AttachmentFiles {
+  /** For each file name (its SHA-256), the work on it last queued; each waits for the one before. */
   const locks = new Map<string, Promise<unknown>>();
   const underLock = <T>(key: string, work: () => Promise<T>): Promise<T> => {
     const done = (locks.get(key) ?? Promise.resolve()).then(work);
@@ -249,6 +270,39 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
     return done;
   };
   const previews = previewMaker(store);
+  const used = async (key: string): Promise<boolean> =>
+    (await db.select({ id: attachments.id }).from(attachments).where(eq(attachments.storageKey, key)).limit(1)).length > 0;
+  return {
+    store,
+    underLock,
+    ensurePreview: (key) => underLock(key, async () => (await used(key)) && previews.ensure(key)),
+    async removeUnused(keys) {
+      let failed = 0;
+      for (const key of new Set(keys)) {
+        try {
+          // oxlint-disable-next-line no-await-in-loop -- one file at a time; each waits only for work on that file.
+          await underLock(key, async () => {
+            if (await used(key)) return;
+            await store.remove(previewKeyOf(key));
+            await store.remove(key);
+          });
+        } catch (error) {
+          failed += 1;
+          console.error(`The file ${key}, which no attachment uses now, could not be taken away:`, error);
+        }
+      }
+      return failed;
+    },
+  };
+}
+
+/**
+ * `POST /api/attachments?to=<target>&name=<file name>` with the file as the
+ * body, and `GET /api/attachments/<id>[/<file name>][?preview=1]`. Mounted behind
+ * the API's authentication.
+ */
+export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { db, files }: { db: DbPool; files: AttachmentFiles }): void {
+  const { store, underLock } = files;
   app.post("/api/attachments", async (c) => {
     const to = c.req.query("to");
     if (to === undefined || to.trim() === "") throw new InvalidRequestError("Say which conversation the file is for with ?to=<#channel, @handle, T-42, D-12 or id>.");
@@ -287,7 +341,7 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
       }
     }).finally(() => rm(received.temporary, { force: true }));
     // Made now, so that the picture shows quickly the first time someone opens the message; not waited for.
-    if (wantsPreview(attachment.mime, attachment.size_bytes)) void previews.ensure(received.key);
+    if (wantsPreview(attachment.mime, attachment.size_bytes)) void files.ensurePreview(received.key);
     const response: AttachmentResponse = { attachment };
     return c.json(response, 201);
   });
@@ -298,7 +352,7 @@ export function serveAttachments(app: Hono<{ Variables: { actor: Actor } }>, { d
     const row = await findAttachment(db, c.var.actor, id);
     const wanted = c.req.query("preview") === "1" && wantsPreview(row.mime, row.sizeBytes);
     let file = wanted ? await store.get(previewKeyOf(row.storageKey)) : undefined;
-    if (wanted && file === undefined && (await previews.ensure(row.storageKey))) file = await store.get(previewKeyOf(row.storageKey));
+    if (wanted && file === undefined && (await files.ensurePreview(row.storageKey))) file = await store.get(previewKeyOf(row.storageKey));
     const served = file ?? (await store.get(row.storageKey));
     if (served === undefined) {
       console.error(`Attachment ${row.id} has no file under ${row.storageKey}.`);

@@ -175,7 +175,7 @@ describe("an agent written to directly", () => {
       await sendMessage(tx, owner, dm, { content: "second thing" }, undefined);
     });
 
-    const dmId = await eventually(async () => (await allRuns())[0]?.targetConversationId, "a Run for the direct conversation");
+    const dmId = await eventually(async () => (await allRuns())[0]?.targetConversationId ?? undefined, "a Run for the direct conversation");
     const found = await untilChat(3, dmId);
     await untilQuiet();
 
@@ -328,7 +328,7 @@ describe("an agent at work when something is said elsewhere", () => {
     await stack.asOwner("send", `@${workspace.agent.handle}`, "start on the report");
     const direct = await eventually(async () => {
       const [run] = await allRuns();
-      return run?.status === "running" ? run.targetConversationId : undefined;
+      return run?.status === "running" ? (run.targetConversationId ?? undefined) : undefined;
     }, "the agent to be at work");
     await stack.asOwner("send", channel, `@${workspace.agent.handle} the deadline moved to Friday`);
     const found = await untilChat(2, direct);

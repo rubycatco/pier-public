@@ -7,6 +7,7 @@ import type { TaskCard } from "./board.ts";
 import { arrangeDesk, deskOrder, emptyRequestNote, groupByWork, phoneStep, waitingOnYou } from "./desk.ts";
 import { allCards, byWork } from "./byWork.ts";
 import { arrangeBoard } from "./board.ts";
+import { doingNow } from "../runs/activity.ts";
 
 const NOW = Date.parse("2026-12-17T08:00:00.000Z");
 const agents = new Set(["ada", "bob"]);
@@ -263,7 +264,7 @@ describe("the phone Board", () => {
   it("only replaces generic Run activity with working dots", () => {
     const running = card(task(1, "in_progress"), { working: true });
     const summary = (activity?: string) => phoneStep({ card: running, ball: ball(running, activity) });
-    expect(summary("Running command")).toEqual({ workingDots: true });
+    expect(summary(doingNow({ said: null, summary: "Running command" }, NOW) ?? undefined)).toEqual({ workingDots: true });
     expect(summary()).toEqual({ workingDots: true });
     expect(summary("Running pnpm test")).toEqual({ caption: "Running pnpm test" });
     const outside = card(task(2, "waiting", { waiting_on: "external", waiting_note: "Running command" }));

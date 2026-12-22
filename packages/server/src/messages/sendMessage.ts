@@ -40,6 +40,8 @@ import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, messages } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
+import { humanOwnerRows } from "../auth/permissions.ts";
+import { deletedAttemptKey, deletedAttemptText } from "../conversations/threadDeletedMark.ts";
 import { settleByReply } from "../obligations/settle.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
@@ -172,6 +174,21 @@ export async function sendMessage(
       const [replayed] = await withReceipts(tx, [toMessageDto(earlier)]);
       return { message: replayed ?? toMessageDto(earlier), replayed: true };
     }
+    // Its message may have been deleted with its thread since, by an owner, whose event keeps a digest of the key
+    // (conversations/threadDelete.ts): looked up by the index on sender, conversation and key.
+    const [deleted] = await tx
+      .select({ id: messages.id })
+      .from(messages)
+      .innerJoin(actors, eq(actors.id, messages.senderId))
+      .where(
+        and(
+          humanOwnerRows,
+          eq(messages.conversationId, conversation.id),
+          eq(messages.idempotencyKey, deletedAttemptKey(sender.id, body.idempotency_key)),
+        ),
+      )
+      .limit(1);
+    if (deleted !== undefined) throw new InvalidRequestError(deletedAttemptText(targetText));
   }
 
   // An agent's long message opens with its conclusion (T-241). After the replay above, so that a retry of what was

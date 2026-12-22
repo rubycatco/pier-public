@@ -5,7 +5,7 @@ import { formatWakeWait, outcomeOf, type MeResponse, type RunDto, type TaskView 
 import { Markdown } from "../messages/Markdown.tsx";
 import { LaterMenuSlot } from "./LazyLater.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
-import { describeTaskActivity, WAKE_WAIT_LABEL } from "../runs/activity.ts";
+import { describeTaskActivity, doingNow, WAKE_WAIT_LABEL } from "../runs/activity.ts";
 import { channelBareName } from "../sidebar.ts";
 import {
   asksAnAgent,
@@ -25,7 +25,6 @@ import {
   UnreadBadge,
   Working,
 } from "./bits.tsx";
-import { BoardIcon } from "./BoardIcon.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { OutcomeDocLink } from "./TaskLabels.tsx";
 import { boardStageStep, taskStage } from "../tasks/stage.ts";
@@ -138,12 +137,8 @@ export function Card({
       : undefined;
   const nobodyTitle = nobody ? "No Run, queue, scheduled return, open PR or check-in is coming." : undefined;
   const cardTitle = nonBusyTitle ?? scheduledWake?.title ?? nobodyTitle;
-  const activityText =
-    liveActivity === null
-      ? null
-      : liveActivity.byOtherAgent
-        ? `@${liveActivity.agentHandle}: ${liveActivity.summary ?? (liveActivity.status === "starting" ? "Starting…" : "Working")}`
-        : (liveActivity.summary ?? (liveActivity.status === "starting" ? "Starting…" : "Working"));
+  const doing = liveActivity && (doingNow(liveActivity, now) ?? (liveActivity.status === "starting" ? "Starting…" : "Working"));
+  const activityText = liveActivity?.byOtherAgent ? `@${liveActivity.agentHandle}: ${doing}` : doing;
 
   // Actions and links sit above the stretched Task link.
   const badge = (
@@ -290,7 +285,7 @@ export function Card({
       {nobody && <span data-task-live-state="nobody" className="sr-only">Nobody on it</span>}
       {stageStep !== undefined && (
         <p data-task-stage={stageStep.key} className={`${FOLLOW_UP} items-baseline`} title={stageStep.links?.map((link) => link.url).join("\n")}>
-          <BoardIcon name="pr" className="size-3.5 self-center" />
+          <Icon name="pr" className="size-3.5 self-center" />
           <BoardStageStep step={stageStep} />
         </p>
       )}

@@ -18,7 +18,6 @@ import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
 import { AgentConfiguration, SECTION_HEADING, useCanEditAgent } from "./AgentConfiguration.tsx";
 import { AgentMcp } from "./AgentMcp.tsx";
-import { AgentMcpGrants } from "./AgentMcpGrants.tsx";
 import { AgentMemory } from "./AgentMemory.tsx";
 import { AgentAvatarButton } from "./AgentSettingsForm.tsx";
 import { AgentRunsSection, AgentUsageSection, useAgentUsageController } from "./AgentUsage.tsx";
@@ -336,7 +335,6 @@ function DetailsBody({
                 onEditingChange={setEditing}
               />
 
-              <AgentMcpGrants handle={agent.handle} />
               <AgentMcp handle={agent.handle} />
               {/* 4. Quick 7-day Activity Glance & Section Shortcuts */}
               <AgentActivityGlance usage={quickUsage} onSelectTab={switchTab} />

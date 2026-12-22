@@ -4,7 +4,7 @@
  * 1. Separates read threads (calm neutral ink) from threads with unread replies
  *    (coral capsule) and unread `@mentions` (red `@` capsule).
  * 2. Distinguishes real `chat` replies from automatic Task projections so a
- *    projection-only thread never masquerades as `3 replies` beside `OriginTaskChips`.
+ *    projection-only thread never masquerades as `3 replies` beside `ShortTaskLines`.
  * 3. Surfaces live at-work Runs (`starting` / `running`) inside `#channel:seq`
  *    onto both the parent message row and the channel header.
  */
@@ -13,6 +13,10 @@ import { isRunAtWork, type ActorDto, type InboxEntry, type MessageDto, type RunD
 
 import { hashForTarget, threadOf } from "../routes.ts";
 import { formatTime, sameCalendarDay } from "../time.ts";
+
+export function canDeleteThread(me: Pick<ActorDto, "role" | "kind">, threadId: string | undefined, readOnly: boolean): threadId is string {
+  return me.kind === "human" && me.role === "owner" && threadId !== undefined && !readOnly;
+}
 
 export interface ListedThreadCount {
   readonly replies: number;
@@ -94,7 +98,7 @@ export interface ThreadLinkInput {
 
 export interface ThreadLinkPresentation {
   readonly tone: ThreadLinkTone;
-  /** True when the link leads the row before `OriginTaskChips`; false when it trails as a starter action. */
+  /** True when the link leads the row before `ShortTaskLines`; false when it trails as a starter action. */
   readonly prominent: boolean;
   readonly label: string;
   readonly ariaLabel?: string | undefined;

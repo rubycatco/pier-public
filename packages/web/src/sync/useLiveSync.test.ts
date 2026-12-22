@@ -172,6 +172,48 @@ describe("live-sync catch-up retry and failure reporting", () => {
     sync.dispose();
   });
 
+  it("keeps a deletion retry when a healthy socket resumes before the retry timer fires", async () => {
+    const { api, messages } = createFakeServer({ "#general": 3 });
+    const queries = await openConversations(api, "#general");
+    const sync = createLiveSyncController({ api, queries, onUnauthenticated: () => undefined });
+    const root = () => queries.getQueryData<Timeline>(timelineKey("#general"))!.messages[1];
+    const deleted = { ...message(general, 2), kind: "event", content: "deleted a thread", thread_deleted: true } as const;
+    const read = messages.getMockImplementation()!;
+    messages.mockClear().mockRejectedValueOnce(new ApiError(502, "INTERNAL", "Try later.")).mockImplementation(async (target, page) => {
+      const result = await read(target, page);
+      return { ...result, messages: result.messages.map((each) => each.conv_seq === 2 ? deleted : each) };
+    });
+
+    sync.apply({ type: "thread:deleted", conversation_id: general.id, thread_id: "thread", root_seq: 2 });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+    expect(root()?.content).toBe("reply 2");
+    sync.refresh({ cause: "resume", skipIfInFlight: true });
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
+
+    expect(root()).toEqual(deleted);
+    expect(messages.mock.calls.map(([, page]) => page.after)).toEqual([1, 3, 1]);
+    sync.dispose();
+  });
+
+  it("refreshes visible lists on resume without replacing a pending reconnect retry", async () => {
+    const { api, messages } = createFakeServer({ "#general": 3 });
+    const queries = await openConversations(api, "#general");
+    const sync = createLiveSyncController({ api, queries, onUnauthenticated: () => undefined });
+    const inbox = vi.fn(async () => []);
+    const list = new QueryObserver(queries, { queryKey: ["inbox"], queryFn: inbox, initialData: [], staleTime: Infinity });
+    watching.push(list.subscribe(() => undefined));
+    messages.mockClear().mockRejectedValueOnce(new ApiError(502, "INTERNAL", "Try later."));
+    sync.refresh({ cause: "ready" });
+    await vi.advanceTimersByTimeAsync(1);
+    inbox.mockClear();
+    sync.refresh({ cause: "resume", skipIfInFlight: true });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(inbox).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(LIVE_SYNC_RETRY_BASE_MS);
+    expect(messages.mock.calls.map(([, page]) => page.after)).toEqual([0, 0]);
+    sync.dispose();
+  });
+
   it("caps catch-up retries at a small bounded count and notifies the user once retries are exhausted", async () => {
     const { api, asked, counts, messages } = createFakeServer({ "#general": 2 });
     const queries = await openConversations(api, "#general");
@@ -502,4 +544,17 @@ describe("live-sync catch-up retry and failure reporting", () => {
     connectivity.dispose();
     sync.dispose();
   });
+});
+
+it("does not coalesce deletions under different messages of one channel", async () => {
+  const { api, asked } = createFakeServer({ "#general": 3 });
+  const queries = await openConversations(api, "#general");
+  const sync = createLiveSyncController({ api, queries, onUnauthenticated: () => undefined });
+  asked.length = 0;
+  for (const seq of [1, 2, 2]) {
+    sync.apply({ type: "thread:deleted", conversation_id: general.id, thread_id: `thread-${seq}`, root_seq: seq });
+  }
+  await vi.advanceTimersByTimeAsync(LIVE_SYNC_BATCH_MS);
+  expect(asked.map(({ page }) => page)).toEqual([{ after: 0, limit: 1 }, { after: 1, limit: 1 }]);
+  sync.dispose();
 });

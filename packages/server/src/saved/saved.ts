@@ -59,10 +59,13 @@ export async function saveMessage(tx: DbTx, actor: Actor, body: unknown): Promis
   const notFound = new ConversationNotFoundError(messageId, `Message ${messageId} was not found`);
   if (!isUuid(messageId)) throw notFound;
   // A parameter, not `messages.id`: inside `messageVisibleTo` the outer `messages` would be its own.
+  // Held until commit: a thread deleted meanwhile, with this message or the one it was under, is waited for, and the
+  // message then not found (conversations/threadDelete.ts).
   const [message] = await tx
     .select({ id: messages.id })
     .from(messages)
-    .where(and(eq(messages.id, messageId), messageVisibleTo(actor.id, sql`${messageId}::uuid`)));
+    .where(and(eq(messages.id, messageId), messageVisibleTo(actor.id, sql`${messageId}::uuid`)))
+    .for("key share");
   if (message === undefined) throw notFound;
   const [saved] = await tx
     .insert(savedMessages)
