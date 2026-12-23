@@ -17,7 +17,8 @@ import { actors, conversations, messages, obligations, runs, tasks } from "../db
 import { dropSpentRetries } from "../runs/failures.ts";
 import { PASSED_REPLY_KEY } from "../runs/wake.ts";
 import { heldUpByNothing } from "../tasks/dependencies.ts";
-import { UNANSWERED_KEY, withinHops } from "./owedBy.ts";
+import { hopLimitFor, UNANSWERED_KEY, withinHops } from "./owedBy.ts";
+import { settleReadByPeople } from "./readByPeople.ts";
 
 /** How long settled rows are kept, for the record. */
 export const SETTLED_RETENTION_MS = 30 * 24 * 60 * 60_000;
@@ -62,9 +63,13 @@ const taskWorkable = (debtorId: AnyPgColumn, conversationId: AnyPgColumn): SQL<b
 const toldUnanswered = (): SQL<boolean> => sql<boolean>`EXISTS (SELECT 1 FROM ${messages} AS "cause"
   WHERE "cause"."id" = ${obligations.causeId} AND "cause"."metadata" ? ${sql.raw(`'${UNANSWERED_KEY}'`)})`;
 
+/** True for a row, in scope as `obligations`, unless it is a change to a Task that its debtor cannot work on yet: `heldBecause` "task" in SQL. */
+export const notHeldByItsTask = (): SQL<boolean> =>
+  sql<boolean>`(${obligations.reason} <> 'task_change' OR ${taskWorkable(obligations.debtorId, obligations.conversationId)} OR ${toldUnanswered()})`;
+
 /** True for a row, in scope as `obligations`, that is not held for how many hops lie behind it: `withinHops` in SQL. */
 export function withinHopsSql(wakeDepthLimit: number): SQL {
-  const taskLimit = Math.max(wakeDepthLimit, wakeDepthLimit * 4);
+  const taskLimit = hopLimitFor("task_change", wakeDepthLimit);
   return sql`(${obligations.reason} = 'own_wake'
       OR (${obligations.reason} IN ('question', 'task_change') AND ${obligations.depth} < ${taskLimit})
       OR ${obligations.depth} < ${wakeDepthLimit})`;
@@ -76,8 +81,7 @@ export function withinHopsSql(wakeDepthLimit: number): SQL {
  */
 function stillOwed(agentId: string, wakeDepthLimit: number): SQL {
   return sql`(${obligations.debtorId} = ${agentId} AND ${obligations.settledAt} IS NULL
-    AND ${withinHopsSql(wakeDepthLimit)}
-    AND (${obligations.reason} <> 'task_change' OR ${taskWorkable(obligations.debtorId, obligations.conversationId)} OR ${toldUnanswered()}))`;
+    AND ${withinHopsSql(wakeDepthLimit)} AND ${notHeldByItsTask()})`;
 }
 
 /** True for an open row of the agent's, in scope as `obligations`, that may be handed over now: `heldBecause` in SQL. */
@@ -168,10 +172,12 @@ export async function findOwed(db: DbPool, wakeDepthLimit: number): Promise<Owed
 }
 
 /**
- * Forgets rows settled longer ago than they are kept for. First drops what a failed turn would do again only for what
- * they alone tell is settled (runs/failures.ts `dropSpentRetries`), whatever ran before (T-1136:76).
+ * Forgets rows settled longer ago than they are kept for, and settles what people read (readByPeople.ts). First drops
+ * what a failed turn would do again only for what they alone tell is settled (runs/failures.ts `dropSpentRetries`),
+ * whatever ran before (T-1136:76).
  */
 export async function forgetSettled(db: DbPool, now: Date, wakeDepthLimit: number): Promise<void> {
   await dropSpentRetries(db, wakeDepthLimit);
+  await settleReadByPeople(db);
   await db.delete(obligations).where(lt(obligations.settledAt, new Date(now.getTime() - SETTLED_RETENTION_MS)));
 }

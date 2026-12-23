@@ -59,7 +59,7 @@ const ROW_ICON = "size-5";
 /** Unread threads by the channel or direct conversation they are under (`threadUnreadByParent`). */
 const ThreadMarks = createContext<ReadonlyMap<string, ThreadUnreadMark>>(new Map());
 const ROW_LINK =
-  "rounded-lg transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-200/10 dark:active:bg-ink-200/15";
+  "rounded-lg transition-colors hover:bg-ink-200/60 active:bg-ink-200/80 focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset focus-visible:outline-none dark:hover:bg-ink-200/10 dark:active:bg-ink-200/15";
 
 function RowIcon({ item, active }: { readonly item: RowItem; readonly active: boolean }) {
   if (item.kind === "dm") {
@@ -69,7 +69,7 @@ function RowIcon({ item, active }: { readonly item: RowItem; readonly active: bo
     ? "text-signal-700 dark:text-signal-300"
     : "bg-ink-700/10 text-ink-700 dark:bg-ink-200/10 dark:text-ink-200";
   return (
-    <span className={`mobile-sigil relative grid size-9 shrink-0 place-items-center rounded-lg ${tone}`}>
+    <span className={`mobile-sigil relative grid size-9 shrink-0 place-items-center ${tone}`}>
       {item.kind === "doc"
         ? <Icon name="docs" className={ROW_ICON} />
         : <ChannelIcon kind={item.channel.kind === "private" ? "private" : "channel"} className={ROW_ICON} />}
@@ -128,7 +128,7 @@ function MobileRow({ item, activeKey, pinned }: {
               <ThreadMark mark={threads} open={false} />
               <span className="ml-auto" />
               {timeLabel !== undefined && (
-                <span className="shrink-0 text-xs text-ink-500 tabular-nums dark:text-ink-400">{timeLabel}</span>
+                <span className="shrink-0 font-mono text-xs text-ink-500 tabular-nums dark:text-ink-400">{timeLabel}</span>
               )}
               <MobileUnreadBadge unread={unread} />
             </span>
@@ -478,13 +478,13 @@ export function MobileConversationList({
             {(model.active.length > 0 || atWorkCount > 0) && (
               <section data-mobile-active-section="">
                 <div className="flex min-h-11 items-center justify-between gap-2">
-                  <h2 className="text-sm font-semibold tracking-tight text-ink-700 max-[368px]:text-[13px] dark:text-ink-200">
+                  <h2 className="title-type text-sm text-ink-700 max-[368px]:text-[13px] dark:text-ink-200">
                     {model.active.length > 0 ? "Active conversations" : "Workspace"}
                   </h2>
                   {atWorkCount > 0 && <RunsLink count={atWorkCount} />}
                 </div>
                 {model.active.length > 0 && (
-                  <ul className="-mx-1.5 rounded-lg bg-ink-50 px-1.5 dark:bg-ink-800">
+                  <ul className="-mx-2 mb-2 border-2 border-ink-950 bg-paper px-1.5 shadow-sheet-sm dark:border-sidebar-line">
                     {model.active.map((item) => (
                       <MobileRow key={item.key} activeKey={item.key} item={item} pinned={item.kind === "doc" || item.pinned} />
                     ))}

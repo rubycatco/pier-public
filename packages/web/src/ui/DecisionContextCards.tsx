@@ -16,15 +16,14 @@ import { hashForDoc, hashForRef, hashForTarget } from "../routeHash.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { citedDocBody, type CitedItem } from "../tasks/decisionContext.ts";
 import { matchesExcerpt, type DecisionExcerpt } from "../tasks/decisionExcerpts.ts";
-import { Avatar, CHIP, Icon, INLINE_QUIET_BUTTON, LINK, TONE } from "./bits.tsx";
+import { Avatar, CHIP, Icon, INLINE_QUIET_BUTTON, INSET, LINK, LINK_BUTTON, PANEL, TONE } from "./bits.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useActors, useDoc, useSession, useTask } from "./session.ts";
 import { useMediaQuery } from "./useMediaQuery.ts";
 import { Who, WhoText } from "./Who.tsx";
 
 export const MUTED = "text-ink-500 dark:text-ink-400";
-export const SECTION_TITLE = "text-[11px] font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300";
-const CARD_FRAME = "min-w-0 rounded-xl bg-white px-3.5 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-700";
+const CARD_FRAME = `${PANEL} min-w-0 px-3.5`;
 const CARD = `${CARD_FRAME} py-3`;
 const DOC_STATUS = { working: "Working", settled: "Settled", archived: "Archived" } as const;
 
@@ -96,7 +95,7 @@ function Clamped({ children }: { readonly children: ReactNode }) {
         <div ref={inner}>{children}</div>
       </div>
       {tall && (
-        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`mt-1 text-xs font-medium ${LINK}`}>
+        <button type="button" aria-expanded={open} onClick={() => setOpen(!open)} className={`mt-1 ${LINK_BUTTON}`}>
           {open ? "Show less" : "Show full message"}
         </button>
       )}
@@ -104,9 +103,9 @@ function Clamped({ children }: { readonly children: ReactNode }) {
   );
 }
 
-/** A Task's status as a dot: blue while an agent has it, dark while it waits for a person, green once done. */
+/** A Task's status as a dot: darkest while someone has it, lighter while it waits, green once done. Purple would say an agent is at work now. */
 const STATUS_DOT: Record<TaskStatus, string> = {
-  in_progress: "bg-sky-600 dark:bg-sky-400",
+  in_progress: "bg-ink-900 dark:bg-ink-50",
   waiting: "bg-ink-500 dark:bg-ink-400",
   done: "bg-emerald-600 dark:bg-emerald-400",
   todo: "bg-ink-300 dark:bg-ink-600",
@@ -206,7 +205,7 @@ export function CitedDocCard({ item, full = false }: { readonly full?: boolean; 
       {folded ? (
         <p className="request-prose mt-1.5 line-clamp-2">{body.preview}</p>
       ) : body?.text !== undefined && (
-        <div className={full ? "request-prose mt-1.5" : "request-prose mt-1.5 max-h-80 overflow-y-auto rounded-lg bg-ink-50 px-3 py-2 text-[13px] dark:bg-ink-950/50"}>
+        <div className={full ? "request-prose mt-1.5" : `request-prose ${INSET} mt-1.5 max-h-80 overflow-y-auto px-3 py-2 text-[13px]`}>
           <Markdown text={body.text} htmlBlocks />
         </div>
       )}
@@ -280,7 +279,7 @@ function ExcerptCard({ excerpt, href, markdown, pending }: {
         </p>
       )}
       {expanded && (
-        <div className="request-prose mt-2 max-h-80 overflow-y-auto border-t border-ink-200 pt-2 dark:border-ink-700" tabIndex={0}>
+        <div className="request-prose mt-2 max-h-80 overflow-y-auto border-t border-hairline pt-2" tabIndex={0}>
           <Markdown text={markdown} chat={source.kind === "message"} htmlBlocks={source.kind === "doc"} />
         </div>
       )}

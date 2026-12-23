@@ -73,6 +73,7 @@ import { toMessageDto } from "../messages/queries.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
 import { blameBlocks, splitBlocks } from "./blocks.ts";
 import { DOC_STATUS_EVENT_KEY, publishDrafts, refuseIfUnreadComments } from "./comments.ts";
+import { startsEditing } from "./docChanges.ts";
 import { lockDoc, type LockedDoc } from "./docLock.ts";
 import { getDoc } from "./docView.ts";
 import { mergeDoc, type OthersText } from "./merge.ts";
@@ -81,6 +82,8 @@ export interface DocChange {
   readonly doc: DocDto;
   /** The event in the Doc's conversation that records the change; none when nothing changed. */
   readonly event: MessageDto | undefined;
+  /** An agent's Run is now changing the Doc, and was not before this (`RunDto.editing`): the live Runs are to be read again. */
+  readonly startsEditing?: boolean;
 }
 
 /**
@@ -139,9 +142,14 @@ export async function createDoc(tx: DbTx, creator: Actor, body: CreateDocBody): 
     content: body.content,
     blockBlame: blameBlocks(splitBlocks(body.content), [], { authorId: creator.id, version: 1 }),
     eventSeq: event.convSeq,
+    runId: creator.run?.id ?? null,
   });
 
-  return { doc: await getDoc(tx, creator.id, doc.id), event: toMessageDto({ ...event, senderHandle: creator.handle }) };
+  return {
+    doc: await getDoc(tx, creator.id, doc.id),
+    event: toMessageDto({ ...event, senderHandle: creator.handle }),
+    startsEditing: creator.run !== undefined,
+  };
 }
 
 /** The last step before writing: a settled Doc changes only when the writer says it reopens it. */
@@ -185,13 +193,18 @@ async function writeVersion(
     blockBlame: blameBlocks(splitBlocks(change.content), doc.blame, { authorId: writer.id, version }),
     summary: change.summary ?? null,
     eventSeq: event.convSeq,
+    runId: writer.run?.id ?? null,
   });
   await tx
     .update(docs)
     .set({ currentVersion: version, ...(reopened ? { status: "working" as const } : {}), updatedAt: sql`now()` })
     .where(eq(docs.id, doc.id));
   await follow(tx, [writer.id], doc.conversationId);
-  return { doc: await getDoc(tx, writer.id, doc.id), event: toMessageDto({ ...event, senderHandle: writer.handle }) };
+  return {
+    doc: await getDoc(tx, writer.id, doc.id),
+    event: toMessageDto({ ...event, senderHandle: writer.handle }),
+    startsEditing: writer.run !== undefined && (await startsEditing(tx, writer.run.id, doc.id, version)),
+  };
 }
 
 export interface DocEdit extends DocChange {
@@ -310,6 +323,7 @@ export async function submitDoc(tx: DbTx, writer: Actor, reference: string, body
     return {
       doc: review === undefined ? written.doc : await getDoc(tx, writer.id, doc.id),
       event: written.event,
+      startsEditing: written.startsEditing ?? false,
       changed,
       merged,
       kept,

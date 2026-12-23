@@ -9,19 +9,19 @@ import { Menu } from "@base-ui/react/menu";
 import { Select as BaseSelect } from "@base-ui/react/select";
 import { Toast } from "@base-ui/react/toast";
 import { Tooltip } from "@base-ui/react/tooltip";
-import { useEffect, useRef, useState, type ReactElement, type ReactNode, type Ref } from "react";
+import { useEffect, useRef, useState, type ComponentProps, type ReactElement, type ReactNode, type Ref } from "react";
 
 import type { IconName } from "./icons.ts";
-import { ALERT_TEXT, Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
+import { ALERT_TEXT, FIELD, Icon, ICON_BUTTON, ICON_BUTTON_SM } from "./bits.tsx";
 
 /** Every popup's surface: paper on paper, lifted by a hairline and a soft shadow. */
 export const SURFACE =
-  "rounded-xl border border-ink-200 bg-white text-ink-900 shadow-[0_8px_24px_-6px_oklch(21.6%_0.017_255/0.16),0_1px_0_0_oklch(21.6%_0.017_255/0.04)] outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-100 dark:shadow-[0_8px_24px_-6px_rgb(0_0_0/0.5)]";
+  "rounded-xl border border-ink-200 bg-paper text-ink-900 shadow-[0_8px_24px_-6px_oklch(21.6%_0.017_255/0.16),0_1px_0_0_oklch(21.6%_0.017_255/0.04)] outline-none dark:border-ink-700 dark:bg-ink-800 dark:text-ink-100 dark:shadow-[0_8px_24px_-6px_rgb(0_0_0/0.5)]";
 /** Popups fade and settle in, and back out. */
 export const POP =
   "origin-[var(--transform-origin)] transition-[scale,opacity] duration-100 ease-out data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0";
 export const MENU_ITEM =
-  "flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm outline-none select-none data-disabled:opacity-40 data-highlighted:bg-ink-100 dark:data-highlighted:bg-ink-700";
+  "flex cursor-default items-center gap-2.5 rounded-lg px-2.5 py-1.5 pointer-coarse:min-h-11 text-sm outline-none select-none data-disabled:opacity-55 data-highlighted:bg-ink-100 dark:data-highlighted:bg-ink-700";
 
 /** The providers the parts below need; once, around the signed-in page. */
 export function KitProvider({ children }: { readonly children: ReactNode }) {
@@ -39,6 +39,21 @@ export interface SelectOption<Value> {
   readonly value: Value;
   readonly label: string;
   readonly icon?: ReactNode | undefined;
+  /** A shorter name in the trigger. The menu and typeahead keep the full label. */
+  readonly triggerLabel?: string;
+}
+
+/**
+ * The browser's own select in a form, for a choice that has to work before the page's effects have run. WebKit gives it
+ * round corners whatever its radius is, so its look is off and the arrow is ours.
+ */
+export function NativeSelect(props: Omit<ComponentProps<"select">, "className">) {
+  return (
+    <span className="relative inline-flex max-w-full min-w-0">
+      <select {...props} className={`peer ${FIELD} w-full appearance-none pr-8`} />
+      <Icon name="updown" className="pointer-events-none absolute top-1/2 right-2.5 size-3.5 -translate-y-1/2 text-ink-400 peer-disabled:opacity-55" />
+    </span>
+  );
 }
 
 /**
@@ -99,11 +114,11 @@ export function Select<Value>({
             }}
           />
         )}
-        className={`inline-flex min-w-0 items-center justify-between gap-1.5 rounded-lg border text-left transition-colors select-none data-disabled:opacity-60 data-popup-open:border-ink-400 data-popup-open:outline-none ${className}`}
+        className={`inline-flex min-w-0 items-center justify-between gap-1.5 border text-left transition-colors select-none data-disabled:opacity-55 data-popup-open:bg-ink-100 data-popup-open:outline-none dark:data-popup-open:bg-ink-800 ${className}`}
       >
         <span className="flex min-w-0 items-center gap-1.5">
           {chosenOption?.icon}
-          <BaseSelect.Value className={compactLabel === undefined ? "truncate" : "max-sm:sr-only sm:truncate"} />
+          <BaseSelect.Value className={compactLabel === undefined ? "truncate" : "max-sm:sr-only sm:truncate"}>{chosenOption?.triggerLabel}</BaseSelect.Value>
           {compactLabel !== undefined && <span aria-hidden="true" className="truncate sm:hidden">{compactLabel}</span>}
         </span>
         <BaseSelect.Icon className="shrink-0 text-ink-400">
@@ -116,7 +131,7 @@ export function Select<Value>({
             <BaseSelect.List className="max-h-[min(20rem,var(--available-height))] overflow-y-auto">
               {options.map((option, index) => (
                 <BaseSelect.Item key={option.label} value={index} className={`${MENU_ITEM} min-w-0 pr-6`}>
-                  <span className="w-3.5 shrink-0 text-signal-600 dark:text-signal-400">
+                  <span className="w-3.5 shrink-0 text-ink-950 dark:text-ink-50">
                     <BaseSelect.ItemIndicator>
                       <Icon name="check" className="size-3.5" />
                     </BaseSelect.ItemIndicator>
@@ -235,7 +250,7 @@ export function PlaceLinks({ label: groupLabel, links, className = "", tipOffset
             >
               <span
                 data-place-name=""
-                className="relative flex h-6 items-center gap-0.5 rounded-xs px-0.5 outline-signal-500 group-focus-visible/place:outline-2 group-focus-visible/place:outline-offset-2 group-focus-visible/place:outline-solid group-aria-[current=page]/place:after:absolute group-aria-[current=page]/place:after:inset-x-0 group-aria-[current=page]/place:after:-bottom-px group-aria-[current=page]/place:after:h-0.5 group-aria-[current=page]/place:after:bg-current"
+                className="relative flex h-6 items-center gap-0.5 rounded-xs px-0.5 outline-focus group-focus-visible/place:outline-2 group-focus-visible/place:outline-offset-2 group-focus-visible/place:outline-solid group-aria-[current=page]/place:after:absolute group-aria-[current=page]/place:after:inset-x-0 group-aria-[current=page]/place:after:-bottom-px group-aria-[current=page]/place:after:h-0.5 group-aria-[current=page]/place:after:bg-current"
               >
                 <Icon name={icon} />
                 {count && <span className="text-[11px] leading-4 font-semibold tabular-nums">{count.value}</span>}
@@ -352,7 +367,7 @@ function DialogBody({ children }: { readonly children: ReactNode }) {
       </div>
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-x-0 bottom-0 h-10 rounded-b-xl bg-linear-to-t from-white to-transparent transition-opacity duration-150 dark:from-ink-800 ${more ? "opacity-100" : "opacity-0"}`}
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-10 rounded-b-xl bg-linear-to-t from-paper to-transparent transition-opacity duration-150 ${more ? "opacity-100" : "opacity-0"}`}
       />
     </div>
   );
@@ -450,7 +465,7 @@ function Toasts() {
             toast={toast}
             className={`${SURFACE} relative flex items-start gap-3 py-2.5 pr-2 pl-3.5 transition-[opacity,translate] duration-200 ease-out data-ending-style:-translate-y-2 data-ending-style:opacity-0 data-starting-style:-translate-y-2 data-starting-style:opacity-0`}
           >
-            <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toast.type === "error" ? "bg-amber-500" : "bg-signal-500"}`} />
+            <span aria-hidden="true" className={`mt-1.5 size-2 shrink-0 rounded-full ${toast.type === "error" ? "bg-amber-500" : "bg-ink-900 dark:bg-ink-50"}`} />
             <div className="min-w-0 flex-1">
               <Toast.Title className="text-sm font-medium" />
               <Toast.Description className="mt-0.5 text-sm break-words text-ink-600 dark:text-ink-300" />

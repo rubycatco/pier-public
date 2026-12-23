@@ -27,7 +27,7 @@ import {
   usageLevel,
   usageRuntimes,
 } from "../agents/runtimeUsage.ts";
-import { ALERT, ALERT_TEXT, CHIP, DANGER_BUTTON, formatTime, METER_FILL, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { ALERT, ALERT_TEXT, CHIP, DANGER_BUTTON, formatTime, METER_FILL, OUTLINE_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, INSET, PANEL } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { RuntimeAccounts } from "./RuntimeAccounts.tsx";
 import { LimitNotice } from "./Runs.tsx";
@@ -122,7 +122,7 @@ function UsageCard({
 
   const data = usage.data;
   return (
-    <article aria-label={`${name} usage`} className="min-w-0 rounded-xl border border-ink-200 bg-white p-3 shadow-xs dark:border-ink-800 dark:bg-ink-950">
+    <article aria-label={`${name} usage`} className={`${PANEL} min-w-0 p-3`}>
       <header className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <h3 className="flex min-w-0 items-center gap-1.5 text-sm font-semibold">
           <RuntimeIcon runtime={runtime} className="size-4" />
@@ -160,7 +160,7 @@ function UsageCard({
           {data.usage.windows.length === 0 ? (
             <p className={`mt-2 ${NOTE}`}>{name} reported no usage limits.</p>
           ) : (
-            <ul className="mt-3 space-y-3 border-t border-ink-100 pt-3 dark:border-ink-800">
+            <ul className="mt-3 space-y-3 border-t border-hairline pt-3">
               {data.usage.windows.map((window, index) => (
                 <UsageWindow key={window.id ?? index} window={window} now={now} />
               ))}
@@ -298,7 +298,7 @@ function LimitResets({
 
   if (count === 0 && data.redeem_note === undefined && pending === undefined && said === undefined) return null;
   return (
-    <div className="mt-3 border-t border-ink-100 pt-2.5 dark:border-ink-800">
+    <div className="mt-3 border-t border-hairline pt-2.5">
       {count > 0 && (
         <>
           <p className="flex justify-between gap-2 text-sm">
@@ -336,7 +336,7 @@ function LimitResets({
           </button>
         </div>
       ) : confirming ? (
-        <div className="mt-2 rounded-md bg-ink-50 p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-900/60 dark:ring-ink-800">
+        <div className={`${INSET} mt-2 p-2.5`}>
           <p className="text-sm">
             Spend a limit reset now? {name} resets this account's usage limits, and the reset is used up. The account holds {resetCount(count)}.
           </p>

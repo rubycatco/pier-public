@@ -4,10 +4,10 @@
  * that has no columns: who, what they do or wait on, and how long that has been so, read as one sentence.
  */
 
-import { taskNumberOf, type ActorKind, type QueuedWakeDto, type RunDto, type TaskDto, type TaskReportDto, type WakeDto } from "@pier/shared/protocol";
+import { taskNumberOf, type ActorKind, type ConversationBackgroundDto, type QueuedWakeDto, type RunDto, type TaskDto, type TaskReportDto, type WakeDto } from "@pier/shared/protocol";
 
 import { reportsGiveQuestion } from "../messages/taskReports.ts";
-import { describeTaskActivity, doingNow } from "../runs/activity.ts";
+import { describeTaskActivity, doingNow, lastUpdate } from "../runs/activity.ts";
 import { ballOf } from "./ball.ts";
 import { cardFor, isClosed, type TaskCard } from "./board.ts";
 import { releaseLabel } from "./mergedPrs.ts";
@@ -24,11 +24,14 @@ export interface LiveSources {
   readonly runs: readonly RunDto[] | undefined;
   readonly queued: readonly QueuedWakeDto[] | undefined;
   readonly wakes: readonly WakeDto[] | undefined;
+  readonly background: readonly ConversationBackgroundDto[] | undefined;
 }
 
 export interface ShortLineOptions extends LiveSources {
   /** False once a list the Tasks came from failed to refresh. */
   readonly tasksFresh: boolean;
+  /** Under a message, the age of a quoted update has its own column. */
+  readonly branched?: boolean;
   /** The Task reports on screen right beside the line: a question one of them gives is not said twice. */
   readonly reports?: readonly TaskReportDto[] | undefined;
   readonly now: number;
@@ -80,9 +83,9 @@ function said(card: TaskCard, line: TaskLine, kind: ReturnType<typeof ballOf>, q
         const back = `${asks(task)}, ${lower(line.status)}`;
         return { mark: "later", text: questionShown ? back : `${back}: ${line.note}`, full: `${back}: ${line.note}` };
       }
-      const mark = kind.kind === "pr" ? "pr" : "later";
-      // What any pull request needs next is not news: on hover.
-      return kind.kind === "pr" && line.note === kind.next ? { mark, text: line.status, full: joined(line.status, line.note) } : { mark, text: joined(line.status, line.note) };
+      const mark = kind.kind === "pr" ? "pr" : kind.kind === "command" ? "waiting" : "later";
+      // What any pull request or command leads to next is not news: on hover.
+      return (kind.kind === "pr" || kind.kind === "command") && line.note === kind.next ? { mark, text: line.status, full: joined(line.status, line.note) } : { mark, text: joined(line.status, line.note) };
     }
     case "todo":
       return { mark: null, text: line.status };
@@ -124,11 +127,14 @@ export function shortLine(task: TaskDto, sources: ShortLineOptions): ShortLine {
   const ball = ballOf(card, { now, zone, activity: run && doingNow(run, now) });
   const line = taskLine(card, ball, { now, zone, runOf: () => run });
   const { mark, text, who = line.who, tone = "plain", full = text, timed = line.timed } = said(card, line, ball, reportsGiveQuestion(sources.reports ?? [], task));
+  const update = sources.branched && mark === "working" && run?.said ? lastUpdate(run.said, now) : undefined;
+  // Keep qualifications such as “Answering …” when the status says more than the update.
+  const separate = update && text === `${update.age} ${update.quote}`;
   return {
     ref, tone, mark, who,
     // After a name the words go on in the same sentence: `scout back 15:25`, but `scout PR #42`.
-    text: who === null ? text : lower(text),
-    since: timed ? "" : line.since,
+    text: separate ? update.quote : who === null ? text : lower(text),
+    since: separate ? update.age : timed ? "" : line.since,
     title: [name, joined(who === null ? full : `${who}: ${full}`, line.sinceTitle)].join("\n"),
   };
 }

@@ -2,12 +2,12 @@ import { useQueryClient } from "@tanstack/react-query";
 import { type ReactNode } from "react";
 
 import { isImeComposing } from "../keyboard.ts";
-import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL } from "./bits.tsx";
+import { CHIP, FIELD, Icon, ICON_BUTTON_SM, TONE, LIST_PANEL, FIELD_LABEL, PANEL, SECTION_TITLE } from "./bits.tsx";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 export const LIST = `mt-2.5 ${LIST_PANEL}`;
 export const FORM_CARD =
-  "mt-3 space-y-4 rounded-xl border border-ink-200 bg-white p-4 shadow-2xs dark:border-ink-800 dark:bg-ink-950/60";
+  `${PANEL} mt-3 space-y-4 p-4`;
 export const LABEL = FIELD_LABEL;
 export const NAME_RULE = "Lower-case letters, digits, - and _.";
 
@@ -31,7 +31,7 @@ export function SectionHead({
   return (
     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        <h2 id={id} className="text-base font-semibold tracking-tight">
+        <h2 id={id} className={SECTION_TITLE}>
           {title}
         </h2>
         {count !== undefined && (

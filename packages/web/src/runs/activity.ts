@@ -133,8 +133,17 @@ const SAYS_NOTHING: ReadonlySet<string> = new Set(["Running command", "Using a t
  */
 export function doingNow({ said, summary }: Pick<ShownTaskActivity, "said" | "summary">, nowMs: number): string | null {
   if (said === null) return summary === null || SAYS_NOTHING.has(summary) ? null : summary;
-  const age = elapsed(said.at, nowMs);
-  return `${age === undefined || age === "<1m" ? "just now" : `${age} ago`} “${withoutTldrLabel(said.text)}”`;
+  const { age, quote } = lastUpdate(said, nowMs);
+  return `${age} ${quote}`;
+}
+
+export function shortAge(at: string, now: number) {
+  const age = elapsed(at, now);
+  return age === undefined || age === "<1m" ? "just now" : `${age} ago`;
+}
+
+export function lastUpdate(said: RunLastSaid, now: number) {
+  return { age: shortAge(said.at, now), quote: `“${withoutTldrLabel(said.text)}”` };
 }
 
 /** A word or two for why something waits for a Run, on a chip; `formatWakeWait` says it in full. */

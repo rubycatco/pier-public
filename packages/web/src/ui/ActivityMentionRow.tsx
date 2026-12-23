@@ -44,7 +44,7 @@ export function ActivityMentionRow({ row, senderOf, onRegisterRow, onOpenTask }:
           event.preventDefault();
           onOpenTask(row.href, event.currentTarget);
         }}
-        className="flex min-h-14 min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500 focus-visible:ring-inset @[34rem]:gap-3 @[34rem]:px-4"
+        className="flex min-h-14 min-w-0 flex-1 items-start gap-2.5 px-3 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset @[34rem]:gap-3 @[34rem]:px-4"
       >
         <span aria-hidden className="mt-0.5 flex size-7 shrink-0 items-center justify-center">
           {needing?.senderHandle !== undefined

@@ -2,7 +2,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { isLongHash, codeBlockInfo, foldedCodeLines, GRAMMAR_NAMES, MAX_HIGHLIGHTED_LENGTH } from "./codeBlock.ts";
+import { alignedColumns, codeBlockInfo, foldedCodeLines, isLongHash, GRAMMAR_NAMES, MAX_HIGHLIGHTED_LENGTH } from "./codeBlock.ts";
 import type { MarkdownNode } from "./diagram.ts";
 import { GRAMMARS, highlight } from "./highlight.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -79,26 +79,29 @@ describe("blocks of code", () => {
 const lines = (count: number): string => Array.from({ length: count }, (_, n) => `line ${n + 1}`).join("\n");
 const fenced = (count: number): string => ["Here:", "", "```", lines(count), "```"].join("\n");
 
-describe("folding a long block of code in a message (T-321)", () => {
+it("keeps box drawings and aligned columns intact without mistaking indentation or a shell pipeline for a table", () => {
+  expect(alignedColumns("┌───┐\n│ A │\n└───┘", undefined)).toBe("drawing");
+  expect(alignedColumns("+---+\n| A |\n+---+", "ascii")).toBe("drawing");
+  expect(alignedColumns("Name    Score\nAda     12", "text")).toBe("table");
+  expect(alignedColumns("| Name | Score |\n| Ada  |    12 |", undefined)).toBe("table");
+  expect(alignedColumns("  next step\n  last step", undefined)).toBeUndefined();
+  expect(alignedColumns("- Long lines here\n- And here", undefined)).toBeUndefined();
+  expect(alignedColumns("-  First item\n-  Second item", undefined)).toBeUndefined();
+  expect(alignedColumns("cat a | grep b\ncat c | grep d", undefined)).toBeUndefined();
+  expect(alignedColumns("cat a | grep b\ncat c | grep d", "bash")).toBeUndefined();
+  expect(alignedColumns("const x = 1;\nconst y = 2;", "ts")).toBeUndefined();
+});
 
-  it("folds a block of more than 20 lines, counted as written", () => {
-    expect(foldedCodeLines(lines(20))).toBeUndefined();
-    expect(foldedCodeLines(lines(21))).toBe(21);
-    expect(foldedCodeLines(`${lines(19)}\n\n`)).toBe(21);
+describe("folding a long block of code in a message (T-321)", () => {
+  it("only folds above 20 rows at the measured line height", () => {
+    expect(foldedCodeLines(20 * 21, 21)).toBeUndefined();
+    expect(foldedCodeLines(21 * 21, 21)).toBe(21);
+    expect(foldedCodeLines(476, 19.8)).toBe(24);
   });
 
-  it("in a message, a 21-line block shows its first lines and Show all 21 lines; a 20-line one shows whole", () => {
+  it("keeps the entire source selectable before layout and highlighting, without the closing fence's newline", () => {
     const long = renderToStaticMarkup(createElement(Markdown, { text: fenced(21), codeFold: {} }));
-    expect(long).toContain('data-code-fold="folded"');
-    expect(long).toContain('data-code-fold-toggle="expand"');
-    expect(long).toContain("Show all 21 lines");
-    expect(long).toMatch(/<pre style="max-height:calc\(12lh \+ var\(--code-block-pad-y, 2\.5rem\)\)">/);
-    // All of it is still on the page: Copy and the browser's search take every line.
-    expect(long).toContain("line 21");
-
-    const short = renderToStaticMarkup(createElement(Markdown, { text: fenced(20), codeFold: {} }));
-    expect(short).not.toContain("data-code-fold");
-    expect(short).not.toContain("<pre style");
+    expect(long).toContain(`<code>${lines(21)}</code>`);
   });
 
   it("does not fold where Markdown is not a message: a Doc, MEMORY, a Task's brief", () => {

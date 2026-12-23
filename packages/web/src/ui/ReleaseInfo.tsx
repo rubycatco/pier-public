@@ -10,11 +10,12 @@ import {
   groupChangelogEntries,
   hasReleaseBuild,
   pageReleaseTracker,
+  publicReleaseNotes,
 } from "../release.ts";
 import { BOARD_HASH, isPlainLeftClick, navigateHash } from "../routes.ts";
 import { summarizeUndeployedPrs } from "../tasks/mergedPrs.ts";
 import { BOARD_VIEW_FOR_NOT_IN_BUILD } from "../tasks/taskFormDrafts.ts";
-import { AgentTag, ALERT, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, REF, GROUP_LABEL } from "./bits.tsx";
+import { AgentTag, ALERT, GROUP_LABEL, LINK, NOTICE_BAR, OUTLINE_BUTTON, PRIMARY_BUTTON, REF } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import {
   messageOf,
@@ -54,7 +55,7 @@ export function StaleReleaseBanner({ onOpenChangelog }: { onOpenChangelog(): voi
   return (
     <div
       role="status"
-      className="flex flex-wrap items-center justify-center gap-x-3 gap-y-1 border-b border-amber-300/60 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/70 dark:text-amber-100"
+      className={`${NOTICE_BAR} flex flex-wrap items-center justify-center gap-x-3 gap-y-1 px-4 py-1.5 text-center text-xs`}
     >
       <span>
         Server updated to <span className="font-mono font-medium">{versionLabel}</span>. Reload to load the latest page.
@@ -101,6 +102,7 @@ export function ReleaseDialog({
 
   const commit = discovery?.commit?.trim() || undefined;
   const builtAt = discovery?.built_at?.trim() || undefined;
+  const publicNotes = publicReleaseNotes(discovery);
   const entries = changelog.data?.entries ?? [];
   const groups = groupChangelogEntries(entries);
 
@@ -109,7 +111,7 @@ export function ReleaseDialog({
       <span>{versionQuery.error === null ? "Checking server version…" : messageOf(versionQuery.error)}</span>
     ) : !hasBuild ? (
       <span>Running from source without a release manifest.</span>
-    ) : (
+    ) : commit === undefined && builtAt === undefined ? undefined : (
       <div className="space-y-0.5">
         {commit !== undefined && (
           <p>
@@ -132,7 +134,7 @@ export function ReleaseDialog({
       {stale && (
         <div
           role="status"
-          className="flex flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/50 dark:text-amber-100"
+          className={`${NOTICE_BAR} flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-xs`}
         >
           <p className="min-w-0 flex-1 break-words">
             This tab loaded an older build (<span className="font-mono">{formatVersionLabel(baseline)}</span>). Reload to
@@ -145,7 +147,7 @@ export function ReleaseDialog({
       )}
 
       {undeployedSummary !== null && (
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-ink-100 bg-sky-50/70 px-4 py-2.5 text-xs text-sky-950 dark:border-ink-700/60 dark:bg-sky-950/35 dark:text-sky-100">
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-b border-hairline bg-ink-50 px-4 py-2.5 text-xs text-ink-900 dark:bg-ink-900 dark:text-ink-100">
           <p className="min-w-0 flex-1 break-words">{undeployedSummary.sentence}</p>
           <a
             href={BOARD_HASH}
@@ -176,6 +178,17 @@ export function ReleaseDialog({
             </button>
           </div>
         )
+      ) : groups.length === 0 && publicNotes !== undefined ? (
+        <p className="px-4 py-6 text-sm text-ink-500">
+          <a href={publicNotes.notes} target="_blank" rel="noreferrer" className={LINK}>
+            What changed in {publicNotes.version}
+          </a>{" "}
+          is on GitHub, with{" "}
+          <a href={publicNotes.all} target="_blank" rel="noreferrer" className={LINK}>
+            every other release
+          </a>
+          . Pier does not check for new versions itself.
+        </p>
       ) : groups.length === 0 ? (
         <p className="px-4 py-6 text-sm text-ink-500">
           {hasBuild
@@ -184,7 +197,7 @@ export function ReleaseDialog({
         </p>
       ) : (
         <section aria-label="Recent changes">
-          <div className="flex items-center justify-between border-b border-ink-100 px-4 py-2 dark:border-ink-700/60">
+          <div className="flex items-center justify-between border-b border-hairline px-4 py-2">
             <h3 className={GROUP_LABEL}>
               Recent changes
             </h3>
@@ -192,7 +205,7 @@ export function ReleaseDialog({
               <span className="text-[11px] text-ink-400 dark:text-ink-500">Latest 50</span>
             )}
           </div>
-          <ul className="divide-y divide-ink-100 dark:divide-ink-700/60">
+          <ul className="divide-y divide-hairline">
             {groups.map((group) => (
               <li key={group.pr} className="flex items-baseline gap-3 px-4 py-2.5 text-sm">
                 <span className={`${REF} shrink-0`}>#{group.pr}</span>

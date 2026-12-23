@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { QueuedWakeDto, RunDto, TaskDto, TaskReportDto, WakeDto } from "@pier/shared/protocol";
+import type { ConversationBackgroundDto, QueuedWakeDto, RunDto, TaskDto, TaskReportDto, WakeDto } from "@pier/shared/protocol";
 
 import { describeTaskActivity, doingNow } from "../runs/activity.ts";
 import { ballOf } from "./ball.ts";
@@ -29,8 +29,11 @@ const wake = (n: number, dueMinutes: number, reason: string, every: string | nul
 const queued = (n: number, reason: QueuedWakeDto["reason"], held_by: string[] = []): QueuedWakeDto => ({
   agent_handle: "scout", runner_id: "r", runner_name: "mini", runtime: "claude", for_task: true, conversation: room(n), reason, since: ago(4), until: null, held_by,
 });
+const command = (n: number, name = "check"): ConversationBackgroundDto => ({
+  id: `${name}.${n}`, name, agent_handle: "scout", runner_name: "mini", conversation_id: `room-${n}`, started_at: ago(45), end: null, online: true, awaited: true,
+});
 const seen = (overrides: Partial<ShortLineOptions> = {}): ShortLineOptions => ({
-  me: "alice", viewerKind: "human", agents: new Set(["scout", "linus"]), runs: [], queued: [], wakes: [], tasksFresh: true, now, zone: "UTC", ...overrides,
+  me: "alice", viewerKind: "human", agents: new Set(["scout", "linus"]), runs: [], queued: [], wakes: [], background: [], tasksFresh: true, now, zone: "UTC", ...overrides,
 });
 const asks = (whom: string, kind: "human" | "agent", overrides: Partial<TaskDto> = {}): Partial<TaskDto> => ({
   status: "waiting", waiting_on: "answer", waiting_note: "Which release?\nMore detail.", waiting_for: whom, waiting_for_kind: kind, waiting_by: "scout", waiting_since: ago(12), ...overrides,
@@ -58,6 +61,8 @@ describe("a Task's line under the message it was made from", () => {
       "on a pull request, with a return": read(task(1, pr), seen({ wakes: [wake(1, 90, "T-1: read the review")] })),
       "on another Task": read(task(1, { depends_on: [{ ref: "T-9", title: "First", status: "in_progress" }] as unknown as TaskDto["depends_on"], blocked: true })),
       return: read(task(1), seen({ wakes: [wake(1, 325, "Look at the numbers")] })),
+      "on its own command": read(task(1, { quiet_since: ago(44) }), seen({ background: [command(1)] })),
+      "on its own command, with a return": read(task(1), seen({ background: [command(1)], wakes: [wake(1, 90, "T-1: read the log")] })),
       "check-in": read(task(1, { quiet_since: ago(5) })),
       queued: read(task(1), seen({ runs: [run(7)], queued: [queued(1, "busy", ["run-7-scout"])] })),
       "queued behind work the reader cannot see": read(task(1), seen({ queued: [queued(1, "busy")] })),
@@ -90,6 +95,8 @@ describe("a Task's line under the message it was made from", () => {
         "on an agent": "linus | to answer: Which release? | 12m",
         "on another Task": "scout | needs T-9",
         "on another person": "bob | to answer: Which release? | 12m",
+        "on its own command": "scout | waiting for command check | 45m",
+        "on its own command, with a return": "scout | waiting for command check · Back 11:30 · read the log | 45m",
         "on you": "scout | asks you: Which release? | 12m",
         "on you to approve": "scout | asks for approval: Merge PR #42? | 12m",
         "on you, put off": "scout | asks you, back 10:45: Which release?",
@@ -165,14 +172,15 @@ describe("a Task's line under the message it was made from", () => {
   it("says what the Board's overview says of the same Task", () => {
     const runs = [run(1, "scout", { last_said: said(50, "The server part is done.") }), run(2, "scout", { last_activity_at: ago(9) })];
     const wakes = [wake(4, 90, "Look at the numbers")];
-    const open = [task(1), task(2), task(3, { watched_prs: [{ pr: "example/repo#42", last_event_at: ago(8) }] }), task(4), task(5, { status: "todo" })];
-    const columns = arrangeBoard({ open, now, closed: [], inbox: [], agents: new Set(["scout"]), viewerKind: "human", me: "alice", queued: [], runs, wakes });
+    const background = [command(6)];
+    const open = [task(1), task(2), task(3, { watched_prs: [{ pr: "example/repo#42", last_event_at: ago(8) }] }), task(4), task(5, { status: "todo" }), task(6)];
+    const columns = arrangeBoard({ open, now, closed: [], inbox: [], agents: new Set(["scout"]), viewerKind: "human", me: "alice", queued: [], runs, wakes, background });
     const runOf = (card: TaskCard) => describeTaskActivity(card.task, runs, now);
     const ball = (card: TaskCard) => { const at = runOf(card); return ballOf(card, { now, zone: "UTC", activity: at && doingNow(at, now) }); };
     const rows = boardOverview(arrangeDesk(columns, ball), columns.find(({ id }) => id === "todo")!.cards, undefined, ball, { now, zone: "UTC", runOf }).flatMap((group) => group.rows);
     expect(rows).toHaveLength(open.length);
     for (const { card, status, who } of rows) {
-      const line = shortLine(card.task, seen({ runs, wakes }));
+      const line = shortLine(card.task, seen({ runs, wakes, background }));
       expect([line.who, line.text.toLowerCase().startsWith(status.toLowerCase())]).toEqual([who, true]);
     }
   });

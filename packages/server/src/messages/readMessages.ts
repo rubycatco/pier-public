@@ -16,6 +16,7 @@ import { refsWithRead } from "../refs/withRead.ts";
 import { markRead } from "../obligations/settle.ts";
 import { holdRunLive } from "../runs/liveRun.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT } from "../runs/wake.ts";
+import { docChangesUnder } from "../docs/docChanges.ts";
 import { reviewComments } from "../docs/review.ts";
 import { messageForReader, selectMessages, type MessageRow } from "./queries.ts";
 import { firstToWake, isServedBy } from "./readElsewhere.ts";
@@ -113,6 +114,7 @@ export async function readMessages(
       : isThreadParent(conversation.kind)
         ? await threadSummaries(tx, conversation, page.filter((row) => (row.threadReplies ?? 0) > 0).map((row) => row.convSeq))
         : [];
+  const docChanges = query.include_previews === "true" ? await docChangesUnder(tx, reader.id, page.map((row) => row.id)) : undefined;
   const comments = reader.webSession && conversation.kind === "doc" ? await reviewComments(tx, conversation.id, page) : undefined;
   const imageSizes = query.include_previews === "true" ? await linkedPictureSizes(tx, reader, page.map((row) => row.content)) : undefined;
 
@@ -125,7 +127,10 @@ export async function readMessages(
       ...(conversation.archivedAt === null ? {} : { archived_at: conversation.archivedAt.toISOString() }),
       ...(conversation.between === undefined ? {} : { between: conversation.between }),
     },
-    messages: await withReceipts(tx, page.map((row) => messageForReader(row, reader, comments?.get(row.convSeq)))),
+    messages: (await withReceipts(tx, page.map((row) => messageForReader(row, reader, comments?.get(row.convSeq))))).map((message) => {
+      const under = docChanges?.get(message.id);
+      return under === undefined ? message : { ...message, doc_changes: under };
+    }),
     // A message may have committed after the conversation row was read.
     last_seq: Math.max(conversation.lastSeq, last?.convSeq ?? 0),
     // Whoever only looks on has nothing unread there: nothing in it was meant for them.

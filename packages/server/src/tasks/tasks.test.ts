@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { readDiscussed, type MessageDto, type TaskDto } from "@pier/shared/protocol";
 
-import { and, eq, like, or } from "drizzle-orm";
+import { and, eq, like, or, sql } from "drizzle-orm";
 
 import type { Database, DbTx } from "../db/client.ts";
 import { conversationMembers, conversations, messages } from "../db/schema.ts";
@@ -750,9 +750,9 @@ describe("a question listing answers to pick from, with no buttons (T-697)", () 
     expect((await change(agent, task.ref, listing({ waiting_options: options }))).waiting_options).toEqual(options);
     const cards = [{ text: "Which layout?", options }];
     expect((await change(agent, task.ref, listing({ waiting_note: "Two things", waiting_questions: cards }))).waiting_questions).toEqual(cards);
-    expect((await change(agent, task.ref, listing({ waiting_note: "合并后回 'merged'" }))).status).toBe("waiting");
+    expect((await change(agent, task.ref, listing({ waiting_note: "发版后回 'released'" }))).status).toBe("waiting");
     // Renamed while it waits, the question stands and is not judged again.
-    expect((await change(owner, task.ref, { title: "Pick a layout" })).waiting_note).toBe("合并后回 'merged'");
+    expect((await change(owner, task.ref, { title: "Pick a layout" })).waiting_note).toBe("发版后回 'released'");
   });
 
   it("is refused when the question moves from an agent to a person, and not refused when an agent is asked", async () => {
@@ -765,6 +765,58 @@ describe("a question listing answers to pick from, with no buttons (T-697)", () 
     expect(await refused(agent, task.ref, { status: "waiting", waiting_for: owner.handle })).toEqual([400, "INVALID_REQUEST"]);
     // An approval has its own buttons, and is not judged.
     expect((await change(agent, task.ref, { status: "waiting", waiting_on: "approval", waiting_note: listed })).waiting_on).toBe("approval");
+  });
+});
+
+describe("a question offering \"it is merged\" as an answer (T-1710)", () => {
+  const merged = [{ text: "已合并" }, { text: "先不合" }];
+  const offeringMerged = (body: Record<string, unknown> = {}) => ({ status: "waiting", waiting_on: "answer", waiting_note: "请合并 PR #81", waiting_options: merged, ...body });
+
+  it("is refused with buttons or without, with how to ask for an approval, and the earlier question still stands", async () => {
+    const { owner, agent } = await seed();
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const choice = [{ text: "现在合" }, { text: "先补截图" }];
+    const earlier = await change(agent, task.ref, offeringMerged({ waiting_note: "PR #81：现在合，还是先补截图？", waiting_options: choice }));
+
+    const refusal = await api.updateTask(agent, task.ref, offeringMerged());
+    expect([refusal.status, refusal.error?.code]).toEqual([400, "INVALID_REQUEST"]);
+    expect(refusal.error?.message).toContain(`pier task block ${task.ref} --on approval --reason "May I merge`);
+    expect(await refused(agent, task.ref, offeringMerged({ waiting_note: "请合并 PR #81；合并后回「merged」，或回「merge it」", waiting_options: [] }))).toEqual([400, "INVALID_REQUEST"]);
+    const questions = [{ text: "PR #81?", options: merged }];
+    expect(await refused(agent, task.ref, offeringMerged({ waiting_options: [], waiting_questions: questions }))).toEqual([400, "INVALID_REQUEST"]);
+
+    const still = (await api.task(owner, task.ref)).body.task;
+    expect([still.waiting_options, still.waiting_event_id]).toEqual([choice, earlier.waiting_event_id]);
+    expect((await api.answerTask(owner, task.ref, { answer: "现在合", waiting_event_id: earlier.waiting_event_id })).status).toBe(200);
+  });
+
+  it("is not refused when an agent is asked, nor is an approval", async () => {
+    const { owner, agent } = await seed();
+    const reviewer = await inTx((tx) => createActor(tx, "agent"));
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    expect((await change(agent, task.ref, offeringMerged({ waiting_for: reviewer.handle }))).waiting_for_kind).toBe("agent");
+    // The same question moved to a person is a new one.
+    expect(await refused(agent, task.ref, { status: "waiting", waiting_for: owner.handle })).toEqual([400, "INVALID_REQUEST"]);
+    const approval = { status: "waiting", waiting_on: "approval", waiting_note: "May I merge PR #81? Or merge it and answer 'merged'.", waiting_options: [] };
+    expect((await change(agent, task.ref, approval)).waiting_on).toBe("approval");
+  });
+
+  it("is judged again when the buttons change as the Task is handed on, not when it is only handed on", async () => {
+    const { owner, agent } = await seed();
+    const next = await inTx((tx) => createActor(tx, "agent"));
+    const task = await make(owner, { assignee: agent.handle });
+    await change(agent, task.ref, { status: "in_progress" });
+    const choice = [{ text: "现在合" }, { text: "先补截图" }];
+    const asked = await change(agent, task.ref, offeringMerged({ waiting_options: choice }));
+    // A question asked before this rule was there.
+    await database.db.update(messages).set({ metadata: sql`jsonb_set(${messages.metadata}, '{waiting_options}', ${JSON.stringify(merged)}::jsonb)` }).where(eq(messages.id, asked.waiting_event_id!));
+
+    expect(await refused(owner, task.ref, { assignee: next.handle, waiting_options: [{ text: "merged" }] })).toEqual([400, "INVALID_REQUEST"]);
+    const handed = await change(owner, task.ref, { assignee: next.handle });
+    expect([handed.assignee, handed.waiting_options]).toEqual([next.handle, merged]);
+    expect((await api.answerTask(owner, task.ref, { answer: "先不合", waiting_event_id: handed.waiting_event_id! })).status).toBe(200);
   });
 });
 

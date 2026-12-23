@@ -28,17 +28,19 @@ import { orderAgentViews } from "../manage/agentRows.ts";
 import {
   ALERT,
   CHIP,
+  CHIP_BUTTON,
+  EMPTY_LIST,
   FIELD,
+  FILTER_SELECT,
+  LINK,
   OUTLINE_BUTTON,
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   RuntimeIcon,
-  TONE,
   SEGMENT_GROUP,
   segmentClass,
-  FILTER_SELECT,
-  LINK,
+  TONE,
 } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 import { ArchivedAgents } from "./ManageAgentArchive.tsx";
@@ -206,13 +208,9 @@ export function Agents({
                   title="Show all working or waiting agents in the workspace"
                   aria-pressed={filter.activity === "active"}
                   onClick={() => toggleActivityShortcut("active")}
-                  className={`${CHIP} cursor-pointer tabular-nums transition-colors ${
-                    filter.activity === "active"
-                      ? "bg-sky-100 text-sky-900 ring-sky-700/40 dark:bg-sky-900/70 dark:text-sky-100 dark:ring-sky-400/50"
-                      : `${TONE.sea} hover:bg-sky-100 dark:hover:bg-sky-950`
-                  }`}
+                  className={CHIP_BUTTON}
                 >
-                  {sectionSummary.activeLabel}
+                  <span className="tabular-nums">{sectionSummary.activeLabel}</span>
                 </button>
               )}
               {sectionSummary.attentionLabel !== null && (
@@ -288,7 +286,7 @@ export function Agents({
       ) : agentList.length === 0 && archivedAgents.length > 0 ? (
         <p className="mt-2.5 text-sm text-ink-500 dark:text-ink-400">Every agent is archived.</p>
       ) : agentList.length === 0 ? (
-        <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
+        <div className={`${EMPTY_LIST} mt-2.5`}>
           <p className="text-sm text-ink-500 dark:text-ink-400">
             {runners.length === 0
               ? <><a href={COMPUTERS_HASH} className={LINK}>Add a computer</a> before creating your first agent.</>
@@ -381,7 +379,7 @@ export function Agents({
           )}
 
           {filtered.items.length === 0 && (
-            <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
+            <div className={`${EMPTY_LIST} mt-2.5`}>
               <p className="text-sm text-ink-500 dark:text-ink-400">No agents match this filter.</p>
               <div className="mt-3 flex justify-center">
                 <button
@@ -551,11 +549,7 @@ function AddAgent({
                   type="button"
                   aria-pressed={chosen}
                   onClick={() => toggleChannel(channelName)}
-                  className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
-                    chosen
-                      ? "bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900"
-                      : "bg-white text-ink-600 ring-1 ring-ink-200 ring-inset hover:bg-ink-100 hover:text-ink-900 dark:bg-ink-950 dark:text-ink-300 dark:ring-ink-700 dark:hover:bg-ink-800"
-                  }`}
+                  className={chosen ? PRESSED_BUTTON : OUTLINE_BUTTON}
                 >
                   <span>#{channelName}</span>
                 </button>

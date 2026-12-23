@@ -56,7 +56,7 @@ describeWeb("blocks of code in WebKit (T-267)", () => {
     }
   });
 
-  it("on a phone, puts Copy in the corner without a strip and hides no code under it", { timeout: 90_000 }, async ({ web: { browser, server, signIn, workspace } }) => {
+  it("on a phone, wraps the command clear of Copy and keeps the folded source selectable", { timeout: 90_000 }, async ({ web: { browser, server, signIn, workspace } }) => {
     const context = await browser.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, serviceWorkers: "block" });
     const page = await context.newPage();
     await installClipboardSpy(page);
@@ -85,29 +85,66 @@ describeWeb("blocks of code in WebKit (T-267)", () => {
           lineRight: Math.max(...first.map((rect) => rect.right)),
           toolsLeft: tools.getBoundingClientRect().left,
           overflows: pre.scrollWidth > pre.clientWidth,
-          language: getComputedStyle(tools, "::before").display,
+          language: getComputedStyle(tools, "::before").content,
           selectable: getComputedStyle(code).webkitUserSelect !== "none" && getComputedStyle(code).userSelect !== "none",
         };
       })()`;
       type Measure = { lineTop: number; lineLeft: number; lineRight: number; toolsLeft: number; overflows: boolean; language: string; selectable: boolean };
       const before = (await page.evaluate(measure)) as Measure;
-      // The command runs past Copy; its first character shows, and the code starts close below the block's top.
-      expect(before.overflows).toBe(true);
+      // The command starts beside Copy, without a horizontal scroller or language strip.
+      expect(before.overflows).toBe(false);
+      expect(before.lineRight).toBeLessThanOrEqual(before.toolsLeft);
       expect(before.lineLeft).toBeGreaterThan(0);
       expect(before.lineTop).toBeLessThan(16);
       expect(before.language).toBe("none");
       expect(before.selectable).toBe(true);
-      // Scrolled to its end, its last character comes out from under Copy.
-      await block.locator("pre").evaluate((pre) => { pre.scrollLeft = pre.scrollWidth; });
-      const after = (await page.evaluate(measure)) as Measure;
-      expect(after.lineRight).toBeLessThanOrEqual(after.toolsLeft);
+      expect(await block.locator("code").evaluate((code) => {
+        const selection = code.ownerDocument.getSelection()!;
+        selection.selectAllChildren(code);
+        return selection.toString();
+      })).toBe(COMMAND_BLOCK);
       // Copy, while folded, takes the whole block; showing the tick, the button does not grow over the last character.
       await block.getByRole("button", { name: "Copy code" }).tap();
       await block.getByRole("button", { name: "Copied code" }).waitFor();
       expect(await page.evaluate("Array.from(window.__copied)")).toEqual([COMMAND_BLOCK]);
       const copied = (await page.evaluate(measure)) as Measure;
-      expect(copied.toolsLeft).toBe(after.toolsLeft);
+      expect(copied.toolsLeft).toBe(before.toolsLeft);
       expect(copied.lineRight).toBeLessThanOrEqual(copied.toolsLeft);
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("wraps a diff across the full row and keeps a wide drawing scrollable until print", { timeout: 90_000 }, async ({ web }) => {
+    const { api, browser, signIn, server } = web;
+    const drawing = ["┌" + "─".repeat(90) + "┐", "│" + " ".repeat(90) + "│", "└" + "─".repeat(90) + "┘"].join("\n");
+    const diff = ["@@ -1 +1 @@", "-Old route", "+https://example.org/" + "abc".repeat(40)].join("\n");
+    const content = ["```", drawing, "```", "", "```diff", diff, "```"].join("\n");
+    const { doc } = await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Directions", content });
+    const context = await browser.newContext({ viewport: { width: 375, height: 812 }, serviceWorkers: "block" });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.goto(`${server.url}/#/d/${doc.ref}`);
+      const blocks = page.locator(".doc-prose .code-block");
+      const art = blocks.first().locator("code");
+      const changes = blocks.last().locator("code");
+      await changes.locator(".hljs-addition").waitFor();
+      expect(await changes.evaluate((code) => {
+        const addition = code.querySelector(".hljs-addition")!.getBoundingClientRect();
+        const deletion = code.querySelector(".hljs-deletion")!.getBoundingClientRect();
+        return addition.height > deletion.height && addition.width === code.clientWidth && deletion.width === code.clientWidth;
+      })).toBe(true);
+      expect(await art.evaluate((code) => {
+        const pre = code.parentElement!;
+        const copy = pre.parentElement!.querySelector("button")!;
+        return code.scrollWidth > code.clientWidth && pre.scrollWidth <= pre.clientWidth &&
+          code.getBoundingClientRect().right <= copy.getBoundingClientRect().left;
+      })).toBe(true);
+      await page.emulateMedia({ media: "print" });
+      expect(await art.evaluate((code) => code.scrollWidth <= code.clientWidth)).toBe(true);
+      expect(await blocks.first().getByRole("button", { name: "Copy code" }).isVisible()).toBe(false);
+      expect(await art.textContent()).toBe(drawing);
     } finally {
       await context.close();
     }
@@ -138,7 +175,7 @@ describeWeb("blocks of code in WebKit (T-267)", () => {
       expect(await page.evaluate("window.stayed")).toBe(true);
       expect(fetches).toBeGreaterThan(1);
       expect(await block.locator(".hljs-keyword").count()).toBe(0);
-      expect(await block.locator("code").textContent()).toBe(`${SOURCE}\n`);
+      expect(await block.locator("code").textContent()).toBe(SOURCE);
       expect(await block.locator(".code-block-tools").getAttribute("data-lang")).toBe("ts");
     } finally {
       await context.close();

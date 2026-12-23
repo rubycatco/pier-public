@@ -8,12 +8,11 @@ import type { ReactNode, Ref } from "react";
 import type { AgentDetailsResponse, RunnerDto } from "@pier/shared/protocol";
 
 import { runtimeName, type AgentRunnerState } from "../agents/agentDetails.ts";
-import { formatTime, OUTLINE_BUTTON, RuntimeIcon } from "./bits.tsx";
+import { formatTime, OUTLINE_BUTTON, RuntimeIcon, LIST_PANEL, PANEL, SECTION_TITLE } from "./bits.tsx";
 import { AgentSettingsForm, PANE_FORM_GRID } from "./AgentSettingsForm.tsx";
 import { useManagedAgents, useSession } from "./session.ts";
 
 const UNSET = "text-ink-500 dark:text-ink-400";
-export const SECTION_HEADING = "text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400";
 
 const RUNNER_DOT: Readonly<Record<AgentRunnerState, { readonly dot: string; readonly label: string }>> = {
   online: { dot: "bg-emerald-500", label: "online" },
@@ -55,7 +54,7 @@ export function AgentConfiguration({
   return (
     <section ref={ref} aria-label="Configuration" className="@container scroll-mt-2 px-4 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className={SECTION_HEADING}>Configuration</h2>
+        <h2 className={SECTION_TITLE}>Configuration</h2>
         <div className="flex flex-wrap items-center gap-3 text-xs">
           {canEdit && !open && (
             <button
@@ -77,13 +76,13 @@ export function AgentConfiguration({
           description={agent.description}
           runners={runners}
           grid={PANE_FORM_GRID}
-          className="mt-3 rounded-xl border border-ink-200 bg-white p-3 dark:border-ink-800 dark:bg-ink-950/60"
+          className={`${PANEL} mt-3 p-3`}
           escapeLayer
           onSaved={() => onEditingChange(false)}
           onCancel={() => onEditingChange(false)}
         />
       ) : (
-        <dl className="mt-3 divide-y divide-ink-100 overflow-hidden rounded-xl border border-ink-200 bg-white text-sm dark:divide-ink-800/80 dark:border-ink-800 dark:bg-ink-950/60">
+        <dl className={`${LIST_PANEL} mt-3 text-sm`}>
           <ConfigRow name="Runtime">
             {agent.runtime === null ? (
               <span className={UNSET}>None set</span>

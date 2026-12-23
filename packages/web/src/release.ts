@@ -5,7 +5,7 @@
 
 import type { ChangelogResponse, DiscoveryResponse } from "@pier/shared/protocol";
 
-import { readPageBuildCommit } from "./pwa/viewSourceBanner.ts";
+import { COMMIT_PATTERN, readPageBuild, VERSION_PATTERN } from "./pwa/viewSourceBanner.ts";
 import { formatBuiltTimestamp } from "./time.ts";
 
 export { formatBuiltTimestamp };
@@ -77,6 +77,18 @@ export function formatBuildSummary(
   return built;
 }
 
+const PUBLIC_RELEASES = "https://github.com/rubycatco/pier-public/releases";
+
+/**
+ * Where a server built from the published source finds what changed (T-1733). Such a source names its version and
+ * no commit, and has no changelog of its own; a deployed build names its commit and has one.
+ */
+export function publicReleaseNotes(info: ReleaseBuildInfo | undefined): { readonly version: string; readonly notes: string; readonly all: string } | undefined {
+  const version = info?.version?.trim();
+  if (version === undefined || info?.commit?.trim() || !VERSION_PATTERN.test(version)) return undefined;
+  return { version, notes: `${PUBLIC_RELEASES}/tag/${version}`, all: PUBLIC_RELEASES };
+}
+
 /** Hover and focus tooltip text for the sidebar version control. */
 export function formatReleaseTip(
   info: ReleaseBuildInfo | undefined,
@@ -115,24 +127,30 @@ export interface ReleaseTracker {
   observe(latest: ReleaseBuildInfo | undefined): ReleaseObservation;
 }
 
-const COMMIT = /^[0-9a-f]{7,40}$/i;
-
-/** True when two commits, full or abbreviated, name the same build. */
-export function sameCommit(a: string, b: string): boolean {
+/** True when two commits, full or abbreviated, or two versions name the same build. */
+export function sameBuild(a: string, b: string): boolean {
   const x = a.trim().toLowerCase();
   const y = b.trim().toLowerCase();
-  return x.startsWith(y) || y.startsWith(x);
+  return x === y || (COMMIT_PATTERN.test(x) && COMMIT_PATTERN.test(y) && (x.startsWith(y) || y.startsWith(x)));
+}
+
+/** What the server says of its build in the terms the page knows its own: its commit for a commit, else its version. */
+function serverBuildFor(pageBuild: string | undefined, server: ReleaseBuildInfo): string | undefined {
+  if (pageBuild === undefined) return undefined;
+  if (!COMMIT_PATTERN.test(pageBuild)) return server.version?.trim() || undefined;
+  const commit = server.commit?.trim();
+  return commit !== undefined && COMMIT_PATTERN.test(commit) ? commit : undefined;
 }
 
 /**
  * Tracks the server release that was running when this browser document first booted,
  * purely in memory (no DB cursor and no localStorage).
  *
- * With `pageCommit`, the commit this page was built from, a server reporting another commit makes the page
+ * With `pageBuild`, the commit or version this page was built from, a server reporting another one makes the page
  * stale from the first answer on (T-579): the service worker may serve the previous build's cached page after a
  * deploy, and that page's first answer already comes from the new server.
  */
-export function createReleaseTracker(pageCommit?: string): ReleaseTracker {
+export function createReleaseTracker(pageBuild?: string): ReleaseTracker {
   let recorded = false;
   let baseline: ReleaseBuildInfo | undefined;
 
@@ -146,14 +164,14 @@ export function createReleaseTracker(pageCommit?: string): ReleaseTracker {
         commit: latest.commit,
         built_at: latest.built_at,
       };
-      const serverCommit = snapshot.commit?.trim();
-      const builtFrom = pageCommit !== undefined && serverCommit !== undefined && COMMIT.test(serverCommit) ? pageCommit : undefined;
+      const serverBuild = serverBuildFor(pageBuild, snapshot);
+      const otherBuild = serverBuild === undefined ? undefined : !sameBuild(pageBuild!, serverBuild);
       if (!recorded) {
         recorded = true;
         baseline = snapshot;
-        return { baseline, stale: builtFrom !== undefined && !sameCommit(builtFrom, serverCommit!) };
+        return { baseline, stale: otherBuild === true };
       }
-      if (builtFrom !== undefined) return { baseline, stale: !sameCommit(builtFrom, serverCommit!) };
+      if (otherBuild !== undefined) return { baseline, stale: otherBuild };
       const initialFp = releaseFingerprint(baseline);
       const latestFp = releaseFingerprint(snapshot);
       // Two unversioned local dev restarts share `undefined` and do not nag to reload;
@@ -166,7 +184,7 @@ export function createReleaseTracker(pageCommit?: string): ReleaseTracker {
 
 /** Singleton tracker scoped to the current browser document load. */
 export const pageReleaseTracker: ReleaseTracker = createReleaseTracker(
-  readPageBuildCommit(typeof document === "undefined" ? undefined : document),
+  readPageBuild(typeof document === "undefined" ? undefined : document),
 );
 
 /** Groups consecutive changelog notes belonging to the same pull request, preserving server order. */

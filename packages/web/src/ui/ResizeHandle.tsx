@@ -134,8 +134,8 @@ export function ResizeHandle({ ref, label, grows, value, min, max, step, measure
         aria-hidden="true"
         className={`pointer-events-none absolute inset-y-0 left-[5px] w-0.5 transition-colors ${
           dragging
-            ? "bg-signal-500"
-            : "bg-transparent group-hover/resize:bg-signal-500/80 group-focus-visible/resize:bg-signal-500"
+            ? "bg-ink-900 dark:bg-ink-100"
+            : "bg-transparent group-hover/resize:bg-ink-600 group-focus-visible/resize:bg-ink-900 dark:group-hover/resize:bg-ink-300 dark:group-focus-visible/resize:bg-ink-100"
         }`}
       />
     </div>

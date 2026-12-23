@@ -18,7 +18,22 @@ import {
   parseTaskSlotsDraft,
   type ComputerRuntimeSlotGroup,
 } from "../runs/slots.ts";
-import { ALERT_TEXT, CHIP, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, RuntimeIcon, TONE, Working } from "./bits.tsx";
+import {
+  ALERT_TEXT,
+  CHIP,
+  FIELD,
+  formatTime,
+  LINK,
+  METER_FILL,
+  OUTLINE_BUTTON,
+  PANEL,
+  PRESSED_BUTTON,
+  PRIMARY_BUTTON,
+  QUIET_BUTTON,
+  RuntimeIcon,
+  TONE,
+  Working,
+} from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AllAccountsButton } from "./AccountsUsage.tsx";
 import { AttentionChips, Warning } from "./ComputerAttention.tsx";
@@ -281,7 +296,7 @@ function ComputerDetails({
       {confirmingPause && pause === null && (
         <form
           onSubmit={pauseComputer}
-          className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
+          className={`${PANEL} space-y-2 p-3`}
         >
           <p className="text-xs text-ink-700 dark:text-ink-300">
             Pause new work on <span className="font-semibold">{runner.name}</span>? Turns already in flight finish;
@@ -356,7 +371,7 @@ function ComputerDetails({
           <ComputerAgent
             key={handle}
             handle={handle}
-            className={`${CHIP} bg-white text-ink-700 ring-ink-200/80 transition-colors hover:bg-ink-100 hover:text-ink-950 dark:bg-ink-900 dark:text-ink-300 dark:ring-ink-800 dark:hover:bg-ink-800 dark:hover:text-white`}
+            className={`${CHIP} bg-paper text-ink-700 ring-ink-200/80 transition-colors hover:bg-ink-100 hover:text-ink-950 dark:bg-ink-900 dark:text-ink-300 dark:ring-ink-800 dark:hover:bg-ink-800 dark:hover:text-white`}
           >
             <Who handle={handle} />
           </ComputerAgent>
@@ -391,7 +406,7 @@ function ComputerDetails({
       </div>
 
       {/* The one setting: how many Task turns each runtime may run at once. */}
-      <form className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-t border-ink-200/70 pt-3 dark:border-ink-800/80" onSubmit={saveSlots}>
+      <form className="flex flex-wrap items-center gap-x-2.5 gap-y-2 border-t border-hairline pt-3" onSubmit={saveSlots}>
         <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
           <span>Task slots per runtime</span>
           <input
@@ -431,7 +446,7 @@ function ComputerDetails({
       </form>
 
       {(server || runner.build_sha || runner.version) && (
-        <div className={`border-t border-ink-200/70 pt-3 dark:border-ink-800/80 ${NOTE}`}>
+        <div className={`border-t border-hairline pt-3 ${NOTE}`}>
           Daemon <code title={runner.build_sha ?? undefined}>{runner.version || status.shortSha || "unknown"}</code>
           {runner.version && status.shortSha && !runner.version.includes(status.shortSha) && <> · <code>{status.shortSha}</code></>}
           {server && <> · Server <code title={server}>{shortBuildSha(server)}</code></>}
@@ -523,7 +538,7 @@ function ComputerRename({ runner, onDone }: { readonly runner: RunnerDto; onDone
         event.preventDefault();
         void save();
       }}
-      className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
+      className={`${PANEL} space-y-2 p-3`}
     >
       <label className="flex flex-wrap items-center gap-2 text-xs font-medium text-ink-700 dark:text-ink-300">
         <span>New name</span>
@@ -601,13 +616,13 @@ function RuntimeSlotCard({ group }: { readonly group: ComputerRuntimeSlotGroup }
         <div aria-hidden="true" className="mt-1.5 h-1 overflow-hidden rounded-full bg-ink-200/75 dark:bg-ink-800">
           <div
             style={{ width: `${fillPct}%` }}
-            className={`h-full rounded-full ${overCap ? "bg-amber-500" : "bg-sky-600 dark:bg-sky-500"}`}
+            className={`h-full rounded-full ${overCap ? METER_FILL.high : METER_FILL.normal}`}
           />
         </div>
       )}
 
       {hasRows && (
-        <ul className="mt-2 space-y-1.5 border-t border-ink-200/70 pt-1.5 text-xs dark:border-ink-800">
+        <ul className="mt-2 space-y-1.5 border-t border-hairline pt-1.5 text-xs">
           {atWork.map((entry) => (
             <li key={entry.run.id} className="min-w-0 break-words">
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5">

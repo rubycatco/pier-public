@@ -30,7 +30,7 @@ export function Wakes({ target }: { readonly target: string }) {
   }
 
   return (
-    <section aria-label="Agents that come back here" className="border-t border-ink-200 dark:border-ink-800">
+    <section aria-label="Agents that come back here" className="border-t border-hairline">
       <button
         type="button"
         data-wakes-toggle
@@ -54,7 +54,7 @@ export function Wakes({ target }: { readonly target: string }) {
       {expanded && (
         <ul
           id={listId}
-          className="max-h-40 divide-y divide-ink-100 overflow-y-auto border-t border-ink-100 dark:divide-ink-900 dark:border-ink-800/80"
+          className="max-h-40 divide-y divide-hairline overflow-y-auto border-t border-hairline"
         >
           {summary.ordered.map((wake) => (
             <WakeRow key={wake.number} wake={wake} />

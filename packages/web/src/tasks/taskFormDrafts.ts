@@ -30,8 +30,8 @@ export interface TaskFormDraft {
   readonly note: string;
   readonly closing?: TaskStatus | undefined;
   readonly conclusion: string;
-  /** What is chosen so far on a card of several questions (T-473), for the request it was chosen on. */
-  readonly picks?: { readonly request: string | null; readonly drafts: readonly QuestionDraft[] } | undefined;
+  /** What is chosen so far on a card of several questions (T-473), for the request it was chosen on, and which one is open. */
+  readonly picks?: { readonly request: string | null; readonly drafts: readonly QuestionDraft[]; readonly at?: number } | undefined;
 }
 
 export const EMPTY_TASK_FORM_DRAFT: TaskFormDraft = {
@@ -65,6 +65,8 @@ const isTaskStatus = (value: unknown): value is TaskStatus =>
   value === "done" ||
   value === "canceled";
 
+const isIndex = (value: unknown): value is number => Number.isInteger(value) && (value as number) >= 0;
+
 function parsePersistedTaskDrafts(raw: string | null): Map<string, TaskFormDraft> {
   const loaded = new Map<string, TaskFormDraft>();
   if (raw === null || raw === "") return loaded;
@@ -88,11 +90,11 @@ function parsePersistedTaskDrafts(raw: string | null): Map<string, TaskFormDraft
       const note = typeof entry.note === "string" ? entry.note : "";
       const closing = isTaskStatus(entry.closing) ? entry.closing : undefined;
       const conclusion = typeof entry.conclusion === "string" ? entry.conclusion : "";
-      const rawPicks = entry.picks as { request?: unknown; drafts?: unknown } | undefined;
+      const rawPicks = entry.picks as { request?: unknown; drafts?: unknown; at?: unknown } | undefined;
       const pickedDrafts = typeof rawPicks === "object" && rawPicks !== null ? readQuestionDrafts(rawPicks.drafts) : undefined;
       const picks =
         pickedDrafts !== undefined && (typeof rawPicks?.request === "string" || rawPicks?.request === null)
-          ? { request: rawPicks.request, drafts: pickedDrafts }
+          ? { request: rawPicks.request, drafts: pickedDrafts, ...(isIndex(rawPicks.at) ? { at: rawPicks.at } : {}) }
           : undefined;
       const answerNote = entry.answerNote === true || decision?.choice === "answer";
       const draft: TaskFormDraft = { decision, noteRequest, note, answerNote, closing, conclusion, ...(picks === undefined ? {} : { picks }) };
@@ -123,7 +125,7 @@ export interface TaskFormDraftStore {
   chooseDecision(taskRef: string, choice: TaskReplyChoice | undefined, request: string | null): void;
   writeNote(taskRef: string, note: string, request: string | null): void;
   /** Keeps what is chosen on a card of several questions for `request`; none forgets it. */
-  writePicks(taskRef: string, drafts: readonly QuestionDraft[] | undefined, request: string | null): void;
+  writePicks(taskRef: string, drafts: readonly QuestionDraft[] | undefined, request: string | null, at?: number): void;
   /** Forgets the reply box, its note and what was chosen on a card of questions: once answered, or given up. */
   clearDecision(taskRef: string, request?: string | null): void;
   /** Opens or collapses (`status = undefined`) a closing move, keeping any unsent conclusion. */
@@ -235,11 +237,11 @@ export function createTaskFormDraftStore(options: DraftStoreOptions = {}): TaskF
       const answerNote = current.decision?.choice === "answer" && current.decision.request === request;
       put(key, { ...current, note, answerNote, noteRequest: note === "" && current.decision === undefined ? undefined : request });
     },
-    writePicks(taskRef, drafts, request) {
+    writePicks(taskRef, drafts, request, at) {
       if (disposed) return;
       const key = keyOf(taskRef);
       const current = held.get(key) ?? EMPTY_TASK_FORM_DRAFT;
-      put(key, { ...current, picks: drafts === undefined ? undefined : { request, drafts } });
+      put(key, { ...current, picks: drafts === undefined ? undefined : { request, drafts, ...(at === undefined ? {} : { at }) } });
     },
     clearDecision(taskRef, request) {
       if (disposed) return;

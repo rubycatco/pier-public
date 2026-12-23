@@ -8,6 +8,8 @@
  * (`last_turn_ended_at`; a Run ended between turns keeps its turn's end, so ending an idle Run does not put the quiet
  * off) `CHECK_IN_AFTER_MS` have passed with nothing that would bring the agent back:
  * - no wake of its still to come there, once or by a rule, however far ahead (it chose when to come back);
+ * - no command it started there with `pier bg --wake` still running (background/backgroundWakes.ts). Which run is
+ *   known from the daemons only, so the first look waits `LOOK_EVERY_MS` for them to report to a server just started;
  * - nothing there that it owes a response to and that may be handed over now (`firstOwedIn`), as when its machine is
  *   away, every slot is taken or it waits out failures: that is served when it can be, and nothing is added to it;
  * - no turn there to be done again (`retry_through` past what it was given, as `findRetries` reads it).
@@ -297,20 +299,28 @@ async function checkInOn(tx: DbTx, candidate: Quiet, now: Date, wakeDepthLimit: 
  * Looks for the quiet Tasks at most once every `LOOK_EVERY_MS` and checks in on each. Resolves to the workrooms
  * written to; never rejects, so the rest of the pass goes on whatever happens here.
  */
-export function quietTaskCheck(db: DbPool, wakeDepthLimit: number): (now: Date) => Promise<string[]> {
-  let lookedAt = Number.NEGATIVE_INFINITY;
+export function quietTaskCheck(db: DbPool, wakeDepthLimit: number, bringsBack?: BringsBack): (now: Date) => Promise<string[]> {
+  let lookedAt: number | undefined;
   return async (now) => {
+    lookedAt ??= now.getTime();
     if (now.getTime() - lookedAt < LOOK_EVERY_MS) return [];
     lookedAt = now.getTime();
-    return checkInOnQuietTasks(db, now, wakeDepthLimit);
+    return checkInOnQuietTasks(db, now, wakeDepthLimit, bringsBack);
   };
 }
 
+/** Answers whether a background process the agent started in the workroom will bring it back there. */
+export type BringsBack = () => Promise<(agentId: string, workroomId: string) => boolean>;
+
 /** Checks in on every quiet Task now. Resolves to the workrooms written to; one that fails is logged and skipped. */
-export async function checkInOnQuietTasks(db: DbPool, now: Date, wakeDepthLimit: number): Promise<string[]> {
+export async function checkInOnQuietTasks(db: DbPool, now: Date, wakeDepthLimit: number, bringsBack?: BringsBack): Promise<string[]> {
   let candidates: Quiet[];
   try {
     candidates = await quietTasks(db, now);
+    if (candidates.length > 0 && bringsBack !== undefined) {
+      const awaits = await bringsBack();
+      candidates = candidates.filter(({ agentId, workroomId }) => !awaits(agentId, workroomId));
+    }
   } catch (error) {
     console.error("Looking for quiet Tasks failed:", error);
     return [];

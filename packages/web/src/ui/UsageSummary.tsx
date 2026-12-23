@@ -3,9 +3,9 @@ import type { UsageCost, UsageSummaryDto, UsageValue } from "@pier/shared/protoc
 import { exactCount } from "../agents/agentDetails.ts";
 import { costParts, describeInputComposition, exactCost, exactTokenValue, formatCacheHitRate, tokenParts } from "../agents/agentUsage.ts";
 import { metricValue, trendPoints, type ChartDayBar, type BarSwatch } from "../usage/workspaceUsage.ts";
+import { PANEL } from "./bits.tsx";
 
 export const NOTE = "text-xs text-ink-500 dark:text-ink-400";
-export const PANEL = "min-w-0 overflow-hidden rounded-xl border border-ink-200 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-950";
 export const SWATCH_BG: Readonly<Record<BarSwatch, string>> = {
   sky: "bg-sky-700 dark:bg-sky-500",
   signal: "bg-signal-400",
@@ -44,15 +44,15 @@ export function UsageSummary({ summary, bars }: { readonly summary: UsageSummary
   const split = describeInputComposition(tokens);
   const composition = split?.partial ? null : split;
   const value = "mt-0.5 text-xl font-semibold tracking-tight wrap-anywhere sm:text-2xl";
-  const metric = "@container relative min-w-0 bg-white px-3 py-2.5 sm:px-4 sm:py-3 dark:bg-ink-950";
+  const metric = "@container relative min-w-0 bg-paper px-3 py-2.5 sm:px-4 sm:py-3 dark:bg-ink-950";
   const estimate = costParts(cost);
   return (
-    <div className={`${PANEL} tabular-nums`}>
+    <div className={`${PANEL} min-w-0 overflow-hidden tabular-nums`}>
       <dl className="grid grid-cols-2 gap-px bg-ink-200 @2xl:grid-cols-4 dark:bg-ink-800">
         <div className={metric}>
           <dt className={NOTE}>Total tokens</dt>
-          <Trend values={daily.map((day) => metricValue(day.tokens, "all").value)} className="text-sky-700 dark:text-sky-400" />
-          <dd className={`${value} text-sky-800 dark:text-sky-300`}><TokenText item={total} /></dd>
+          <Trend values={daily.map((day) => metricValue(day.tokens, "all").value)} className="text-ink-600 dark:text-ink-300" />
+          <dd className={`${value}`}><TokenText item={total} /></dd>
           <dd className={`mt-0.5 ${NOTE}`}>
             {days && days > 1 && total.value !== null
               ? <><TokenText item={{ ...total, value: Math.round(total.value / days) }} /> / day</>
@@ -81,7 +81,7 @@ export function UsageSummary({ summary, bars }: { readonly summary: UsageSummary
           <dd className={`mt-0.5 ${NOTE}`}>{exactCount(runs)} {runs === 1 ? "Run" : "Runs"} started</dd>
         </div>
       </dl>
-      <div className="border-t border-ink-100 px-3 py-2.5 sm:px-4 dark:border-ink-800">
+      <div className="border-t border-hairline px-3 py-2.5 sm:px-4">
         <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs">
           <h3 className="font-medium text-ink-600 dark:text-ink-300">Token composition</h3>
           <dl className="grid w-full grid-cols-3 gap-x-1 gap-y-1 @2xl:flex @2xl:w-auto @2xl:gap-x-4">

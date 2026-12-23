@@ -27,6 +27,7 @@ import {
   SIDE_QUESTION_LIMITS,
   type SideQuestionFailure,
   LOCAL_BACKGROUND_PATHS,
+  MAX_WAKE_REASON_LENGTH,
   LOCAL_DEBUG_REPORT_PATH,
   LOCAL_VERSION_PATH,
   LOCAL_TASK_WORKSPACE_PATH,
@@ -405,14 +406,17 @@ export async function startRunSupervisor(options: RunSupervisorOptions): Promise
     }
     const processes = options.background;
     const mine = async () => (await processes.list()).filter((entry) => entry.agent_handle === handle);
-    const asked = (body ?? {}) as { name?: unknown; command?: unknown; cwd?: unknown };
+    const asked = (body ?? {}) as { name?: unknown; command?: unknown; cwd?: unknown; wake?: unknown };
     try {
       if (path === LOCAL_BACKGROUND_PATHS.start) {
-        const { name, command, cwd } = asked;
+        const { name, command, cwd, wake } = asked;
         if (typeof name !== "string" || !Array.isArray(command) || !command.every((part) => typeof part === "string") || typeof cwd !== "string") {
           return json(400, refusal("INVALID_REQUEST", "Send { name, command: [program, ...arguments], cwd }."));
         }
-        const started = await processes.start({ name, agentHandle: handle, runId, command: command as string[], cwd });
+        if (wake !== undefined && (typeof wake !== "string" || wake.trim() === "" || wake.trim().length > MAX_WAKE_REASON_LENGTH)) {
+          return json(400, refusal("INVALID_REQUEST", `Say in "wake" what to come back for, in at most ${MAX_WAKE_REASON_LENGTH} characters.`));
+        }
+        const started = await processes.start({ name, agentHandle: handle, runId, command: command as string[], cwd, ...(wake === undefined ? {} : { wake: wake.trim() }) });
         const answer: BackgroundAnswer = { process: started, processes: await mine() };
         return json(201, answer);
       }

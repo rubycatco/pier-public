@@ -50,6 +50,8 @@ import {
   FILTER_SELECT,
   GROUP_ROWS,
   EMPTY_LIST,
+  PANEL,
+  GROUP_LABEL,
 } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import {
@@ -530,7 +532,7 @@ export function Docs({
             <form
               onSubmit={onCreate}
               aria-label="Create a new Doc"
-              className="rounded-xl border border-ink-200 bg-white p-4 shadow-2xs dark:border-ink-800 dark:bg-ink-950/60"
+              className={`${PANEL} p-4`}
             >
               <div className="flex flex-wrap items-center gap-2">
                 <input
@@ -753,8 +755,8 @@ export function Docs({
                 <div className="@container/docs space-y-4">
                   {arranged.pinnedRows.length > 0 && (
                     <section aria-label="Pinned Docs">
-                      <h2 className="flex items-center gap-1.5 px-1 pb-1.5 text-xs font-semibold tracking-wide text-ink-500 select-none dark:text-ink-400">
-                        <PinIcon pinned className="size-3 text-signal-600 dark:text-signal-400" />
+                      <h2 className={`flex items-center gap-1.5 px-1 pb-1.5 ${GROUP_LABEL} select-none`}>
+                        <PinIcon pinned className="size-3 text-ink-950 dark:text-ink-50" />
                         <span>Pinned</span>
                       </h2>
                       <ul className={GROUP_ROWS}>
@@ -768,7 +770,7 @@ export function Docs({
                   {arranged.mainRows.length > 0 && (
                     <section aria-label="Docs list">
                       {arranged.pinnedRows.length > 0 && (
-                        <h2 className="px-1 pb-1.5 text-xs font-semibold tracking-wide text-ink-500 select-none dark:text-ink-400">
+                        <h2 className={`px-1 pb-1.5 ${GROUP_LABEL} select-none`}>
                           {filter.status === "active"
                             ? "All active"
                             : filter.status === "working"

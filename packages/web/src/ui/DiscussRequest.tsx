@@ -96,7 +96,7 @@ function AskInTask({ task }: { readonly task: TaskDto }) {
     return () => observer.disconnect();
   }, [asking, visualHeightPx]);
   return (
-    <div ref={block} className="mt-2.5 border-t border-ink-200 pt-2 dark:border-ink-800">
+    <div ref={block} className="mt-2.5 border-t border-hairline pt-2">
       {asking ? (
         <>
           <Composer
@@ -178,7 +178,7 @@ function FollowUps({ task }: { readonly task: TaskDto }) {
   if (!discussion.length && !hasEarlier) return null;
   return (
     <div ref={log} role="log" aria-label="Follow-ups" tabIndex={0}
-      className="mt-2 max-h-64 min-w-0 divide-y divide-ink-200 overflow-y-auto text-sm dark:divide-ink-700"
+      className="mt-2 max-h-64 min-w-0 divide-y divide-hairline overflow-y-auto text-sm"
       onScroll={({ currentTarget: el }) => { atEnd.current = el.scrollHeight - el.scrollTop <= el.clientHeight + 2; }}>
       {hasEarlier && (
         <button type="button" className={INLINE_QUIET_BUTTON} disabled={previous.isPending}

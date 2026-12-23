@@ -56,7 +56,7 @@ function Mark({ step }: { readonly step: StageStep }) {
     case "done":
       return <Icon name="check" className="size-3.5 text-emerald-700 dark:text-emerald-400" />;
     case "at":
-      return <Icon name="dot" className={`size-2 ${step.tone === "bad" ? "text-amber-600 dark:text-amber-400" : "text-sky-600 dark:text-sky-400"}`} />;
+      return <Icon name="dot" className={`size-2 ${step.tone === "bad" ? "text-amber-600 dark:text-amber-400" : "text-ink-900 dark:text-ink-50"}`} />;
     case "open":
       return <Icon name="todo" className="size-2 text-ink-400 dark:text-ink-500" />;
     default:

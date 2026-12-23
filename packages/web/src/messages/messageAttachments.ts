@@ -6,7 +6,8 @@ interface Element extends HastNode {
   children: HastNode[];
 }
 
-function media(node: HastNode): "image" | "file" | undefined {
+/** What an attachment on this server shows as. */
+export function media(node: HastNode): "image" | "file" | undefined {
   if (node.type !== "element") return;
   const { src, href } = node.properties ?? {};
   if (node.tagName === "img" && typeof src === "string" && isAttachmentPath(src)) return "image";

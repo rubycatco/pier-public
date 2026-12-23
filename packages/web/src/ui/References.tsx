@@ -104,7 +104,7 @@ function SourceRow({
         <a
           href={hashForRefSource(source, me.handle)}
           onClick={onFollow}
-          className="shrink-0 font-mono text-[12.5px] font-medium text-ink-600 outline-none after:absolute after:inset-0 hover:text-ink-900 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-signal-500 focus-visible:after:outline-solid dark:text-ink-300 dark:hover:text-ink-50"
+          className="shrink-0 font-mono text-[12.5px] font-medium text-ink-600 outline-none after:absolute after:inset-0 hover:text-ink-900 focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-focus focus-visible:after:outline-solid dark:text-ink-300 dark:hover:text-ink-50"
         >
           {source.ref}
         </a>
@@ -143,7 +143,7 @@ function SourceRow({
         </p>
       )}
       {opened && (
-        <div className="relative mt-1.5 -mr-4 -mb-3 border-l border-ink-200 dark:border-ink-700">
+        <div className="relative mt-1.5 -mr-4 -mb-3 border-l border-hairline">
           <ReferencesList refText={refText} place={place} onFollow={onFollow} />
         </div>
       )}
@@ -180,7 +180,7 @@ export function ReferencesList({
     <div>
       <ul
         aria-label={place === undefined ? `Places that mention ${refText}` : `Mentions of ${refText} in ${place}`}
-        className="divide-y divide-ink-200/80 dark:divide-ink-700/70"
+        className="divide-y divide-hairline"
       >
         {sources.map((source) => (
           <SourceRow
@@ -194,7 +194,7 @@ export function ReferencesList({
       </ul>
       {error}
       {query.hasNextPage && (
-        <div className={`flex items-center gap-2 border-t border-ink-200/80 py-2.5 dark:border-ink-700/70 ${pad}`}>
+        <div className={`flex items-center gap-2 border-t border-hairline py-2.5 ${pad}`}>
           <button type="button" className={OUTLINE_BUTTON} disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>
             {query.isFetchingNextPage ? "Loading…" : `Show more (${total - sources.length} left)`}
           </button>

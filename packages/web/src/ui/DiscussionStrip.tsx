@@ -14,7 +14,7 @@ export function DiscussionStrip({ conversationId }: { readonly conversationId: s
   if (first === undefined) return null;
   const sentence = discussingSentence(runs);
   return (
-    <section aria-label="Discussion in progress" data-discussion-strip className="border-t border-ink-200 px-4 py-1.5 text-xs text-ink-600 dark:border-ink-800 dark:text-ink-300">
+    <section aria-label="Discussion in progress" data-discussion-strip className="border-t border-hairline px-4 py-1.5 text-xs text-ink-600 dark:text-ink-300">
       <p className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
         <Working label={sentence} />
         <span className="font-medium text-ink-800 dark:text-ink-100">{sentence}</span>

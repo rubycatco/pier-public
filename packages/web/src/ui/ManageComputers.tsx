@@ -15,7 +15,7 @@ import {
   installScriptCommand,
 } from "../manage/cliInstall.ts";
 import { COMPUTERS_HASH, navigateHash } from "../routes.ts";
-import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, HEADER, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { ALERT_TEXT, ALERT, BackLink, CHIP, FIELD, HEADER, PAGE_TITLE, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, EMPTY_LIST, INSET } from "./bits.tsx";
 import { saveBlobAs } from "./ImagePreview.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useRunners, useSession } from "./session.ts";
@@ -108,7 +108,7 @@ export function Computers({
               {runnersQuery.error === null ? "Loading…" : messageOf(runnersQuery.error)}
             </p>
           ) : runnersList.length === 0 ? (
-            <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
+            <div className={`${EMPTY_LIST} mt-2.5`}>
               <p className="text-sm text-ink-500 dark:text-ink-400">
                 No computers are paired yet. Each runs the Pier daemon as you, with your logins. Add a computer shows how
                 to install it on one and pair it.
@@ -223,7 +223,7 @@ function AddComputer({ initialCode, onDone }: { readonly initialCode: string; on
         </button>
       </div>
 
-      <p role="status" className="border-t border-ink-200 pt-3 text-sm leading-relaxed break-words dark:border-ink-800">
+      <p role="status" className="border-t border-hairline pt-3 text-sm leading-relaxed break-words">
         {!complete ? (
           <span className="text-ink-500">Enter the 8-letter code it shows.</span>
         ) : waiting.isPending ? (
@@ -321,7 +321,7 @@ function InstallCli() {
               {copied ? "Copied" : "Copy command"}
             </button>
           </div>
-          <pre className="rounded-md bg-white px-2.5 py-1.5 font-mono text-xs break-all whitespace-pre-wrap ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800">
+          <pre className={`${INSET} px-2.5 py-1.5 font-mono text-xs break-all whitespace-pre-wrap`}>
             {command}
           </pre>
           <p className={NOTE}>
@@ -363,7 +363,7 @@ function InstallCli() {
               {copied ? "Copied" : "Copy command"}
             </button>
           </div>
-          <pre className="rounded-md bg-white px-2.5 py-1.5 font-mono text-xs break-all whitespace-pre-wrap ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800">
+          <pre className={`${INSET} px-2.5 py-1.5 font-mono text-xs break-all whitespace-pre-wrap`}>
             {command}
           </pre>
           <p className={NOTE}>

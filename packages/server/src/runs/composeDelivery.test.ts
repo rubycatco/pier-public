@@ -1851,7 +1851,7 @@ describe("why the agent is woken, said with every delivery", () => {
 
     expect(firstLine(delivery?.text)).toBe(
       "Woken by: your own pier wake. Hops since a person's message: 15 of 4, and of 16 for changes to Tasks. " +
-        "What you send or do now wakes no agent, and pier wake is refused.",
+        "What you send or do now wakes no agent, and pier wake and pier bg --wake are refused.",
     );
     expect(delivery?.wakeDepth).toBe(15);
   });

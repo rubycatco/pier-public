@@ -271,8 +271,8 @@ export function DocSelectionComments({
       data-doc-comment-popup={phone ? "sheet" : "beside"}
       className={
         phone
-          ? "pointer-events-auto flex max-h-full w-full flex-col rounded-t-xl border-t border-ink-200 bg-white px-3 pt-3 pb-[max(0.75rem,var(--safe-bottom))] shadow-[0_-4px_18px_#24102214] dark:border-ink-700 dark:bg-ink-900"
-          : `fixed z-40 flex max-h-[calc(100dvh-1rem)] flex-col ${POPUP_WIDTH} rounded-lg border border-ink-200 bg-white p-2.5 shadow-lg dark:border-ink-700 dark:bg-ink-900`
+          ? "pointer-events-auto flex max-h-full w-full flex-col rounded-t-xl border-t border-ink-200 bg-paper px-3 pt-3 pb-[max(0.75rem,var(--safe-bottom))] shadow-[0_-4px_18px_#24102214] dark:border-ink-700 dark:bg-ink-900"
+          : `fixed z-40 flex max-h-[calc(100dvh-1rem)] flex-col ${POPUP_WIDTH} rounded-lg border border-ink-200 bg-paper p-2.5 shadow-lg dark:border-ink-700 dark:bg-ink-900`
       }
       style={phone ? undefined : placed(popupPlacement)}
     >

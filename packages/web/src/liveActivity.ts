@@ -18,7 +18,7 @@ import { hashForTarget } from "./routes.ts";
 import { WAKE_WAIT_LABEL } from "./runs/activity.ts";
 import { formatHourMinute } from "./time.ts";
 import { arrangeBoard, type BoardSources, type TaskCard } from "./tasks/board.ts";
-import { prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
+import { commandLabel, prLabel, returnLabel, waitAge } from "./tasks/liveLabels.ts";
 
 type Work = Omit<BoardSources, "closed" | "me"> & {
   readonly me: string;
@@ -43,13 +43,14 @@ const queuedChip = (wake: Pick<QueuedWakeDto, "reason" | "agent_handle">): Activ
 });
 
 function taskChips(card: TaskCard, row: ActivityRowView, now: number, zone: string): ActivityChip[] {
-  const { task, queued, heldUpBy, scheduledWakes } = card;
+  const { task, queued, heldUpBy, scheduledWakes, awaitedCommands } = card;
   // A Task's status shows as a chip now that no group names it; in progress goes without saying.
   const chips = task.status === "in_progress" ? [] : [...row.chips];
   const age = waitAge(task, now);
   if (age && chips[0]) chips[0] = { ...chips[0], label: `${chips[0].label} · ${age}` };
   if (heldUpBy.length) chips.push({ label: `Needs ${heldUpBy.join(", ")} first`, tone: "sea" });
   if (queued) chips.push(queuedChip(queued));
+  if (awaitedCommands.length) chips.push({ label: `Waiting for ${commandLabel(awaitedCommands)}`, tone: "sea" });
   const wake = scheduledWakes[0];
   if (wake) {
     const who = wake.agent_handle !== task.assignee ? `@${wake.agent_handle} · ` : "";

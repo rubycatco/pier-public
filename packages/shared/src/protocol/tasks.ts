@@ -4,6 +4,7 @@
  */
 
 import type { ActorKind, ApiErrorResponse, ConversationDto, WakeWaitReason } from "./index.ts";
+import type { TaskDocChangeDto } from "./docs.ts";
 import type { TaskActivePanelDto } from "./panels.ts";
 import type { NotWoken } from "./wakes.ts";
 
@@ -327,6 +328,11 @@ export interface TaskDto {
   readonly merged_prs?: readonly TaskMergedPrDto[] | undefined;
   /** Each PR last reported open has its owner/repo#number and most recent workroom event time. Older servers omit this. */
   readonly watched_prs?: readonly { readonly pr: string; readonly last_event_at: string }[] | undefined;
+  /**
+   * On `GET /api/tasks/:ref` alone: the Docs its Runs changed, each once, said of or not (T-1722). Only those the caller
+   * may see; absent when there are none. Has no line counts: they would take reading the texts.
+   */
+  readonly doc_changes?: readonly TaskDocChangeDto[] | undefined;
   /** A Run at work in the Task's workroom right now, when there is one; absent from older servers. */
   readonly active_run?: TaskActiveRunDto | null | undefined;
   /** An isolated headless review running on the Task right now, when there is one; absent from older servers. */

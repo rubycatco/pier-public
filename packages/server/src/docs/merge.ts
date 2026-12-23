@@ -304,7 +304,7 @@ function join(pieces: readonly Piece[]): string {
  * For each block of `from`, the index of the block of `to` it is paired with in
  * a longest common sequence of block texts, or -1.
  */
-export function matchBlocks(from: readonly Block[], to: readonly Block[]): number[] {
+export function matchBlocks(from: readonly Pick<Block, "sha1">[], to: readonly Pick<Block, "sha1">[]): number[] {
   const matched = from.map(() => -1);
   let head = 0;
   while (head < from.length && head < to.length && from[head]?.sha1 === to[head]?.sha1) {

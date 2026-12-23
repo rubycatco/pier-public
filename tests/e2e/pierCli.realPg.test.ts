@@ -443,7 +443,7 @@ describe("pier, used by an agent inside a Run", () => {
     expect([answerOptions.code, answerOptions.stderr]).toEqual([2, expect.stringContaining("--approve-option and --decline-option")]);
     const approvalOptions = await asOwner(["task", "block", "T-999999", "--reason", "Which?", "--approve-option", "Yes"]);
     expect([approvalOptions.code, approvalOptions.stderr]).toEqual([2, expect.stringContaining("go with --on approval")]);
-    expect(help.stdout).toContain(`"Please merge PR #81 (<link>); Answer 'merged' once it is in"`);
+    expect(help.stdout).toContain(`"May I merge PR #81 (<link>)? Approve and I merge it"`);
   });
 
   it("takes a Task or a Doc wherever it is named as a conversation, and refuses what a command would leave unused", async () => {

@@ -1,11 +1,11 @@
 import { toJsxRuntime } from "hast-util-to-jsx-runtime";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
 
-import { Icon } from "../ui/bits.tsx";
+import { Icon, ICON_BUTTON_SM } from "../ui/bits.tsx";
 import { FoldToggle, keepReadingPlace, type PendingFold } from "../ui/FoldToggle.tsx";
 import { reportFailure } from "../ui/kit.tsx";
-import { CODE_FOLD_SHOWN_LINES, foldedCodeLines, type CodeBlockInfo } from "./codeBlock.ts";
+import { alignedColumns, foldedCodeLines, type CodeBlockInfo } from "./codeBlock.ts";
 
 /**
  * A message body's long blocks of code fold (T-321) when its `<Markdown>` is given this; elsewhere (a Doc, MEMORY, a
@@ -19,9 +19,6 @@ export interface CodeFold {
 }
 
 export const CodeFoldContext = createContext<CodeFold | undefined>(undefined);
-
-/** A folded block's height: its first lines and the padding around them (`--code-block-pad-y` in index.css). */
-const FOLDED_STYLE = { maxHeight: `calc(${CODE_FOLD_SHOWN_LINES}lh + var(--code-block-pad-y, 2.5rem))` } as const;
 
 type Highlight = typeof import("./highlight.ts").highlight;
 
@@ -46,24 +43,31 @@ function loadHighlight(): Promise<Highlight | undefined> {
 }
 
 /**
- * A block of code: the language its author gave and a Copy button above the
- * code, outside what scrolls sideways, so neither ever covers it (on a phone,
- * Copy alone, in the corner; see index.css). The code is
- * shown as written at once and coloured once the grammars have arrived. The
- * language is drawn by CSS from `data-lang` and the button cannot be selected:
- * selecting the code, and quoting it in a Doc comment, takes only the code.
- * In a message, a long block shows its first lines until opened; all of it is
- * still on the page, so Copy and the browser's search take all of it.
+ * Both selection and Copy take the source as written. Only the browser wraps it.
+ * Colouring replaces the text in the same code element, so a message can track its
+ * natural height across highlighting, font changes and pane resizes.
  */
-export function CodeBlock({ info, children }: { readonly info: CodeBlockInfo; readonly children: ReactNode }) {
+export function CodeBlock({ info }: { readonly info: CodeBlockInfo }) {
   const { source, language, grammar } = info;
   const [coloured, setColoured] = useState<{ readonly key: string; readonly code: ReactNode }>();
   const key = `${grammar ?? ""}\n${source}`;
   const fold = useContext(CodeFoldContext);
-  const lines = fold === undefined ? undefined : foldedCodeLines(source);
+  const columns = useMemo(() => alignedColumns(source, language), [source, language]);
+  const codeRef = useRef<HTMLElement>(null);
+  const [lines, setLines] = useState<number>();
   const [open, setOpen] = useState(false);
   const blockRef = useRef<HTMLDivElement>(null);
   const pendingRef = useRef<PendingFold | undefined>(undefined);
+
+  useLayoutEffect(() => {
+    const code = codeRef.current;
+    if (fold === undefined || code === null) return;
+    const measure = () => setLines(foldedCodeLines(code.clientHeight, Number.parseFloat(getComputedStyle(code).lineHeight)));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(code);
+    return () => observer.disconnect();
+  }, [fold]);
 
   useLayoutEffect(() => {
     const pending = pendingRef.current;
@@ -78,7 +82,8 @@ export function CodeBlock({ info, children }: { readonly info: CodeBlockInfo; re
     fold?.willToggle?.(!open);
     setOpen(!open);
   };
-  const folded = lines !== undefined && !open;
+  const canFold = fold !== undefined && lines !== undefined;
+  const highlighted = coloured?.key === key;
 
   useEffect(() => {
     if (grammar === undefined) return;
@@ -95,18 +100,16 @@ export function CodeBlock({ info, children }: { readonly info: CodeBlockInfo; re
   }, [grammar, source]);
 
   return (
-    <div ref={blockRef} className="code-block" data-code-fold={lines === undefined ? undefined : open ? "expanded" : "folded"}>
-      {coloured?.key === key ? (
-        <pre style={folded ? FOLDED_STYLE : undefined}>
-          <code className={`hljs language-${language ?? ""}`}>{coloured.code}</code>
-        </pre>
-      ) : (
-        <pre style={folded ? FOLDED_STYLE : undefined}>{children}</pre>
-      )}
+    <div ref={blockRef} className="code-block" data-code-fold={canFold ? (open ? "expanded" : "folded") : undefined}>
+      <pre data-columns={columns}>
+        <code ref={codeRef} className={language ? `${highlighted ? "hljs " : ""}language-${language}` : undefined}>
+          {highlighted ? coloured.code : source}
+        </code>
+      </pre>
       <div className="code-block-tools" data-lang={language}>
         <CopyButton source={source} />
       </div>
-      {lines !== undefined && <FoldToggle what="code" expanded={open} onClick={toggle} expandLabel={`Show all ${lines} lines`} />}
+      {canFold && <FoldToggle what="code" expanded={open} onClick={toggle} expandLabel={`Show all ${lines} lines`} />}
     </div>
   );
 }
@@ -137,14 +140,11 @@ function CopyButton({ source }: { readonly source: string }) {
     <button
       type="button"
       onClick={copy}
-      className="code-block-copy"
-      data-copied={copied ? "true" : undefined}
+      className={ICON_BUTTON_SM}
       aria-label={copied ? "Copied code" : "Copy code"}
       title={copied ? "Copied" : "Copy code"}
     >
       <Icon name={copied ? "check" : "copy"} className="size-3.5" />
-      {/* On a phone the tick alone: the word would widen the button past the room kept for it at the code's right. */}
-      {copied && <span className="max-sm:hidden">Copied</span>}
     </button>
   );
 }

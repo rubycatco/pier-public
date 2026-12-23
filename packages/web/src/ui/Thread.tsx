@@ -635,7 +635,7 @@ function RootMessage({
               triggerProps={{
                 "data-finger-trigger": message.sender_handle,
                 title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
-                className: `${MESSAGE_ROW.name} cursor-pointer rounded text-left underline-offset-2 outline-signal-500 hover:underline focus-visible:outline-offset-2`,
+                className: `${MESSAGE_ROW.name} cursor-pointer rounded text-left underline-offset-2 outline-focus hover:underline focus-visible:outline-offset-2`,
               }}
             >
               {sender?.display_name ?? message.sender_handle}

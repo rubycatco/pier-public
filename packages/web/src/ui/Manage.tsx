@@ -5,7 +5,7 @@ import {
   type AgentListFilter,
 } from "../manage/manageView.ts";
 import { hashForManageSection, isPlainLeftClick, navigateHash, type ManageSection, type Place } from "../routes.ts";
-import { BackLink, HEADER, PAGE_TITLE } from "./bits.tsx";
+import { BackLink, HEADER, PAGE_TITLE, tabClass } from "./bits.tsx";
 import {
   useActors,
   useManagedAgents,
@@ -142,9 +142,7 @@ function Manage({
               key={key}
               href={hashForManageSection(key)}
               aria-current={current === key ? "location" : undefined}
-              className={`flex items-center border-b-2 py-2 @min-[34rem]:self-stretch ${current === key
-                ? "border-sky-700 font-semibold text-ink-950 dark:border-sky-400 dark:text-white"
-                : "border-transparent font-medium text-ink-500 hover:text-ink-900 dark:text-ink-400 dark:hover:text-white"}`}
+              className={`${tabClass(current === key)} @min-[34rem]:self-stretch`}
               onClick={(event) => {
                 if (!isPlainLeftClick(event)) return;
                 event.preventDefault();

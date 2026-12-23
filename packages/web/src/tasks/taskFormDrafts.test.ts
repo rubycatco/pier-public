@@ -161,6 +161,9 @@ describe("Task form drafts across sidebar card switches", () => {
 
     const reopened = createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage });
     expect(reopened.get("T-54").picks).toEqual({ request: "evt-3", drafts });
+    // Which question is open is kept with them, where they come one at a time (T-1735).
+    first.writePicks("T-54", drafts, "evt-3", 1);
+    expect(createTaskFormDraftStore({ actorId: "actor-1", sessionKey: "sk-1", storage }).get("T-54").picks).toEqual({ request: "evt-3", drafts, at: 1 });
     reopened.clearDecision("T-54");
     expect(reopened.get("T-54").picks).toBeUndefined();
     expect(storage.getItem(taskFormDraftStorageKey("actor-1"))).toBeNull();

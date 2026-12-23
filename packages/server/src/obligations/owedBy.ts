@@ -7,16 +7,15 @@
  * the end of what it was for settles that (settle.ts). Nor at hops: a row says how deep its cause lies, and whether it
  * is handed over now is decided where it is handed over (`mayBeGiven`).
  *
- * People (T-1254, ②b): a Task's question to a person is on record as any other. What else needs a person, as
- * inbox/needsMe.ts says it today, is recorded beside it only, to be compared with it (peopleShadow.ts) before the inbox
- * and Web Push read it: such a row is `shadow`, and nothing reads it yet.
+ * People owe a look or an answer by rules of their own (`personReasonsFor`, T-1254): the inbox, its counts and Web Push
+ * read those rows (inbox/needsMe.ts), and nobody is woken by them.
  */
 
 import type { ObligationKind, ObligationReason } from "@pier/shared/protocol";
 
 import { DOC_REVIEW_DIRECT_FOR_KEY } from "../docs/comments.ts";
 import { isRequestMessage, REQUEST_DECISION_KEY, REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
-import { PASSED_REPLY_KEY } from "../runs/wake.ts";
+import { PASSED_REPLY_KEY, taskWakeDepthLimit } from "../runs/wake.ts";
 
 /** On the event a Task asks its question with (tasks/updateTask.ts): the id of the actor it asks. */
 export const ASKS_KEY = "asks";
@@ -69,15 +68,19 @@ export interface Owed {
   readonly reason: ObligationReason;
   /** The Task it is owed for: whoever has it, or whom it asks. */
   readonly taskId: string | null;
-  /** Recorded to be compared only (T-1254): what needs a person beyond a Task's question to them. */
-  readonly shadow: boolean;
 }
 
 const has = (metadata: Readonly<Record<string, unknown>>, key: string): boolean => Object.hasOwn(metadata, key);
 
 /**
  * The reasons the message calls on one candidate, in no order. `owedBy` keeps the first of `OBLIGATION_REASONS`.
- * The rules are `wouldWake`'s (runs/wake.ts), less what someone has read and how far a chain of agents has gone.
+ *
+ * - An agent's reply in a thread calls on the agents it names, not on those that follow the thread (T-952): many
+ *   following one thread would each be woken by every reply of every other.
+ * - The brief a Task is made with, and what is asked when it is reopened, are chat that goes by `task_change` alone for
+ *   whoever has the Task: it waits with the Task, and reaches its session also when the agent wrote it itself.
+ * - A person's reply passed to the Task reporting in its thread calls on whoever has that Task, by the event that
+ *   carries it (messages/passToTask.ts, T-1097). What it called on before that is settled then (`settlePassed`).
  */
 function reasonsFor(message: CallingMessage, place: CallingPlace, candidate: Candidate): ObligationReason[] {
   const reasons: ObligationReason[] = [];
@@ -91,7 +94,7 @@ function reasonsFor(message: CallingMessage, place: CallingPlace, candidate: Can
 
   if (message.kind === "event" && !bySomeoneElse && metadata[SELF_WAKE_KEY] === true) reasons.push("own_wake");
   if (message.kind === "event" && metadata[ASKS_KEY] === candidate.id) reasons.push("question");
-  if (candidate.kind !== "agent") return reasons;
+  if (candidate.kind !== "agent") return reasons.length > 0 ? reasons : personReasonsFor(message, place, candidate);
 
   // What happened to a Task the agent has: also when the agent wrote it, since another session of its did.
   if ((message.kind === "event" || message.kind === "chat") && wakesAssignee && hasTheTask) reasons.push("task_change");
@@ -122,8 +125,8 @@ const BY_SERVER_KEY = "by_server";
 const DOC_REVIEW_KEY = "doc_review";
 
 /**
- * Why the message needs a person beyond a Task's question, as inbox/needsMe.ts `needsMeMessageSql` says it, less what
- * is decided when it is read: whether they read it, still follow it or put it off, and whether its Task is still open.
+ * Why the message needs a person beyond a Task's question. What is decided when the inbox reads it is not looked at here:
+ * whether they read it, still follow it or put it off, and whether its Task is still open (inbox/needsMe.ts).
  * - A request in a message to them (messages/ownerRequests.ts) is a question, owed until decided or asked again.
  * - In a direct conversation, a chat message, or an event that names them.
  * - On a Doc review, only that it is for them (`direct_for`): a quote of their words names them too, and needs nobody.
@@ -133,7 +136,7 @@ const DOC_REVIEW_KEY = "doc_review";
 function personReasonsFor(message: CallingMessage, place: CallingPlace, candidate: Candidate): ObligationReason[] {
   const { metadata } = message;
   // What the server wrote in their name is not theirs (messages/byServer.ts `notWrittenBy`).
-  if (candidate.kind !== "human" || (message.senderId === candidate.id && metadata[BY_SERVER_KEY] !== true)) return [];
+  if (message.senderId === candidate.id && metadata[BY_SERVER_KEY] !== true) return [];
   if (isRequestMessage(message) && metadata[REQUEST_FOR_KEY] === candidate.id) return ["question"];
   if (place.kind === "doc" && has(metadata, DOC_REVIEW_KEY)) {
     const directFor = metadata[DOC_REVIEW_DIRECT_FOR_KEY];
@@ -167,14 +170,12 @@ export function owedBy(message: CallingMessage, place: CallingPlace, candidates:
   for (const candidate of candidates) {
     if (!candidate.reachable || seen.has(candidate.id)) continue;
     seen.add(candidate.id);
-    const recorded = reasonsFor(message, place, candidate);
-    const shadow = recorded.length === 0;
-    const reasons = shadow ? personReasonsFor(message, place, candidate) : recorded;
+    const reasons = reasonsFor(message, place, candidate);
     const reason = PRECEDENCE.find((each) => reasons.includes(each));
     if (reason === undefined) continue;
     // A request in a message is asked by no Task, wherever it is asked.
     const forTheTask =
-      !(shadow && reason === "question") &&
+      !(reason === "question" && isRequestMessage(message)) &&
       place.task !== null &&
       (place.task.assigneeId === candidate.id || reason === "question" || reason === "asked_chat");
     owed.push({
@@ -182,7 +183,6 @@ export function owedBy(message: CallingMessage, place: CallingPlace, candidates:
       kind: reason === "question" ? "answer" : "turn",
       reason,
       taskId: forTheTask && place.task !== null ? place.task.id : null,
-      shadow,
     });
   }
   return owed;
@@ -191,13 +191,14 @@ export function owedBy(message: CallingMessage, place: CallingPlace, candidates:
 /** The reasons that go as far as changes to Tasks do along a chain of agents waking agents (runs/wake.ts `taskWakeDepthLimit`). */
 const TASK_REASONS: ReadonlySet<ObligationReason> = new Set(["question", "task_change"]);
 
+/** The hop from which on a row for this reason is not handed over: the limit for chat (`wakeDepthLimit`), or for changes to Tasks. */
+export const hopLimitFor = (reason: ObligationReason, wakeDepthLimit: number): number =>
+  TASK_REASONS.has(reason) ? Math.max(wakeDepthLimit, taskWakeDepthLimit(wakeDepthLimit)) : wakeDepthLimit;
+
 /**
- * Whether a row whose cause lies `depth` hops from a person's message may be handed over, by the limit for chat
- * (`wakeDepthLimit`) or for changes to Tasks (four times it). The agent's own wake goes at any depth: whether it
- * may have one more was decided when it set it.
+ * Whether a row whose cause lies `depth` hops from a person's message may be handed over (`hopLimitFor`). The agent's
+ * own wake goes at any depth: whether it may have one more was decided when it set it.
  */
 export function withinHops(reason: ObligationReason, depth: number, wakeDepthLimit: number): boolean {
-  if (reason === "own_wake") return true;
-  const limit = TASK_REASONS.has(reason) ? Math.max(wakeDepthLimit, wakeDepthLimit * 4) : wakeDepthLimit;
-  return depth < limit;
+  return reason === "own_wake" || depth < hopLimitFor(reason, wakeDepthLimit);
 }

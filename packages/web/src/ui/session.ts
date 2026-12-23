@@ -56,6 +56,7 @@ import { rememberFirstHandles } from "../agents/firstHandles.ts";
 import { CLOSED_TASKS_FETCHED, OPEN_TASKS_FETCHED } from "../tasks/board.ts";
 import { fetchOrder, freshestTasks } from "../tasks/freshest.ts";
 import type { TaskOrigin } from "../tasks/newTask.ts";
+import type { OwnReplies } from "../tasks/ownReplies.ts";
 import type { BoardViewStore, TaskFormDraftStore } from "../tasks/taskFormDrafts.ts";
 
 /** Who is signed in, and how they reach the server. */
@@ -67,6 +68,8 @@ export interface Session {
   readonly docDrafts: DocEditDraftStore;
   readonly docCommentDrafts: DocCommentDraftStore;
   readonly boardView: BoardViewStore;
+  /** What was answered, decided or put off through `api`, on any part of the page. */
+  readonly ownReplies: OwnReplies;
   readonly sidebarCollapsed: SidebarCollapsedStore;
   readonly channelPins: ChannelPinController;
   /** False while offline or while re-verifying `/api/me` after an outage. */
@@ -321,7 +324,7 @@ export function useTaskRefQueries(batches: readonly (readonly string[])[]) {
  * Kept under the `["tasks", ...]` query key prefix so `task:updated` refreshes
  * every open or closed Task regardless of the board's newest-30 window.
  */
-export function useTimelineTasks(messages: readonly MessageDto[]): {
+export function useTimelineTasks(messages: readonly MessageDto[], extraRefs?: readonly string[]): {
   readonly tasksByOrigin: ReadonlyMap<string, readonly TaskDto[]>;
   readonly tasksByRef: ReadonlyMap<string, TaskDto>;
   /** False while the open list is loading, and once any list these came from failed to refresh. */
@@ -329,7 +332,7 @@ export function useTimelineTasks(messages: readonly MessageDto[]): {
 } {
   const { api } = useSession();
   const originBatches = useMemo(() => originMessageBatches(messages), [messages]);
-  const refBatches = useMemo(() => timelineTaskRefBatches(messages), [messages]);
+  const refBatches = useMemo(() => timelineTaskRefBatches(messages, extraRefs), [messages, extraRefs]);
   const open = useTasks("open");
   const waitingOnMe = useTasksWaitingOnMe();
   const closed = useTasks("closed");

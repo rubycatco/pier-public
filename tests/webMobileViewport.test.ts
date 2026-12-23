@@ -583,12 +583,14 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await page.locator('input[aria-label="Title of the new Task"]').count()).toBe(0);
       const boardHeaderBox = await page.locator("main header").first().boundingBox();
       const firstBoardColumnBox = await page.locator('section[aria-labelledby^="board-column-"]').first().boundingBox();
-      // The work comes right under the header, and the owner's figures for today (T-1192) after it (T-1336).
+      // Today's summary fits on one line between the header and the work (T-1691).
       const metricsBox = await page.locator("[data-board-metrics]").boundingBox();
       expect(boardHeaderBox).not.toBeNull();
       expect(firstBoardColumnBox).not.toBeNull();
-      expect((firstBoardColumnBox?.y ?? 999) - ((boardHeaderBox?.y ?? 0) + (boardHeaderBox?.height ?? 0))).toBeLessThanOrEqual(20);
-      expect(metricsBox?.y ?? 0).toBeGreaterThan((firstBoardColumnBox?.y ?? 999) + (firstBoardColumnBox?.height ?? 0));
+      expect(metricsBox!.height).toBeLessThanOrEqual(36);
+      expect(metricsBox!.y).toBeGreaterThanOrEqual(boardHeaderBox!.y + boardHeaderBox!.height);
+      expect(firstBoardColumnBox!.y - metricsBox!.y - metricsBox!.height).toBeGreaterThanOrEqual(0);
+      expect(firstBoardColumnBox!.y - metricsBox!.y - metricsBox!.height).toBeLessThanOrEqual(16);
       await page.getByRole("button", { name: "Filters", exact: true }).click();
       const boardAssigneeFilter = page.locator('[aria-label="Filter Tasks by assignee"]');
       const boardAssigneeBox = await boardAssigneeFilter.boundingBox();
@@ -1497,8 +1499,8 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect((await projectionLink.textContent()) ?? "").toMatch(/4 updates.*is done: Completed\./);
       expect((await projectionRow.textContent()) ?? "").not.toContain("4 replies");
 
-      // Reply bars (`read`, `unread`, `mentioned`) are as wide as their message's text, so a click anywhere opens the
-      // thread (T-655); Task chips stay compact (`T-138`).
+      // Reply bubbles (`read`, `unread`, `mentioned`) are as wide as their words and never wider than the message's text
+      // (T-1694). A click anywhere on one opens the thread (T-655); Task chips stay compact (`T-138`).
       const desktopTaskChipBox = await projectionRow.locator("a[data-origin-task]").first().boundingBox();
       expect(desktopTaskChipBox).not.toBeNull();
       expect(desktopTaskChipBox!.height).toBeLessThanOrEqual(22);
@@ -1507,7 +1509,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         const bodyBox = await page.locator(`li[data-conv-seq="${await replyBar.getAttribute("data-thread-trigger")}"] .message-prose`).boundingBox();
         expect(barBox).not.toBeNull();
         expect(bodyBox).not.toBeNull();
-        expect(barBox!.width).toBeGreaterThanOrEqual(bodyBox!.width - 1);
+        expect(barBox!.width).toBeLessThanOrEqual(bodyBox!.width);
         // Its summary line stays one short line; reply previews under it (and their 4px margins) add their own height.
         const preview = replyBar.locator("[data-reply-preview]");
         const previewHeight = (await preview.count()) === 0 ? 0 : (await preview.boundingBox())!.height + 4;
@@ -1780,7 +1782,7 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
       expect(await row3.locator('a[data-pier-ref="#e5ecf0"]').count()).toBe(0);
 
       // Opening `#dense-stream:1` shows Thread #1 in place beside the channel, and Escape restores focus to the chip.
-      // Opened from the keyboard: Pixel Pier's Inter can still move the rows above under a pointer while it loads.
+      // Opened from the keyboard: Pier Sans can still move the rows above under a pointer while it loads.
       await threadRefChip.focus();
       await page.keyboard.press("Enter");
       const thread1Pane = page.locator(`section[aria-label="Thread under message ${msg1.message.conv_seq} of ${denseChannel}"]`);
@@ -2090,11 +2092,12 @@ describeWeb("mobile viewport in WebKit (375x812 iPhone)", () => {
         })
         .toBe(true);
 
-      // Verify leading `H1 + blockquote` summary card styling: a rounded card, no colored left bar (T-401).
+      // Verify leading `H1 + blockquote` summary card styling: a filled card with square corners, no colored left bar (T-401, T-1693).
       const callout = (await page.evaluate(
-        `(() => { const s = getComputedStyle(document.querySelector('.doc-prose .markdown > h1:first-child + blockquote')); return [s.borderLeftWidth, s.borderTopLeftRadius]; })()`,
-      )) as [string, string];
-      expect(callout[0] === "0px" && callout[1] !== "0px").toBe(true);
+        `(() => { const s = getComputedStyle(document.querySelector('.doc-prose .markdown > h1:first-child + blockquote')); return [s.borderLeftWidth, s.borderTopLeftRadius, s.backgroundColor]; })()`,
+      )) as [string, string, string];
+      expect(callout.slice(0, 2)).toEqual(["0px", "0px"]);
+      expect(callout[2]).not.toBe("rgba(0, 0, 0, 0)");
 
       // A wide review keeps the compact contents until the reader closes comments.
       await page.setViewportSize({ width: 1520, height: 900 });

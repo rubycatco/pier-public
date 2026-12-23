@@ -2,10 +2,7 @@
  * Writes who a message calls on (owedBy.ts), in the transaction that stores it (messages/appendMessage.ts). The
  * facts the rules need are read here, as that transaction sees them: what a later change decides (a reply passed to
  * a Task, a question asked anew) settles the rows it made obsolete (settle.ts) rather than waiting to be read.
- *
- * What needs a person beyond a Task's question (`Owed.shadow`, T-1254) is written in a savepoint of its own, with what a
- * request's decision or a newer request settles: until the inbox and Web Push read it, a failure there is logged
- * (`person_rows_failed`) and the message is stored without it. Every other row is stored with the message, or neither.
+ * The rows, and what a request's decision or a newer request settles, are stored with the message, or neither is.
  */
 
 import { and, eq, isNull, sql, type SQL } from "drizzle-orm";
@@ -27,36 +24,18 @@ type Row = typeof obligations.$inferInsert;
 /** Records whom the just-stored message calls on. Call it in the transaction that stored it. */
 export async function recordObligations(tx: DbTx, message: Message): Promise<void> {
   const rows = await owedRowsFor(tx, message);
-  const recorded = rows.filter((row) => !row.shadow).map(({ row }) => row);
-  if (recorded.length > 0) await tx.insert(obligations).values(recorded).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
-  await recordForPeople(tx, message, rows.filter((row) => row.shadow).map(({ row }) => row));
-}
-
-/**
- * What needs a person beyond a Task's question, and what the message settles of it: a request's decision settles the
- * request; a newer request from the same asker there settles the ones before it, as `stillWaits` reads them. In a
- * savepoint, so that a failure costs the comparison a row and never the message (T-1254:10).
- */
-async function recordForPeople(tx: DbTx, message: Message, rows: readonly Row[]): Promise<void> {
+  if (rows.length > 0) await tx.insert(obligations).values(rows).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
+  // A request's decision settles the request; a newer request from the same asker there, the ones before it.
   const metadata = (message.metadata ?? {}) as Readonly<Record<string, unknown>>;
   const decided = message.kind === "event" ? requestIdOf(metadata[REQUEST_DECISION_KEY]) : undefined;
-  const asksAgain = isRequestMessage({ kind: message.kind, metadata });
-  if (rows.length === 0 && decided === undefined && !asksAgain) return;
-  try {
-    await tx.transaction(async (savepoint) => {
-      if (rows.length > 0) await savepoint.insert(obligations).values([...rows]).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
-      if (decided !== undefined) await settleRequest(savepoint, sql`${obligations.causeId} = ${decided}`, "answered");
-      if (asksAgain) {
-        await settleRequest(
-          savepoint,
-          sql`${obligations.causeId} IN (SELECT ${messages.id} FROM ${messages} WHERE ${messages.conversationId} = ${message.conversationId}
-            AND ${messages.convSeq} < ${message.convSeq} AND ${messages.senderId} = ${message.senderId} AND ${isRequest})`,
-          "replaced",
-        );
-      }
-    });
-  } catch (error) {
-    console.error(JSON.stringify({ event: "person_rows_failed", message_id: message.id, code: codeOf(error) }));
+  if (decided !== undefined) await settleRequest(tx, sql`${obligations.causeId} = ${decided}`, "answered");
+  if (isRequestMessage({ kind: message.kind, metadata })) {
+    await settleRequest(
+      tx,
+      sql`${obligations.causeId} IN (SELECT ${messages.id} FROM ${messages} WHERE ${messages.conversationId} = ${message.conversationId}
+        AND ${messages.convSeq} < ${message.convSeq} AND ${messages.senderId} = ${message.senderId} AND ${isRequest})`,
+      "replaced",
+    );
   }
 }
 
@@ -74,19 +53,8 @@ const requestIdOf = (decision: unknown): string | undefined => {
   return typeof id === "string" && UUID.test(id) ? id : undefined;
 };
 
-/** A database error's code, or its name: never its words, which may quote what was written. */
-const codeOf = (error: unknown): string => {
-  if (typeof error === "object" && error !== null) {
-    const { code, cause } = error as { code?: unknown; cause?: unknown };
-    if (typeof code === "string") return code;
-    if (cause !== undefined && cause !== error) return codeOf(cause);
-    if (error instanceof Error) return error.name;
-  }
-  return "unknown";
-};
-
-/** The rows for whom the message calls on, and why (`owedBy`), as things stand now; `shadow` as `Owed.shadow`. */
-export async function owedRowsFor(tx: DbTx, message: Message): Promise<{ readonly row: Row; readonly shadow: boolean }[]> {
+/** The rows for whom the message calls on, and why (`owedBy`), as things stand now. */
+export async function owedRowsFor(tx: DbTx, message: Message): Promise<Row[]> {
   const [found] = await tx
     .select({
       kind: conversations.kind,
@@ -130,17 +98,14 @@ export async function owedRowsFor(tx: DbTx, message: Message): Promise<{ readonl
     candidates,
   );
   return owed.map((each) => ({
-    row: {
-      debtorId: each.debtorId,
-      conversationId: message.conversationId,
-      taskId: each.taskId,
-      causeId: message.id,
-      causeSeq: message.convSeq,
-      kind: each.kind,
-      reason: each.reason,
-      depth: message.wakeDepth,
-    },
-    shadow: each.shadow,
+    debtorId: each.debtorId,
+    conversationId: message.conversationId,
+    taskId: each.taskId,
+    causeId: message.id,
+    causeSeq: message.convSeq,
+    kind: each.kind,
+    reason: each.reason,
+    depth: message.wakeDepth,
   }));
 }
 

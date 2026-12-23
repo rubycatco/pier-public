@@ -27,7 +27,20 @@ import {
 } from "../usage/conversationUsage.ts";
 import { comparePeers, contextWithin, type PeerComparison } from "../usage/peerAdvice.ts";
 import { chainRows, coverageNotes, sourceKind } from "../usage/runTimeline.ts";
-import { ALERT, CHIP, Fact, Facts, formatTime, RuntimeIcon, SEGMENT_GROUP, segmentClass, TONE } from "./bits.tsx";
+import {
+  ALERT,
+  CHIP,
+  Fact,
+  Facts,
+  formatTime,
+  LIST_PANEL,
+  NOTICE,
+  PANEL,
+  RuntimeIcon,
+  SEGMENT_GROUP,
+  segmentClass,
+  TONE,
+} from "./bits.tsx";
 import { Chain, Rows, RunPanel, START_TONE } from "./ConversationRunPanel.tsx";
 import { ConversationTimeline } from "./ConversationTimeline.tsx";
 import { CostText, NOTE, UsageSummary } from "./UsageSummary.tsx";
@@ -64,7 +77,7 @@ function Composition({ context, error }: { readonly context: ConversationContext
 
 function Peers({ comparison }: { readonly comparison: PeerComparison }) {
   return (
-    <section className="mt-5 border-t border-ink-200 pt-4 dark:border-ink-800" aria-label="Compared with similar conversations">
+    <section className="mt-5 border-t border-hairline pt-4" aria-label="Compared with similar conversations">
       <h3 className="text-sm font-semibold">Compared with similar conversations</h3>
       <p className={`mt-1 ${NOTE}`}>{comparison.heading}. The badge counts all time; this compares the same 30 days on both sides.</p>
       <table className="mt-2 w-full text-xs tabular-nums">
@@ -77,7 +90,7 @@ function Peers({ comparison }: { readonly comparison: PeerComparison }) {
         </thead>
         <tbody>
           {comparison.rows.map((row) => (
-            <tr key={row.key} className="border-t border-ink-100 dark:border-ink-800">
+            <tr key={row.key} className="border-t border-hairline">
               <td className="py-1">{row.label}</td>
               <td className={`py-1 text-right ${row.high ? "font-semibold text-amber-700 dark:text-amber-300" : ""}`}>
                 {row.current}
@@ -92,7 +105,7 @@ function Peers({ comparison }: { readonly comparison: PeerComparison }) {
       {comparison.advice.length > 0 && (
         <ul className="mt-2 space-y-1.5">
           {comparison.advice.map((line) => (
-            <li key={line} className="rounded-md bg-amber-50 px-2.5 py-1.5 text-xs leading-relaxed text-amber-950 dark:bg-amber-400/10 dark:text-amber-100">
+            <li key={line} className={`${NOTICE} px-2.5 py-1.5 text-xs leading-relaxed`}>
               {line}
             </li>
           ))}
@@ -212,7 +225,7 @@ export function ConversationUsageDetails({ conversationId }: { readonly conversa
             {picked === undefined && <p className={`mt-2 ${NOTE}`}>Pick a run, a turn or a delivery to see its details.</p>}
           </div>
           {picked !== undefined && (
-            <div className="min-w-0 rounded-lg border border-ink-200 bg-white p-3 lg:sticky lg:top-0 lg:max-h-[calc(var(--app-height,100dvh)-9rem)] lg:self-start lg:overflow-y-auto dark:border-ink-800 dark:bg-ink-950">
+            <div className={`${PANEL} min-w-0 p-3 lg:sticky lg:top-0 lg:max-h-[calc(var(--app-height,100dvh)-9rem)] lg:self-start lg:overflow-y-auto`}>
               <RunPanel
                 run={picked}
                 context={context.data}
@@ -264,16 +277,16 @@ function Summary({
 
       {comparison !== null && <Peers comparison={comparison} />}
 
-      <section className="mt-5 border-t border-ink-200 pt-4 dark:border-ink-800" aria-label="What the transcripts record">
+      <section className="mt-5 border-t border-hairline pt-4" aria-label="What the transcripts record">
         <h3 className="text-sm font-semibold">What the transcripts record</h3>
         <Composition context={context} error={contextError} />
       </section>
 
-      <section className="mt-5 border-t border-ink-200 pt-4 dark:border-ink-800" aria-label="Runs">
+      <section className="mt-5 border-t border-hairline pt-4" aria-label="Runs">
         <h3 className="text-sm font-semibold">
           Runs <span className={`${NOTE} font-normal`}>{data.more_runs ? `newest ${data.runs.length} of ${data.total.runs}` : data.total.runs}</span>
         </h3>
-        <ul className="mt-2 divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70">
+        <ul className={`${LIST_PANEL} mt-2`}>
           {data.runs.map((run) => (
             <RunRow key={run.id} run={run} context={context} />
           ))}

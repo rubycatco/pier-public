@@ -51,9 +51,12 @@ import {
   REF,
   TONE,
   Working,
+  PAGE_REF,
   PAGE_TITLE,
   PAGE_NOTICE,
   ReturningBackLink,
+  INSET,
+  PANEL,
 } from "./bits.tsx";
 import { AboveComposer } from "./AboveComposer.tsx";
 import { ArchivedComposerNotice, Composer, LookOnNotice } from "./Composer.tsx";
@@ -237,7 +240,7 @@ function Stream({
   const channelBackHref = readOnly && conversationId !== undefined ? hashForTarget(conversationId) : hashForTarget(channelLabel);
   const supportsThreads = (isChannel && (openChannel !== undefined || isArchived)) || (isDm && conversationId !== undefined);
 
-  const { threadList, listedThreads, threadPreviews } = useChannelThreads({
+  const { threadList, listedThreads, threadPreviews, reportRefs } = useChannelThreads({
     target,
     address: addressTarget,
     enabled: supportsThreads,
@@ -312,6 +315,7 @@ function Stream({
     () =>
       supportsThreads
         ? {
+            reportRefs,
             draftParent: readOnly ? undefined : threadParent,
             // The list of threads is fetched again whenever anything changes; until it is, the message says.
             counts: (message) => resolveThreadCounts(listedThreads.get(message.conv_seq), message),
@@ -362,7 +366,7 @@ function Stream({
       readOnly,
       conversationId,
       listedThreads,
-      threadPreviews,
+      threadPreviews, reportRefs,
       timeline.data?.messages,
       threadInboxBySeq,
       threadRunsBySeq,
@@ -442,11 +446,11 @@ function Stream({
     return (
       <div
         data-channel-welcome={openChannel}
-        className="mx-4 mt-4 mb-3 max-w-2xl rounded-xl border border-ink-200/80 bg-ink-50 p-4 dark:border-ink-800 dark:bg-ink-950/40"
+        className={`${PANEL} mx-4 mt-4 mb-3 max-w-2xl p-4`}
       >
         <div className="flex flex-wrap items-center gap-2">
           <span aria-hidden="true"
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg bg-ink-100 text-ink-700 ring-1 ring-ink-200/90 ring-inset dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700"
+            className={`${INSET} inline-flex size-8 shrink-0 items-center justify-center text-ink-700 dark:text-ink-200`}
           >
             <ChannelIcon kind={channelKind} className="size-4" />
           </span>
@@ -466,7 +470,7 @@ function Stream({
           <a
             data-pane-link
             href={hashForDoc(guide.doc)}
-            className="mt-2.5 flex min-w-0 items-center gap-2 rounded-lg border border-ink-200 bg-white px-3 py-2 text-[13px] no-underline transition-colors hover:border-ink-300 hover:bg-ink-100/70 dark:border-ink-800 dark:bg-ink-900/70 dark:hover:border-ink-700 dark:hover:bg-ink-800/70"
+            className={`${INSET} mt-2.5 flex min-w-0 items-center gap-2 px-3 py-2 text-[13px] no-underline transition-colors hover:bg-ink-100/70 dark:hover:bg-ink-800/70`}
           >
             <span className={REF}>{guide.doc}</span>
             <span className="min-w-0 flex-1 truncate font-medium text-ink-800 dark:text-ink-100">
@@ -482,7 +486,7 @@ function Stream({
   return (
     <>
       {!(asDetail && openThread !== undefined) && <div className={`min-h-0 min-w-0 flex-col overflow-hidden ${sidePaneMainClass(hasRightPane)}`}>
-        <div data-channel-chat={channelViews !== undefined || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
+        <div data-channel-chat={channelViews !== undefined || undefined} className="flex min-h-0 min-w-0 flex-1 flex-col bg-paper dark:bg-ink-900">
           {!asDetail && <header className={`${HEADER} max-sm:min-h-10 max-sm:flex-nowrap max-sm:py-1 max-sm:gap-x-1.5`}>
             <ReturningBackLink />
             {direct === undefined && !isTask && (isChannel || target.startsWith("#")) && (
@@ -491,7 +495,7 @@ function Stream({
             {direct === undefined && !isTask && kind === "thread" && (
               <Icon name="thread" className="size-4 text-ink-400 dark:text-ink-500" />
             )}
-            <h1 className={`min-w-0 truncate ${PAGE_TITLE}`}>
+            <h1 className={`min-w-0 truncate ${isTask ? PAGE_REF : PAGE_TITLE}`}>
               {direct !== undefined ? (
                 <><span className="max-sm:hidden">{direct.display_name}</span><span className="sm:hidden">{direct.handle}</span></>
               ) : isTask ? (
@@ -611,7 +615,8 @@ function Stream({
           </header>}
           {!asDetail && channelViews !== undefined && <ChannelViewPhoneRow channel={channelViews} current="chat" />}
           {isTask && <LazyTaskPanelSlot taskRef={target} phone={compactViewport} />}
-          <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          {/* A Task's request shares one column with the messages and the composer, so it can take the room they leave. */}
+          <div className={isTask ? "contents" : "flex min-h-0 min-w-0 flex-1 flex-col"}>
             {nobody ? (
               <p className={PAGE_NOTICE}>Nobody here is called {target}.</p>
             ) : timeline.data !== undefined ? (
@@ -619,6 +624,7 @@ function Stream({
                 <TaskSidebarContext value={isChannel || target.startsWith("#") || asDetail ? onOpenChannelTask : undefined}>
                   <MessageList
                     fullWidth={fullWidth}
+                    keepsRoom={isTask}
                     timeline={timeline.data}
                     taskHome={isChannel && !readOnly ? channelInfo : undefined}
                     title={listTitle}

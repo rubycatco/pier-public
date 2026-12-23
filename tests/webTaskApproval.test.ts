@@ -36,6 +36,14 @@ describeWeb("Task approval (T-1375)", () => {
           .getByRole("button", { name: preset ? "Approve: Ship" : "Approve", exact: true });
         const button = approve(first.ref);
         await button.waitFor();
+        if (preset) {
+          // The visible label is the option itself. The accessible name still says what it does.
+          const decline = page.locator(`[data-decision="${first.ref}"]`).getByRole("button", { name: "Decline: Hold", exact: true });
+          expect((await button.innerText()).trim()).toBe("Ship");
+          expect((await decline.innerText()).trim()).toBe("Hold");
+          const fill = (el: typeof button) => el.evaluate((node) => node.ownerDocument.defaultView!.getComputedStyle(node).backgroundColor);
+          expect(await fill(button)).not.toBe(await fill(decline));
+        }
         // Replay a second click after the new card is live. Keep the gesture interval independent of CI load.
         await page.evaluate(`document.addEventListener("click", e => {
           window.lastPress = { clientX: e.clientX, clientY: e.clientY, at: e.timeStamp };
@@ -245,11 +253,62 @@ describeWeb("Task approval (T-1375)", () => {
       await card.getByText("Sending this closes the request", { exact: false }).waitFor();
       const send = card.getByRole("button", { name: "Send back", exact: true });
       expect(await send.isDisabled()).toBe(true);
-      await card.getByRole("textbox", { name: "What to discuss first" }).fill("Which packages?");
+      const field = card.getByRole("textbox", { name: "What to discuss first" });
+      await field.fill("Which packages?");
+      await page.setViewportSize({ width: 375, height: 374 });
+      await expect.poll(async () => {
+        const [box, note, button] = await Promise.all([card.boundingBox(), field.boundingBox(), send.boundingBox()]);
+        return !!box && !!note && !!button && note.y >= box.y && button.y + button.height <= box.y + box.height;
+      }).toBe(true);
       await send.tap();
       await card.waitFor({ state: "detached" });
       await copy.waitFor();
       expect((await api<TaskResponse>("GET", path)).task).toMatchObject({ status: "in_progress", decisions: [] });
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("shows a request whole where it fits, and past that scrolls only its text (T-1707)", { timeout: 45_000 }, async ({
+    web: { api, browser, server, signIn, workspace: { agent, channelName } },
+  }) => {
+    const point = "- **Why now:** the limit runs out tomorrow, and from then on every check fails until the month ends.";
+    const long = async (points: number) => {
+      const { ref } = await ask(api, agent);
+      await api("PATCH", `/api/tasks/${ref}`, {
+        status: "waiting", waiting_on: "approval",
+        waiting_note: ["May I raise the limit for this month? Approve and I change it right away.", "", ...Array(points).fill(point)].join("\n"),
+        waiting_options: [{ text: "Raise it", decision: "approved" }, { text: "Keep it", decision: "declined" }],
+      }, agent.token);
+      return ref;
+    };
+    const [fits, tooLong] = [await long(6), await long(16)];
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 833 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      // The Task's own page, and the pane beside a channel.
+      for (const [ref, scrolls, route] of [
+        [fits, false, `#/t/${fits}`], [tooLong, true, `#/t/${tooLong}`],
+        [fits, false, `#/c/${channelName}?task=${fits}`], [tooLong, true, `#/c/${channelName}?task=${tooLong}`],
+      ] as const) {
+        await page.goto(`${server.url}/${route}`);
+        const card = page.locator(`[data-task-waiting="${ref}"]`).last();
+        await card.getByRole("button", { name: "Approve: Raise it" }).waitFor();
+        const seen = () => page.evaluate(`(() => {
+          const card = [...document.querySelectorAll('[data-task-waiting="${ref}"]')].at(-1);
+          const around = [card.closest("[data-task-overview]") ?? card, card, ...card.querySelectorAll("*")];
+          return {
+            scrolls: around.some((each) => /auto|scroll/.test(getComputedStyle(each).overflowY) && each.scrollHeight > each.clientHeight + 1),
+            tappable: [...card.querySelectorAll("[data-waiting-option]")].map((button) => {
+              const { left, width, top, bottom } = button.getBoundingClientRect();
+              return [top + 2, bottom - 2].every((y) => button.contains(document.elementFromPoint(left + width / 2, y)));
+            }),
+          };
+        })()`);
+        await expect.poll(seen).toEqual({ scrolls, tappable: [true, true] });
+        expect((await page.locator("[data-message-scroller]").last().boundingBox())!.height).toBeGreaterThanOrEqual(90);
+      }
     } finally {
       await context.close();
     }

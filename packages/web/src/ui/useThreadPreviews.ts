@@ -42,7 +42,9 @@ export function useChannelThreads({ target, address, enabled, timeline, details,
   }, [enabled, needsList, data, refetch]);
   const loaded = useMemo(() => loadedThreads(listed, messages), [listed, messages]);
   const threadPreviews = useThreadPreviews(enabled ? address : undefined, loaded, previews);
-  return { threadList, listedThreads: listed, threadPreviews };
+  // A report can have come from a reply, so a lookup by the channel message alone would miss it.
+  const reportRefs = useMemo(() => [...threadPreviews.values()].flatMap(({ report }) => report ? [report.task_ref] : []), [threadPreviews]);
+  return { threadList, listedThreads: listed, threadPreviews, reportRefs };
 }
 
 const NONE: ReadonlyMap<number, CachedPreview> = new Map();

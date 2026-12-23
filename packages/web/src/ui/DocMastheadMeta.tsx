@@ -79,7 +79,7 @@ export function DocMastheadMeta({ info, blocks, actorsByHandle, view, onView }: 
           <span aria-hidden="true" className="text-ink-300 max-md:hidden dark:text-ink-600">
             ·
           </span>
-          <span>Updated {formatTime(info.updated_at)}</span>
+          <span>Updated <time dateTime={info.updated_at}>{formatTime(info.updated_at)}</time></span>
         </span>
       </div>
       <div className="ml-auto flex min-w-0 items-center gap-2">

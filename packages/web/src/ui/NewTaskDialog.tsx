@@ -265,7 +265,7 @@ function NewTaskForm({
           </label>
         )}
         {problem !== undefined && <p role="alert" className={ALERT}>{problem}</p>}
-        <div className="flex justify-end border-t border-ink-200 pt-3 dark:border-ink-700">
+        <div className="flex justify-end border-t border-hairline pt-3">
           <button type="submit" className={PRIMARY_BUTTON} disabled={requestBody === undefined || adding}>
             {adding ? "Adding…" : effectiveHome.unavailable === "loading" ? "Loading channels…" : "Add Task"}
           </button>

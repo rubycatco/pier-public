@@ -8,13 +8,13 @@ import { signIn } from "../api/signIn.ts";
 import { clearPushResume, loadPushResume } from "../pwa/pushSettings.ts";
 import { offersPushResume, renewalDaysLeft, renewalNotice } from "../pwa/signInNotices.ts";
 import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, FIELD, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const BAR =
-  "flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 border-b border-amber-300/60 bg-amber-50 px-4 py-1.5 text-center text-xs text-amber-950 dark:border-amber-800/60 dark:bg-amber-950/70 dark:text-amber-100";
+  `${NOTICE_BAR} flex flex-wrap items-center justify-center gap-x-3 gap-y-1.5 px-4 py-1.5 text-center text-xs`;
 const BAR_BUTTON =
   "rounded bg-amber-900 px-2 py-0.5 font-medium text-amber-50 transition-colors hover:bg-amber-800 disabled:opacity-60 dark:bg-amber-200 dark:text-amber-950 dark:hover:bg-white";
 const BAR_QUIET = "font-medium underline decoration-amber-600/70 underline-offset-2 hover:decoration-2 dark:decoration-amber-400";

@@ -236,7 +236,7 @@ function PaletteBody({
   let index = 0;
   return (
     <>
-      <div className="flex shrink-0 items-center gap-2.5 border-b border-ink-200 px-3.5 dark:border-ink-700/80">
+      <div className="flex shrink-0 items-center gap-2.5 border-b border-hairline px-3.5">
         <Icon name="search" className="size-4 text-ink-400 dark:text-ink-500" />
         <input
           autoFocus

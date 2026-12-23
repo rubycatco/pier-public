@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { listedAnswers, listedAnswersRefusal } from "./listedAnswers.ts";
+import { listedAnswers, listedAnswersRefusal, mergedAnswer, mergedAnswerRefusal } from "./listedAnswers.ts";
 
 describe("a question that lists the answers to pick from (T-697)", () => {
   // Questions agents asked the owner from 2026-12-06 to 12-14 with the answers in their text, cut to what shows it.
@@ -54,5 +54,100 @@ describe("a question that lists the answers to pick from (T-697)", () => {
     expect(refusal).toContain('"回 A、B 或 C"');
     expect(refusal).toContain('pier task block T-693 --on answer --reason "Which layout for the DM list? Sketches in T-693:5." --option "A: list unread DMs only"');
     expect(refusal).toContain("--question");
+  });
+});
+
+describe("a question that offers \"it is merged\" as an answer (T-1710)", () => {
+  // Questions agents asked the owner from 2026-12-06 to 12-23, cut to what shows it.
+  it.each([
+    "合并后回 'merged'",
+    "请合并 PR #81 (https://example.test/pull/81); Answer 'merged' once it is in",
+    "请合并 PR #81；合并后回复「已合并」，我来收尾。",
+    "合并后请回复“已合并”（或直接合并，Pier 会自动唤醒我）",
+    "合并后，回一句「已合并」即可结单。",
+    "请合并 PR #81，合好后回答「合了」。",
+    "回『可以合并』我就合并，或你合并后回『合了』",
+    "合并后回「合并了」",
+    "回答 merged",
+    "Merge it when ready, then reply “merged” here.",
+    "Answer 'merge' and I merge it, or merge it yourself and answer 'merged'.",
+    "合并后点「已合并」",
+    "合并后回复「已合并了」",
+    "不用部署，合并后回答「已合并」",
+    "不要改就回「已合并」",
+  ])("finds it in the text %j", (text) => {
+    expect(mergedAnswer(text, [])).toBeDefined();
+  });
+
+  it.each([
+    "merged",
+    "Merged",
+    "merged, deploy",
+    "Merged and deployed",
+    "I've merged it",
+    "已合并",
+    "已合并了",
+    "已合入了",
+    "我已合并",
+    "我已经合了",
+    "现在合并了",
+    "合并了",
+    "已手动合并",
+    "已合并，部署吧",
+    "已合并 不部署",
+    "我自己合，合完回复 merged",
+  ])("finds it in the option %j", (option) => {
+    expect(mergedAnswer("PR #81 怎么合？", ["merge it", option])).toBe(option.includes("回复") ? "回复 merged" : option);
+  });
+
+  it.each([
+    "PR #81 可以合并了吗？选「合并并部署」我就合并。",
+    "请合并 PR #81；回「merge it」我就 squash 合并",
+    "PR #81 已合并，请部署后复测；回复「好了」或描述还看到什么。",
+    "你答了「已合并」，但 PR #81 还开着：现在合，还是先补截图？",
+    "不用回复「已合并」，合并后 Pier 会叫醒我。先补哪张截图？",
+    "无需回「merged」。",
+    "不用回答「已合并」，先补哪张截图？",
+    "无须答复「已合并」，先补哪张截图？",
+    "不要请选「已合并」，先补哪张截图？",
+    "你自己合了也不用再回来点「已合并」。先补哪张截图？",
+    "No need to answer 'merged'; which screenshot is missing?",
+    "Do not reply 'merged'.",
+    "请选已合并的 PR 里要写进说明的几个",
+    "请选已合作的商家",
+    "Pick merged pull requests to mention",
+    "",
+  ])("leaves the text %j alone", (text) => {
+    expect(mergedAnswer(text, [])).toBeUndefined();
+  });
+
+  it.each([
+    "现在合",
+    "先补截图",
+    "merge it",
+    "Merge now",
+    "合并",
+    "两个都合并",
+    "合并、部署并切换",
+    "合并后再部署",
+    "合好后一起部署",
+    "先不合并",
+    "已合并的 PR",
+    "筛选已合并的 PR",
+    "已合作的商家",
+    "已合并后再部署",
+    "Merged PRs only",
+    "All three done",
+    "#2 not merged yet",
+    "不设日期，等本批任务全部合入后再开始",
+  ])("leaves the option %j alone", (option) => {
+    expect(mergedAnswer("怎么做？", [option, "Not yet"])).toBeUndefined();
+  });
+
+  it("tells the agent to ask for an approval, and what stays a question", () => {
+    const refusal = mergedAnswerRefusal("T-693", "已合并");
+    expect(refusal).toContain('("已合并")');
+    expect(refusal).toContain('pier task block T-693 --on approval --reason "May I merge PR #81 (<link>)? Approve and I merge it." --approve-option "Merge now" --decline-option "Not yet"');
+    expect(refusal).toContain("can stay a question");
   });
 });

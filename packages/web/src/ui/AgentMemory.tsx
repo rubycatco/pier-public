@@ -24,21 +24,33 @@ import {
 import { formatFileSize } from "../fileSize.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { Segmented } from "./Segmented.tsx";
-import { ALERT_TEXT, formatTime, Icon, OUTLINE_BUTTON, QUIET_BUTTON, EMPTY_LIST } from "./bits.tsx";
+import {
+  ALERT_TEXT,
+  EMPTY_LIST,
+  formatTime,
+  Icon,
+  INSET,
+  LIST_PANEL,
+  METER_FILL,
+  OUTLINE_BUTTON,
+  PANEL,
+  QUIET_BUTTON,
+  SECTION_TITLE,
+} from "./bits.tsx";
 import { messageOf, useAgentMemory, useAgentMemoryCommit, useAgentMemoryFile, useAgentMemoryLog } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
 const SOURCE_PRE =
-  "mt-2 max-w-full overflow-x-auto rounded-lg border border-ink-200 bg-ink-50 p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words dark:border-ink-800 dark:bg-ink-950/70";
+  `${INSET} mt-2 max-w-full overflow-x-auto p-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words`;
 
 const BUDGET_BAR: Readonly<Record<MemoryBudgetTone, string>> = {
-  signal: "bg-signal-500",
-  amber: "bg-amber-500",
+  signal: METER_FILL.normal,
+  amber: METER_FILL.high,
 };
 
 const DIFF_TONE: Readonly<Record<DiffLineKind, string>> = {
   meta: "text-ink-500 dark:text-ink-400",
-  hunk: "bg-sky-50/70 text-sky-800 dark:bg-sky-950/35 dark:text-sky-300",
+  hunk: "bg-ink-50 text-ink-600 dark:bg-ink-900 dark:text-ink-300",
   add: "bg-emerald-50 text-emerald-900 dark:bg-emerald-950/45 dark:text-emerald-200",
   remove: "bg-rose-50 text-rose-900 dark:bg-rose-950/45 dark:text-rose-200",
   context: "",
@@ -59,7 +71,7 @@ export function AgentMemory({ handle }: { readonly handle: string }) {
   return (
     <section className="px-4 py-4" aria-label="Memory">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Memory</h2>
+        <h2 className={SECTION_TITLE}>Memory</h2>
         <button
           type="button"
           className={`${OUTLINE_BUTTON} px-2.5 py-0.5 text-xs`}
@@ -111,7 +123,7 @@ function Contents({
 
   return (
     <>
-      <div className="mt-2.5 rounded-lg border border-ink-200 bg-white px-3 py-2 text-xs dark:border-ink-800 dark:bg-ink-950/60">
+      <div className={`${PANEL} mt-2.5 px-3 py-2 text-xs`}>
         <p className="break-words text-ink-700 dark:text-ink-300">
           Latest commit <code className="font-mono font-medium text-ink-900 dark:text-ink-100">{short(rev)}</code> ·{" "}
           {formatTime(commit.at)} by <span className="font-medium">{commit.author}</span>
@@ -211,7 +223,7 @@ function MemoryIndex({
       ) : raw ? (
         <pre className={SOURCE_PRE}>{text}</pre>
       ) : (
-        <div className="mt-2.5 rounded-lg border border-ink-200 bg-white px-3.5 py-3 text-sm dark:border-ink-800 dark:bg-ink-950/60">
+        <div className={`${PANEL} mt-2.5 px-3.5 py-3 text-sm`}>
           <Markdown text={text} breaks={false} />
         </div>
       )}
@@ -261,7 +273,7 @@ function FileRow({
   const [raw, setRaw] = useState(false);
 
   return (
-    <li className="overflow-hidden rounded-lg border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-950/60">
+    <li className={`${PANEL} overflow-hidden`}>
       <div className="flex min-w-0 items-center gap-1 pr-2">
         <button
           type="button"
@@ -308,16 +320,16 @@ function FileContent({
   const content = useAgentMemoryFile(handle, rev, path);
   if (content.data === undefined) {
     return (
-      <p className={`border-t border-ink-100 px-3 py-2.5 ${NOTE} dark:border-ink-800/80`}>
+      <p className={`border-t border-hairline px-3 py-2.5 ${NOTE}`}>
         {content.error === null ? "Loading…" : messageOf(content.error)}
       </p>
     );
   }
   if (content.data.content === null) {
-    return <p className={`border-t border-ink-100 px-3 py-2.5 ${NOTE} dark:border-ink-800/80`}>It is not text.</p>;
+    return <p className={`border-t border-hairline px-3 py-2.5 ${NOTE}`}>It is not text.</p>;
   }
   return (
-    <div className="border-t border-ink-100 px-3.5 py-3 dark:border-ink-800/80">
+    <div className="border-t border-hairline px-3.5 py-3">
       {renderMarkdown ? (
         <div className="text-sm">
           <Markdown text={content.data.content} breaks={false} />
@@ -341,7 +353,7 @@ function Commits({ handle, rev }: { readonly handle: string; readonly rev: strin
     return <p className={`mt-3 ${NOTE}`}>No commits recorded yet.</p>;
   }
   return (
-    <ul className="mt-3 divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/60">
+    <ul className={`${LIST_PANEL} mt-3`}>
       {log.data.commits.map((commit) => (
         <CommitRow key={commit.sha} handle={handle} commit={commit} />
       ))}
@@ -375,7 +387,7 @@ function CommitRow({ handle, commit }: { readonly handle: string; readonly commi
         </span>
       </button>
       {open && (
-        <div className="border-t border-ink-100 bg-ink-50/50 px-3 py-2.5 dark:border-ink-800/80 dark:bg-ink-900/40">
+        <div className="border-t border-hairline bg-ink-50/50 px-3 py-2.5 dark:bg-ink-900/40">
           {body !== null && (
             <p className="mb-2 text-xs leading-relaxed break-words whitespace-pre-wrap text-ink-600 dark:text-ink-300">
               {body}
@@ -395,7 +407,7 @@ function CommitDiff({ handle, sha }: { readonly handle: string; readonly sha: st
   }
   return (
     <>
-      <pre className="max-w-full overflow-x-auto rounded-md border border-ink-200 bg-white p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words dark:border-ink-800 dark:bg-ink-950">
+      <pre className={`${INSET} max-w-full overflow-x-auto p-2 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words`}>
         {diff.data.diff.split("\n").map((line, index) => (
           <span key={index} className={`block px-1 ${DIFF_TONE[classifyDiffLine(line)]}`}>
             {line === "" ? " " : line}

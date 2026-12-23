@@ -15,7 +15,9 @@ describeWeb("Desktop Board requests (T-1096)", () => {
   it("keeps the full question beside one-click answers and separates a Later answer from the reminder", { timeout: 60_000 }, async ({
     web: { api, browser, server, signIn, workspace: { agent, owner } },
   }) => {
-    const note = "When should we switch to the new export format? We have checked the sample output and can switch today or wait for the next scheduled run. The switch affects all reports.";
+    const lead = "When should we switch to the new export format?";
+    const explanation = "We have checked the sample output and can switch today or wait for the next scheduled run. The switch affects all reports.";
+    const note = `${lead} ${explanation}`;
     for (const ref of asked.splice(0)) await api("PATCH", `/api/tasks/${ref}`, { status: "canceled" });
     for (let i = 1; i <= 7; i++) {
       const { task } = await api<TaskResponse>("POST", "/api/tasks", { title: `Choose the export date for group ${i}`, assignee: agent.handle });
@@ -53,7 +55,8 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       await row.locator("[data-task-card]").click();
       const current = page.locator(`[data-decision="${ref}"]`);
       const question = current.locator(".decision-note");
-      expect(await question.innerText()).toBe(note);
+      expect(await question.textContent()).toBe(note);
+      expect(await question.innerText()).toBe(`${lead}\n${explanation}`);
       expect(await question.evaluate((node) => node.scrollHeight <= node.clientHeight + 1)).toBe(true);
       const later = current.getByRole("button", { name: "Answer: Later" });
       const reminder = current.getByRole("button", { name: `Later: put off ${ref}` });
@@ -61,8 +64,10 @@ describeWeb("Desktop Board requests (T-1096)", () => {
       expect(await current.getByText("Preset replies send immediately.").isVisible()).toBe(true);
       const first = (await current.getByRole("button", { name: "Answer: Today" }).boundingBox())!;
       const second = (await later.boundingBox())!;
-      // Rows one under the other, each to be tapped anywhere.
-      expect(first.y + first.height).toBeLessThanOrEqual(second.y);
+      // Both choices share one row. The field for a written answer follows them.
+      expect(first.y).toBe(second.y);
+      expect(first.height).toBe(second.height);
+      expect(first.x + first.width).toBeLessThanOrEqual(second.x);
       expect(second.y + second.height).toBeLessThanOrEqual((await current.getByRole("button", { name: "Other…" }).boundingBox())!.y);
       expect((await reminder.boundingBox())!.y).toBeLessThan((await question.boundingBox())!.y);
       // The question starts the answer column. Its choices follow directly below.

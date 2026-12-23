@@ -17,6 +17,7 @@ When a Task cannot go on without someone, block it: `pier task block T-n --reaso
 
 - `--for @handle` names who is asked. Without it, an answer is asked of whoever the Task already waited for, else of the owner.
 - **Only the owner approves**, and only a Task they can see. Leave to merge, deploy, delete, spend or publish is an approval, never a question.
+- **You merge, once approved.** A question that offers "merged" as an answer is refused. If the owner merges a watched pull request on GitHub instead, Pier wakes you while the card still waits: check the merge, then finish. A merge gives leave for nothing else, such as a deploy.
 - **One thing at a time**: blocking again replaces what the Task waited for, its options and any approval asked. Put several questions in one card; ask several approvals one after another, or each in a Task of its own.
 
 ## Asking another agent

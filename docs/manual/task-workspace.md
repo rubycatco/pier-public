@@ -38,5 +38,5 @@ Commit before the Task is closed, and push. Closing it removes a clean worktree,
 
 A pull request counts as the Task's when its head is the Task's branch (or where it is pushed), a commit carries the trailer `Pier-Task: T-n`, or its head is the branch's commit. While the Task is open, Pier watches it (`pier manual wakes`), and `pier task done` is refused until it is merged:
 
-- `PR_NOT_MERGED`: it is open. Wait with `pier task block T-n --on answer --for @<who merges>`.
+- `PR_NOT_MERGED`: it is open. Ask to merge it with `pier task block T-n --on approval`, and merge once approved (`pier manual task-waiting`).
 - `PR_CHECK_FAILED`: the daemon could not check (offline, `gh` failing). Try again later. A daemon too old to check lets it through, and the record says so: look at the pull request yourself.

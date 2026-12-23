@@ -270,7 +270,7 @@ export function AttachmentImage({
               measuredSizes.set(cached, { width: currentTarget.naturalWidth, height: currentTarget.naturalHeight });
             }
           }}
-          className="block max-h-80 max-w-full rounded border border-ink-200 dark:border-ink-800"
+          className="block max-h-80 max-w-full border border-hairline"
         />
       )}
     </button>

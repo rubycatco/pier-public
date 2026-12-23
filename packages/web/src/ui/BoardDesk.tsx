@@ -10,7 +10,7 @@ import type { BookmarkColumnId } from "../tasks/boardBookmarks.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { phoneStep, waitingOnYou, type Desk, type DeskRow, type WorkGroup } from "../tasks/desk.ts";
 import type { IconName } from "./icons.ts";
-import { GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working } from "./bits.tsx";
+import { GROUP_HEADING, GROUP_ROWS, ICON_BUTTON_SM, Icon, LINK, QUIET_BUTTON, UnreadBadge, Working, YouDot } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { PlaceLink } from "./TaskLink.tsx";
 import type { QueueProps } from "./BoardDecisions.tsx";
@@ -91,19 +91,19 @@ const TONE: Record<BallKind, string> = {
   check_in: "text-ink-600 dark:text-ink-300",
   backlog: "text-ink-600 dark:text-ink-300",
   closed: "text-ink-600 dark:text-ink-300",
-  person: "text-sky-800 dark:text-sky-300",
-  agent: "text-sky-800 dark:text-sky-300",
+  person: "text-ink-600 dark:text-ink-300",
+  agent: "text-ink-600 dark:text-ink-300",
   queue: "text-amber-800 dark:text-amber-300",
   working: "text-working dark:text-purple-300",
-  outside: "text-sky-800 dark:text-sky-300",
-  pr: "text-sky-800 dark:text-sky-300",
+  outside: "text-ink-600 dark:text-ink-300",
+  pr: "text-ink-600 dark:text-ink-300",
   task: "text-ink-600 dark:text-ink-300",
   start: "text-ink-600 dark:text-ink-300",
+  command: "text-ink-600 dark:text-ink-300",
   time: "text-ink-600 dark:text-ink-300",
 };
 
-const ICON: Record<BallKind, IconName> = {
-  you: "thread",
+const ICON: Record<Exclude<BallKind, "you">, IconName> = {
   nobody: "alert",
   owner: "todo",
   unseen: "working",
@@ -118,6 +118,7 @@ const ICON: Record<BallKind, IconName> = {
   pr: "pr",
   task: "waiting",
   start: "todo",
+  command: "waiting",
   time: "waiting",
 };
 
@@ -139,7 +140,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
   const { task, inbox } = card;
   const hint = background && <ProcessHint row={background} taskRef={task.ref} />;
   const tone = selected
-    ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
+    ? "bg-ink-100 dark:bg-ink-700"
     : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
   const who = ball.who === null ? <span className={TONE.nobody}>nobody</span> : <Who handle={ball.who} className="max-sm:whitespace-normal" />;
   const closed = task.status === "done" || task.status === "canceled";
@@ -160,7 +161,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
             in{" "}
             <PlaceLink
               href={DOC_REF_PATTERN.test(busyIn) ? hashForDoc(busyIn) : hashForTarget(busyIn)}
-              className={`relative z-10 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-500 ${LINK}`}
+              className={`relative z-10 rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${LINK}`}
             >
               {busyIn}
             </PlaceLink>
@@ -199,7 +200,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
       <Working label={`@${ball.who ?? "an agent"} is working on ${task.ref}${phone ? `: ${ball.next}` : ""}`} />
     </span>
   );
-  const row = `relative scroll-my-3 px-2 py-2 transition-colors has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${tone}`;
+  const row = `relative scroll-my-3 px-2 py-2 transition-colors has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-focus has-[[data-task-card]:focus-visible]:ring-inset ${tone}`;
   if (phone) {
     const step = phoneStep({ card, ball });
     return (
@@ -241,7 +242,7 @@ function WorkLine({ phone, card, ball, icon, selected, background, onSelectCard,
     <li data-ball={ball.kind} className={row}>
       <div data-task-live-state={LIVE_STATE[ball.kind]} className={`grid grid-cols-[1rem_minmax(0,1fr)_auto] items-baseline gap-x-2 gap-y-0.5 ${GRID}`}>
         <span className="col-start-1 row-start-1 inline-flex justify-center self-center @3xl/desk:col-start-auto @3xl/desk:row-start-auto">
-          {ball.kind === "working" && icon === undefined ? working : (
+          {ball.kind === "working" && icon === undefined ? working : ball.kind === "you" ? <YouDot /> : (
             <Icon name={icon ?? ICON[ball.kind]} monochrome className={`size-3.5 ${TONE[ball.kind]}`} />
           )}
         </span>
@@ -316,9 +317,8 @@ function Section({ id, title, count, tone, aside, tools, onFold, requestColumns,
 }
 
 /**
- * With nothing waiting on the reader, the Pixel Pier cat dozes over its rod (T-1214): a small reward for an empty queue.
- * The scene is decoration, so a screen reader hears only the sentence. It stands alone in Decisions (`hero`), where the
- * queue is the whole page, and beside the sentence elsewhere. A note says why the list may not be the whole story.
+ * Decisions has room for the whole harbor. Elsewhere the fishing cat fits beside the sentence.
+ * A note takes the place of both when the queue may not be the whole story.
  */
 function EmptyRequests({ overview, hero, note }: {
   readonly overview: boolean;
@@ -328,8 +328,8 @@ function EmptyRequests({ overview, hero, note }: {
   if (note === undefined) {
     return (
       <div role="status" data-all-clear={hero ? "hero" : "row"} className="board-all-clear">
-        <span aria-hidden="true" className="board-all-clear-art" />
-        <p><strong>All clear.</strong> <span>Nothing waits on you.</span></p>
+        {!hero && <span aria-hidden="true" className="board-all-clear-art" />}
+        <p><strong className="title-type">All clear.</strong> <span>Nothing waits on you.</span></p>
       </div>
     );
   }
@@ -339,7 +339,7 @@ function EmptyRequests({ overview, hero, note }: {
 
 function Heads() {
   return (
-    <div aria-hidden="true" className={`hidden px-2 py-1 @3xl/desk:grid text-[11px] font-medium tracking-wide text-ink-500 uppercase dark:text-ink-400 ${GRID}`}>
+    <div aria-hidden="true" className={`hidden px-2 py-1 @3xl/desk:grid text-[11px] font-medium text-ink-500 dark:text-ink-400 ${GRID}`}>
       <span />
       <span>Task</span>
       <span>Next</span>
@@ -390,7 +390,7 @@ export function BoardDesk(props: DeskProps) {
   const nothingElse = desk.nobody.length === 0 && desk.work.length === 0 && desk.backLater.length === 0;
   return (
     // A floating Task pane lies over the desk, which keeps its width and layout (T-512); side by side, the desk narrows.
-    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 bg-white data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
+    <div ref={scrollerRef} data-board-desk data-board-view={props.overview ? "overview" : props.review ? "review" : only === "requests" ? "decisions" : undefined} className="min-h-0 flex-1 overflow-x-hidden overflow-y-auto px-3 pt-3 pb-6 max-sm:pt-2 @min-[40rem]:px-5 bg-paper data-[board-view=decisions]:bg-transparent dark:bg-ink-900 dark:data-[board-view=decisions]:bg-ink-900">
       <div className="@container/desk mx-auto flex max-w-[82rem] flex-col gap-3.5 max-sm:gap-2">
         {props.overview ? (
           <>
@@ -439,7 +439,7 @@ export function BoardDesk(props: DeskProps) {
               >
                 {desk.requests.length > 0 && (
                   <ul className={props.phone
-                    ? "grid gap-2 *:overflow-hidden *:rounded-lg *:border *:border-signal-200 *:bg-white *:shadow-sm dark:*:border-signal-900 dark:*:bg-ink-900"
+                    ? "grid gap-2 *:overflow-hidden *:border *:border-line *:bg-paper"
                     : "board-requests"}>
                     {desk.requests.map((card) => (
                       <Card

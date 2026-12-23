@@ -3,8 +3,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import type { TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { isClosed } from "../tasks/board.ts";
-import { MAX_SHORT_LINES, shortLines, type LiveSources, type ShortLine, type ShortLineMark } from "../tasks/shortLine.ts";
-import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE, Working } from "./bits.tsx";
+import { MAX_SHORT_LINES, shortLine, shortLines, type LiveSources, type ShortLine, type ShortLineMark } from "../tasks/shortLine.ts";
+import { ALERT_TEXT, CHIP, CHIP_BUTTON, Icon, MESSAGE_ROW, STATUS_ROW, TONE, Working, YouDot } from "./bits.tsx";
 import type { IconName } from "./icons.ts";
 import { useDisplayTimeZone, useNow, useSession } from "./session.ts";
 import { TaskLink } from "./TaskLink.tsx";
@@ -12,9 +12,9 @@ import { TaskStatusText } from "./TaskStatusText.tsx";
 import { useLiveSources } from "./useLiveWork.ts";
 import { Who } from "./Who.tsx";
 
-const MARK: Record<Exclude<ShortLineMark, null>, IconName> = {
+const MARK: Record<Exclude<ShortLineMark, "you" | null>, IconName> = {
   working: "working", done: "settled", canceled: "close",
-  you: "alert", nobody: "warning", stuck: "clock", failed: "close", later: "clock", pr: "pr", waiting: "waiting",
+  nobody: "warning", stuck: "clock", failed: "close", later: "clock", pr: "pr", waiting: "waiting",
 };
 /** The color of the mark, the words and the age. The number and the name stay as in any other row. */
 const LINE_TONE = {
@@ -31,7 +31,17 @@ function TaskMark({ line }: { readonly line: ShortLine }) {
   const color = mark === "working" ? "text-working" : mark === "done" ? "text-emerald-700 dark:text-emerald-300" : LINE_TONE[tone];
   return (
     <span className={`inline-flex ${color}`} role={mark === "working" ? "status" : undefined} aria-label={mark === "working" ? "At work" : undefined}>
-      <Icon name={mark === null ? "task" : MARK[mark]} monochrome className="size-3.5" />
+      {mark === "you" ? <YouDot /> : <Icon name={mark === null ? "task" : MARK[mark]} monochrome className="size-3.5" />}
+    </span>
+  );
+}
+
+/** The mark and the number as one piece: what a Task's line starts with in a channel. */
+function TaskStub({ line }: { readonly line: ShortLine }) {
+  return (
+    <span className={MESSAGE_ROW.stub}>
+      <TaskMark line={line} />
+      <span className="font-mono text-[11px] font-semibold tabular-nums">{line.ref}</span>
     </span>
   );
 }
@@ -42,17 +52,42 @@ export function ShortLineCells({ line, branched = false }: { readonly line: Shor
   // The spaces between the cells are for copying and for a name read out as one sentence; a grid draws none.
   return (
     <>
-      {branched && <TaskMark line={line} />}
-      <span className="font-mono text-[11px] font-semibold tabular-nums">{ref}</span>{" "}
+      {branched ? <TaskStub line={line} /> : <span className="font-mono text-[11px] font-semibold tabular-nums">{ref}</span>}{" "}
       {!branched && (
         <span className={`inline-flex ${LINE_TONE[tone]}`}>
-          {mark === "working" ? <Working label="At work" /> : mark !== null && <Icon name={MARK[mark]} monochrome className="size-3.5" />}
+          {mark === "working" ? <Working label="At work" /> : mark === "you" ? <YouDot /> : mark !== null && <Icon name={MARK[mark]} monochrome className="size-3.5" />}
         </span>
       )}
       <span className="min-w-0 max-w-20 truncate">{who !== null && <Who handle={who} className="font-semibold" />}</span>{who !== null && " "}
-      <span className={`min-w-0 truncate ${LINE_TONE[tone]}`}><TaskStatusText text={text} /></span>{since !== "" && " "}
-      <span className={`text-[11px] tabular-nums ${LINE_TONE[tone] || "text-ink-600 dark:text-ink-300"}`}>{since}</span>
+      <span data-task-status className={`min-w-0 truncate ${LINE_TONE[tone]}`}><TaskStatusText text={text} /></span>{since !== "" && " "}
+      <span className={`whitespace-nowrap text-[11px] tabular-nums ${LINE_TONE[tone] || "text-ink-600 dark:text-ink-300"}`}>{since}</span>
     </>
+  );
+}
+
+/** This link and the thread link are siblings. Keep the number visible even when the preview is clipped. */
+export function SharedProgress({ task, brief }: { readonly task: TaskDto; readonly brief: boolean }) {
+  const { live } = useLiveSources();
+  const { effective: zone } = useDisplayTimeZone();
+  const line = shortLine(task, { ...live, now: useNow(true), zone, tasksFresh: true, branched: true });
+  const { who, ref, tone, text, since } = line;
+  const age = since && <span data-update-age className="font-mono text-[11px] whitespace-nowrap text-ink-500 dark:text-ink-400">{since}</span>;
+  return (
+    <TaskLink taskRef={ref} data-origin-task={ref}
+      className={`${MESSAGE_ROW.sharedProgress} ${brief ? "reply-brief" : "reply-progress"} ${LINE_TONE[tone] || "text-ink-700 dark:text-ink-200"}`} title={line.title}>
+      {brief ? (
+        <span data-task-heading>
+          <TaskStub line={line} />{" "}
+          {task.assignee && <span className="min-w-0 truncate font-semibold"><Who handle={task.assignee} size="icon" /></span>}{" "}
+          {age}
+        </span>
+      ) : <TaskStub line={line} />}{" "}
+      <span data-update className="min-w-0 truncate">
+        {who && who !== task.assignee && <><Who handle={who} className="font-semibold" />{" "}</>}
+        <TaskStatusText text={text} />
+      </span>
+      {!brief && age && <>{" "}{age}</>}
+    </TaskLink>
   );
 }
 
@@ -61,9 +96,10 @@ function Line({ line, linked, branched }: { readonly line: ShortLine; readonly l
   const closed = tone === "closed";
   const words = closed ? (
     <>
-      {branched && <TaskMark line={line} />}
-      <span className="shrink-0 font-mono font-semibold tabular-nums">{ref}</span>
-      <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+      {branched ? <TaskStub line={line} /> : <>
+        <span className="shrink-0 font-mono font-semibold tabular-nums">{ref}</span>
+        <span aria-hidden="true" className="shrink-0 opacity-50">·</span>
+      </>}{" "}
       <span className="truncate"><TaskStatusText text={line.text} showCheck={!branched} /></span>
     </>
   ) : <ShortLineCells line={line} branched={branched} />;
@@ -93,7 +129,7 @@ interface Props {
 }
 
 /** Closed Tasks do not change with what is at work: a page of old messages then asks for nothing live. */
-const NOTHING_LIVE: Omit<LiveSources, "me" | "viewerKind"> = { agents: undefined, runs: undefined, queued: undefined, wakes: undefined };
+const NOTHING_LIVE: Omit<LiveSources, "me" | "viewerKind"> = { agents: undefined, runs: undefined, queued: undefined, wakes: undefined, background: undefined };
 
 /**
  * The Tasks that came from one message and how each stands: an open one on a line of its own, closed ones side by side
@@ -118,7 +154,7 @@ function LiveLines(props: Shared) {
 
 function Lines({ tasks, tasksFresh, reports, linked = true, branched = false, after, live, now, showAll, onShowAll }: Shared & { readonly live: LiveSources; readonly now: number }) {
   const { effective: zone } = useDisplayTimeZone();
-  const lines = useMemo(() => shortLines(tasks, { ...live, tasksFresh, reports, now, zone }), [tasks, live, tasksFresh, reports, now, zone]);
+  const lines = useMemo(() => shortLines(tasks, { ...live, tasksFresh, reports, now, zone, branched }), [tasks, live, tasksFresh, reports, now, zone, branched]);
   const shown = showAll ? lines : lines.slice(0, MAX_SHORT_LINES);
   const open = shown.filter(({ tone }) => tone !== "closed");
   const hidden = lines.length - MAX_SHORT_LINES;
@@ -138,7 +174,7 @@ function Lines({ tasks, tasksFresh, reports, linked = true, branched = false, af
   if (branched) return (
     <>
       {open.map(row)}
-      <span className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 px-1 empty:hidden @line/messages:px-2">{tail}</span>
+      <span className="flex min-h-6 flex-wrap items-center gap-x-3 gap-y-1 empty:hidden">{tail}</span>
     </>
   );
   return (

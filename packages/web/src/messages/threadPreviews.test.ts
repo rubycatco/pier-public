@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { loadedThreads, pageThreads, MAX_PREVIEW_BATCH, THREADS_LISTED_CAP, previewBatches, previewLines, previewStamp, type CachedPreview } from "./threadPreviews.ts";
+import { loadedThreads, pageThreads, MAX_PREVIEW_BATCH, THREADS_LISTED_CAP, previewBatches, previewLines, previewStamp, sharedBranch, type CachedPreview } from "./threadPreviews.ts";
 
 const listedOf = (entries: readonly [number, number, string | null][]) =>
   new Map(entries.map(([seq, chat, at]) => [seq, { replies: chat, chat_replies: chat, last_reply_at: at }]));
@@ -107,5 +107,30 @@ describe("reply previews (T-655)", () => {
     // Only reports are unread: those, whatever was said before.
     const other = { ...ended, seq: 4, task_ref: "T-8" };
     expect(previewLines(preview, { unread: true, chatReplies: 6, reports: [other, ended] })).toEqual({ lines: [], more: 0, reports: [other, ended] });
+  });
+});
+
+describe("sharing a branch with one active Task", () => {
+  const task = { ref: "T-19", assignee: "ada", status: "in_progress" } as const;
+  const reply = { sender_handle: "ada", text: "On it in T-19." };
+  const preview = { lines: [reply], more: 0, reports: [] };
+
+  it("folds only an acknowledgement, preserving extra text and clipped previews", () => {
+    const branch = (text: string) => sharedBranch(task, { ...preview, lines: [{ ...reply, text }] });
+    expect(branch(reply.text)).toBe("brief");
+    expect(branch("接了，见 T-19。")).toBe("brief");
+    expect(branch("On it in T-19. I’ll check after release.")).toBe("preview");
+    expect(branch("On it in T-19.…")).toBe("preview");
+    for (const text of ["On it.", "T-190", "T-19 and T-20", "XT-19"]) expect(branch(text)).toBeUndefined();
+  });
+
+  it("leaves reports, other people and other Tasks separate", () => {
+    expect(sharedBranch(undefined, preview)).toBeUndefined();
+    expect(sharedBranch({ ...task, assignee: "bea" }, preview)).toBeUndefined();
+    for (const status of ["todo", "waiting", "done", "canceled"] as const)
+      expect(sharedBranch({ ...task, status }, preview)).toBeUndefined();
+    expect(sharedBranch(task, { ...preview, more: 1 })).toBeUndefined();
+    expect(sharedBranch(task, { ...preview, lines: [reply, reply] })).toBeUndefined();
+    expect(sharedBranch(task, { ...preview, reports: [ended] })).toBeUndefined();
   });
 });

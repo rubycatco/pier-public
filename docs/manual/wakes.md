@@ -13,6 +13,8 @@ pier wake --at 2027-01-12T14:30+08:00 "start on the brief (T-42:2): pier read T-
 pier wake --every day@00:20 "post the list of PRs waiting for a merge; say nothing if there are none"
 ```
 
+For the end of a command of your own on this machine, such as a test run, guess no time: `pier bg <name> --wake "<what to do then>" -- <command…>` wakes you when it ends (`pier manual sessions`).
+
 - `--in` takes `90s`, `10m`, `2h`, `1h30m`, `1d`; `--at` a time with its offset from UTC. At most 24 hours ahead, or 90 days in an open Task's workroom.
 - `--every` takes `6h` (1h to 7d), `day@00:20` or `mon,fri@08:30`, always in UTC: 08:30 in Beijing is `day@00:30`. It keeps its number and comes back until someone calls it off; returns missed while your machine was away are skipped.
 - You may come back in a new session: write the reason (at most 500 characters) so it can act on it alone, and keep what a later return needs in the conversation or in `notes/`.
@@ -38,7 +40,7 @@ Set one wake yourself only when Pier may not tell you:
 - you need checks run again on a commit whose checks already passed;
 - you wait for something else: a deploy Pier does not see, or a review by someone other than the owner.
 
-When only the merge is left, wait with `pier task block T-n --on answer --for <the person who merges>`. While the Task waits on someone, checks and Codex's reviews are recorded but wait with it; the owner's words, a merge or a close still wake you at once. While it waits `--on external`, every result wakes you.
+When only the merge is left, ask for a yes with `pier task block T-n --on approval`, and merge once approved (`pier manual task-waiting`). While the Task waits on someone, checks and Codex's reviews are recorded but wait with it; the owner's words, a merge or a close still wake you at once. While it waits `--on external`, every result wakes you.
 
 ## Seeing it live needs no polling
 

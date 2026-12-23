@@ -88,8 +88,7 @@ describeWeb("All context of a request (T-691)", () => {
       const view = page.locator(`[data-decision-context="${ref}"]`);
       await view.locator(`[data-cited="${ref}:${seq}"]`).getByText("Line 30 of the background", { exact: false }).waitFor();
       const dock = view.locator("[data-task-waiting]");
-      for (const show of await dock.getByRole("button", { name: "Show details" }).all()) await show.click();
-      await dock.getByText("Point 6", { exact: false }).nth(2).waitFor();
+      await dock.getByText("Point 6", { exact: false }).waitFor();
 
       // The answers take under half the window; the request and what it cites keep the rest, and each part scrolls.
       const heights = async (selector: string) =>

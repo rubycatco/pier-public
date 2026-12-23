@@ -106,7 +106,7 @@ it("finds a page giving a shared control a look of its own", () => {
     '  <Select className="w-40 text-xs" label="Sort" value={1} options={[]} onChange={() => {}} />',
     '  <div className="[&>button]:bg-ink-50 [&_span]:text-xs" />',
     // The fixed classes of segmentClass are on either way; those of the selected state are not.
-    "  <button className={`${segmentClass(on)} rounded-md px-1.5 sm:px-2.5`} />",
+    "  <button className={`${segmentClass(on)} h-6 px-1.5 sm:px-2.5`} />",
     "  <button className={`${segmentClass(false)} bg-white ring-1`} />",
     // BackLink and MoreMenu put the page's classes on ICON_BUTTON.
     '  <BackLink className="lg:hidden" />',

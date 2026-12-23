@@ -15,6 +15,10 @@ name: pier
 services:
   postgres:
     image: postgres:17-alpine
+    # Parallel queries use shared memory. This caps /dev/shm without reserving it.
+    shm_size: 256mb
+    # Release locks from abandoned transactions without limiting how long a migration can run.
+    command: ["postgres", "-c", "idle_in_transaction_session_timeout=30min"]
     environment:
       POSTGRES_USER: pier
       POSTGRES_PASSWORD: ${PIER_DB_PASSWORD:-pier}

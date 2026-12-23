@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
 import { describeActivityRow, filterActivityRows, unreadThreadRows, withReadReports, type ActivityFilter } from "../activityFeed.ts";
-import { withoutReopened } from "./threadPreviews.ts";
 import { keepRead, readThrough, reportSentence, reportsToShow, reportStillHolds, withoutReopenedReports, type KnownTasks } from "./taskReports.ts";
 
 const UNREAD_THREADS: ActivityFilter = { kind: "thread", onlyAttention: true };
@@ -19,8 +18,11 @@ const entryOf = (unread: number, reports?: readonly TaskReportDto[], id = "threa
 describe("Task reports read where they are seen (T-1051)", () => {
   it("says how a Task stands before what was written", () => {
     expect(reportSentence(done(4))).toBe("T-4 is done: Part 4 is in.");
-    expect(reportSentence(waits(5))).toBe("T-5 waits for your approval: May I deploy?");
-    expect(reportSentence({ seq: 6, task_ref: "T-6", status: "waiting", waiting_on: "answer", text: "" })).toBe("T-6 waits for your answer");
+    const question: TaskReportDto = { seq: 6, task_ref: "T-6", status: "waiting", waiting_on: "answer", text: "" };
+    expect(reportSentence(waits(5))).toBe("T-5 waits for approval: May I deploy?");
+    expect(reportSentence(waits(5), true)).toBe("T-5 waits for your approval: May I deploy?");
+    expect(reportSentence(question)).toBe("T-6 waits for an answer");
+    expect(reportSentence(question, true)).toBe("T-6 waits for your answer");
     expect(reportSentence({ seq: 7, task_ref: "T-7", status: "canceled", text: "Not needed." })).toBe("T-7 was canceled: Not needed.");
   });
 
@@ -67,11 +69,6 @@ describe("Task reports read where they are seen (T-1051)", () => {
     expect(withoutReopenedReports(read, new Map([["T-3", { status: "in_progress" }], ["T-2", { status: "todo" }]])).size).toBe(0);
     // One the page knows nothing of stays.
     expect(withoutReopenedReports(read, new Map())).toEqual(read);
-
-    const preview = { stamp: "2|", replies: [{ sender_handle: "keel", text: "On it." }], report: done(3) };
-    expect(withoutReopened(preview, reopened)).toEqual({ ...preview, report: undefined });
-    expect(withoutReopened(preview, new Map([["T-3", { status: "done" }]]))).toBe(preview);
-    expect(withoutReopened(undefined, reopened)).toBeUndefined();
   });
 
   it("keeps a thread read in Activity in its list, as read, until a reply makes it unread again", () => {

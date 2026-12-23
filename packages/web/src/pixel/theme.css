@@ -1,10 +1,55 @@
 @import "./portraits.css";
 
+/*
+ * IBM Plex Sans 3.201, ofl/ibmplexsans/IBMPlexSans[wdth,wght].ttf at google/fonts 0b58fb37. "Plex" is a Reserved Font
+ * Name, so a subset needs a name of its own, here and inside the file. The dash U+2014 is left out: a Chinese dash is
+ * two of them, and this font's do not meet. The next font in the list draws it.
+ * fonttools 4.69.1: varLib.instancer wdth=100, then pyftsubset --flavor=woff2 --no-hinting
+ *   --layout-features=ccmp,locl,rvrn,liga,kern,mark --name-IDs=0,1,2,3,4,5,6,13,14,25
+ *   --unicodes=U+0020-007E,U+00A0-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0300-0301,U+0303-0304,U+0308,U+0323,U+2002,U+2009,U+200B,U+2013,U+2018-201A,U+201C-201E,U+2022,U+2026,U+2032-2033,U+2039-203A,U+2044,U+20AC,U+2122,U+2190-2193,U+2212,U+FEFF
+ */
 @font-face {
-  font-family: Inter;
-  src: url("./inter-variable.woff2") format("woff2");
-  font-weight: 100 900;
+  font-family: "Pier Sans";
+  src: url("./pier-sans-latin.woff2") format("woff2");
+  font-weight: 100 700;
   font-display: swap;
+}
+
+/*
+ * IoskeleyMono-Web.zip from https://github.com/ahatem/IoskeleyMono/releases/tag/v2.2.0.
+ * Subset Regular and Medium with fonttools 4.69.1. Keep accent placement, arrows and
+ * box drawing, and omit programming ligatures so operators read as typed.
+ * pyftsubset FONT --flavor=woff2 --no-hinting --layout-features=ccmp,mark,mkmk
+ *   --name-IDs=0,1,2,3,4,5,6,13,14
+ *   --unicodes=U+0000-00FF,U+0100-024F,U+02B0-02FF,U+0300-036F,U+1E00-1EFF,U+2000-206F,U+20A0-20CF,U+2122,U+2212,U+2215,U+FEFF,U+FFFD,U+2190-21FF,U+2500-259F,U+25A0-25FF
+ */
+@font-face {
+  font-family: "Ioskeley Mono";
+  src: url("./ioskeley-mono-latin-400-normal.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Ioskeley Mono";
+  src: url("./ioskeley-mono-latin-500-normal.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+
+/* Keep the hanging digits of Young Serif out of identifiers in a title. Chinese uses the device's fonts. */
+@font-face {
+  font-family: "Young Serif";
+  src: url("./young-serif-latin.woff2") format("woff2");
+  font-weight: 900;
+  font-display: swap;
+  unicode-range: U+20-2F, U+3A-7E, U+A0-17F, U+2010-201F, U+2026;
+}
+@font-face {
+  font-family: "Title Figures";
+  src: url("./noto-serif-sc-latin.woff2") format("woff2");
+  font-weight: 900;
+  font-display: swap;
+  unicode-range: U+30-39;
 }
 
 html[data-theme="pixel-pier"] {
@@ -15,42 +60,54 @@ html[data-theme="pixel-pier"] {
   --icon-gold: var(--color-amber-300);
   --icon-coral: var(--color-rose-400);
   --icon-mint: var(--color-emerald-300);
+  --harbor-side: url("./dusk-side-light.webp");
+  --harbor-wide: url("./dusk-wide-light.webp");
+  --water: url("./water-light.webp?no-inline");
+  --water-shade: url("./water-shade-light.webp?no-inline");
+  --water-sun: url("./water-sun-light.webp?no-inline");
+  --harbor-foreground: white;
   --welcome: #e7f5ff;
   --welcome-mark: #155487;
   --welcome-shadow: 0 2px 0 #163f5c22;
 
-  /* The worker does not precache Inter. Wait for the workspace because WebKit will not retry an offline font request. */
+  /* The worker does not precache Pier Sans. Wait for the workspace because WebKit will not retry an offline font request. */
   &:not(:has(main)) {
     --font-sans: system-ui, sans-serif;
   }
 
   &:where([data-scheme="dark"]) {
-    --color-ink-50: #f3f8ff;
-    --color-ink-100: #dce9f6;
-    --color-ink-200: #c6daed;
-    --color-ink-300: #bbd1e5;
-    --color-ink-400: #a7bfd3;
-    --color-ink-500: #9db5ce;
-    --color-ink-600: #406382;
-    --color-ink-700: #284e70;
-    --color-ink-800: #18324c;
-    --color-ink-900: #11253a;
-    --color-ink-950: #0c1c30;
+    --color-ink-50: #fbf3e7;
+    --color-ink-100: #f0e7da;
+    --color-ink-200: #ddd3c5;
+    --color-ink-300: #c9beb0;
+    --color-ink-400: #bdb3a6;
+    --color-ink-500: #b0a598;
+    --color-ink-600: #655c52;
+    --color-ink-700: #463f37;
+    --color-ink-800: #2b2620;
+    --color-ink-900: #1a1713;
+    --color-ink-950: #12100d;
     --color-signal-500: #46a7e0;
     --color-signal-950: #21578b;
-    --color-you: #ff9977;
-    --color-on-you: #2a0d04;
-    --color-brand: #e0f4ff;
+    --color-you: #ff6476;
+    --color-on-you: #2a0409;
+    --color-brand: var(--color-ink-50);
     --color-working: #c7b4ff;
     --color-beacon: #ff986d;
     --icon-sky: var(--color-signal-400);
     --icon-foam: var(--color-brand);
     --icon-gold: #ffc67a;
     --icon-coral: var(--color-beacon);
-    --color-sidebar: #0a0e23;
-    --color-sidebar-open: #284e70;
-    --color-sidebar-line: #1c3450;
-    --color-sidebar-water: #071324;
+    --harbor-side: url("./dusk-side-dark.webp");
+    --harbor-wide: url("./dusk-wide-dark.webp");
+    --water: url("./water-dark.webp?no-inline");
+    --water-shade: url("./water-shade-dark.webp?no-inline");
+    --water-sun: url("./water-sun-dark.webp?no-inline");
+    --color-paper: var(--color-ink-950);
+    --color-sidebar: #17163a;
+    --color-sidebar-open: #4a4390;
+    --color-sidebar-line: #2e2b63;
+    --color-sidebar-water: #100f2b;
     --welcome: #162f4b;
     --welcome-mark: #21578b;
     --welcome-shadow: 0 2px 0 #030a1888;
@@ -91,47 +148,62 @@ html[data-theme="pixel-pier"] {
 
 html[data-theme="pixel-pier"] {
   .page-title { color: var(--color-brand); }
-  .message-prose { font-size: .875rem; }
-  @container messages (width >= 58rem) {
-    .message-prose { font-size: .9375rem; }
-  }
-  .chat-stream time { font-family: var(--font-mono); }
 
   [data-pier-mark] { background: url("./cat.svg") center / contain no-repeat; }
 
-  /* Words, marks and lines on the light sky need more contrast than on a white page. */
+  /* In the dark scheme the lists are still the evening sky. Keep their ink separate from the paper in the reading pane. */
+  .on-sky:where([data-scheme="dark"] *) {
+    --color-ink-50: #f3f8ff;
+    --color-ink-100: #dce9f6;
+    --color-ink-200: #c6daed;
+    --color-ink-300: #bbd1e5;
+    --color-ink-400: #a7bfd3;
+    --color-ink-500: #9db5ce;
+    --color-ink-600: #406382;
+    --color-ink-700: #284e70;
+    --color-ink-800: #18324c;
+    --color-ink-900: #11253a;
+    --color-ink-950: #0c1c30;
+  }
+
+  /* In the light scheme they are the page's paper, warming into the evening. Words, marks and lines need more contrast there. */
+  .on-sky:not(:where([data-scheme="dark"] *)) {
+    --color-ink-300: #75695e;
+    --color-ink-400: #5f574f;
+    --color-ink-500: #5f574f;
+  }
   .on-sky:not(:where([data-scheme="dark"] *, .desktop-sky)) {
-    --color-ink-200: #d3eaf6;
-    --color-ink-300: #4e7590;
-    --color-ink-400: #34556f;
-    --color-ink-500: #34556f;
-    --color-ink-600: #2b4c66;
-    --color-ink-700: #234863;
     --color-signal-400: #0d669f;
     --color-signal-500: #0b5488;
     --color-amber-700: #7a4a00;
     --color-amber-800: #6b4100;
     --color-working: #523795;
   }
-  [data-sidebar-open]:where([data-scheme="dark"] *) { --color-you: #ffb59a; }
+  /* What is open, and a reply's bubble, have a lighter surface in the dark scheme, and so a lighter red. */
+  :is([aria-current="true"], [data-board-desk] li:has([aria-current="true"]), [data-reply-bar-row]):where([data-scheme="dark"] *) { --color-you: #ff9ca6; }
+  :is([data-sidebar-open], .overview-line[data-active]):where([data-scheme="dark"] *) { --color-you: #ffb8bf; }
 
   /* The desktop list and sticky headings share one solid surface. Only spare space fades into the sky. */
   .desktop-sky {
-    --color-sidebar: #f4faff;
-    --color-sidebar-open: #183e5e;
-    --sidebar-sky: linear-gradient(var(--color-sidebar), #eaf6fe 24%, #abdaf4 78%);
+    --color-sidebar: #f8f4ed;
+    --color-sidebar-open: #3a3478;
+    /* Peach, then the first violet of the picture's own sky, reached just above the lighthouse. */
+    --sidebar-sky: linear-gradient(var(--color-sidebar), #fbeee0 30%, #f6dccd 58%, #dbbcc6 calc(100% - 70cqw));
+    --harbor-height: 86cqw;
     &:where([data-scheme="dark"] *) {
-      --color-sidebar: #122a41;
-      --color-sidebar-open: #366084;
-      --sidebar-sky: linear-gradient(var(--color-sidebar), var(--color-ink-900) 24%, #0a0e23 78%);
+      --color-sidebar: #1b1a42;
+      --color-sidebar-open: #4a4390;
+      --sidebar-sky: linear-gradient(var(--color-sidebar), #1f2160 60%, #252a70);
+      --harbor-height: 120cqw;
     }
 
     /* On a selected row, keep thread mentions, activity, the pin and keyboard focus legible in either scheme. */
     .sidebar-sections [data-sidebar-open] {
       --color-working: var(--color-signal-100);
-      --color-you: #ffcfbb;
-      --color-on-you: #2a0d04;
+      --color-you: #ffb8bf;
+      --color-on-you: #2a0409;
       --color-signal-500: var(--color-signal-200);
+      --color-focus: white;
       & + button {
         --color-ink-500: var(--color-ink-50);
         --color-signal-500: var(--color-signal-200);
@@ -239,8 +311,7 @@ html[data-theme="pixel-pier"] {
   }
 
   [data-composer-box]:focus-within {
-    border-color: var(--color-signal-500);
-    box-shadow: 0 0 0 1px color-mix(in srgb, var(--color-signal-500) 20%, transparent);
+    box-shadow: 0 0 0 1px var(--color-line);
   }
   [data-composer-box] button:enabled:active { transform: translateY(1px); }
 }
@@ -256,11 +327,10 @@ html[data-theme="pixel-pier"] {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    /* Twice as wide as high. In little room the scene shrinks, so the lighthouse and the figures stay in it. */
-    --scene-height: clamp(50cqw, 160cqh, 100cqw);
-    height: min(100%, var(--scene-height));
-    background: var(--harbor, url("./harbor-day.webp")) left bottom / auto var(--scene-height) no-repeat;
-    /* Keep the pixels square and the hat below the fade even with only 80px of room. */
+    /* The portrait is 800 by 960. Crop the sky first as the list grows. By day its blue top would not meet the paper. */
+    height: min(100%, var(--harbor-height));
+    background: var(--harbor-side) left bottom / 100% auto no-repeat;
+    /* Keep the pixels square in the transition to the sky. */
     --fade: min(38%, 100% - 17cqw);
     /* At multiples of 11px in height, the 56 × 22 mask tiles have whole-pixel widths and leave no seams in WebKit. */
     @supports (height: round(1px, 1px)) {
@@ -270,20 +340,27 @@ html[data-theme="pixel-pier"] {
       url("./harbor-fade.svg") left top / auto var(--fade) repeat-x,
       linear-gradient(transparent calc(var(--fade) - 2px), #000 0);
   }
-  :where([data-scheme="dark"]) .sidebar-harbor::after { --harbor: url("./harbor-night.webp"); }
+  /* When Decisions fills the window with the harbor, leave just the sky beside it. */
+  html:has([data-all-clear="hero"]) .sidebar-harbor {
+    &::after { content: none; }
+    &::before { background: linear-gradient(var(--color-sidebar), light-dark(#f3d3c4, #2c2b6c)); }
+  }
 }
 
-/* The rail stays dark in both schemes. Keep a readable icon silhouette and keyboard focus on it. */
-html[data-theme="pixel-pier"] .sidebar-rail {
-  background: var(--color-sidebar-water);
-  color: #e2f0fa;
+/* The rail and the phone's bottom bar stay dark in both schemes. Keep a readable icon silhouette and keyboard focus on them. */
+html[data-theme="pixel-pier"] :is(.sidebar-rail, .mobile-water) {
   --color-signal-500: #a4d6fc;
+  --color-focus: #e2f0fa;
   --icon-ink: #d7eeff;
   --icon-sky: #45748c;
   --icon-foam: #163552;
   --icon-mint: #0c8464;
   --icon-gold: #b96f06;
   --icon-coral: #c9563c;
+}
+html[data-theme="pixel-pier"] .sidebar-rail {
+  background: var(--color-sidebar-water);
+  color: #e2f0fa;
   scrollbar-width: none;
   .sidebar-wharf {
     background: var(--color-sidebar-water);
@@ -305,14 +382,10 @@ html[data-theme="pixel-pier"] {
       pointer-events: none;
     }
   }
-  [data-phone-topic] {
-    .message-prose { font-size: .9375rem; }
-    [data-reply-bar]:active { background-color: var(--color-signal-100); }
-    [data-reply-age]::before { content: "· "; }
-  }
+  [data-phone-topic] [data-reply-bar]:active { background-color: var(--color-signal-100); }
   @media (width < 40rem) {
     [data-channel-chat] {
-      [data-channel-activity] time { font-family: var(--font-sans); font-size: .75rem; }
+      [data-channel-activity] time { font-size: .75rem; }
       &:where([data-scheme="dark"] *) {
         > header, [data-channel-views] { background: var(--color-ink-900); }
         [data-reply-bar]:active { background-color: #243f5c; }
@@ -321,11 +394,14 @@ html[data-theme="pixel-pier"] {
   }
 }
 
-/* Paper at the top of Channels fades into the same sky as the bottom bar. */
+/* Paper at the top of Channels warms into the evening above the water. */
 html[data-theme="pixel-pier"] nav.mobile-sky {
-  background-image: linear-gradient(var(--color-sidebar-open) 51%, #d4effe 78%, var(--color-sidebar) 98%);
+  background-image: linear-gradient(#f8f4ed, #fbeee0 45%, var(--color-sidebar));
   &:where([data-scheme="dark"] *) {
-    background-image: linear-gradient(var(--color-ink-900), #0b1329 79%, var(--color-sidebar));
+    --color-paper: #12112f;
+    --color-ink-800: #32315e;
+    --color-sidebar-line: #8d84d6;
+    background-image: linear-gradient(#1b1a42, #1f2160 60%, #252a70);
   }
 
   /* One gull per list, perched on the first public channel with a working agent. */
@@ -361,11 +437,63 @@ html[data-theme="pixel-pier"] .mobile-harbor {
     content: "";
     position: absolute;
     inset: auto 0 0;
-    height: min(100%, 50cqw);
-    background: url("./harbor-day.webp") left bottom / 100% auto no-repeat;
+    height: min(100%, 120cqw);
+    /* The sea darkens toward the reader and meets the bottom bar without an edge. */
+    background: var(--water-shade) left bottom / 100% auto no-repeat, var(--harbor-side) left bottom / 100% auto no-repeat;
     mask-image: linear-gradient(transparent, black min(24%, 100% - 16cqw));
   }
-  :where([data-scheme="dark"]) .mobile-harbor::after {
-    background-image: url("./harbor-night.webp");
+}
+
+/* The water under the pier. At the full width of the phone its posts continue those of the harbor above. */
+html[data-theme="pixel-pier"] .mobile-water {
+  background: var(--color-sidebar-water) var(--water) left top / 100% auto no-repeat;
+  color: #cdd3ee;
+  --color-signal-700: #fff3c4;
+  --color-ink-400: #a7bfd3;
+  --color-ink-200: #a4d6fc;
+  --color-ink-950: #06304d;
+  --color-you: #ff6476;
+  --color-on-you: #2a0409;
+  /* The sun falls on the open tab. Its glints keep clear of the icon and the words, so its size never follows the tab's. */
+  [data-tab-indicator] { background: var(--water-sun) center top / 80px 96px no-repeat; }
+}
+
+/* Only these two surfaces use the wide view. Keep the words legible even before the picture arrives. */
+html[data-theme="pixel-pier"] {
+  .auth-page, [data-board-desk]:has([data-all-clear="hero"]) {
+    background: #27235a var(--harbor-wide) 62% bottom / cover no-repeat;
+    image-rendering: pixelated;
+  }
+  .auth-page {
+    --color-brand: white;
+    .pixel-wordmark { filter: drop-shadow(0 1px 4px #141446aa); }
+    @media (width >= 64rem) { background-position: right bottom; }
+  }
+  /* Fit the figures below the form on phones, even when a notice or an extra field changes its height.
+     The top of the taller figure is 42% of the picture up from the pier. Leave a little sky over the hat. */
+  .auth-harbor {
+    container: auth / size;
+    @container auth (min-height: 80px) {
+      &::before {
+        content: "";
+        position: absolute;
+        inset: auto 0 0;
+        height: min(100dvh, 225cqh);
+        background: var(--harbor-wide) 62% bottom / cover no-repeat;
+        mask-image: linear-gradient(transparent, black 35%);
+      }
+    }
+  }
+  [data-board-desk]:has([data-all-clear="hero"]) {
+    /* The evening darkens toward the top, where the words are. A low or very wide window crops to sunlit clouds and needs more of it. */
+    --shade: .42;
+    @media (orientation: landscape) and (height < 44rem), (aspect-ratio > 2.1) { --shade: .74; }
+    @media (orientation: landscape) and (height < 28rem) { --shade: .86; }
+    background-image: linear-gradient(rgb(20 16 74 / var(--shade)) 6rem, transparent 20rem), var(--harbor-wide);
+    > div { max-width: none; }
+    [data-all-clear] {
+      strong { text-shadow: 0 1px 4px rgb(10 18 58 / .45), 0 2px 24px rgb(10 18 58 / .4); }
+      span { text-shadow: 0 1px 3px rgb(10 18 58 / .8), 0 1px 14px #0a123a; }
+    }
   }
 }

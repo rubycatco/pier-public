@@ -110,7 +110,7 @@ describeWeb("Board navigation (T-1372)", () => {
 });
 
 describeWeb("Opening a request before the Decisions list arrives (T-1608)", () => {
-  for (const result of ["still waiting", "withdrawn", "load failed"]) {
+  for (const result of ["withdrawn", "load failed"]) {
     it(`opens the chosen request from Overview and follows the waiting list (${result})`, { timeout: 45_000 }, async ({
       web: { api, browser, server, signIn, workspace: { agent, owner } },
     }) => {
@@ -134,9 +134,7 @@ describeWeb("Opening a request before the Decisions list arrives (T-1608)", () =
         const waiting = "**/api/tasks?waiting_for=me*";
         await page.route(waiting, async (route) => {
           await held.promise;
-          // Leave the open list as it was when the reader clicked.
-          if (result === "withdrawn") await route.fulfill({ json: { tasks: [first, next], truncated: false } });
-          else if (result === "load failed") await route.fulfill({ status: 403, json: { code: "FORBIDDEN", message: "Unavailable." } });
+          if (result === "load failed") await route.fulfill({ status: 403, json: { code: "FORBIDDEN", message: "Unavailable." } });
           else await route.continue();
         });
         await signIn(page);
@@ -148,6 +146,7 @@ describeWeb("Opening a request before the Decisions list arrives (T-1608)", () =
         const selected = () => requests.evaluate((node) => node.querySelector("[data-decision]")?.getAttribute("data-decision"));
         expect.soft(await selected()).toBe(chosen.ref);
         await page.getByRole("button", { name: "Decisions", exact: true }).waitFor();
+        if (result === "withdrawn") await api("PATCH", `/api/tasks/${chosen.ref}`, { status: "in_progress" }, agent.token);
 
         const response = page.waitForResponse(waiting);
         held.resolve();
@@ -157,8 +156,11 @@ describeWeb("Opening a request before the Decisions list arrives (T-1608)", () =
           await page.locator(`[data-decision="${next.ref}"]`).waitFor();
           expect((await api<TaskResponse>("GET", `/api/tasks/${chosen.ref}`)).task.status).toBe("in_progress");
         } else {
-          await page.getByRole("button", { name: result === "withdrawn" ? "Decisions 2" : "Decisions 3" }).waitFor();
-          expect(await selected()).toBe(result === "withdrawn" ? next.ref : chosen.ref);
+          await page.getByRole("button", { name: "Decisions 2" }).waitFor();
+          // It says so in its place, and the reader goes on from there (T-1711, which has the one still waiting too).
+          expect(await selected()).toBe(chosen.ref);
+          await requests.getByRole("button", { name: "Go to the next request" }).click();
+          await page.locator(`[data-decision="${next.ref}"]`).waitFor();
         }
       } finally {
         held.resolve();

@@ -89,10 +89,14 @@ describeWeb("Chat layout", () => {
         await page.goto(`${server.url}/#/${route}`, { waitUntil: "networkidle" });
         const textLeft = await checkWideChat(page.locator("main"));
         const replies = page.locator(`[data-thread-trigger="${seq}"]`);
-        // The channel frame starts at the text, with a 1px border and 8px of padding.
+        // The channel bubble starts at the text, with 10px of padding.
         // A legacy DM aligns the avatars with the text and extends the hover area to the left.
         expect((await at(replies)).x).toBe(direct ? textLeft - 8 : textLeft);
-        expect((await at(replies.locator("[data-repliers]"))).x).toBe(direct ? textLeft : textLeft + 9);
+        expect((await at(replies.locator("[data-repliers]"))).x).toBe(direct ? textLeft : textLeft + 10);
+        if (!direct) {
+          const preview = await at(replies.locator("[data-reply-preview]"));
+          expect((await at(replies.locator("[data-thread-caption]"))).x).toBeGreaterThan(preview.x + preview.width);
+        }
         await replies.click();
         await page.getByRole("button", { name: "Maximize thread" }).click();
         const thread = page.locator('[data-side-pane="maximized"]');

@@ -2,33 +2,34 @@
 /* The UI Kit's samples (kit.html, T-1250) take only classes the app already has: nothing of theirs reaches this stylesheet. */
 @source not "./kit";
 @import "./ui/channelPhone.css";
+@import "./ui/messageBranches.css";
 
 /* Follow the same resolved scheme in utilities, portals and native controls. */
 @custom-variant dark (&:where([data-scheme="dark"], [data-scheme="dark"] *));
 
 @theme static {
-  --font-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  --font-reading-mono: "DM Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
-  --font-sans: Inter, system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-  --font-reading: Inter, "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
-  --font-serif: var(--font-sans);
+  --font-mono: "Ioskeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --font-reading-mono: "Ioskeley Mono", ui-monospace, "SF Mono", Menlo, Consolas, "PingFang SC", "Noto Sans CJK SC", monospace;
+  --font-sans: "Pier Sans", system-ui, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+  --font-reading: "Pier Sans", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", "Source Han Sans SC", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: "Young Serif", "Title Figures", "Songti SC", "PingFang SC", system-ui, sans-serif;
   /* Above this width a reply preview can sit beside its count. */
   --container-line: 34rem;
   --font-weight-medium: 545;
   --font-weight-semibold: 650;
-  --font-weight-bold: 710;
+  --font-weight-bold: 700;
 
-  --color-ink-50: #eef7fc;
-  --color-ink-100: #e0eff8;
-  --color-ink-200: #c4d9e6;
-  --color-ink-300: #9fbad0;
-  --color-ink-400: #536e84;
-  --color-ink-500: #50697e;
-  --color-ink-600: #3c5872;
-  --color-ink-700: #34536b;
-  --color-ink-800: #233f57;
-  --color-ink-900: #162f43;
-  --color-ink-950: #102c45;
+  --color-ink-50: #f8f4ed;
+  --color-ink-100: #f0eae0;
+  --color-ink-200: #ddd5c9;
+  --color-ink-300: #b9afa2;
+  --color-ink-400: #736a60;
+  --color-ink-500: #69625a;
+  --color-ink-600: #544d45;
+  --color-ink-700: #423b34;
+  --color-ink-800: #2e2822;
+  --color-ink-900: #1f1a15;
+  --color-ink-950: #17130f;
   --color-signal-50: #dceef9;
   --color-signal-100: #c6e6ff;
   --color-signal-200: #ade7ff;
@@ -45,28 +46,79 @@
   --color-amber-700: #8a5a00;
   --color-amber-800: #7a4a00;
   --color-amber-900: #633c00;
-  /* Waits on the reader, or mentions them: words and marks, and the fill of a count or an answer. Nothing else is red. */
-  --color-you: #b13920;
+  /* Waits on the reader, or mentions them: words and marks, and the fill of a count. Nothing else is red. */
+  --color-you: #c01f35;
   --color-on-you: #ffffff;
-  /* The sidebar, the phone's list and its bottom bar: the sky over the harbor, what is open there, and the water below. */
-  --color-sidebar: #a9d5ec;
-  --color-sidebar-open: #ffffff;
-  --color-sidebar-line: #7fb4cf;
-  --color-sidebar-water: #173956;
-  --color-brand: #102f4b;
+  /* The sidebar and the phone's list: the sky over the harbor, what is open there, and the water below (the rail, the phone's bottom bar). */
+  --color-sidebar: #f3d9c8;
+  --color-sidebar-open: #fffdf6;
+  --color-sidebar-line: #c9a591;
+  --color-sidebar-water: #27235a;
+  /* A sheet laid on the harbor: sign-in, and what is new in the phone's list. */
+  --color-paper: #fffdf6;
+  --color-brand: var(--color-ink-950);
   --color-working: #694bad;
   --color-beacon: #ee573c;
-  --radius-sm: 2px;
-  --radius-md: 4px;
-  --radius-lg: 5px;
-  --radius-xl: 6px;
-  --radius-2xl: 8px;
+  /* Paper has square corners. Only what is round by nature stays round: a portrait, a dot, a radio. */
+  --radius: 0px;
+  --radius-xs: 0px;
+  --radius-sm: 0px;
+  --radius-md: 0px;
+  --radius-lg: 0px;
+  --radius-xl: 0px;
+  --radius-2xl: 0px;
+  /* The dark line is what can be pressed, typed in or laid on top. The hairline separates what is read. */
+  --color-line: light-dark(var(--color-ink-950), var(--color-ink-300));
+  --color-hairline: light-dark(var(--color-ink-200), var(--color-ink-700));
+  --shadow-tab: inset 0 -2px 0 0 currentColor;
+  /* Keyboard focus. Blue is left for what is unread and for links. */
+  --color-focus: light-dark(var(--color-ink-950), var(--color-ink-50));
   /* Tailwind bakes these shadows into utilities for controls and the composer. */
   --shadow-xs: 0 1px 0 0 rgb(44 26 42 / 0.05);
   --shadow-sm: 0 1px 2px 0 rgb(44 26 42 / 0.06), 0 1px 0 0 rgb(44 26 42 / 0.04);
+  /* A sheet stands a little above the picture; its button has a lower edge to press. */
+  --shadow-sheet: 0 8px 0 0 rgb(10 18 58 / 0.27);
+  --shadow-sheet-sm: 0 6px 0 0 rgb(66 40 30 / 0.16);
+  --shadow-press: inset 0 -4px 0 0 light-dark(rgb(255 255 255 / 0.16), rgb(0 0 0 / 0.2));
+}
+
+/* One face for headings. Numbers, counts and controls beside a heading keep their own type. */
+@utility title-type {
+  font-family: var(--font-serif);
+  font-weight: 900;
+  font-synthesis: none;
+  letter-spacing: -.012em;
+}
+
+@layer components {
+  /* The red diamond that ends the site's headlines: this waits on the reader. */
+  .you-dot, .asked-end::after {
+    display: inline-block;
+    height: max(10px, .5em);
+    aspect-ratio: 1;
+    background: var(--color-you);
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'%3E%3Crect x='1.5' y='1.5' width='7' height='7' rx='1.4' transform='rotate(45 5 5)'/%3E%3C/svg%3E") left / auto 100% no-repeat;
+  }
+  /* The last letter of a question put to the reader, and the dot. Together, so that the dot never starts a line. */
+  .asked-end {
+    white-space: nowrap;
+    &::after {
+      content: "";
+      /* Wider than the dot, or the ellipsis of a folded request runs into it. */
+      aspect-ratio: 5 / 3;
+      margin-left: .25rem;
+      vertical-align: -.08em;
+    }
+  }
+
+  h2.group-heading, .group-heading > h2 {
+    @apply title-type text-lg leading-[1.35];
+    > span { @apply font-sans tracking-normal; }
+  }
 }
 
 @layer base {
+  time { @apply font-mono tracking-[-0.02em]; }
   :root {
     color-scheme: light;
     --safe-top: env(safe-area-inset-top, 0px);
@@ -98,7 +150,7 @@
     padding-right: var(--safe-right);
   }
   body {
-    @apply bg-white text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
+    @apply bg-paper text-ink-900 antialiased dark:bg-ink-900 dark:text-ink-100;
   }
   /* Tailwind leaves buttons with the arrow; anything clickable shows it is. */
   button:not(:disabled),
@@ -107,7 +159,7 @@
     cursor: pointer;
   }
   :focus-visible {
-    outline: 2px solid var(--color-signal-500);
+    outline: 2px solid var(--color-focus);
     outline-offset: 2px;
   }
   ::selection {
@@ -162,15 +214,15 @@
   }
 }
 
-/* A divider or any other message starts a new run with its own sender. */
-[data-release] + [data-release] [data-release-sender] {
-  visibility: hidden;
-}
-
-/* Keep messages a little larger than the controls around them, even in a narrow thread. */
+/* A message is one size in channels, Tasks and threads, at every width (T-1729). */
 .message-prose {
   font-family: var(--font-reading);
-  font-size: 0.9375rem;
+  font-size: .875rem;
+}
+/* What someone says to a channel is the darkest text there. */
+[data-in-channel] .message-prose {
+  line-height: 1.5;
+  color: light-dark(var(--color-ink-950), var(--color-ink-50));
 }
 /* The summary stands out by its weight alone. Markdown's own bold text uses strong. */
 .message-prose .markdown b {
@@ -183,8 +235,8 @@
   margin-top: 0.375rem;
 }
 
-/* One branch per destination. Each row draws its own elbow so a wrapped preview or a folded list
-   needs no height measurement. The last row of receipts and closed Tasks can render empty. */
+/* A reply and its Task may share a branch. Each row draws its own elbow so a wrapped preview or a folded list
+   needs no height measurement. The last row of closed Tasks can render empty. */
 .message-branches {
   --arm: 8px;
   padding-left: 12px;
@@ -208,7 +260,14 @@
       border-bottom: 1px solid light-dark(var(--color-ink-300), var(--color-ink-600));
       border-bottom-left-radius: 4px;
     }
-    &:has(+ :not(:empty))::after { bottom: 0; }
+    /* A reply is met at its first line, however far its preview wraps. */
+    &[data-reply-bar-row]::before { height: 14px; }
+    /* A branch with its own details connects at the heading. Sibling timeline rows can share the stem. */
+    &[data-branch]::before {
+      height: 13px;
+      @media (pointer: coarse) { height: 19px; }
+    }
+    &:has(+ :not(:empty))::after, &[data-branch="middle"]::after { bottom: 0; }
   }
 }
 
@@ -235,6 +294,10 @@
 .request-prose .markdown b {
   @apply text-[15px] font-semibold text-ink-950 dark:text-ink-50;
 }
+.request-prose .ask-note > p:first-child > b:first-child {
+  @apply title-type block mb-2 text-2xl leading-tight text-pretty text-ink-950 dark:text-ink-50;
+}
+.request-prose .ask-note > p:first-child > b:first-child + br { display: none; }
 .request-prose .markdown > * + * {
   margin-top: 0.375rem;
 }
@@ -285,24 +348,29 @@
   @apply rounded bg-ink-100 px-1 py-0.5 text-ink-800 ring-1 ring-ink-200/80 ring-inset dark:text-ink-100 font-mono text-[0.875em] dark:bg-ink-800 dark:ring-ink-700/70;
 }
 .markdown pre {
-  @apply max-w-full overflow-x-auto rounded-lg bg-ink-50 p-3 text-[13px] ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:ring-ink-800;
-  overflow-wrap: normal;
+  @apply max-w-full rounded-sm bg-ink-50 px-3 py-2.5 text-sm leading-normal text-ink-900 ring-1 ring-inset ring-ink-200/60 dark:bg-ink-950 dark:text-ink-100 dark:ring-ink-800;
+  white-space: break-spaces;
+  overflow-wrap: anywhere;
 }
 .markdown pre code {
-  @apply bg-transparent p-0 text-inherit ring-0;
+  @apply block rounded-none bg-transparent p-0 text-inherit ring-0;
+  font-size: inherit;
+  min-height: 1lh;
+  text-indent: 2ch hanging each-line;
+}
+/* Only the drawing or table scrolls. The corner with Copy stays outside it. */
+@media screen {
+  /* The vertical strokes of Ioskeley Mono span 1.25em. Let them meet on adjacent rows. */
+  .markdown pre[data-columns="drawing"] {
+    @apply leading-tight;
+  }
+  .markdown pre[data-columns] code {
+    @apply overflow-x-auto whitespace-pre;
+    text-indent: 0;
+  }
 }
 
-/*
- * A block of code (messages/CodeBlock.tsx): the language and the Copy button sit
- * in a strip above the code, outside what scrolls sideways, so they never cover
- * it. On a phone the strip would cost a line of height: there the language is
- * left out and Copy sits in the top right corner, inside a right padding wider
- * than the button, so a line that fits never reaches it and one that does not
- * scrolls out from under it (T-405). The language is drawn from `data-lang`, so
- * selecting or copying the block takes only the code. Colours: each one is at
- * least 4.5:1 on the block's background in both schemes; print always takes the
- * light ones.
- */
+/* Print always takes the light syntax colours. */
 .code-block {
   --code-keyword: oklch(50% 0.17 34);
   --code-string: oklch(50% 0.13 150);
@@ -333,46 +401,42 @@
     --code-deletion: oklch(74% 0.15 25);
   }
 }
-.markdown .code-block {
-  /* The padding above and below the code, which a folded block adds to its first lines (CodeBlock.tsx). */
-  --code-block-pad-y: 2.5rem;
-  @apply max-sm:[--code-block-pad-y:1.5rem];
-}
-.markdown .code-block > pre {
-  @apply pt-7 text-ink-800 max-sm:pt-3 max-sm:pr-10 dark:text-ink-200;
-}
-/* A long block of code in a message, folded (T-321): its first lines, fading out above `Show all N lines`. */
-.markdown .code-block[data-code-fold="folded"] > pre {
-  overflow-y: hidden;
-  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
-  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
+/* Keep Copy in the corner. Only a visible language label needs a line of its own. */
+@media screen {
+  .markdown .code-block > pre {
+    @apply pr-8;
+  }
+  /* Give plain text the full width after the first row. */
+  .markdown .code-block:not(:has(> [data-lang])) > pre:not([data-columns]) {
+    @apply pr-3;
+    code::before {
+      content: "";
+      @apply float-right w-6 h-4;
+    }
+  }
 }
 .code-block-tools {
-  @apply pointer-events-none absolute top-1 right-1 flex h-6 items-center gap-1.5 font-sans text-[11px] leading-none select-none;
-  /*
-   * On a phone, a patch of the block's own background and edge from the button to the block's corner: code scrolled
-   * under it is hidden, even where it would draw over the block's 1px ring.
-   */
-  @apply max-sm:top-0 max-sm:right-0 max-sm:h-[2.0625rem] max-sm:rounded-tr-lg max-sm:rounded-bl-md max-sm:border-t max-sm:border-r max-sm:border-ink-200 max-sm:bg-ink-50 max-sm:pr-[3px] max-sm:pl-1 max-sm:dark:border-ink-800 max-sm:dark:bg-ink-950;
+  @apply absolute top-2 right-1.5 flex items-center gap-1.5 font-mono text-xs text-ink-500 select-none;
 }
-.code-block-tools[data-lang]::before {
-  @apply max-w-32 truncate max-sm:hidden px-1 font-mono tracking-wide text-ink-500 dark:text-ink-400;
-  content: attr(data-lang);
-}
-.code-block-copy {
-  @apply pointer-events-auto inline-flex h-6 min-w-6 items-center justify-center gap-1 rounded px-1 text-ink-500 opacity-0 transition-opacity hover:bg-ink-200/70 hover:text-ink-800 focus-visible:opacity-100 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100;
-}
-.code-block:hover .code-block-copy,
-.code-block-copy[data-copied] {
-  @apply opacity-100;
-}
-.code-block-copy[data-copied] {
-  @apply text-signal-700 dark:text-signal-300;
-}
-@media (hover: none) {
-  .code-block-copy {
-    @apply opacity-100;
+@media screen and (width >= 40rem) {
+  .markdown .code-block:has(> [data-lang]) > pre {
+    @apply pt-8 pr-3;
   }
+  .code-block-tools[data-lang] {
+    @apply top-1;
+  }
+  .code-block-tools[data-lang]::before {
+    @apply max-w-32 truncate;
+    content: attr(data-lang);
+  }
+}
+/* Clip just the content box so the preview always has room for twelve rows, whatever the padding. */
+.markdown .code-block[data-code-fold="folded"] > pre {
+  box-sizing: content-box;
+  max-height: 12lh;
+  overflow: hidden;
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 3.5rem), transparent);
 }
 .hljs-comment,
 .hljs-quote {
@@ -468,7 +532,6 @@
 .markdown .chat-images > button {
   min-width: 0;
   margin: 0;
-  border-radius: 0.625rem;
   overflow: hidden;
   position: relative;
 }
@@ -633,7 +696,7 @@
   @apply font-semibold text-ink-950 dark:text-ink-50;
 }
 .doc-prose .markdown :is(h1, h2, h3) {
-  @apply mt-6 leading-snug font-semibold text-ink-950 dark:text-ink-50;
+  @apply title-type mt-6 leading-snug text-ink-950 dark:text-ink-50;
 }
 .doc-prose .markdown > :is(h1, h2, h3, h4, h5, h6) + * {
   margin-top: 0.6em;
@@ -645,7 +708,7 @@
   @apply mt-2.5 md:mt-3.5;
 }
 .doc-prose .markdown h1 {
-  @apply text-xl leading-snug font-bold tracking-[-0.01em] text-balance;
+  @apply text-2xl leading-snug text-balance;
 }
 /* With room beside the text, a block's comment marks sit in the margin level with its first line, so they never break a line. */
 @container doc-reader (min-width: 52rem) {
@@ -663,10 +726,10 @@
   }
 }
 .doc-prose .markdown > h2 {
-  @apply text-[17px];
+  @apply text-xl leading-snug;
 }
 .doc-prose .markdown h3 {
-  @apply text-base;
+  @apply text-[17px];
 }
 /*
  * Opening status / conclusion / next-step summary callouts (either the very first block
@@ -723,7 +786,7 @@
 }
 
 [data-doc-highlighted="true"] {
-  @apply rounded-md bg-signal-50/90 ring-2 ring-signal-400/80 transition-colors dark:bg-signal-950/50 dark:ring-signal-500/70;
+  @apply bg-ink-100 ring-2 ring-line transition-colors dark:bg-ink-800;
 }
 td[data-doc-highlighted="true"],
 th[data-doc-highlighted="true"] {
@@ -755,7 +818,7 @@ li[data-doc-fold] > [data-fold-handle] {
   position: relative;
 }
 .doc-prose .doc-editor {
-  @apply absolute z-10 rounded-sm bg-signal-50 ring-1 ring-signal-200 dark:bg-signal-950 dark:ring-signal-800;
+  @apply absolute z-10 bg-ink-50 ring-1 ring-line dark:bg-ink-900;
 }
 .doc-prose .markdown [data-doc-source] {
   list-style: none;
@@ -764,10 +827,13 @@ li[data-doc-fold] > [data-fold-handle] {
   @apply mt-6;
 }
 .doc-prose .doc-editor[data-heading^="H"] {
-  @apply text-[17px] leading-snug font-semibold;
+  @apply title-type text-[17px] leading-snug;
+}
+.doc-prose .doc-editor[data-heading="H2"] {
+  @apply text-xl leading-snug;
 }
 .doc-prose .doc-editor[data-heading="H1"] {
-  @apply text-xl font-bold;
+  @apply text-2xl leading-snug;
 }
 .doc-editor .cm-editor {
   font: inherit;
@@ -787,11 +853,11 @@ li[data-doc-fold] > [data-fold-handle] {
   height: 0.75rem;
 }
 .doc-editor .cm-editor .cm-content {
-  caret-color: var(--color-signal-700);
+  caret-color: var(--color-line);
 }
 .doc-prose [data-doc-action-target],
 .doc-prose .markdown tbody tr[data-doc-action-target] td {
-  @apply bg-signal-50 dark:bg-signal-950;
+  @apply bg-ink-100 dark:bg-ink-800;
 }
 
 /*
@@ -816,7 +882,7 @@ li[data-doc-fold] > [data-fold-handle] {
   @apply truncate px-3 py-1.5 font-sans;
 }
 .doc-editor .cm-tooltip.doc-completion > ul > li[aria-selected] {
-  @apply bg-signal-100 text-ink-950 dark:bg-signal-900 dark:text-ink-50;
+  @apply bg-ink-100 text-ink-950 dark:bg-ink-800 dark:text-ink-50;
 }
 .doc-editor .cm-gutters {
   @apply border-ink-200 bg-ink-50 text-ink-500;
@@ -841,7 +907,7 @@ li[data-doc-fold] > [data-fold-handle] {
   }
   /* The default Markdown highlighter uses dark colors for list markers and code fences. */
   .doc-editor .cm-line span {
-    @apply text-sky-200;
+    @apply text-ink-200;
   }
   .doc-editor .cm-editor .cm-selectionLayer .cm-selectionBackground,
   .doc-editor .cm-editor.cm-focused .cm-scroller .cm-selectionLayer .cm-selectionBackground {
@@ -1009,10 +1075,6 @@ li[data-doc-fold] > [data-fold-handle] {
     display: none !important;
   }
 
-  .doc-prose .markdown .code-block > pre {
-    padding-top: 0.75rem !important;
-  }
-
   .doc-prose .markdown table {
     display: table !important;
     width: 100% !important;
@@ -1095,7 +1157,7 @@ li[data-doc-fold] > [data-fold-handle] {
 /* The other end of a Task's request or reply, just jumped to (T-677). */
 @keyframes handoff-flash {
   from {
-    background-color: color-mix(in oklab, var(--color-signal-200) 70%, transparent);
+    background-color: color-mix(in oklab, var(--color-ink-400) 45%, transparent);
   }
 }
 li[data-handoff-flash="true"] {
@@ -1104,7 +1166,7 @@ li[data-handoff-flash="true"] {
 
 /* What sticks to the bottom of a card of questions covers what scrolls under it, so it has the color of what is around. */
 [data-question-card] {
-  --surface: light-dark(var(--color-ink-50), var(--color-ink-800));
+  --surface: var(--color-paper);
   /* A scroller's bottom padding counts as out of view. */
   --scroller-pad: .75rem;
   [data-board-desk] & { --scroller-pad: 1.5rem; }
@@ -1117,6 +1179,15 @@ li[data-handoff-flash="true"] {
   padding-block: .375rem;
   background: var(--surface);
   &[data-in-view] { position: sticky; bottom: calc(-1 * var(--scroller-pad)); }
+}
+/* So are the buttons under a request that has to scroll. They stay where they stand at its end: paper covers the text
+ * around them, and a line parts it from them. */
+[data-request-actions][data-in-view] {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  background: var(--color-paper);
+  box-shadow: 0 .75rem var(--color-paper), 0 -.5rem var(--color-paper), 0 calc(-.5rem - 1px) var(--color-hairline);
 }
 /* Under a long question the answers stay in view at the bottom of what scrolls, over the details (T-1496), where they
  * leave room to read them. A phone's card has no room for both. */

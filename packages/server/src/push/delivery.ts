@@ -27,7 +27,7 @@
  * a message is named by its conversation's id and `conv_seq`, so a renamed channel still leads to it (T-578).
  */
 
-import { and, asc, eq, gt, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, lte, sql } from "drizzle-orm";
 import { generateRequestDetails } from "web-push";
 import { inboxAttentionCount, type PierPush } from "@pier/shared/protocol";
 import { timeTick } from "../slowOperations.ts";
@@ -37,10 +37,9 @@ import { actors, conversations, docComments, docs, messages, pushDeliveries, pus
 import { DOC_REVIEW_DIRECT_COMMENT_KEY } from "../docs/comments.ts";
 import { getInbox } from "../inbox/getInbox.ts";
 import { returnDueLater } from "../inbox/later.ts";
-import { newestNeedingMessage, putOffSql } from "../inbox/needsMe.ts";
-import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
+import { newestNeedingMessage, putOffSql, requestAsksSql, taskAsksSql } from "../inbox/needsMe.ts";
+import { isRequest } from "../messages/requestStanding.ts";
 import { prunePushOutcomes, recordPushOutcome } from "./outcomes.ts";
-import { taskWaitsOnSql } from "./queue.ts";
 import { activeSubscription, instanceKeys, supportedEndpoint } from "./subscriptions.ts";
 
 type Job = typeof pushDeliveries.$inferSelect;
@@ -82,8 +81,7 @@ async function taskQuestion(db: DbPool, job: Job, recipient: Recipient) {
     .innerJoin(messages, eq(messages.id, pushDeliveries.eventId)).innerJoin(actors, eq(actors.id, messages.senderId))
     .innerJoin(tasks, eq(tasks.workroomConversationId, messages.conversationId))
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId)).innerJoin(root, isRootOfConversation)
-    .where(and(currentJob(job, recipient.id), eq(tasks.waitingEventId, job.eventId),
-      eq(tasks.status, "waiting"), inArray(tasks.waitingOn, ["approval", "answer"]), eq(tasks.waitingForId, recipient.id), visibleTo(recipient.id),
+    .where(and(currentJob(job, recipient.id), eq(tasks.waitingEventId, job.eventId), taskAsksSql(recipient.id), visibleTo(recipient.id),
       sql`NOT ${putOffSql(recipient.id, tasks.workroomConversationId)}`));
   if (!current) return undefined;
   const ref = `T-${current.number}`;
@@ -106,8 +104,8 @@ async function ownerRequest(db: DbPool, job: Job, recipient: Recipient) {
     .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId))
     .innerJoin(messages, eq(messages.id, pushDeliveries.eventId)).innerJoin(actors, eq(actors.id, messages.senderId))
     .innerJoin(conversations, eq(conversations.id, messages.conversationId)).innerJoin(root, isRootOfConversation)
-    .where(and(currentJob(job, recipient.id), isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${recipient.id}`, stillWaits(),
-      isNotArchived, visibleTo(recipient.id), sql`NOT ${putOffSql(recipient.id, messages.conversationId)}`));
+    .where(and(currentJob(job, recipient.id), requestAsksSql(recipient.id), isNotArchived, visibleTo(recipient.id),
+      sql`NOT ${putOffSql(recipient.id, messages.conversationId)}`));
   if (!current) return undefined;
   const content: Content = {
     open: { kind: "message", conversation: current.conversation, seq: current.seq },
@@ -127,7 +125,7 @@ async function messageNews(db: DbPool, job: Job, recipient: Recipient, conversat
     .innerJoin(webSessions, eq(webSessions.id, pushSubscriptions.sessionId)).where(currentJob(job, recipient.id));
   if (!current) return undefined;
   // What they put off, and a Task that has asked them since, whose question rang for it (queue.ts), ring no more.
-  const [quiet] = await db.select({ putOff: putOffSql(recipient.id, conversationId), asked: taskWaitsOnSql(recipient.id, conversationId) })
+  const [quiet] = await db.select({ putOff: putOffSql(recipient.id, conversationId), asked: taskAsksSql(recipient.id, conversationId) })
     .from(sql`(SELECT 1) AS one`);
   if (quiet?.putOff === true || quiet?.asked === true) return undefined;
   const newest = await newestNeedingMessage(db, recipient, conversationId);
@@ -251,9 +249,13 @@ export async function deliverNextPush(db: DbPool, request: typeof fetch = fetch)
 
 /**
  * Runs the queue every 3 seconds; each pass first brings back what people put off that came due, queueing its push
- * (inbox/later.ts), and tells `onLaterReturned` whose pages to look again.
+ * (inbox/later.ts), and tells `onLaterReturned` whose pages to look again. Nothing is brought back or sent until what
+ * needs people may be read (`ready`, obligations/peopleAtStart.ts).
  */
-export function startPushDelivery(db: DbPool, { onLaterReturned }: { readonly onLaterReturned?: (actorIds: readonly string[]) => void } = {}) {
+export function startPushDelivery(
+  db: DbPool,
+  { ready, onLaterReturned }: { readonly ready: () => Promise<boolean>; readonly onLaterReturned: (actorIds: readonly string[]) => void },
+) {
   let stopped = false;
   let pending: Promise<void> | undefined;
   let prunedAt = 0;
@@ -264,8 +266,9 @@ export function startPushDelivery(db: DbPool, { onLaterReturned }: { readonly on
         prunedAt = Date.now();
         await prunePushOutcomes(db);
       }
+      if (!(await ready())) return;
       const returned = await returnDueLater(db);
-      if (returned.length > 0) onLaterReturned?.([...new Set(returned.map((row) => row.actorId))]);
+      if (returned.length > 0) onLaterReturned([...new Set(returned.map((row) => row.actorId))]);
       while (await deliverNextPush(db)) {
         if (stopped) break;
       }

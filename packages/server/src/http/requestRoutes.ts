@@ -17,19 +17,21 @@ import { jsonBody, parseSeenCursor, valid, type Env } from "./requestHelpers.ts"
 
 export function serveRequests(
   app: Hono<Env>,
-  { db, now, onMessageSent, onActorsChanged, onRunEnded }: {
+  { db, now, onMessageSent, onActorsChanged, onRunEnded, onRunsChanged }: {
     readonly db: DbPool;
     readonly now: () => Date;
     readonly onMessageSent: AppDependencies["onMessageSent"];
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
     readonly onRunEnded: AppDependencies["onRunEnded"];
+    readonly onRunsChanged: AppDependencies["onRunsChanged"];
   },
 ): void {
   app.post("/api/conversations/:target/requests", async (c) => {
     const body = valid(parseWith(askOwnerBodySchema, await jsonBody(c.req)));
     const seen = parseSeenCursor(c.req.header(SEEN_UP_TO_SEQ_HEADER), c.req.header(SEEN_MESSAGE_IDS_HEADER));
-    const asked = await db.transaction((tx) => askOwner(tx, c.var.actor, c.req.param("target"), body, seen));
+    const { editingChanged, ...asked } = await db.transaction((tx) => askOwner(tx, c.var.actor, c.req.param("target"), body, seen));
     if (!asked.replayed) onMessageSent?.(asked.message);
+    if (editingChanged === true) onRunsChanged?.();
     return c.json(asked satisfies AskOwnerResponse, asked.replayed ? 200 : 201);
   });
 

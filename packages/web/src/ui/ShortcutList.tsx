@@ -7,7 +7,7 @@ const MODIFIER_KEYS = new Set(["Shift", "⌘", "Ctrl", "Alt", "⌥"]);
 
 export function ShortcutList() {
   return (
-    <div className="divide-y divide-ink-100 dark:divide-ink-700/60">
+    <div className="divide-y divide-hairline">
       {SHORTCUT_SECTIONS.map((section) => (
         <section key={section.title} className="px-4 py-2.5">
           <h3 className={GROUP_LABEL}>

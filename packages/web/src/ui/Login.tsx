@@ -1,11 +1,12 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
 
 import type { LoginBody, LoginResponse } from "@pier/shared/protocol";
 
 import { ApiError, withRequestDeadline } from "../api/client.ts";
 import { signIn } from "../api/signIn.ts";
 import { asksForCode, codeProblem, codeReady, typedCode } from "../twoFactor.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Wordmark, FIELD_LABEL } from "./bits.tsx";
+import { AuthCard } from "./AuthCard.tsx";
+import { ALERT, FIELD_LABEL, NOTICE, SHEET_BUTTON, SHEET_FIELD, SHEET_LINK_BUTTON } from "./bits.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
 import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import { messageOf } from "./session.ts";
@@ -16,7 +17,7 @@ export interface LoginProps {
   onSignedIn(answer: LoginResponse): void;
 }
 
-const INPUT = `${FIELD} mt-1.5 w-full py-2`;
+const INPUT = `${SHEET_FIELD} mt-1.5 w-full`;
 
 // Loaded only when asked for: most sign-ins never need it.
 const LazyForgotPassword = createLazyComponent(async () => (await import("./ForgotPassword.tsx")).ForgotPassword);
@@ -66,8 +67,7 @@ export function Login({ notice, onSignedIn }: LoginProps) {
     setProblem(undefined);
   };
 
-  const submit = async (event: FormEvent): Promise<void> => {
-    event.preventDefault();
+  const submit = async (): Promise<void> => {
     if (body === undefined || checking) return;
     setChecking(true);
     setProblem(undefined);
@@ -98,110 +98,104 @@ export function Login({ notice, onSignedIn }: LoginProps) {
   }
 
   return (
-    <div className="flex h-full flex-col items-center overflow-y-auto bg-ink-100 px-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] dark:bg-ink-950">
-      <div className="my-auto flex w-full max-w-sm flex-col items-center">
-        <p className="mb-6">
-          <Wordmark large />
+    <AuthCard title={code === undefined ? "Sign in" : "Two-factor sign-in"} onSubmit={() => void submit()}>
+      {notice !== undefined && (
+        <p className={`${NOTICE} mt-4 px-3 py-2 text-sm break-words`}>
+          {notice}
         </p>
-        <form
-          onSubmit={(event) => void submit(event)}
-          className="w-full rounded-2xl bg-white p-5 shadow-sm ring-1 ring-ink-200 sm:p-7 dark:bg-ink-900 dark:ring-ink-800"
-        >
-        <h1 className="font-sans text-xl leading-tight font-semibold tracking-tight">{code === undefined ? "Sign in" : "Two-factor sign-in"}</h1>
-        {notice !== undefined && (
-          <p className="mt-4 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-900 dark:bg-amber-950 dark:text-amber-200">
-            {notice}
-          </p>
-        )}
-        {code !== undefined ? (
-          <>
-            <label htmlFor="code" className={`${FIELD_LABEL} mt-5`}>
-              Code
-            </label>
-            <SecondFactorInput id="code" value={code} onChange={setCode} className={INPUT} />
-          </>
-        ) : withToken ? (
-          <>
-            <label htmlFor="token" className={`${FIELD_LABEL} mt-5`}>
-              API token
-            </label>
-            <input
-              id="token"
-              type="password"
-              autoComplete="off"
-              autoFocus
-              spellCheck={false}
-              value={token}
-              onChange={(event) => setToken(event.target.value)}
-              placeholder="pier_usr_…"
-              className={`${INPUT} font-mono`}
-            />
-          </>
-        ) : (
-          <>
-            <label htmlFor="handle" className={`${FIELD_LABEL} mt-5`}>
-              Handle
-            </label>
-            <input
-              id="handle"
-              autoComplete="username"
-              autoFocus
-              spellCheck={false}
-              value={handle}
-              onChange={(event) => setHandle(event.target.value)}
-              placeholder="owner"
-              className={INPUT}
-            />
-            <label htmlFor="password" className={`${FIELD_LABEL} mt-4`}>
-              Password
-            </label>
-            <input
-              id="password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(event) => setPassword(event.target.value)}
-              className={INPUT}
-            />
-          </>
-        )}
-        {problem !== undefined && (
-          <p role="alert" className={`${ALERT} mt-3`}>
-            {problem}
-          </p>
-        )}
-        <button type="submit" disabled={body === undefined || checking} className={`${PRIMARY_BUTTON} mt-5 w-full py-2 text-sm`}>
-          {checking ? "Checking…" : code === undefined ? "Sign in" : "Verify"}
-        </button>
-        {code === undefined ? (
-          <>
-            <button
-              type="button"
-              className={`${QUIET_BUTTON} mt-2 w-full`}
-              onClick={() => {
-                setWithToken(!withToken);
-                setProblem(undefined);
-              }}
-            >
-              {withToken ? "Sign in with a password instead" : "Sign in with an API token instead"}
-            </button>
-            {canReset && !withToken && (
-              <button type="button" className={`${QUIET_BUTTON} mt-1 w-full`} onClick={() => setForgot(true)}>
-                Forgot password?
-              </button>
-            )}
-          </>
-        ) : (
-          <button type="button" className={`${QUIET_BUTTON} mt-2 w-full`} onClick={back}>
-            Back
+      )}
+      {code !== undefined ? (
+        <>
+          <label htmlFor="code" className={`${FIELD_LABEL} mt-5`}>
+            Code
+          </label>
+          <SecondFactorInput id="code" value={code} onChange={setCode} className={INPUT} />
+        </>
+      ) : withToken ? (
+        <>
+          <label htmlFor="token" className={`${FIELD_LABEL} mt-5`}>
+            API token
+          </label>
+          <input
+            id="token"
+            required
+            pattern=".*\S.*"
+            type="password"
+            autoComplete="off"
+            autoFocus
+            spellCheck={false}
+            value={token}
+            onChange={(event) => setToken(event.target.value)}
+            placeholder="pier_usr_…"
+            className={INPUT}
+          />
+        </>
+      ) : (
+        <>
+          <label htmlFor="handle" className={`${FIELD_LABEL} mt-5`}>
+            Handle
+          </label>
+          <input
+            id="handle"
+            required
+            pattern=".*\S.*"
+            autoComplete="username"
+            autoFocus
+            spellCheck={false}
+            value={handle}
+            onChange={(event) => setHandle(event.target.value)}
+            placeholder="owner"
+            className={INPUT}
+          />
+          <label htmlFor="password" className={`${FIELD_LABEL} mt-4`}>
+            Password
+          </label>
+          <input
+            id="password"
+            required
+            type="password"
+            autoComplete="current-password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+            className={INPUT}
+          />
+        </>
+      )}
+      {problem !== undefined && (
+        <p role="alert" className={`${ALERT} mt-3`}>
+          {problem}
+        </p>
+      )}
+      <button type="submit" disabled={checking || (code !== undefined && body === undefined)} className={`${SHEET_BUTTON} mt-5 w-full`}>
+        {checking ? "Checking…" : code === undefined ? "Sign in" : "Verify"}
+      </button>
+      {code === undefined ? (
+        <>
+          <button
+            type="button"
+            className={`${SHEET_LINK_BUTTON} mt-2 w-full`}
+            onClick={() => {
+              setWithToken(!withToken);
+              setProblem(undefined);
+            }}
+          >
+            {withToken ? "Sign in with a password instead" : "Sign in with an API token instead"}
           </button>
-        )}
-        <p className="mt-5 border-t border-ink-100 pt-4 text-xs leading-relaxed text-ink-500 dark:border-ink-800 dark:text-ink-400">
-          Set a password with <code className="font-mono">pier-server password &lt;handle&gt;</code>. The page keeps you signed in with a
-          cookie for 30 days; it never stores your token.
-        </p>
-        </form>
-      </div>
-    </div>
+          {canReset && !withToken && (
+            <button type="button" className={`${SHEET_LINK_BUTTON} mt-1 w-full`} onClick={() => setForgot(true)}>
+              Forgot password?
+            </button>
+          )}
+        </>
+      ) : (
+        <button type="button" className={`${SHEET_LINK_BUTTON} mt-2 w-full`} onClick={back}>
+          Back
+        </button>
+      )}
+      <p className="mt-5 border-t border-hairline pt-4 text-xs leading-relaxed text-ink-500 dark:text-ink-400">
+        Set a password with <code className="font-mono">pier-server password &lt;handle&gt;</code>. The page keeps you signed in with a
+        cookie for 30 days; it never stores your token.
+      </p>
+    </AuthCard>
   );
 }

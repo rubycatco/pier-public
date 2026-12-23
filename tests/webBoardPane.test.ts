@@ -8,7 +8,7 @@
 import type { Locator } from "playwright";
 import { expect } from "vitest";
 
-import type { TaskResponse } from "../packages/shared/src/protocol/index.ts";
+import type { TaskResponse, TaskTrendsResponse, WorkspaceUsageResponse } from "../packages/shared/src/protocol/index.ts";
 
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
@@ -51,7 +51,8 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       // From lg, Closed is a folded tab at the top right until it is pulled out (T-420).
       const card = page.locator(`[data-task-card="${finished.ref}"]`);
       expect(await card.count()).toBe(0);
-      await page.getByRole("button", { name: /^Closed 1/ }).click();
+      await page.getByRole("button", { name: /^Closed 1/ }).waitFor();
+      await page.getByRole("button", { name: "Recently closed" }).click();
       await card.waitFor();
       const scroller = page.locator("[data-board-desk]");
       const scrollTop = () => scroller.evaluate((element) => element.scrollTop);
@@ -141,7 +142,7 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       const handle = page.getByRole("separator", { name: "Resize side panel" });
       /**
        * Drags the handle to `x` in a few strides, pressed level with the request, whose line's link runs under a floating
-       * pane. It stays in sight side by side, where Upcoming goes below Today (T-1336).
+       * pane. It stays in sight side by side, where Today keeps one line (T-1691).
        */
       const dragTo = async (x: number) => {
         const [box, level] = [(await handle.boundingBox())!, (await card.boundingBox())!];
@@ -193,6 +194,61 @@ describeWeb("Board beside an open Task in WebKit (T-317)", () => {
       await pane.getByRole("button", { name: /close/i }).first().click();
       await expect.poll(() => line.evaluate((link) => link === link.ownerDocument.activeElement)).toBe(true);
       expect(await line.getAttribute("aria-current")).toBeNull();
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("keeps Today on one line and shows the comparisons on demand at every desk width (T-1691)", { timeout: 60_000 }, async ({
+    web: { browser, server, signIn },
+  }) => {
+    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1440, height: 900 } });
+    try {
+      const page = await context.newPage();
+      await signIn(page);
+      await page.route("**/api/tasks/day/trends?*", async (route) => {
+        const response = await route.fetch();
+        const { days } = await response.json() as TaskTrendsResponse;
+        const rows = days.map(({ date }, i) => ({ date, done: 90, merged: 89, asks: 102, waited_ms: 102 * (i === days.length - 1 ? 62 : 45) * 60_000 }));
+        await route.fulfill({ response, json: { days: rows } });
+      });
+      await page.route("**/api/usage?*", async (route) => {
+        const response = await route.fetch();
+        const usage = await response.json() as WorkspaceUsageResponse;
+        const days = usage.days.map(({ date, total }, i) => ({
+          date,
+          total: {
+            ...total,
+            tokens: { ...total.tokens, input: { value: 3_260_000_000, status: "complete" } },
+            cost: i === usage.days.length - 1 ? { usd: 1457.29, status: "partial" } : { usd: 1292, status: "complete" },
+          },
+        }));
+        await route.fulfill({ response, json: { ...usage, days } });
+      });
+      await page.goto(`${server.url}/#/board`);
+      const strip = page.locator("[data-board-metrics]");
+      const today = strip.getByRole("button", { name: "Today" });
+      const usage = strip.getByRole("link");
+      await strip.getByText("102", { exact: true }).waitFor();
+      await usage.getByText("$1,457+", { exact: true }).waitFor();
+      expect(await usage.getAttribute("href")).toBe("#/usage?period=7d&by=agent");
+      expect(await usage.innerText()).toContain("3.26B tokens");
+      await usage.hover();
+      await page.getByText(/lower bound.*lowest rate/).waitFor();
+      for (const width of [1440, 1193, 632, 375, 320]) {
+        await page.setViewportSize({ width, height: 812 });
+        expect((await strip.boundingBox())!.height).toBeLessThanOrEqual(36);
+        expect(await strip.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        expect(await usage.isVisible()).toBe(true);
+        expect(await today.getAttribute("aria-expanded")).toBe("false");
+        await today.press("Enter");
+        expect(await today.getAttribute("aria-expanded")).toBe("true");
+        const expanded = await strip.innerText();
+        for (const text of ["102 Asked of you", "1h 2m", "89 PRs merged", "Usually 45m", "Usually 90 Tasks", "Usually $1,292", "3.26B tokens"]) {
+          expect(expanded).toContain(text);
+        }
+        await today.press("Enter");
+      }
     } finally {
       await context.close();
     }

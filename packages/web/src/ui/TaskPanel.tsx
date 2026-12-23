@@ -29,11 +29,12 @@ import { asksAnAgent, mayAnswer, mayDecideApproval, statusLabel } from "../tasks
 import { movesFrom, type TaskMove } from "../tasks/taskMoves.ts";
 import { activeDecisionFor, type TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
-import { ALERT_TEXT, Icon, ChannelIcon, CHIP, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working } from "./bits.tsx";
+import { ALERT_TEXT, Icon, ChannelIcon, CHIP, CONTENT_TITLE, DANGER_BUTTON, FIELD, formatTime, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, Working, PANEL } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { MoreMenu, reportFailure, Select } from "./kit.tsx";
 import { ReferencesChip } from "./References.tsx";
+import { PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { messageOf, useActors, useNow, useRuns, useSession, useTask } from "./session.ts";
 import { AskButton, AskPanel } from "./SideQuestion.tsx";
 import { TaskWaitingBox } from "./TaskWaitingBox.tsx";
@@ -286,6 +287,10 @@ export function TaskOverview({
     button?.focus({ preventScroll: true });
   }, [closing, deciding]);
 
+  const answering = mayDecide || answerable;
+  const headRef = useRef<HTMLDivElement>(null);
+  usePinnedRequest(headRef, !inSidebar && task !== undefined && answering && deciding === undefined, task === undefined ? null : requestKeyForTask(task));
+
   if (task === undefined) return null;
 
   const heldUp = heldUpBy(task);
@@ -296,7 +301,6 @@ export function TaskOverview({
     (!inSidebar || asking) &&
     (task.waiting_note !== null || (!inSidebar && (mayDecide || answerable)));
 
-  const answering = mayDecide || answerable;
   // Keep status changes separate from the answers. A narrow pane leaves the title row to the request.
   const moves = closing === undefined && deciding === undefined && (
     <span className={`flex flex-wrap items-center gap-1.5 ${inSidebar && !answering ? "mt-2" : ""}`}>
@@ -329,12 +333,14 @@ export function TaskOverview({
   );
 
   const Wrapper = inSidebar ? "div" : "section";
+  // A request is shown whole while the messages keep their share of the window (`keepsRoom`). It scrolls only past that.
+  const panelHeight = answering ? "min-h-0" : "max-h-[calc(var(--app-height,100dvh)*0.55)]";
 
   return (
-    <Wrapper data-task-overview="" aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`bg-white px-[max(1rem,50%_-_31rem)] text-sm dark:bg-ink-900 ${inSidebar ? "py-2" : "max-h-[calc(var(--app-height,100dvh)*0.55)] overflow-y-auto py-3"}`}>
+    <Wrapper data-task-overview="" aria-label={inSidebar ? undefined : `Task ${task.ref}`} className={`bg-paper px-[max(1rem,50%_-_31rem)] text-sm dark:bg-ink-900 ${inSidebar ? "py-2" : `${panelHeight} overflow-y-auto py-3`}`}>
       {(!inSidebar || !(mayDecide || answerable)) && (
-        <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-          <p ref={titleRef} className={`min-w-0 leading-snug font-bold break-words ${inSidebar ? "text-base" : "text-xl tracking-[-0.015em]"}`}>
+        <div ref={headRef} className={`flex flex-wrap items-start justify-between gap-x-4 gap-y-2 ${inSidebar ? "" : `-mt-3 pt-3 ${PINNED_HEADING} data-in-view:-top-3`}`}>
+          <p ref={titleRef} className={`min-w-0 flex-1 break-words ${inSidebar ? "title-type text-base leading-snug" : CONTENT_TITLE}`}>
             {task.title}
           </p>
           {!inSidebar && moves}
@@ -354,7 +360,7 @@ export function TaskOverview({
               </span>
             )}
             {liveActivity.age !== null && (
-              <span className={`shrink-0 ${liveActivity.stale ? "font-medium text-amber-700 dark:text-amber-400" : "text-ink-400 dark:text-ink-500"}`}>
+              <span className={`shrink-0 font-mono ${liveActivity.stale ? "font-medium text-amber-700 dark:text-amber-400" : "text-ink-400 dark:text-ink-500"}`}>
                 {liveActivity.summary !== null || liveActivity.byOtherAgent ? `· ${liveActivity.age}` : liveActivity.age}
               </span>
             )}
@@ -364,7 +370,7 @@ export function TaskOverview({
           <span role="status" className="inline-flex min-w-0 flex-wrap items-center gap-1.5 text-xs text-ink-700 dark:text-ink-300">
             <span className={`${CHIP} ${TONE.amber}`}>{WAKE_WAIT_LABEL[queued.reason]}</span>
             <span className="min-w-0 break-words">
-              <Who handle={queued.agent_handle} /> waits since {formatTime(queued.since)}:{" "}
+              <Who handle={queued.agent_handle} /> waits since <time dateTime={queued.since}>{formatTime(queued.since)}</time>:{" "}
               {queued.reason === "busy" ? (
                 <BusyWaitNote target={queued.busyTarget} />
               ) : (
@@ -450,7 +456,7 @@ export function TaskOverview({
         />
       )}
       {task.result !== null && (
-        <div className={`${writtenClass} mt-3 rounded-xl bg-white px-3 py-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-800/70 dark:ring-ink-700/60`}>
+        <div className={`${PANEL} ${writtenClass} mt-3 px-3 py-3`}>
           <Markdown text={task.result.summary} />
         </div>
       )}
@@ -464,7 +470,7 @@ export function TaskOverview({
                 <Icon name="close" className={`inline size-3.5 ${ALERT_TEXT}`} />
               )}{" "}
               <Who handle={each.decided_by} /> {each.decision}
-              {each.request === null ? "" : ` “${each.request}”`}, {formatTime(each.decided_at)}
+              {each.request === null ? "" : ` “${each.request}”`}, <time dateTime={each.decided_at}>{formatTime(each.decided_at)}</time>
               {each.note === null ? "" : ` · ${each.note}`}
             </li>
           ))}

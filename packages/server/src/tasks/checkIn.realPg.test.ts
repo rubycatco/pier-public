@@ -16,7 +16,7 @@ import { acknowledgeDeliveries } from "../runs/runLifecycle.ts";
 import { findNeeds } from "../runs/wake.ts";
 import { deliverNextPush } from "../push/delivery.ts";
 import { openRecord, signedInDevices } from "../push/testing.ts";
-import { CHECK_IN_AFTER_MS, CHECK_IN_KEY, checkInOnQuietTasks, type CheckInMark } from "./checkIn.ts";
+import { CHECK_IN_AFTER_MS, CHECK_IN_KEY, checkInOnQuietTasks, quietTaskCheck, type CheckInMark } from "./checkIn.ts";
 import { PR_RESULT_KEY, recordPrResults } from "./prWatch.ts";
 // For tests only, so not through the protocol's entry: what every page says of the same cases is in web's ballCases.test.ts.
 import { BALL_CASES } from "../../../shared/src/protocol/ballCases.ts";
@@ -214,6 +214,27 @@ describe("a Task that is meant to rest", () => {
     await turnEnded(started, at(0));
     expect(await check(at(31))).toEqual([]);
     expect(await marks(started.task)).toEqual([]);
+  });
+
+  it("is left alone while a command its agent started there brings it back, and looked at again once none does", async () => {
+    const started = await taskInProgress();
+    await turnEnded(started, at(0));
+    const awaits = new Set([`${workspace.agentId} ${started.task.workroom_conversation_id}`]);
+    const bringsBack = () => Promise.resolve((agentId: string, roomId: string) => awaits.has(`${agentId} ${roomId}`));
+    const look = (when: Date) => checkInOnQuietTasks(database.db, when, LIMIT, bringsBack);
+    expect(await look(at(31))).toEqual([]);
+    expect(await look(at(120))).toEqual([]);
+    awaits.clear();
+    expect(await look(at(121))).toEqual([started.task.workroom_conversation_id]);
+  });
+
+  it("is not looked at in the first minute of a server, which no daemon may have told yet what runs", async () => {
+    const started = await taskInProgress();
+    await turnEnded(started, at(0));
+    const look = quietTaskCheck(database.db, LIMIT);
+    expect(await look(at(31))).toEqual([]);
+    expect(await look(at(31.5))).toEqual([]);
+    expect(await look(at(32))).toEqual([started.task.workroom_conversation_id]);
   });
 
   it("is left alone while another Task holds it up", async () => {
@@ -432,7 +453,10 @@ describe("the cases every page reads too (T-1028)", () => {
         await givenAll(started.task);
       } else await turnEnded(started, at(0));
 
-      const written = await check(new Date(clock + (one.quietFor ?? 2 * 60 * MINUTE)));
+      // Which command brings whom back is the registry's to say (background/backgroundWakes.test.ts).
+      const bringsBack = () => Promise.resolve((agentId: string, roomId: string) =>
+        one.background === "wakes" && agentId === workspace.agentId && roomId === started.task.workroom_conversation_id);
+      const written = await checkInOnQuietTasks(database.db, new Date(clock + (one.quietFor ?? 2 * 60 * MINUTE)), LIMIT, bringsBack);
       expect(written.includes(started.task.workroom_conversation_id)).toBe(one.server === "check_in");
       const all = await marks(started.task);
       expect(all.map((mark) => mark.wakes)).toEqual(one.server === "check_in" ? [true] : []);

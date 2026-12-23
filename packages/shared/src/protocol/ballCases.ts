@@ -22,6 +22,8 @@ export interface BallCase {
   readonly ownWake?: true | undefined;
   /** Another agent set a wake there, an hour ahead. */
   readonly othersWake?: true | undefined;
+  /** A process its agent started there runs: with `pier bg --wake`, so that its end brings the agent back, or without. */
+  readonly background?: "wakes" | "silent" | undefined;
   /** A pull request of it is watched and open. */
   readonly openPr?: true | undefined;
   /** It needs another Task first, not done. */
@@ -49,6 +51,9 @@ export const BALL_CASES: readonly BallCase[] = [
   { name: "quiet for two hours, its agent due back in a week", quietFor: 2 * HOUR, ownWake: true, ball: "waiting", on: "time", server: "nothing" },
   // Someone comes back to it, but not the one who has it.
   { name: "quiet for two hours, another agent due back", quietFor: 2 * HOUR, othersWake: true, ball: "waiting", on: "time", server: "check_in" },
+  // The end of the command brings its agent back, however long it runs (T-1719); a dev server brings nobody back.
+  { name: "quiet for two hours, its agent back when a command ends", quietFor: 2 * HOUR, background: "wakes", ball: "waiting", on: "command", server: "nothing" },
+  { name: "quiet for two hours beside a process that wakes nobody", quietFor: 2 * HOUR, background: "silent", ball: "nobody", on: "nobody", server: "check_in" },
   // What an owner's Stop ended stays ended: no check-in; the page, seeing nothing else, says nobody is on it.
   { name: "its Run stopped in the middle of a turn", quietFor: null, ball: "nobody", on: "nobody", server: "nothing" },
   { name: "its agent at work on it", quietFor: null, atWork: true, ball: "working", on: "working", server: "nothing" },

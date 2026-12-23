@@ -33,7 +33,7 @@ import { boardDependencies } from "../tasks/boardDependencies.ts";
 import { boardBackground } from "../tasks/boardBackground.ts";
 import { boardHome } from "../tasks/newTask.ts";
 import { outcomeOptionLabel, outcomeOptions } from "../tasks/outcome.ts";
-import { ALERT, ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, ReturningBackLink, Icon, PAGE_TITLE, PRIMARY_BUTTON, QUIET_BUTTON, QUIET_SELECT } from "./bits.tsx";
 import { reportFailure, Select, type SelectOption } from "./kit.tsx";
 import {
   messageOf,
@@ -44,6 +44,7 @@ import {
   useNow,
   useSession,
   useOutcomeTasks,
+  useTask,
   useTasks,
   useTasksUndeployed,
 } from "./session.ts";
@@ -67,12 +68,12 @@ import { usePageIntent } from "./pageIntents.ts";
 import { isArchived } from "../agents/archived.ts";
 import "./boardDesktop.css";
 import "./boardViews.css";
-import { boardDecisions, decisionCursor, type DecisionCursor } from "../tasks/boardDecisions.ts";
+import { besideCursor, boardDecisions, decisionCursor, type DecisionCursor } from "../tasks/boardDecisions.ts";
+import { newestCopy, pickedTask, pickInView, withPicked, type PickedDecision } from "../tasks/pickedDecision.ts";
 import { boardOverview } from "../tasks/boardOverview.ts";
 import { boardReview } from "../tasks/boardReview.ts";
 
-const BOARD_FILTER =
-  "max-w-full rounded-md px-1.5 py-1 text-xs font-medium text-ink-600 max-[375px]:gap-1 max-[375px]:px-1 hover:bg-ink-100 max-sm:border-ink-200 max-sm:bg-ink-50 max-sm:flex-1 sm:border-transparent sm:pl-0 sm:pr-3 dark:text-ink-300 dark:hover:bg-ink-800 dark:max-sm:border-ink-700 dark:max-sm:bg-ink-900";
+const BOARD_FILTER = `${QUIET_SELECT} max-sm:flex-1`;
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
@@ -94,7 +95,7 @@ export function Board({
   readonly decisions?: boolean | undefined;
   readonly home?: `#${string}` | undefined;
 }) {
-  const { api, me, boardView } = useSession();
+  const { api, me, boardView, ownReplies } = useSession();
   const queries = useQueryClient();
   const subscribeView = useCallback((notify: () => void) => boardView.subscribe(notify), [boardView]);
   const getViewSnapshot = useCallback(() => boardView.get(), [boardView]);
@@ -171,7 +172,7 @@ export function Board({
     const titles = new Map((docTitles ?? []).map((doc) => [doc.ref, doc.title]));
     const options = outcomeOptions(allOpenTasks, me.handle);
     const list: SelectOption<string>[] = [
-      { value: "all", label: "All work", icon: <Icon name="docs" className="size-3.5 max-[400px]:hidden" /> },
+      { value: "all", label: "All work", triggerLabel: "Work", icon: <Icon name="docs" className="size-3.5 max-[400px]:hidden" /> },
       // One row per piece of work, where the ball is (D-166 ③).
       ...(options.length > 0 || byWork ? [{ value: BY_WORK, label: "By work", icon: <Icon name="toc" className="size-3.5 max-[400px]:hidden" /> }] : []),
       ...options.map((option) => ({ value: option.doc, label: outcomeOptionLabel(option, titles.get(option.doc)) })),
@@ -218,7 +219,7 @@ export function Board({
   const assigneeOptions = useMemo<readonly SelectOption<AssigneeFilterValue>[]>(() => {
     const seen = new Set<string>([me.handle]);
     const list: SelectOption<AssigneeFilterValue>[] = [
-      { value: "all", label: "All assignees", icon: <Icon name="person" className="size-3.5 max-[400px]:hidden" /> },
+      { value: "all", label: "All assignees", triggerLabel: "Assignee", icon: <Icon name="person" className="size-3.5 max-[400px]:hidden" /> },
       { value: `@${me.handle}`, label: `@${me.handle} (me)` },
       { value: "none", label: "Nobody's" },
     ];
@@ -242,7 +243,7 @@ export function Board({
 
   const homeOptions = useMemo<readonly SelectOption<HomeFilterValue>[]>(() => {
     const seen = new Set<string>();
-    const list: SelectOption<HomeFilterValue>[] = [{ value: "all", label: "All Homes", icon: <Icon name="hash" className="size-3.5 max-[400px]:hidden" /> }];
+    const list: SelectOption<HomeFilterValue>[] = [{ value: "all", label: "All Homes", triggerLabel: "Home", icon: <Icon name="hash" className="size-3.5 max-[400px]:hidden" /> }];
     for (const channel of channels) {
       if (channel.target.startsWith("#") && !seen.has(channel.target)) {
         seen.add(channel.target);
@@ -260,6 +261,25 @@ export function Board({
     return list;
   }, [channels, allOpenTasks, closed.data?.tasks, undeployedTasks]);
 
+  // Where the reader is in Decisions, and the request they chose by name, if they did.
+  const [last, setLast] = useState<DecisionCursor>();
+  const [pick, setPick] = useState<PickedDecision>();
+  const reply = useSyncExternalStore(ownReplies.subscribe, () => ownReplies.get(last?.request));
+  const picked = onlyMine && reply !== "sent" ? pick : undefined;
+  const chosen = pickedTask(picked);
+  // Its own record says whether it still waits: the waiting list may be older than the line they chose.
+  const ownRecord = useTask(chosen?.ref ?? "", chosen !== undefined);
+  const chosenNow = chosen && newestCopy(chosen, [
+    { data: ownRecord.data && { tasks: [ownRecord.data.task] }, dataUpdatedAt: ownRecord.dataUpdatedAt }, waiting, open,
+  ]);
+  const chosenPlace = picked?.place ?? 0;
+  const [seen, setSeen] = useState({ onlyMine, assignee, homeFilter, home });
+  const refiltered = seen.assignee !== assignee || seen.homeFilter !== homeFilter || seen.home !== home;
+  if (refiltered || seen.onlyMine !== onlyMine) {
+    setSeen({ onlyMine, assignee, homeFilter, home });
+    if (!onlyMine || (refiltered && !pickInView(chosenNow, { assignee, home: homeFilter }, home !== undefined))) setPick(undefined);
+  } else if (onlyMine && pick !== picked) setPick(undefined);
+
   const columns = useMemo(() => {
     if (open.data === undefined || closed.data === undefined || awaitingUndeployed) return undefined;
     if (outcome !== undefined) {
@@ -275,14 +295,15 @@ export function Board({
     const requests = onlyMine && waiting.data === undefined
       ? allOpenTasks.filter((task) => waitsOnMe(task, sources.me))
       : waitingOnMe;
-    const sourceOpen = (onlyNotInBuild ? [] : onlyMine ? requests : allOpenTasks).filter((task) =>
+    const filteredOpen = (onlyNotInBuild ? [] : onlyMine ? requests : allOpenTasks).filter((task) =>
       matchesBoardFilters(task, filters),
     );
+    const sourceOpen = chosenNow ? withPicked(filteredOpen, chosenNow, chosenPlace, sources.me) : filteredOpen;
     const sourceClosed = (onlyMine ? [] : onlyNotInBuild ? undeployedTasks : closed.data.tasks).filter((task) =>
       matchesBoardFilters(task, filters),
     );
     return arrangeBoard({ ...sources, open: sourceOpen, closed: sourceClosed, now: minute });
-  }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waiting.data, waitingOnMe, undeployedTasks, assignee, homeFilter, outcome, scopedTasks]);
+  }, [minute, open.data, sources, allOpenTasks, closed.data, awaitingUndeployed, onlyMine, onlyNotInBuild, waiting.data, waitingOnMe, undeployedTasks, assignee, homeFilter, outcome, scopedTasks, chosenNow, chosenPlace]);
 
   // Grouping the overview changes only how it arranges work, not its filters or tabs.
   const tabbed = outcome === undefined && effectiveFocus === "all";
@@ -313,11 +334,21 @@ export function Board({
     return { desk: arranged, ballFor, pulledOut, folded, work, overview, review };
   }, [columns, now, runs, displayTimeZone, out, wide, tabbed, byWork, onlyMine, onlyNotInBuild, onlyReview, closedTruncated, me.handle, waitingRequests, outcome, inbox, home]);
   const items = useMemo(() => desk ? boardDecisions(desk.desk) : [], [desk]);
-  const [last, setLast] = useState<DecisionCursor>();
-  const cursor = decisionCursor(items, last);
+  // What they chose no longer waits. Say so in its place until they go on, rather than open another request there.
+  const left = picked && desk && !items.some(({ id }) => id === picked.decision.id) ? picked.decision : undefined;
+  const cursor = left ? last : decisionCursor(items, last);
   if (onlyMine && desk && cursor !== last) setLast(cursor);
-  const select = (id: string) => {
+  const step = useCallback((id: string) => {
+    setPick(undefined);
     setLast(decisionCursor(items, cursor, id));
+  }, [items, cursor]);
+  const select = (id: string) => {
+    const decision = items.find((item) => item.id === id);
+    step(id);
+    if (decision) {
+      ownReplies.forgetSent(decision.request);
+      setPick({ decision, place: "card" in decision ? (desk?.desk.requests.indexOf(decision.card) ?? 0) : 0 });
+    }
     if (!onlyMine) changeFocus("waiting_on_me");
   };
   const background = useMemo(() => {
@@ -449,11 +480,11 @@ export function Board({
 
       if (onlyMine && cursor !== undefined) {
         if (hasRightPane || event.shiftKey || (isArrowKey && target instanceof Element && target.closest("button, [role=radiogroup]"))) return;
-        const offset = direction === "up" || direction === "left" ? -1 : 1;
-        const entry = items[cursor.index + offset];
+        const beside = besideCursor(items, cursor, left !== undefined);
+        const entry = direction === "up" || direction === "left" ? beside.previous : beside.next;
         if (entry !== undefined) {
           event.preventDefault();
-          setLast(decisionCursor(items, cursor, entry.id));
+          step(entry.id);
         }
         return;
       }
@@ -484,7 +515,7 @@ export function Board({
 
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [displayedColumns, focusCard, openTaskRef, hasRightPane, openCardFromClick, onlyMine, cursor, items]);
+  }, [displayedColumns, focusCard, openTaskRef, hasRightPane, openCardFromClick, onlyMine, cursor, items, left, step]);
 
   // Leaving the channel keeps the rest of what the Board shows: an open Task, By work or one Doc's work.
   const allChannelsHref = hashForBoard(openTaskRef, byWork ? BY_WORK : outcome, undefined, decisions);
@@ -524,8 +555,8 @@ export function Board({
   return (
     <div className="relative flex min-h-0 flex-1 overflow-hidden">
       <div ref={primaryPaneRef} className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
-        <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-white dark:bg-ink-900">
-          <header className="shrink-0 bg-white dark:bg-ink-950">
+        <div className="@container flex min-h-0 min-w-0 flex-1 flex-col bg-paper dark:bg-ink-900">
+          <header className="shrink-0 bg-paper dark:bg-ink-950">
             <div className="flex min-h-11 flex-wrap items-center gap-x-2 px-3 max-[360px]:gap-x-1 max-[360px]:px-2 sm:min-h-13 sm:py-1 @min-[40rem]:px-5">
               <ReturningBackLink {...(onlyMine ? { href: overviewHref, label: "Back to Overview" } : {})}><Icon name="back" className="size-4.5" /></ReturningBackLink>
               {home === undefined ? <h1 className={`${PAGE_TITLE} ${phone ? "flex-1" : "mr-2 shrink-0"}`}>Board</h1> : <ChannelViewHeading channel={home} current="board" allHref={allChannelsHref} />}
@@ -548,59 +579,60 @@ export function Board({
               />
             </div>
             {home !== undefined && <ChannelViewPhoneLine channel={home} current="board" allHref={allChannelsHref} inHeader />}
-            <div id="board-filters" className={`${showFilters ? "flex" : "hidden"} flex-wrap items-center gap-1.5 px-3 max-[360px]:px-2 max-sm:pb-2 sm:border-t sm:border-ink-100 sm:py-1 dark:sm:border-ink-800 @min-[40rem]:px-5`}>
-              <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-1 sm:max-w-full">
-                {outcomeChoices.length > 1 && (
-                  <Select
-                    label="Show one Doc's work"
-                    compactLabel={outcome ?? (byWork ? "By work" : "Work")}
-                    value={outcome ?? (byWork ? BY_WORK : "all")}
-                    options={outcomeChoices}
-                    onChange={chooseOutcome}
-                    indicator="chevronDown"
-                    className={BOARD_FILTER}
-                  />
-                )}
-                {outcome === undefined && (
-                  <>
+            <div id="board-filters" className={`${showFilters ? "" : "hidden"} px-3 max-sm:pb-2 sm:border-y sm:border-ink-100 sm:py-1 dark:sm:border-ink-800 @min-[40rem]:px-5`}>
+              <div className="mx-auto flex max-w-[82rem] flex-wrap items-center gap-1.5">
+                <div className="flex min-w-0 items-center gap-1.5 max-sm:flex-1 sm:max-w-full">
+                  {outcomeChoices.length > 1 && (
                     <Select
-                      label="Filter Tasks by assignee"
-                      compactLabel={assignee === "all" ? "Assignee" : assignee === "none" ? "Nobody" : assignee}
-                      value={assignee}
-                      options={assigneeOptions}
-                      onChange={(next) => boardView.update({ assignee: next })}
+                      label="Show one Doc's work"
+                      compactLabel={outcome}
+                      value={outcome ?? (byWork ? BY_WORK : "all")}
+                      options={outcomeChoices}
+                      onChange={chooseOutcome}
                       indicator="chevronDown"
                       className={BOARD_FILTER}
                     />
-                    {home === undefined && (
+                  )}
+                  {outcome === undefined && (
+                    <>
                       <Select
-                        label="Filter Tasks by Home channel"
-                        compactLabel={homeChoice === "all" ? "Home" : undefined}
-                        value={homeChoice}
-                        options={homeOptions}
-                        onChange={(next) => boardView.update({ home: next })}
+                        label="Filter Tasks by assignee"
+                        compactLabel={assignee === "all" ? undefined : assignee === "none" ? "Nobody" : assignee}
+                        value={assignee}
+                        options={assigneeOptions}
+                        onChange={(next) => boardView.update({ assignee: next })}
                         indicator="chevronDown"
                         className={BOARD_FILTER}
                       />
-                    )}
-                  </>
-                )}
-                {hasDropdownFilters && (
-                  <button
-                    type="button"
-                    className={`${QUIET_BUTTON} shrink-0 text-xs`}
-                    onClick={() => {
-                      setRevealFilters(false);
-                      boardView.update({ assignee: "all", home: "all" });
-                      // Reset disappears with the filter row. Return focus to the button that opens it.
-                      if (phone) requestAnimationFrame(() => primaryPaneRef.current?.querySelector<HTMLButtonElement>('[aria-controls="board-filters"]')?.focus());
-                    }}
-                  >
-                    Reset
-                  </button>
-                )}
+                      {home === undefined && (
+                        <Select
+                          label="Filter Tasks by Home channel"
+                          value={homeChoice}
+                          options={homeOptions}
+                          onChange={(next) => boardView.update({ home: next })}
+                          indicator="chevronDown"
+                          className={BOARD_FILTER}
+                        />
+                      )}
+                    </>
+                  )}
+                  {hasDropdownFilters && (
+                    <button
+                      type="button"
+                      className={`${QUIET_BUTTON} shrink-0`}
+                      onClick={() => {
+                        setRevealFilters(false);
+                        boardView.update({ assignee: "all", home: "all" });
+                        // Reset disappears with the filter row. Return focus to the button that opens it.
+                        if (phone) requestAnimationFrame(() => primaryPaneRef.current?.querySelector<HTMLButtonElement>('[aria-controls="board-filters"]')?.focus());
+                      }}
+                    >
+                      Reset
+                    </button>
+                  )}
+                </div>
+                {strip}
               </div>
-              {strip}
             </div>
             {outcome !== undefined && (
               <div data-board-outcome={outcome} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 px-3 pb-2 text-xs text-ink-600 sm:px-4 dark:text-ink-300">
@@ -620,7 +652,7 @@ export function Board({
                 oldest={figures && waitingFigure(waitingOnMe, waitingRequests, now)}
                 overview={desk.overview}
                 review={desk.review}
-                decisions={{ items, cursor, select }}
+                decisions={{ items, cursor, left: left && { decision: left, sending: reply === "sending" }, select, step }}
                 background={background}
                 phone={phone}
                 requestNote={requestNote}

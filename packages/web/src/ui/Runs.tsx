@@ -21,18 +21,22 @@ import {
 import { askEntry } from "../runs/sideQuestion.ts";
 import {
   ALERT,
-  ReturningBackLink,
   CHIP,
   formatTime,
   HEADER,
   Icon,
+  INSET,
   LINK,
+  LIST_PANEL,
+  NOTICE,
+  PAGE_TITLE,
   PRESSED_BUTTON,
   QUIET_BUTTON,
+  ReturningBackLink,
   RuntimeIcon,
+  SECTION_TITLE,
   TONE,
   Working,
-  PAGE_TITLE,
 } from "./bits.tsx";
 import { StopButton } from "./StopButton.tsx";
 import { PanelRunsSection } from "./PanelRuns.tsx";
@@ -51,7 +55,7 @@ import {
 import { Transcript } from "./RunTranscript.tsx";
 import { Who } from "./Who.tsx";
 
-const LIST = "mt-2 space-y-3 *:rounded-2xl *:bg-ink-50 dark:*:bg-ink-800";
+const LIST = `mt-2 ${LIST_PANEL}`;
 
 const OPEN_BLOCKING_LAYER_SELECTOR =
   '[role="dialog"][aria-modal="true"]:not([data-closed]), [role="menu"]:not([data-closed]), [role="listbox"][data-open]';
@@ -322,7 +326,7 @@ function SectionHeading({
 }) {
   return (
     <div className="flex items-center gap-2">
-      <h2 className="text-[15px] font-semibold">{title}</h2>
+      <h2 className={SECTION_TITLE}>{title}</h2>
       <span className={`${CHIP} font-mono tabular-nums ${TONE[tone]}`}>{count}</span>
     </div>
   );
@@ -334,7 +338,7 @@ export function LimitNotice({ limit, className = "" }: { readonly limit: Credent
     <p
       role="status"
       title={limit.reason}
-      className={`flex items-start gap-2 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-400/20 ${className}`}
+      className={`${NOTICE} flex items-start gap-2 px-3 py-2 text-sm break-words ${className}`}
     >
       <RuntimeIcon runtime={limit.runtime} className="mt-0.5 size-4" />
       <span className="min-w-0 flex-1">{limitNote(limit, (iso) => formatTime(iso))}</span>
@@ -353,7 +357,7 @@ function CompactLimitBanner({
   return (
     <div
       role="status"
-      className="rounded-xl border border-amber-300/65 bg-amber-50/50 px-3 py-2.5 text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/20 dark:text-amber-100"
+      className={`${NOTICE} px-3 py-2.5`}
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
         <p className="flex min-w-0 flex-1 items-center gap-2 text-xs font-medium break-words sm:text-[13px]">
@@ -381,10 +385,10 @@ function CompactLimitBanner({
       </div>
 
       {detailsOpen && (
-        <div className="mt-2 space-y-1.5 border-t border-amber-300/60 pt-2 text-xs text-amber-900 dark:border-amber-500/30 dark:text-amber-200">
+        <div className="mt-2 space-y-1.5 border-t border-amber-800 pt-2 text-xs dark:border-amber-300">
           <p className="break-words">{item.fullNote}</p>
           {item.rawReason !== null && (
-            <p className="rounded bg-white/80 px-2 py-1 font-mono text-[11px] break-words text-ink-700 ring-1 ring-amber-600/15 ring-inset dark:bg-ink-950/60 dark:text-ink-300 dark:ring-amber-400/20">
+            <p className={`${INSET} px-2 py-1 font-mono text-[11px] break-words text-ink-700 dark:text-ink-300`}>
               {item.rawReason}
             </p>
           )}
@@ -427,7 +431,7 @@ function FoldedIdleSection({
             open ? "" : "-rotate-90"
           }`}
         />
-        <h2 className="text-[15px] font-semibold">Idle</h2>
+        <h2 className={SECTION_TITLE}>Idle</h2>
         <span className={`${CHIP} font-mono tabular-nums ${TONE.neutral}`}>{items.length}</span>
       </button>
 
@@ -465,7 +469,7 @@ function FoldedBackgroundSection({ processes }: { readonly processes: readonly B
             open ? "" : "-rotate-90"
           }`}
         />
-        <h2 className="text-[15px] font-semibold">Background processes</h2>
+        <h2 className={SECTION_TITLE}>Background processes</h2>
         <span className={`${CHIP} font-mono tabular-nums ${TONE.neutral}`}>{processes.length}</span>
       </button>
 
@@ -570,7 +574,7 @@ function RunRow({
           onSetPanel("details", !detailsOpen);
         }
       }}
-      className={`px-3.5 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset ${rowAccent}`}
+      className={`px-3.5 py-2.5 outline-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset ${rowAccent}`}
     >
       <div className="flex flex-col gap-1.5 sm:flex-row sm:items-start sm:justify-between sm:gap-3">
         <div className="min-w-0 flex-1">
@@ -646,7 +650,7 @@ function RunRow({
       </div>
 
       {detailsOpen && (
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-lg bg-ink-50/85 px-2.5 py-2 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900/50 dark:ring-ink-800">
+        <div className={`${INSET} mt-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-2.5 py-2`}>
           {item.canManage ? (
             <StopButton
               label="Stop"

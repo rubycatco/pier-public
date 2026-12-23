@@ -117,7 +117,7 @@ export function NextUnreadThread({ parent, step }: { readonly parent: string | u
       <p
         role="status"
         data-unread-threads-done
-        className="flex min-w-0 items-center gap-2 border-t border-ink-200 px-4 py-1.5 text-xs text-ink-600 dark:border-ink-800 dark:text-ink-300"
+        className="flex min-w-0 items-center gap-2 border-t border-hairline px-4 py-1.5 text-xs text-ink-600 dark:text-ink-300"
       >
         <Icon name="check" className="size-3.5 text-emerald-600 dark:text-emerald-400" />
         <span className="truncate">{parent === undefined ? "No more unread threads" : `No more unread threads in ${parent}`}</span>
@@ -146,7 +146,7 @@ export function NextUnreadThread({ parent, step }: { readonly parent: string | u
           navigateHash(href, "replace", history.state);
         }
       }}
-      className="flex min-w-0 items-center gap-2 border-t border-ink-200 px-4 py-1.5 text-xs text-ink-600 no-underline transition-colors hover:bg-ink-100/70 dark:border-ink-800 dark:text-ink-300 dark:hover:bg-ink-800/60"
+      className="flex min-w-0 items-center gap-2 border-t border-hairline px-4 py-1.5 text-xs text-ink-600 no-underline transition-colors hover:bg-ink-100/70 dark:text-ink-300 dark:hover:bg-ink-800/60"
     >
       <span className="shrink-0 font-medium text-ink-800 dark:text-ink-100">Next unread</span>
       {parent === undefined ? (

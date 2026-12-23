@@ -7,13 +7,13 @@ import type { BallOn, BallState } from "@pier/shared/protocol";
 
 import type { TaskCard } from "./board.ts";
 import { WAKE_WAIT_LABEL } from "../runs/activity.ts";
-import { backAt, elapsed, returnLabel, waitAge } from "./liveLabels.ts";
+import { backAt, commandLabel, elapsed, returnLabel, waitAge } from "./liveLabels.ts";
 import { splitWaitingPrompt } from "./waitingPrompt.ts";
 
 export type BallKind = BallOn;
 
 /** The overview and the work lists use the same labels for a Task's live state. */
-export const LIVE_STATE: Partial<Record<BallKind, string>> = { working: "working", queue: "queued", time: "scheduled", check_in: "scheduled", nobody: "nobody" };
+export const LIVE_STATE: Partial<Record<BallKind, string>> = { working: "working", queue: "queued", command: "scheduled", time: "scheduled", check_in: "scheduled", nobody: "nobody" };
 
 export interface Ball {
   /** Whose move, in one of five words. */
@@ -24,7 +24,7 @@ export interface Ball {
   readonly next: string;
   /** Who takes it: a handle, `you`, or null when nobody does. */
   readonly who: string | null;
-  /** What it waits on, in a few words: `you`, `@bighead`, `outside Pier`, `PR #531`, `back 15:25`, `nobody`. */
+  /** What it waits on, in a few words: `you`, `@bighead`, `outside Pier`, `PR #531`, `command check`, `back 15:25`, `nobody`. */
   readonly waitingOn: string;
   /** How long it has waited like this, when known: `3h`. */
   readonly age?: string | undefined;
@@ -104,6 +104,10 @@ function told(card: TaskCard, { now, activity, zone }: BallOptions): Told {
     }
     case "task":
       return { next: "Start once they are done", who: task.assignee, waitingOn: card.heldUpBy.join(", ") };
+    case "command": {
+      const [command] = card.awaitedCommands;
+      return { next: "Carry on when it ends", who: command?.agent_handle ?? task.assignee, waitingOn: commandLabel(card.awaitedCommands), age: elapsed(command?.started_at, now) };
+    }
     case "time": {
       const wake = card.scheduledWakes[0];
       if (wake === undefined) return { next: "Check in", who: task.assignee, waitingOn: "a return" };
@@ -132,4 +136,4 @@ function told(card: TaskCard, { now, activity, zone }: BallOptions): Told {
 }
 
 /** Whose move first: the viewer's, then what nobody holds, then what others owe, then what moves on its own. */
-export const BALL_ORDER: readonly BallKind[] = ["you", "nobody", "owner", "unseen", "person", "agent", "queue", "working", "outside", "pr", "task", "start", "backlog", "check_in", "time", "closed"];
+export const BALL_ORDER: readonly BallKind[] = ["you", "nobody", "owner", "unseen", "person", "agent", "queue", "working", "outside", "pr", "task", "start", "backlog", "check_in", "command", "time", "closed"];

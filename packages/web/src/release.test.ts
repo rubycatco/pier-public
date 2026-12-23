@@ -3,13 +3,14 @@ import { describe, expect, it } from "vitest";
 import {
   compactVersion,
   createReleaseTracker,
-  sameCommit,
+  sameBuild,
   formatBuildSummary,
   formatBuiltTimestamp,
   formatReleaseTip,
   formatVersionLabel,
   groupChangelogEntries,
   hasReleaseBuild,
+  publicReleaseNotes,
   releaseFingerprint,
   shortCommit,
 } from "./release.ts";
@@ -67,6 +68,20 @@ describe("release formatting", () => {
   });
 });
 
+describe("publicReleaseNotes", () => {
+  it("links a server built from the published source to its notes, and no other", () => {
+    expect(publicReleaseNotes({ version: "v0.31.0" })).toMatchObject({
+      version: "v0.31.0",
+      notes: "https://github.com/rubycatco/pier-public/releases/tag/v0.31.0",
+    });
+    // A deployed build has a changelog of its own, also when its commit carries a tag.
+    expect(publicReleaseNotes({ version: "v0.31.0", commit: SHA_A })).toBeUndefined();
+    expect(publicReleaseNotes({ version: `0.0.0-${SHA_A}` })).toBeUndefined();
+    expect(publicReleaseNotes({})).toBeUndefined();
+    expect(publicReleaseNotes(undefined)).toBeUndefined();
+  });
+});
+
 describe("createReleaseTracker", () => {
   it("flags a stale page when the server moves to a new commit, rebuild, or rollback", () => {
     const tracker = createReleaseTracker();
@@ -105,8 +120,21 @@ describe("createReleaseTracker", () => {
     // A server without a commit falls back to comparing with the first answer.
     const noServerCommit = createReleaseTracker(SHA_A);
     expect(noServerCommit.observe({ version: "v0.1.0" })).toMatchObject({ stale: false });
-    expect(sameCommit(SHA_A, SHA_A.slice(0, 7).toUpperCase())).toBe(true);
-    expect(sameCommit(SHA_A, SHA_B)).toBe(false);
+    expect(sameBuild(SHA_A, SHA_A.slice(0, 7).toUpperCase())).toBe(true);
+    expect(sameBuild(SHA_A, SHA_B)).toBe(false);
+  });
+
+  it("flags a page of another published version, whose source names no commit (T-1733)", () => {
+    const cached = createReleaseTracker("v0.31.0");
+    expect(cached.observe({ version: "v0.31.1" })).toMatchObject({ stale: true });
+
+    const fresh = createReleaseTracker("v0.31.1");
+    expect(fresh.observe({ version: "v0.31.1" })).toMatchObject({ stale: false });
+    expect(fresh.observe({ version: "v0.31.10" })).toMatchObject({ stale: true });
+    // The same server, now deployed with a manifest of its own.
+    expect(fresh.observe({ version: `0.0.0-${SHA_A}`, commit: SHA_A })).toMatchObject({ stale: true });
+    // One that names no version cannot be compared with the page, only with what it said first.
+    expect(createReleaseTracker("v0.31.0").observe({})).toMatchObject({ stale: false });
   });
 
   it("does not nag when an unversioned local source server restarts without a release manifest", () => {

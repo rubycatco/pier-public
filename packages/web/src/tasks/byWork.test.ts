@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { RunDto, TaskDto, TaskStatus, WakeDto } from "@pier/shared/protocol";
+import type { ConversationBackgroundDto, RunDto, TaskDto, TaskStatus, WakeDto } from "@pier/shared/protocol";
 
 import { arrangeBoard } from "./board.ts";
 import { allCards, byWork, doneLabel, workStatus } from "./byWork.ts";
@@ -63,10 +63,17 @@ const wakeIn = (room: string, dueInMs: number, every: string | null = null): Wak
   every,
 });
 
-const view = (open: TaskDto[], runs: RunDto[] = [], wakes: WakeDto[] = []) =>
-  byWork(allCards(arrangeBoard({ open, closed: [], inbox: [], runs, queued: [], wakes, me: "ada", now: NOW })), { now: NOW, zone: "UTC" });
+const view = (open: TaskDto[], runs: RunDto[] = [], wakes: WakeDto[] = [], background: ConversationBackgroundDto[] = []) =>
+  byWork(allCards(arrangeBoard({ open, closed: [], inbox: [], runs, queued: [], wakes, background, me: "ada", now: NOW })), { now: NOW, zone: "UTC" });
 
 describe("the By work view (D-166 ③)", () => {
+  it("names the command a Task waits for, since it started (T-1719)", () => {
+    const { rows } = view([task(1, "in_progress", of("D-10"))], [], [], [{
+      id: "check.1", name: "check", agent_handle: "keel", runner_name: "mini", conversation_id: "room-1", started_at: ago(H), end: null, online: true, awaited: true,
+    }]);
+    expect(rows).toMatchObject([{ ball: "waiting", moves: ["T-1 waits for command check"], waitingSince: NOW - H }]);
+  });
+
   it("says where the ball is for each piece of work, those nobody is on first, then the longest wait", () => {
     const { rows } = view(
       [

@@ -135,7 +135,7 @@ function OfflineGroup({ machine }: { readonly machine: OfflineMachine }) {
           </span>
         </button>
       </div>
-      <ul id={id} hidden={!open} className="divide-y divide-ink-200/75 dark:divide-ink-800">
+      <ul id={id} hidden={!open} className="divide-y divide-hairline">
         {open && machine.items.map((item) => <QueuedRow key={item.key} item={item} grouped />)}
       </ul>
     </li>

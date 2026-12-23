@@ -590,6 +590,8 @@ export const runs = pgTable(
     index("idx_runs_started_at").on(table.startedAt),
     // Finds the last Run of an agent in a conversation, to resume its session.
     index("idx_runs_agent_conv_recent").on(table.agentId, table.targetConversationId, table.endedAt.desc()),
+    // Finds what a Task's Runs did, such as the Docs they changed (docs/docChanges.ts).
+    index("idx_runs_task").on(table.taskId).where(sql`${table.taskId} IS NOT NULL`),
     // Finds the turns still to be done again.
     index("idx_runs_retry").on(table.agentId).where(sql`${table.retryThrough} IS NOT NULL`),
   ],
@@ -1071,7 +1073,7 @@ export const docs = pgTable(
   ],
 );
 
-/** Every version of a Doc, never changed once written. */
+/** Every version of a Doc: its text and blame never change once written. What it was made for is docs/docChanges.ts's (T-1722). */
 export const docVersions = pgTable(
   "doc_versions",
   {
@@ -1089,9 +1091,20 @@ export const docVersions = pgTable(
     summary: text("summary"),
     /** `conv_seq` of the event in the Doc's conversation that records this version. */
     eventSeq: bigint("event_seq", { mode: "number" }).notNull(),
+    /** The agent's Run that wrote it. Null for a person's, for one from before it was kept, and once its reply's thread is deleted. */
+    runId: uuid("run_id").references(() => runs.id, { onDelete: "set null" }),
+    /** What the Run next said in its conversation, which shows the change under it. */
+    replyId: uuid("reply_id").references((): AnyPgColumn => messages.id, { onDelete: "set null" }),
+    /** On the last version of a stretch under one reply: its lines, kept only to spare reading both texts. */
+    linesAdded: integer("lines_added"),
+    linesRemoved: integer("lines_removed"),
     createdAt: createdAt(),
   },
-  (table) => [primaryKey({ columns: [table.docId, table.version] })],
+  (table) => [
+    primaryKey({ columns: [table.docId, table.version] }),
+    index("idx_doc_versions_run").on(table.runId).where(sql`${table.runId} IS NOT NULL`),
+    index("idx_doc_versions_reply").on(table.replyId).where(sql`${table.replyId} IS NOT NULL`),
+  ],
 );
 
 /** Where a comment points, as written when it was made (docs/DESIGN.md §4.3). */

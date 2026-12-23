@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 
 import type { DocTocItem } from "../docs/toc.ts";
-import { Icon, GROUP_LABEL } from "./bits.tsx";
+import { Icon, GROUP_LABEL, segmentClass } from "./bits.tsx";
 
 const TOC_INDENT_CLASS: Readonly<Record<0 | 1 | 2, string>> = {
   0: "pl-2.5",
@@ -33,7 +33,7 @@ export function DocTopToc({
   return (
     <nav
       aria-label="Table of contents"
-      className="doc-toc-top sticky top-0 z-20 shrink-0 border-b border-ink-200 bg-ink-50 dark:border-ink-800 dark:bg-ink-900"
+      className="doc-toc-top sticky top-0 z-20 shrink-0 border-b border-hairline bg-ink-50 dark:bg-ink-900"
     >
       <div className="flex items-center">
         <button
@@ -62,7 +62,7 @@ export function DocTopToc({
         {/* Wider screens list the sections themselves, one click from each; the button above keeps the full outline. */}
         <ol
           aria-label="Sections"
-          className="flex h-8 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto border-l border-ink-200 pr-2 pl-2 [scrollbar-width:none] max-md:hidden dark:border-ink-800"
+          className="flex h-8 min-w-0 flex-1 items-center gap-0.5 overflow-x-auto border-l border-hairline pr-2 pl-2 text-xs [scrollbar-width:none] max-md:hidden"
         >
           {sections.map((item, index) => {
             const active = activeTop?.slug === item.slug;
@@ -73,11 +73,7 @@ export function DocTopToc({
                   aria-current={active ? "location" : undefined}
                   onClick={() => onSelect(item.slug)}
                   title={item.text}
-                  className={`flex h-6 max-w-[16rem] items-center gap-1.5 rounded-md px-2 text-xs transition-colors ${
-                    active
-                      ? "bg-white font-semibold text-ink-950 shadow-xs ring-1 ring-ink-200 dark:bg-ink-800 dark:text-white dark:ring-ink-700"
-                      : "text-ink-600 hover:bg-ink-100/80 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white"
-                  }`}
+                  className={`${segmentClass(active)} max-w-[16rem]`}
                 >
                   {/* Drawn by CSS, so the button's text is the section's name alone. */}
                   <span aria-hidden="true" data-n={index + 1} className="font-mono text-[10.5px] text-ink-400 tabular-nums before:content-[attr(data-n)] dark:text-ink-500" />
@@ -90,7 +86,7 @@ export function DocTopToc({
         {comments}
       </div>
       {open && (
-        <ol className="max-h-[min(55vh,20rem)] space-y-0.5 overflow-y-auto border-t border-ink-200/80 bg-white px-2 py-2 shadow-sm dark:border-ink-800 dark:bg-ink-950">
+        <ol className="max-h-[min(55vh,20rem)] space-y-0.5 overflow-y-auto border-t border-hairline bg-paper px-2 py-2 shadow-sm dark:bg-ink-950">
           {toc.map((item) => {
             const active = activeItem?.slug === item.slug;
             return (
@@ -133,7 +129,7 @@ export function DocSideToc({
       aria-label="Table of contents"
       className="doc-toc-side order-last mr-6 w-[clamp(14rem,23cqw,18.25rem)] shrink-0 flex-col overflow-y-auto py-5"
     >
-      <p className={`mb-1.5 flex items-center justify-between border-b border-ink-200 px-2.5 pb-2.5 dark:border-ink-800 ${GROUP_LABEL}`}>
+      <p className={`mb-1.5 flex items-center justify-between border-b border-hairline px-2.5 pb-2.5 ${GROUP_LABEL}`}>
         Contents
         <span className="text-xs font-normal text-ink-500 tabular-nums dark:text-ink-400">{toc.length} sections</span>
       </p>

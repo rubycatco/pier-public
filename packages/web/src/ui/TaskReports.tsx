@@ -1,9 +1,13 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { InboxEntry, TaskReportDto } from "@pier/shared/protocol";
+import type { InboxEntry, TaskDto, TaskReportDto } from "@pier/shared/protocol";
 
+import { waitsForMe } from "../messages/activity.ts";
 import { keepRead, readThrough, REPORT_SEEN_AFTER_MS, reportLead, reportSentence, type ReadReports } from "../messages/taskReports.ts";
+import { waitsOnMeNow } from "../tasks/board.ts";
+import { YouDot } from "./bits.tsx";
+import { usePaneCovered } from "./PaneContext.ts";
 import { usePageVisible, useSession } from "./session.ts";
 
 /** Of a line, how much must be in view: all of it, but for what rounding to device pixels takes off. */
@@ -15,21 +19,56 @@ const IN_VIEW = 0.95;
  */
 export function TaskReportLines({
   reports,
+  taskFor,
   onSeen,
 }: {
   readonly reports: readonly TaskReportDto[];
+  taskFor(ref: string): TaskDto | undefined;
   readonly onSeen?: ((seq: number) => void) | undefined;
 }) {
-  const box = useRef<HTMLSpanElement>(null);
+  const { me } = useSession();
+  const box = useReportVisibility<HTMLSpanElement>(reports, onSeen);
+  return (
+    <span ref={box} data-task-reports={reports.length} className="flex min-w-0 flex-col gap-0.5">
+      {reports.map((report) => {
+        const request = report.status === "waiting" && taskFor(report.task_ref);
+        const yours = !!request && waitsForMe(request, me.handle);
+        return (
+          <span
+            key={report.seq}
+            data-task-report={report.seq}
+            data-task-report-status={report.status}
+            title={reportSentence(report, yours)}
+            className="line-clamp-2 min-w-0 break-words @line/messages:line-clamp-1"
+          >
+            <strong>{report.task_ref}</strong>{" "}
+            <span className={yours ? "font-semibold text-you" : undefined}>
+              {request && waitsOnMeNow(request, me.handle) && <span className="mr-1 inline-flex align-text-bottom"><YouDot /></span>}
+              {reportLead(report, yours)}{report.text !== "" && `: ${report.text}`}
+            </span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+/** Observe only the visible report rows, never an enclosing thread or a neighboring reply. */
+function useReportVisibility<T extends HTMLElement>(
+  reports: readonly TaskReportDto[], onSeen?: (seq: number) => void,
+) {
+  const box = useRef<T>(null);
   const latest = useRef(onSeen);
   useEffect(() => {
     latest.current = onSeen;
   });
-  const watching = usePageVisible() && onSeen !== undefined;
+  // IntersectionObserver still sees rows underneath a floating pane.
+  const covered = usePaneCovered();
+  const watching = usePageVisible() && !covered && onSeen !== undefined;
   const shown = reports.map((report) => report.seq).join();
   useEffect(() => {
     const lines = box.current;
-    if (!watching || lines === null) return;
+    if (!watching || !shown || lines === null) return;
     const timers = new Map<Element, ReturnType<typeof setTimeout>>();
     const observer = new IntersectionObserver((changes) => {
       for (const { target, intersectionRatio } of changes) {
@@ -39,28 +78,16 @@ export function TaskReportLines({
         timers.set(target, setTimeout(() => latest.current?.(Number((target as HTMLElement).dataset.taskReport)), REPORT_SEEN_AFTER_MS));
       }
     }, { threshold: IN_VIEW });
-    for (const line of lines.children) observer.observe(line);
+    const eligible = new Set(shown.split(","));
+    for (const line of lines.querySelectorAll<HTMLElement>(":scope > [data-task-report]")) {
+      if (eligible.has(line.dataset.taskReport!)) observer.observe(line);
+    }
     return () => {
       observer.disconnect();
       for (const timer of timers.values()) clearTimeout(timer);
     };
   }, [watching, shown]);
-  return (
-    <span ref={box} data-task-reports={reports.length} className="flex min-w-0 flex-col gap-0.5">
-      {reports.map((report) => (
-        <span
-          key={report.seq}
-          data-task-report={report.seq}
-          data-task-report-status={report.status}
-          title={reportSentence(report)}
-          className="line-clamp-2 min-w-0 break-words @line/messages:line-clamp-1"
-        >
-          <strong>{report.task_ref}</strong> {reportLead(report)}
-          {report.text !== "" && `: ${report.text}`}
-        </span>
-      ))}
-    </span>
-  );
+  return box;
 }
 
 /**

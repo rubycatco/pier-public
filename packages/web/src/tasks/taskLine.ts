@@ -138,6 +138,11 @@ function upcoming(card: TaskCard, ball: Ball, { now, zone, repeats }: TaskLineOp
     }
     case "outside":
       return { ...base, status: at || "Waiting outside Pier", note: reason ?? ball.next, since: ball.age ?? "", sinceTitle: ball.age && `Waiting for ${ball.age}` };
+    case "command": {
+      // How long it runs is the age. A return set beside it is told after it: whichever comes first brings the agent back.
+      const note = [at, reason].filter(Boolean).join(" · ") || ball.next;
+      return { ...base, status: `Waiting for ${ball.waitingOn}`, note, since: ball.age ?? "", sinceTitle: ball.age && `Running for ${ball.age}`, timed: false };
+    }
     case "time":
       return { ...base, status: wake?.every && repeats ? repeats(wake) : ball.waitingOn, note: reason ?? ball.next };
     default:
@@ -159,7 +164,7 @@ export function taskLine(card: TaskCard, ball: Ball, options: TaskLineOptions): 
     return { group: "nobody", who: ball.who, status: ball.next, tone: "plain", since, sinceTitle: since && `Its agent stopped ${since} ago` };
   }
   if (ball.state === "working") return { group: "running", ...working(card, ball, runOf?.(card), now) };
-  if (ball.kind === "outside" || ball.kind === "pr" || ball.kind === "time" || ball.kind === "check_in") return { group: "upcoming", ...upcoming(card, ball, options) };
+  if (ball.kind === "outside" || ball.kind === "pr" || ball.kind === "command" || ball.kind === "time" || ball.kind === "check_in") return { group: "upcoming", ...upcoming(card, ball, options) };
   if (task.status === "todo" && (ball.kind === "start" || ball.kind === "owner")) {
     const since = elapsed(task.created_at, now) ?? "";
     return { group: "todo", who: ball.who, status: ball.who === null ? "No owner yet" : "Not started", tone: "plain", since, sinceTitle: since && `Made ${since} ago` };

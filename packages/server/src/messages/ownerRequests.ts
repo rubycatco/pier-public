@@ -7,8 +7,8 @@
  * `request_for`; nobody else can write these keys, so only such a message is a request. The owner's decision is an
  * `event` under it in the same conversation (`request_decision`), mentioning the agent, which wakes it (runs/wake.ts).
  *
- * Nothing is stored about whether it still waits: it waits until a decision names it, or the same agent asks again in
- * the same conversation (`stillWaits`), as a Task's question waits until it is answered or asked again. So:
+ * It waits until a decision names it, or the same agent asks again in the same conversation, as a Task's question waits
+ * until it is answered or asked again: until then the owner owes it an answer, on record with it (obligations/). So:
  * - asking again with the same values and the same why, while it waits, returns it and sends nothing new;
  * - asking again about the same thing (the same new agent) with other values takes its place: it can no longer be
  *   approved, and says so;
@@ -50,6 +50,7 @@ import { follow } from "../conversations/readState.ts";
 import type { DbTx } from "../db/client.ts";
 import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversationMembers, conversations, messages } from "../db/schema.ts";
+import { putDocChangesUnder } from "../docs/docChanges.ts";
 import { ConversationArchivedError, ConversationNotFoundError, ForbiddenError, InvalidRequestError, RequestNotFoundError, TaskConflictError } from "../errors.ts";
 import { enqueueRequestPush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
@@ -122,6 +123,8 @@ const subjectOf = (held: HeldAction): string => (held.kind === "create_agent" ? 
 export interface Asked {
   readonly message: MessageDto;
   readonly replayed: boolean;
+  /** As `sendMessage` has it: the Docs the Run was `editing` are now under the request. */
+  readonly editingChanged?: true;
 }
 
 /**
@@ -167,7 +170,8 @@ export async function askOwner(tx: DbTx, sender: Actor, targetText: string, body
   });
   if (conversation.kind === "thread") await follow(tx, [sender.id, owner], conversation.id);
   await enqueueRequestPush(tx, stored, owner, waiting?.id ?? null);
-  return { message: await requestMessage(tx, stored.id), replayed: false };
+  const said = sender.run !== undefined && run !== undefined && (await putDocChangesUnder(tx, { ...run, id: sender.run.id }, stored));
+  return { message: await requestMessage(tx, stored.id), replayed: false, ...(said ? { editingChanged: true as const } : {}) };
 }
 
 async function requestMessage(tx: DbTx, id: string): Promise<MessageDto> {

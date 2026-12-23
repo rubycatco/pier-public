@@ -70,6 +70,9 @@ function makeMessage(
   };
 }
 
+const releaseEvent = (seq: number) =>
+  makeMessage(seq, "event", `is live at aaaaaa${seq}, with 1 new pull request. From Tasks here: T-3 (PR #${seq}).`, { by_server: true });
+
 const seqs = (items: ReturnType<typeof buildTimelineItems>) => items.map((item) => (item.kind === "activity" ? item.entry.message.conv_seq : item.kind));
 
 describe("buildTimelineItems", () => {
@@ -371,6 +374,33 @@ describe("buildTimelineItems", () => {
       [0, 100, "uuid-1", "uuid-100"],
       [1, 1, "uuid-101", "uuid-101"],
     ]);
+  });
+
+  it("folds consecutive Pier builds in channels and keeps each PR with its build even for the same Task", () => {
+    const options = { channel: true, newFrom: undefined, myHandle: "ada", timeZone: "UTC", tasksByRef: new Map() };
+    const releases = Array.from({ length: 8 }, (_, i) => releaseEvent(i + 1));
+    expect(buildTimelineItems(releases, options)).toMatchObject([{
+      kind: "activity_group", summary: "8 releases", id: releases[0]!.id,
+      entries: releases.map(({ conv_seq }) => ({
+        release: { version: `aaaaaa${conv_seq}`, tasks: [{ ref: "T-3", prs: `PR #${conv_seq}` }] },
+      })),
+    }]);
+    const pair = [releaseEvent(1), releaseEvent(2)];
+    expect(seqs(buildTimelineItems(pair, { ...options, channel: false }))).toEqual([1, 2]);
+    expect(seqs(buildTimelineItems(pair, { ...options, readSeqAtOpen: 1 }))).toEqual([1, 2]);
+    expect(buildTimelineItems(releases, { ...options, newFrom: 3 })).toMatchObject([
+      { summary: "2 releases", startsNew: false }, { summary: "6 releases", startsNew: true },
+    ]);
+    expect(seqs(buildTimelineItems([releaseEvent(1), { ...releaseEvent(2), created_at: "2026-12-08T01:00:00Z" }], options))).toEqual([1, 2]);
+    expect(seqs(buildTimelineItems([releaseEvent(1), releaseEvent(3)], options))).toEqual([1, 3]);
+    for (const between of [
+      makeMessage(3, "chat", "Which one?"),
+      makeMessage(3, "event", "sees acme/shop live at bbbbbbb (production). From Tasks here: T-3 (PR #3).", { by_server: true }),
+      makeMessage(3, "event", "the worktree at /w/T-3/pier was removed; its branch pier/T-3 stays in /r/pier"),
+    ]) {
+      expect(seqs(buildTimelineItems([...pair, between, releaseEvent(4), releaseEvent(5)], options)))
+        .toEqual(["activity_group", between.kind === "chat" ? "chat" : 3, "activity_group"]);
+    }
   });
 
   it("fills release titles from the timeline's Tasks and looks up every Task a release names", () => {

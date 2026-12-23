@@ -635,7 +635,7 @@ async function publish(tx: DbTx, writer: Actor, doc: LockedDoc, ids: readonly st
     .where(inArray(docComments.id, [...ids]));
   await follow(tx, [...new Set([writer.id, ...notified])], doc.conversationId);
   // After the follow: a review needs those it is for, among those who follow the Doc (docs/DESIGN.md §4.7).
-  await enqueueMessagePush(tx, message, directFor);
+  await enqueueMessagePush(tx, message);
 
   const published = await commentsOf(tx, writer.id, doc, inArray(docComments.id, [...ids]));
   return { doc: changedDoc(doc), comments: published.map((comment) => comment.dto), message: toMessageDto({ ...message, senderHandle: writer.handle }) };

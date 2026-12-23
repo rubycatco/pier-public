@@ -33,14 +33,21 @@ import { askEntry, type AskEntry } from "../runs/sideQuestion.ts";
 import {
   ALERT,
   CHIP,
+  EMPTY_LIST,
   formatTime,
   Icon,
+  INSET,
   LINK,
+  LIST_CHOICE,
+  LIST_PANEL,
+  METER_FILL,
   OUTLINE_BUTTON,
+  PANEL,
   PRESSED_BUTTON,
   QUIET_BUTTON,
   REF,
   RuntimeIcon,
+  SECTION_TITLE,
   TONE,
   Working,
 } from "./bits.tsx";
@@ -155,7 +162,7 @@ export function AgentUsageSection({
   return (
     <section className="px-4 py-4" aria-label="Usage">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-sm font-semibold">Usage</h2>
+        <h2 className={SECTION_TITLE}>Usage</h2>
         <Segmented label="Usage period" options={USAGE_PERIODS} labels={PERIOD_LABEL} value={period} onChange={setPeriod} />
       </div>
 
@@ -174,7 +181,7 @@ export function AgentUsageSection({
             {estimateNote(data.estimate)} Runs count in the period they started in.
           </p>
 
-          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-ink-200 pt-4 dark:border-ink-800">
+          <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-4">
             <Segmented
               label="Group usage by"
               options={USAGE_DIMENSIONS}
@@ -195,11 +202,11 @@ export function AgentUsageSection({
           </p>
 
           {groups.length === 0 ? (
-            <p className={`mt-3 rounded-lg border border-dashed border-ink-200 px-3.5 py-4 text-center ${NOTE} dark:border-ink-800`}>
+            <p className={`${EMPTY_LIST} mt-3 ${NOTE}`}>
               No Runs started in this period.
             </p>
           ) : (
-            <ul className="mt-2.5 divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950/70">
+            <ul className={`${LIST_PANEL} mt-2.5`}>
               {groups.map((group) => (
                 <GroupRow
                   key={group.key}
@@ -255,7 +262,7 @@ export function AgentRunsSection({
     <section className="px-4 py-4" aria-label="Runs">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-2">
-          <h2 className="text-sm font-semibold">Runs</h2>
+          <h2 className={SECTION_TITLE}>Runs</h2>
           {runsSettled && data !== undefined && <span className={`${NOTE} tabular-nums`}>{runsCountLabel(data)}</span>}
         </div>
         <Segmented label="Runs period" options={USAGE_PERIODS} labels={PERIOD_LABEL} value={period} onChange={setPeriod} />
@@ -298,7 +305,7 @@ export function AgentRunsSection({
           )}
 
           {data.runs.length === 0 ? (
-            <p className={`mt-3 rounded-lg border border-dashed border-ink-200 px-3.5 py-5 text-center text-sm text-ink-500 dark:border-ink-800 dark:text-ink-400`}>
+            <p className={`${EMPTY_LIST} mt-3`}>
               {data.total.runs === 0 && data.period === "all"
                 ? "It has not run yet."
                 : selectedGroup !== null
@@ -343,12 +350,9 @@ function GroupRow({
         type="button"
         aria-pressed={selected}
         onClick={onSelect}
-        className={`group block w-full px-3 py-2.5 pointer-coarse:min-h-11 text-left transition-colors ${
-          selected
-            ? "bg-signal-50/75 dark:bg-signal-950/30"
-            : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
-        }`}
+        className={`group ${LIST_CHOICE}`}
       >
+        <div className="min-w-0 flex-1">
         <div className="flex min-w-0 items-center gap-1.5 text-sm">
           {display.kind === "task" ? (
             <>
@@ -375,13 +379,14 @@ function GroupRow({
           </span>
         </div>
         {share !== null && (
-          <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden rounded-sm bg-ink-100 dark:bg-ink-800/90">
+          <div aria-hidden="true" className="mt-1.5 h-1.5 overflow-hidden bg-ink-200 dark:bg-ink-800">
             <div
-              className="h-full rounded-sm bg-sky-700 dark:bg-sky-500"
+              className={`h-full ${METER_FILL.normal}`}
               style={{ width: `${share * 100}%` }}
             />
           </div>
         )}
+        </div>
       </button>
     </li>
   );
@@ -408,7 +413,7 @@ function SelectedGroupCard({
 }) {
   const display = group === undefined ? undefined : describeGroup(group);
   return (
-    <div className="mt-3 rounded-lg border border-signal-300/70 bg-signal-50/55 px-3 py-2.5 text-xs dark:border-signal-500/35 dark:bg-signal-950/25">
+    <div className={`${INSET} mt-3 px-3 py-2.5 text-xs`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-1">
         <p className="min-w-0 text-sm font-medium break-words">
           {display === undefined ? (
@@ -482,7 +487,7 @@ function UsageRunRow({
   const items = turnsOpen ? runUsageItems(run) : [];
 
   return (
-    <li className="rounded-lg border border-ink-200 bg-white px-3 py-2.5 dark:border-ink-800 dark:bg-ink-950/60">
+    <li className={`${PANEL} px-3 py-2.5`}>
       <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           {run.status === "running" && <Working label={`@${handle} is working`} />}
@@ -528,7 +533,7 @@ function UsageRunRow({
         <code className="font-mono">{run.id.slice(0, 8)}</code>
       </p>
 
-      <div className={`mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-ink-100 pt-2 ${NOTE} tabular-nums dark:border-ink-800/80`}>
+      <div className={`mt-2 flex flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-t border-hairline pt-2 ${NOTE} tabular-nums`}>
         <span className="min-w-0 break-words" title={tokensInFull(run.tokens)}>
           <span className="font-medium text-ink-700 dark:text-ink-300">
             {formatTokenValue(run.tokens.input)} in · {formatTokenValue(run.tokens.output)} out
@@ -624,7 +629,7 @@ function RunPlace({ run }: { readonly run: Pick<RunUsageDto, "task" | "conversat
 
 function RunTurnsList({ items }: { readonly items: readonly RunUsageItem[] }) {
   return (
-    <ol className="mt-2.5 divide-y divide-ink-100 border-l-2 border-ink-200 pl-3 dark:divide-ink-800/80 dark:border-ink-800">
+    <ol className="mt-2.5 divide-y divide-hairline border-l-2 border-hairline pl-3">
       {items.map((item) => (
         <li key={item.key} className="py-1.5">
           <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5 text-xs">

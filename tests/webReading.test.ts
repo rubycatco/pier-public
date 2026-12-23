@@ -60,12 +60,16 @@ describeWeb("Reading and responding", () => {
       await banner.getByRole("button", { name: "Answer…" }).click();
       const answer = banner.getByRole("textbox", { name: "Answer" });
       await answer.fill("Use the full width.");
-      await page.setViewportSize({ width: 375, height: 374 });
       const submit = banner.getByRole("button", { name: "Answer", exact: true });
-      await expect.poll(async () => {
-        const bounds = await submit.boundingBox();
-        return bounds !== null && bounds.y >= 0 && bounds.y + bounds.height <= 374;
-      }).toBe(true);
+      // A control inside the window can still be clipped by the shorter scroll area of the request.
+      const inView = (control: typeof submit) => control.evaluate((node) => {
+        const { left, width, top, bottom } = node.getBoundingClientRect();
+        return [top + 2, bottom - 2].every((y) => node.contains(node.ownerDocument.elementFromPoint(left + width / 2, y)));
+      });
+      for (const viewport of [{ width: 375, height: 374 }, { width: 320, height: 315 }]) {
+        await page.setViewportSize(viewport);
+        await expect.poll(async () => (await inView(answer)) && (await inView(submit))).toBe(true);
+      }
       await submit.click();
       await banner.waitFor({ state: "hidden" });
       expect((await api<TaskResponse>("GET", path)).task.status).toBe("in_progress");

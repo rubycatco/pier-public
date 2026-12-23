@@ -38,6 +38,7 @@ import {
   TONE,
   UnreadBadge,
   Working,
+  PANEL,
 } from "./bits.tsx";
 import { ChannelRepositories } from "./ChannelRepositories.tsx";
 import { ChannelGuideControl, ChannelJoinedRoster, ChannelRename, useChannelSettingsActions } from "./ChannelRoster.tsx";
@@ -207,7 +208,7 @@ export function ChannelDetailsPane({
                   >
                     <PinIcon
                       pinned={pinned}
-                      className={`size-3.5 ${pinned ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`}
+                      className={`size-3.5 ${pinned ? "text-ink-950 dark:text-ink-50" : "text-ink-400 dark:text-ink-500"}`}
                     />
                     <span>{pinned ? "Pinned" : "Pin"}</span>
                   </button>
@@ -267,12 +268,12 @@ export function ChannelDetailsPane({
                 <p className="mt-1.5 text-xs text-ink-500 dark:text-ink-400">{activeThreads.emptyNote}</p>
               ) : (
                 <>
-                  <ul className="space-y-1.5">
+                  <ul className={LIST_PANEL}>
                     {shownThreads.map((item) => {
                       const href = hashForTarget(threadTarget(channel, item.seq));
                       const rowTone = item.unread !== undefined
-                        ? "border-signal-200 bg-signal-50/40 hover:border-signal-400 dark:border-signal-800/70 dark:bg-signal-950/20 dark:hover:border-signal-700"
-                        : "border-ink-200 bg-white hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700";
+                        ? "bg-signal-50/40 hover:bg-signal-50 dark:bg-signal-950/40 dark:hover:bg-signal-950"
+                        : "hover:bg-ink-50 dark:hover:bg-ink-900";
                       return (
                         <li key={item.seq}>
                           <a
@@ -287,7 +288,7 @@ export function ChannelDetailsPane({
                                     onOpenThread(item.seq, event.currentTarget);
                                   }
                             }
-                            className={`block rounded-xl border px-3 py-2.5 pointer-coarse:min-h-11 transition-colors ${rowTone}`}
+                            className={`block px-3 py-2.5 pointer-coarse:min-h-11 transition-colors focus-visible:-outline-offset-2 ${rowTone}`}
                           >
                             <div className="flex min-w-0 items-center gap-1.5">
                               <Icon name="thread" className="size-3.5 shrink-0 text-ink-400 dark:text-ink-500" />
@@ -365,7 +366,7 @@ export function ChannelDetailsPane({
                             event.preventDefault();
                             onOpenTask(item.task.ref, event.currentTarget);
                           }}
-                          className="block rounded-xl border border-ink-200 bg-white px-3 py-2.5 transition-colors hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/60 dark:hover:border-ink-700"
+                          className={`${PANEL} block px-3 py-2.5 transition-colors hover:bg-ink-100 dark:hover:bg-ink-800`}
                         >
                           <div className={STATUS_ROW} title={item.line.title}><ShortLineCells line={item.line} /></div>
                           <p className="mt-1 text-sm leading-snug font-medium break-words">{item.task.title}</p>

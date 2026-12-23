@@ -8,7 +8,7 @@ import { Who } from "./Who.tsx";
 
 const FAILED = `font-semibold ${ALERT_TEXT}`;
 const MUTED = "text-ink-600 dark:text-ink-300";
-const FOCUS = "rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-500";
+const FOCUS = "rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus";
 
 /**
  * The process opens its full conversation. The stretched Task link behind it opens a side pane,

@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 
 import type { Database } from "../db/client.ts";
 import { messages, tasks } from "../db/schema.ts";
-import { createConversation, createPgliteDatabase, seedWorkspace, startRun, type Workspace } from "../db/testing.ts";
+import { createConversation, createPgliteDatabase, sayPrResult, seedWorkspace, setTaskMergedPrs, startRun, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient, type WebSessionCaller } from "../http/testing.ts";
 
@@ -79,4 +79,46 @@ it("counts a Task done whose closing called off a wake (T-1599)", async () => {
   expect(said.at(-1)?.content).toMatch(new RegExp(`^in progress → done; called off @${workspace.agent.handle}'s wake \\d+$`));
   await database.db.update(messages).set({ createdAt: new Date(now.getTime() - 60_000) }).where(eq(messages.conversationId, task.workroom_conversation_id));
   expect(await done()).toBe(before + 1);
+});
+
+it("leaves what became of pull requests in the database, and reads a Task's merged ones once (T-1721)", async () => {
+  const today = "?day=2026-11-02&tz=America/Los_Angeles";
+  const { agent } = workspace;
+  const before = (await api.taskTrends(page, today)).body.days.at(-1);
+  const task = (await api.createTask(agent, { title: "Merge it", assignee: agent.handle })).body.task;
+  await api.updateTask(agent, task.ref, { status: "in_progress" });
+  const number = Number(task.ref.slice(2));
+  await sayPrResult(database.db, number, "o/r#77", "merged:7777777", "7777777", "o/r#77 was merged.");
+  await api.updateTask(agent, task.ref, { status: "done" });
+  await setTaskMergedPrs(database.db, number, [{ repo: "o/r", number: 77, url: "https://github.com/o/r/pull/77", merge_commit: "7".repeat(40) }]);
+  const said = await database.db.select({ id: messages.id, content: messages.content }).from(messages)
+    .where(eq(messages.conversationId, task.workroom_conversation_id)).orderBy(asc(messages.convSeq));
+  for (const [i, { id, content }] of said.entries()) {
+    await database.db.update(messages).set({
+      createdAt: new Date(now.getTime() - 60_000 + i), content: content === "in progress → done" ? "in progress → done; merged: o/r#77 (7777777)" : content,
+    }).where(eq(messages.id, id));
+  }
+
+  const client = (database.db as unknown as { $client: { transaction: (run: (tx: object) => Promise<unknown>) => Promise<unknown> } }).$client;
+  const transaction = client.transaction.bind(client);
+  const read: string[] = [];
+  client.transaction = (run) => transaction((tx) => run(new Proxy(tx, {
+    get(target, name) {
+      const value: unknown = Reflect.get(target, name, target);
+      if (typeof value !== "function") return value;
+      return (...args: unknown[]) => {
+        const result: unknown = value.apply(target, args);
+        if (name !== "query" || !(result instanceof Promise)) return result;
+        return result.then((rows: unknown) => (read.push(JSON.stringify(rows)), rows));
+      };
+    },
+  })));
+  try {
+    expect((await api.taskTrends(page, today)).body.days.at(-1)).toMatchObject({ done: (before?.done ?? 0) + 1, merged: (before?.merged ?? 0) + 1 });
+  } finally {
+    client.transaction = transaction;
+  }
+  expect(read.join()).toContain("Merge it");
+  expect(read.join()).not.toContain("o/r#77 was merged.");
+  expect(read.join().split("https://github.com/o/r/pull/77")).toHaveLength(2);
 });

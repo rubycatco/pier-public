@@ -11,7 +11,7 @@ import type { ManagedAgentDto } from "@pier/shared/protocol";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { splitTaskRefs } from "../agents/archived.ts";
 import { hashForAgentDetails, hashForTarget } from "../routes.ts";
-import { ALERT, Avatar, DANGER_BUTTON, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, Avatar, DANGER_BUTTON, formatTime, LINK, OUTLINE_BUTTON, PRESSED_BUTTON, QUIET_BUTTON, PANEL, GROUP_LABEL } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { LIST, NOTE, useRefresh } from "./ManageShared.tsx";
 import { messageOf, useSession } from "./session.ts";
@@ -68,7 +68,7 @@ export function ArchiveAgent({
         Archive…
       </button>
       {confirming && (
-        <div data-archive-agent className="w-full space-y-2.5 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800">
+        <div data-archive-agent className={`${PANEL} w-full space-y-2.5 p-3`}>
           <p className="text-xs leading-relaxed text-ink-700 dark:text-ink-300">
             Archive <span className="font-semibold">@{handle}</span>? Nothing wakes it any more: whoever mentions it or writes
             to it is told it is archived. Nobody can give it a Task, and it leaves the sidebar and the mention list. Its Runs
@@ -139,7 +139,7 @@ export function AgentArchiveSection({ handle, archivedAt }: { readonly handle: s
   if (me.kind !== "human" || me.role !== "owner") return null;
   return (
     <section aria-label="Archive" data-agent-archive className="px-4 py-4">
-      <h2 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">Archive</h2>
+      <h2 className={GROUP_LABEL}>Archive</h2>
       {archivedAt === null ? (
         <div className="mt-2 flex flex-wrap items-center gap-2.5">
           <p className={`${NOTE} min-w-0 flex-1`}>
@@ -164,7 +164,7 @@ export function AgentArchiveSection({ handle, archivedAt }: { readonly handle: s
 export function ArchivedAgents({ agents }: { readonly agents: readonly ManagedAgentDto[] }) {
   return (
     <div className="mt-4" data-archived-agents>
-      <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">
+      <h3 className={GROUP_LABEL}>
         Archived <span className="font-mono tabular-nums">{agents.length}</span>
       </h3>
       <p className={`${NOTE} mt-1`}>Nothing wakes an archived agent and nobody can give it a Task. Its messages, Docs, memory and settings are kept.</p>

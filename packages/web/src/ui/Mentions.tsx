@@ -282,7 +282,7 @@ export function useMentions(
         aria-label={isChannel ? "Channel" : "Mention"}
         data-completion-kind={open ? completion.kind : undefined}
         hidden={!open}
-        className="@container absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-white p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900"
+        className="@container absolute inset-x-0 bottom-full z-20 mb-1.5 max-h-64 w-full overflow-y-auto rounded-xl border border-ink-200 bg-paper p-1 shadow-lg dark:border-ink-700 dark:bg-ink-900"
       >
         {open &&
           isChannel &&

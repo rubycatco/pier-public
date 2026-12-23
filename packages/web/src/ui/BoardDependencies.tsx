@@ -4,7 +4,7 @@ import type { TaskDto, TaskLinkDto } from "@pier/shared/protocol";
 
 import { hashForTarget } from "../routes.ts";
 import { dependencyStatus, type Dependencies } from "../tasks/boardDependencies.ts";
-import { Icon, CHIP, EMPTY_LIST, GROUP_LABEL, LINK, LIST_PANEL, REF, TONE } from "./bits.tsx";
+import { CHIP, EMPTY_LIST, GROUP_LABEL, Icon, LINK, LIST_PANEL, PANEL, REF, TONE } from "./bits.tsx";
 import { PlaceLink, TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 import "./boardDependencies.css";
@@ -33,7 +33,7 @@ function Status({ task }: { readonly task: TaskDto | TaskLinkDto }) {
       </span>
     );
   }
-  return <span className={task.status === "in_progress" && !("blocked" in task && task.blocked) ? "font-medium text-working dark:text-purple-300" : MUTED}>{text}</span>;
+  return <span className={task.status === "in_progress" && !("blocked" in task && task.blocked) ? "font-medium text-ink-900 dark:text-ink-50" : MUTED}>{text}</span>;
 }
 
 interface Props {
@@ -84,8 +84,7 @@ export function BoardDependencies({ data, doc, home, incomplete, selected, regis
                     href={hashForTarget(task.ref)}
                     data-task-card={request ? undefined : task.ref}
                     ref={request ? undefined : (element) => register(task.ref, element)}
-                    className={`dependency-card ${diagram ? "rounded-md border border-ink-300 bg-white dark:border-ink-700 dark:bg-ink-900" : ""}`}
-                    data-progress={task.status === "in_progress" && heldUpBy.length === 0 || undefined}
+                    className={`dependency-card ${diagram ? PANEL : ""}`}
                     aria-current={selected === task.ref ? "true" : undefined}
                     title={[task.title, needs].filter(Boolean).join("\n")}
                   >

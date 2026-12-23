@@ -8,7 +8,7 @@ import { pageFocusHold } from "../keyboard.ts";
 import { withMessage } from "../routeHash.ts";
 import { hashForDoc, hashForSearch, hashForTarget, navigateHash, type SearchSort } from "../routes.ts";
 import { searchContent, searchDocLine, searchExcerpt, searchHighlights, searchWords, type FoundImage } from "../search.ts";
-import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST } from "./bits.tsx";
+import { ALERT, BackLink, CHIP, FIELD, formatTime, HEADER, Icon, ICON_BUTTON_SM, LINK, REF, TONE, PAGE_TITLE, SEGMENT_GROUP, segmentClass, EMPTY_LIST, SECTION_TITLE } from "./bits.tsx";
 import { useAttachmentObjectUrl, useNearby } from "./ImagePreview.tsx";
 import { useCompositionTracker } from "./KeyboardShortcuts.tsx";
 import { LIST, NOTE } from "./ManageShared.tsx";
@@ -24,8 +24,8 @@ const SORTS: readonly { readonly value: SearchSort; readonly label: string }[] =
 ];
 
 const ROW_LINK =
-  "block min-w-0 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
-const SECTION_TITLE = "flex items-baseline gap-2 text-sm font-semibold text-ink-800 dark:text-ink-100";
+  "block min-w-0 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 focus-visible:-outline-offset-2 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
+const RESULT_TITLE = `flex items-baseline gap-2 ${SECTION_TITLE}`;
 
 /** How many of a message's pictures its row shows; the rest are counted. Three fit across a phone, narrower on a small one. */
 const SHOWN_IMAGES = 3;
@@ -289,7 +289,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
               )}
               {data.docs.length > 0 && (
                 <section aria-label="Docs found" className="mt-4">
-                  <h2 className={SECTION_TITLE}>
+                  <h2 className={RESULT_TITLE}>
                     Docs
                     <span className="text-xs font-normal text-ink-400 tabular-nums">
                       {data.docs.length}
@@ -306,7 +306,7 @@ export function Search({ q, sort }: { readonly q: string; readonly sort: SearchS
               )}
               {data.results.length > 0 && (
                 <section aria-label="Messages found" className="mt-4">
-                  <h2 className={SECTION_TITLE}>
+                  <h2 className={RESULT_TITLE}>
                     Messages
                     <span className="text-xs font-normal text-ink-400 tabular-nums">
                       {data.results.length}

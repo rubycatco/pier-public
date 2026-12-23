@@ -7,12 +7,13 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, runners, runs } from "../db/schema.ts";
+import { docsBeingEdited } from "../docs/docChanges.ts";
 import { listLivePanelRuns } from "../panels/panelView.ts";
 import { listLimits } from "./credentialLimits.ts";
 import { lastSaidIn, toLastSaid } from "./lastSaid.ts";
 import { isLive } from "./liveRun.ts";
 import type { RunActivityReader } from "./runActivity.ts";
-import { sideQuestionAvailability } from "./sideQuestions.ts";
+import { answersSideQuestionsSql, sideQuestionAvailability } from "./sideQuestions.ts";
 import type { WaitingWake, WaitingWakesReader } from "./waitingWakes.ts";
 
 /** The caller's machine: its Run's runner; for the person Pier serves, every runner; for an agent's token outside a Run, none. */
@@ -52,7 +53,8 @@ export async function listLiveRuns(
       runnerId: runs.runnerId,
       taskId: runs.taskId,
       config: runners.config,
-      runtimes: runners.runtimeModels,
+      // Only the owner may ask one, so for anyone else the catalogues are not even opened.
+      answers: isOwner(actor) ? answersSideQuestionsSql : sql<boolean>`false`,
       runtime: actors.runtime,
       status: runs.status,
       startedAt: runs.startedAt,
@@ -71,13 +73,14 @@ export async function listLiveRuns(
     .where(and(inArray(runs.status, ACTIVE_RUN_STATUSES), localRunners === undefined ? undefined : inArray(runs.runnerId, localRunners)))
     .orderBy(asc(runs.startedAt));
 
-  const [limits, queued, panels] = await Promise.all([
+  const [limits, queued, panels, editing] = await Promise.all([
     listLimits(db, now, localRunners === undefined ? {} : { runnerIds: localRunners }),
     listQueued(db, actor, options.waitingWakes?.list() ?? [], {
       atWork: rows.filter((row) => isRunAtWork(row.status)),
       ...(localRunners === undefined ? {} : { runnerIds: localRunners }),
     }),
     listLivePanelRuns(db, actor.id, localRunners),
+    docsBeingEdited(db, actor.id, rows.filter((row) => row.conversationVisible && isRunAtWork(row.status)).map((row) => row.id)),
   ]);
 
   return {
@@ -110,6 +113,7 @@ export async function listLiveRuns(
           activity: current?.summary ?? null,
           last_activity_at: current?.lastActivityAt ?? null,
           last_said: row.conversationVisible ? toLastSaid(row.lastSaid) : null,
+          ...(editing.has(row.id) ? { editing: editing.get(row.id) } : {}),
         },
       ];
     }),

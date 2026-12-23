@@ -90,7 +90,7 @@ function Groups({ view, tasks, truncated }: { readonly view: TaskView; readonly 
   // The list clips its cards to its rounded corners; the first and last card are rounded to its inner radius, so a
   // selected or focused card's ring follows the corner instead of being cut by it.
   const list =
-    "rounded-lg border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900 [&>li:first-child>div]:rounded-t-[calc(var(--radius-lg)-1px)] [&>li:last-child>div]:rounded-b-[calc(var(--radius-lg)-1px)]";
+    "rounded-lg border-hairline bg-paper dark:bg-ink-900 [&>li:first-child>div]:rounded-t-[calc(var(--radius-lg)-1px)] [&>li:last-child>div]:rounded-b-[calc(var(--radius-lg)-1px)]";
   return (
     <div data-task-view className="font-sans text-sm leading-normal">
       <div className={columns ? "flex snap-x items-start gap-3 overflow-x-auto pb-2" : "flex flex-col gap-4"}>
@@ -100,12 +100,13 @@ function Groups({ view, tasks, truncated }: { readonly view: TaskView; readonly 
               <span className="min-w-0 truncate">{group.title}</span>
               <span className="text-xs font-medium tabular-nums text-ink-500 dark:text-ink-300">{group.tasks.length}</span>
             </h3>
-            <ul className={`task-view-list min-h-0 flex-auto divide-y divide-ink-200/75 overflow-y-auto border dark:divide-ink-700/70 ${list}`}>
+            <ul className={`task-view-list min-h-0 flex-auto divide-y divide-hairline overflow-y-auto border ${list}`}>
               {group.tasks.map((task) => (
                 <Card
                   key={task.id}
                   card={cardFor(task, sources.inbox, sources.runs, sources.queued, me.handle, {
                     wakes: wakes?.filter((wake) => wake.conversation.id === task.workroom_conversation_id),
+                    background: sources.background,
                     agents: sources.agents,
                     viewerKind: sources.viewerKind,
                     tasksFresh: sources.tasksFresh,

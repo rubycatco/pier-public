@@ -25,7 +25,7 @@ import {
   type SourceRef,
   type SourceView,
 } from "../panels/panelCard.ts";
-import { ALERT_TEXT, CHIP, Icon, LINK, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { ALERT_TEXT, CHIP, Icon, LINK, QUIET_BUTTON, RuntimeIcon, TONE, INSET, PANEL } from "./bits.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { useSession } from "./session.ts";
 import { PlaceLink } from "./TaskLink.tsx";
@@ -44,7 +44,7 @@ export function PanelCard({ panel, onResize }: { readonly panel: PanelConclusion
         aria-label={title}
         data-panel-card={panel.kind}
         data-panel-id={panel.panel_id}
-        className="@container mt-1 max-w-[55rem] min-w-0 rounded-xl bg-white px-3 py-2.5 text-sm ring-1 ring-ink-200 ring-inset dark:bg-ink-800/70 dark:ring-ink-700/60"
+        className={`${PANEL} @container mt-1 max-w-[55rem] min-w-0 px-3 py-2.5 text-sm`}
       >
         {panel.subject.kind === "question" ? (
           <ConsultResult panel={panel} subject={panel.subject} />
@@ -160,7 +160,7 @@ function DiscussAnswers({ models }: { readonly models: readonly PanelModelRunDto
           aria-label={`${panelRuntimeName(run.runtime)}'s answer`}
           data-panel-model={run.runtime}
           data-panel-model-status={run.status}
-          className="min-w-0 rounded-lg bg-ink-50 px-2.5 py-2 ring-1 ring-ink-200/70 ring-inset dark:bg-ink-900/40 dark:ring-ink-700/60"
+          className={`${INSET} min-w-0 px-2.5 py-2`}
         >
           <h4 className="text-xs">
             <ModelName run={run} />
@@ -262,7 +262,7 @@ function ReviewResult({ panel }: { readonly panel: PanelConclusionDto }) {
           </Fold>
         ) : null,
       )}
-      <p data-panel-advisory className={`mt-2.5 border-t border-ink-100 pt-2 dark:border-ink-700/60 ${NOTE}`}>
+      <p data-panel-advisory className={`mt-2.5 border-t border-hairline pt-2 ${NOTE}`}>
         Advisory only: a model read this statically. It does not replace a named reviewer's sign-off or your approval.
       </p>
     </>

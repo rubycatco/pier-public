@@ -16,16 +16,15 @@
   text-decoration: none;
 }
 .channel-phone-tabs a[aria-current] {
-  color: light-dark(var(--color-signal-600), var(--color-signal-300));
+  color: light-dark(var(--color-ink-950), var(--color-ink-50));
   font-weight: var(--font-weight-bold);
 }
 .channel-phone-tabs a[aria-current]::after {
   content: "";
   position: absolute;
   inset: auto 4px -1px;
-  height: 3px;
+  height: 2px;
   background: currentColor;
-  border-radius: 3px 3px 0 0;
 }
 @media (width < 23rem) {
   .channel-phone-tabs a { padding-inline: 6px; }
@@ -63,7 +62,7 @@
     font-weight: var(--font-weight-semibold);
   }
   /* Let long counts wrap before cutting a short age in half. */
-  [data-reply-age] { font-size: .75rem; flex-shrink: 0; max-width: 40%; }
+  [data-reply-age] { flex-shrink: 0; }
   [data-reply-preview] { margin-block: 0; font-size: .875rem; }
   [data-reply-preview-line="latest"] {
     display: -webkit-box;

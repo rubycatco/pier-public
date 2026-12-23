@@ -1,10 +1,11 @@
 /**
- * The sidebar, the phone's list and its bottom bar are the sky over the harbor (T-1539). Every word there keeps 4.5:1
- * against what is behind it in light and dark, and a list too long for the harbor hides the picture, not the words.
+ * The sidebar and the phone's list are the sky over the harbor (T-1539), and the phone's bottom bar is the water below it
+ * (T-1695). Every word there keeps 4.5:1 against what is behind it in light and dark, and a list too long for the harbor
+ * hides the picture, not the words.
  */
 import { expect } from "vitest";
 
-import { expectReadable } from "./web/contrast.ts";
+import { expectReadable, expectReadableOnPicture } from "./web/contrast.ts";
 import { describeWeb, webTest as it } from "./web/harness.ts";
 
 describeWeb("Sidebar colors", () => {
@@ -36,7 +37,14 @@ describeWeb("Sidebar colors", () => {
       await page.locator('[data-mobile-row="channel"]').first().waitFor();
       await expectReadable(page, 'nav[aria-label="Conversations"]', 20);
       await expectReadable(page, "[data-mobile-bottom-nav]", 5);
-      expect(await page.evaluate("getComputedStyle(document.querySelector('[data-mobile-bottom-nav]')).backgroundColor === getComputedStyle(document.querySelector('nav[aria-label=Conversations]')).backgroundColor")).toBe(true);
+      // The water grows with the phone, and the words do not: look at the pixels behind them on a narrow and a wide one.
+      for (const width of [320, 390, 700]) {
+        await page.setViewportSize({ width, height: 812 });
+        await expectReadableOnPicture(page, "[data-mobile-bottom-nav]", 10);
+      }
+      const bar = page.locator("[data-mobile-bottom-nav]");
+      expect((await bar.boundingBox())!.height).toBe(40);
+      expect(await page.locator('[data-mobile-nav="channels"] [data-tab-indicator]').evaluate((el) => el.ownerDocument.defaultView?.getComputedStyle(el).backgroundImage)).toContain("water-sun-");
     } finally {
       await phone.close();
     }

@@ -5,7 +5,7 @@ import type { DocContentResponse, DocDto } from "@pier/shared/protocol";
 
 import { extractDocOutline, type DocHeading, type DocOutline } from "../docs/toc.ts";
 import { diffVersions, versionBlocks, type VersionDiffGap, type VersionDiffHunk, type VersionDiffRow } from "../docs/versionDiff.ts";
-import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, FILTER_SELECT, INLINE_QUIET_BUTTON, INSET } from "./bits.tsx";
 import { Select } from "./kit.tsx";
 import { PassageDiffText } from "./PassageDiffText.tsx";
 import { messageOf, useSession } from "./session.ts";
@@ -115,8 +115,8 @@ function sectionName({ section }: VersionDiffHunk, outlines: { readonly before: 
 function Hunk({ piece, heading, onShowInText }: { readonly piece: VersionDiffHunk; readonly heading: string; onShowInText(start: number, end: number): void }) {
   const { target } = piece;
   return (
-    <div data-doc-change className="overflow-hidden rounded-lg border border-ink-200 dark:border-ink-800">
-      <div className="flex items-center justify-between gap-2 border-b border-ink-200 bg-ink-50 py-1 pr-1 pl-3 text-xs text-ink-500 dark:border-ink-800 dark:bg-ink-950/40 dark:text-ink-400">
+    <div data-doc-change className={`${INSET} overflow-hidden`}>
+      <div className="flex items-center justify-between gap-2 border-b border-hairline bg-ink-50 py-1 pr-1 pl-3 text-xs text-ink-500 dark:bg-ink-950/40 dark:text-ink-400">
         <span className="min-w-0 truncate font-medium">{heading}</span>
         {target !== undefined && (
           <button type="button" className={INLINE_QUIET_BUTTON} onClick={() => onShowInText(target.start, target.end)}>

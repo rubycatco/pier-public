@@ -8,14 +8,14 @@ import {
 } from "../manage/githubSetup.ts";
 import { hashForManageSection } from "../routes.ts";
 import { formatFullDateTime } from "../time.ts";
-import { ALERT, CHIP, DANGER_BUTTON, FIELD, FIELD_HELP, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { ALERT, CHIP, DANGER_BUTTON, FIELD, FIELD_HELP, Icon, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET, PANEL } from "./bits.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
 import { NOTE, SectionHead } from "./ManageShared.tsx";
 import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 
 const SETUP_KEY = ["github-setup"] as const;
-const PANEL = "mt-3 rounded-xl bg-ink-50 p-4 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-800";
-const STEP = "space-y-2 border-t border-ink-200 pt-3 first:border-t-0 first:pt-0 dark:border-ink-800";
+const FORM_PANEL = `${PANEL} mt-3 p-4`;
+const STEP = "space-y-2 border-t border-hairline pt-3 first:border-t-0 first:pt-0";
 const CODE = "rounded bg-ink-100 px-1 py-px font-mono text-[12px] break-all dark:bg-ink-800";
 
 function copy(text: string, what: string): void {
@@ -53,7 +53,7 @@ export function GithubSection({ nowMs, expanded }: { readonly nowMs: number; rea
   const data = setup.data;
   const status = data === undefined ? undefined : githubStatus(data, nowMs, timeZone);
   return (
-    <section id="manage-github" aria-labelledby="manage-github-heading" className="border-t border-ink-200 pt-4 pb-6 dark:border-ink-800">
+    <section id="manage-github" aria-labelledby="manage-github-heading" className="border-t border-hairline pt-4 pb-6">
       <SectionHead
         id="manage-github-heading"
         title="GitHub"
@@ -122,7 +122,7 @@ function GithubSettings({ data, status, timeZone, error }: {
       {data === undefined ? (
         <p className={`mt-2 ${NOTE}`}>{error ? `Could not load: ${messageOf(error)}` : "Loading…"}</p>
       ) : (
-        <div className={`${PANEL} space-y-3 text-sm`}>
+        <div className={`${FORM_PANEL} space-y-3 text-sm`}>
           <div className="space-y-1" data-testid="github-status">
             <p>{status!.main.text}</p>
             {status!.rejected !== undefined && <p className="text-amber-800 dark:text-amber-300" data-testid="github-rejected">{status!.rejected}</p>}
@@ -174,7 +174,7 @@ function GithubSettings({ data, status, timeZone, error }: {
                     )}
                   </div>
                 ) : (
-                  <div className="space-y-2 rounded-lg bg-white p-3 ring-1 ring-ink-200 dark:bg-ink-950 dark:ring-ink-800" data-testid="github-confirm">
+                  <div className={`${INSET} space-y-2 p-3`} data-testid="github-confirm">
                     <p className={FIELD_HELP}>
                       {confirming === "renew"
                         ? "The App's deliveries are refused from now until you paste the new secret into it."

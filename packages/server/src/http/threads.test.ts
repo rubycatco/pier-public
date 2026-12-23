@@ -121,7 +121,7 @@ describe("replying in a thread", () => {
     await say(other, busyThread, "four");
     await say(owner, `${channel}:${quiet.conv_seq}`, "only one");
     const task = (await api.createTask(owner, {
-      title: "Report only", home: channel, assignee: agent.handle, from_message: { target: channel, seq: reported.conv_seq },
+      title: "Report\nonly", home: channel, assignee: agent.handle, from_message: { target: channel, seq: reported.conv_seq },
     })).body.task;
     expect((await api.updateTask(agent, task.ref, { status: "in_progress" })).status).toBe(200);
     expect((await api.updateTask(agent, task.ref, { status: "done", result: "Done, nothing to discuss." })).status).toBe(200);
@@ -139,16 +139,10 @@ describe("replying in a thread", () => {
       target: busyThread, replies: 4, chat_replies: 4, repliers: [other.handle, agent.handle, owner.handle],
       latest_replies: [{ sender_handle: owner.handle, text: "two" }, { sender_handle: agent.handle, text: "three" }, { sender_handle: other.handle, text: "four" }],
     });
-    // A thread of what a Task said, with no reply, still has its summary, and the Task's report in it.
+    // A thread of what a Task said, with no reply, still has its summary, and the Task's report in it: none of its title, though that has two lines.
     expect(summaries?.[2]).toEqual({
       seq: reported.conv_seq, target: `${channel}:${reported.conv_seq}`, replies: 2, chat_replies: 0, last_reply_at: null, repliers: [],
       latest_replies: [], latest_report: { seq: 2, task_ref: task.ref, status: "done", text: "Done, nothing to discuss." },
-      conclusion: {
-        answers: [{
-          seq: 2, by: agent.handle, at: expect.any(String), line: "Done, nothing to discuss.", whole: true, report: { task_ref: task.ref, status: "done" },
-        }],
-        pending: false,
-      },
     });
     // The threads' replies are as unread as before.
     expect((await api.inbox(owner, "?kind=thread")).body.entries.find((entry) => entry.conversation.target === busyThread)?.unread).toBe(unreadBefore);

@@ -4,7 +4,7 @@ import { MAX_DOC_COMMENT_LENGTH } from "@pier/shared/protocol";
 
 import { isCommentSubmitChord } from "../docs/docPage.ts";
 import type { DocOutline } from "../docs/toc.ts";
-import { ALERT, FIELD, Icon, ICON_BUTTON_SM, PRIMARY_BUTTON } from "./bits.tsx";
+import { ALERT, FIELD, Icon, ICON_BUTTON_SM, OUTLINE_BUTTON, PRESSED_BUTTON, PRIMARY_BUTTON, INSET, NOTICE } from "./bits.tsx";
 import { useMentions } from "./Mentions.tsx";
 import type { DocCommentDraftState } from "./useDocCommentDraft.ts";
 
@@ -49,14 +49,9 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
       type="button"
       aria-pressed={asDraft}
       onClick={() => state.update({ asDraft: !asDraft })}
-      className={`inline-flex h-5 items-center gap-1 rounded-md border px-2 text-[11px] font-medium transition-colors ${
-        asDraft
-          ? "border-amber-500/60 bg-amber-50 text-amber-950 dark:border-amber-400/50 dark:bg-amber-950/60 dark:text-amber-100"
-          : "border-ink-200 bg-white text-ink-600 hover:bg-ink-100 hover:text-ink-900 dark:border-ink-700 dark:bg-ink-900 dark:text-ink-300 dark:hover:bg-ink-800"
-      }`}
+      className={asDraft ? PRESSED_BUTTON : OUTLINE_BUTTON}
     >
-      {asDraft && <span aria-hidden="true" className="size-1.5 rounded-full bg-amber-500" />}
-      <span>Draft</span>
+      Draft
     </button>
   );
 
@@ -76,7 +71,7 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
     <form
       onSubmit={onSubmit}
       // In the popup only the quote and the field give way when the screen is short, so ✕ and the button stay reachable.
-      className={popup ? "flex min-h-0 flex-1 flex-col gap-2 [&>*]:shrink-0" : "flex min-h-0 flex-col gap-2 border-t border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-900"}
+      className={popup ? "flex min-h-0 flex-1 flex-col gap-2 [&>*]:shrink-0" : "flex min-h-0 flex-col gap-2 border-t border-hairline bg-paper px-3 py-3 dark:bg-ink-900"}
     >
       {popup ? (
         header
@@ -91,7 +86,7 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
         (quote.ok ? (
           <div
             data-doc-attached-quote
-            className="flex min-h-9 shrink! items-start gap-1.5 rounded-md border border-ink-200/80 bg-white px-2.5 py-1.5 text-xs text-ink-700 dark:border-ink-800 dark:bg-ink-900 dark:text-ink-300"
+            className={`${INSET} flex min-h-9 shrink! items-start gap-1.5 px-2.5 py-1.5 text-xs text-ink-700 dark:text-ink-300`}
           >
             <p className={`${popup ? "max-h-20" : "max-h-28"} min-w-0 flex-1 self-stretch overflow-y-auto break-words whitespace-pre-wrap`}>
               {outline.text.excerpt(quote.start, quote.quote)}
@@ -101,7 +96,7 @@ export function DocCommentComposer({ docRef, outline, state, variant, fieldRef, 
         ) : (
           <div
             role={popup ? "alert" : undefined}
-            className="flex min-h-0 shrink! items-start gap-1.5 overflow-y-auto rounded-md border border-amber-300/80 bg-amber-50/80 px-2.5 py-1.5 text-xs text-amber-900 dark:border-amber-500/40 dark:bg-amber-950/40 dark:text-amber-200"
+            className={`${NOTICE} flex min-h-0 shrink! items-start gap-1.5 overflow-y-auto px-2.5 py-1.5 text-xs`}
           >
             <p className="min-w-0 flex-1 break-words">{quote.reason}</p>
             {removeQuote("Remove quoted text")}

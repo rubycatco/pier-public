@@ -111,7 +111,7 @@ describe("a Task whose pull request is open", () => {
       expect(said.open_prs.map((pr) => pr.number)).toEqual([33]);
       expect(said.error.message).toContain(`${task.ref} is not done: its pull request is not merged yet:`);
       expect(said.error.message).toContain("rubycatco/pier#33 (open, has conflicts) https://github.com/rubycatco/pier/pull/33");
-      expect(said.error.message).toContain(`pier task block ${task.ref} --on answer --for @${workspace.owner.handle} --reason "Please merge PR #33 (https://github.com/rubycatco/pier/pull/33); Answer 'merged' once it is in"`);
+      expect(said.error.message).toContain(`pier task block ${task.ref} --on approval --reason "May I merge PR #33 (https://github.com/rubycatco/pier/pull/33)? Approve and I merge it." --approve-option "Merge now" --decline-option "Not yet"`);
     }
     // The daemon holding the worktree was asked about its branch, and about the link in the conclusion.
     expect(daemon.asked[0]).toEqual({
@@ -151,7 +151,7 @@ describe("a Task whose pull request is open", () => {
     expect(message).toContain("botiverse/oar#7 (draft) https://github.com/botiverse/oar/pull/7");
     // The command it offers asks for all of them in one line, each with its link.
     expect(message).toContain(
-      `--reason "Please merge PR #33 (https://github.com/rubycatco/pier/pull/33) and PR #7 (https://github.com/botiverse/oar/pull/7); Answer 'merged' once they are in"`,
+      `--reason "May I merge PR #33 (https://github.com/rubycatco/pier/pull/33) and PR #7 (https://github.com/botiverse/oar/pull/7)? Approve and I merge them."`,
     );
   });
 

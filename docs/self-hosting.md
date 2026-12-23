@@ -4,7 +4,7 @@ Pier has two parts. **The server** stores your workspace and serves the web page
 
 - [Try it on one computer](#with-docker) or [find out why there’s no reply](#troubleshooting).
 - [Use your phone or another computer](#a-server-on-another-machine) and [enable notifications](#notifications).
-- [Back up and update Docker](#back-up-and-update-docker).
+- [Back up and update Docker](#back-up-and-update-docker), or [go back to an earlier version](#go-back-to-an-earlier-version).
 - [Get pull request results from GitHub sooner](#pull-request-results-from-github-sooner).
 
 For several computers in production, see [one Fly server and several Macs](fly.md), the setup we use for Pier.
@@ -52,7 +52,8 @@ The daemon runs as a service: a launchd agent on macOS, which starts when you lo
 | `docker compose` is unknown or `-d` is rejected | Check the plugins [above](#with-docker). Make sure `docker compose up --help` lists `--wait`. |
 | The build says `additional_contexts` is unknown, or cannot find `.git` | Update Compose to 2.17 or later, and build in a `git clone`, not a downloaded archive. |
 | The build stops with `These differ from that commit` | The server's sources were changed after the commit checked out. Commit the files it names, or set them aside, and build again. |
-| The page won’t open | Run `docker compose ps -a` and `docker compose logs --tail 50 postgres migrate pier`. Expect `migrate` to exit with code 0 and the other two services to be healthy. Check `curl -fsS http://127.0.0.1:3000/readyz` on the host. |
+| The page won’t open | Run `docker compose ps -a` and `docker compose logs --tail 50 postgres migrate pier`. Expect `migrate` to exit with code 0 and the other two services to be healthy. Caddy waits for Pier to answer `/readyz`, which checks the database and fails during shutdown. Check `curl -fsS http://127.0.0.1:3000/readyz` on the host. |
+| Compose says `service "migrate" didn't complete successfully` | Run `docker compose logs migrate`. If it says the database was `last migrated by a newer version of Pier`, see [going back to an earlier version](#go-back-to-an-earlier-version). |
 | `migrate` reports permission denied reading `/pier/package.json` | The image runs as a non-root user. If you cloned with `umask 077`, use `(umask 022 && git clone https://github.com/rubycatco/pier-public.git)` in a fresh private directory and rebuild. Keep secrets outside the build context. |
 | `This database already has actors` | Skip `bootstrap` on subsequent starts. Reset the password if necessary. |
 | The install command says `This user runs a Pier daemon already` | This OS user's service runs a daemon this computer's `~/.pier` has no login for: one started with a runner token, or installed for another `PIER_HOME`. Upgrade that one, as in [moving a computer from a checkout to the service](computers.md#moving-a-computer-from-a-checkout-to-the-service), or use another OS user. |
@@ -123,9 +124,60 @@ docker compose run --rm --no-deps -T --entrypoint tar 'pier' -C /data -xf - < "$
 
 Keep the drill isolated from real runners and outbound push services. Run `docker compose up -d --wait` there. Check a known message, an attachment and an agent’s memory: sign in to the web page, or use [your CLI](development.md#the-pier-command) with the owner's API token (`pier read '#general'`, `pier download <attachment link>`), and [clone the agent's memory](running-agents.md#memory) from the restored server. The restored server answers to the same tokens and passwords. Two-factor codes from the app need the file `two-factor.key` from `/data` as well, which the `data.tar` holds; a server restored without it still asks for a code but only takes recovery codes, until `two-factor off` turns it off. To recover onto a new host for real, keep the `COMPOSE_FILE` line and point the domain's DNS records at the new host.
 
-For an upgrade, choose the desired tag with `git fetch --tags` and `git tag --list`. Check out that tag and run `docker compose up -d --build --wait`. Then, on each computer, run the command from **Add a computer** again: it waits for the agents' turns to end, moves the service to the package the server now offers, and changes nothing when it runs that one already. Skip `bootstrap`, and check a fresh reply. A computer running a daemon in a terminal instead: pause it, let active turns finish, stop the daemon with Ctrl-C, check out the same tag there, rebuild the CLI and start it again, then resume it. If migrations changed the schema, going back may require restoring both stores together, losing later writes.
+Pier does not look for new versions itself. To hear of them, choose **Watch → Custom → Releases** on [its GitHub page](https://github.com/rubycatco/pier-public). The account menu names the version you run. Before an upgrade, read the [release notes](https://github.com/rubycatco/pier-public/releases) of every version after it: each starts with what to do first, then says what was removed.
+
+Before upgrading, check the running Postgres container’s shared memory limit in bytes with `docker inspect --format '{{.HostConfig.ShmSize}}' "$(docker compose ps -q postgres)"`. Compose now sets a 256 MiB limit for parallel queries. If your old limit is higher and you want to keep it, put the value you saw in `compose.override.yaml` under `services.postgres.shm_size`, as below. If you use `COMPOSE_FILE`, include `compose.override.yaml` [as described above](#a-server-on-another-machine).
+
+```yaml
+services:
+  postgres:
+    shm_size: 536870912  # Example for 512 MiB.
+```
+
+The first upgrade with these settings recreates the Postgres container and, if enabled, Caddy. It keeps the volumes. Postgres now closes connections left idle inside a transaction for 30 minutes, rolling back that transaction. Running queries and migrations have no statement timeout. Caddy compresses JSON responses from the API for clients that accept zstd or gzip.
+
+For an upgrade, choose the desired tag with `git fetch --tags` and `git tag --list`. Check out that tag and run `docker compose up -d --build --wait`. Then, on each computer, run the command from **Add a computer** again: it waits for the agents' turns to end, moves the service to the package the server now offers, and changes nothing when it runs that one already. Skip `bootstrap`, and check a fresh reply. A computer running a daemon in a terminal instead: pause it, let active turns finish, stop the daemon with Ctrl-C, check out the same tag there, rebuild the CLI and start it again, then resume it. Take a backup before each upgrade: [going back](#go-back-to-an-earlier-version) can need it.
 
 Pictures attached before Pier kept each picture's size on upload have none, so the web page cannot keep their place before they load and the messages around them jump on first open. After upgrading past that change, size them once: `docker compose exec 'pier' node packages/server/src/attachments/sizeOldPictures.ts --count` shows how many there are and how many bytes reading them takes, writing nothing; the same command without `--count` reads them one at a time and writes only the missing sizes. `--max-files <n>` and `--max-mb <n>` make it stop before reading anything when there are more. It can be stopped and run again.
+
+### Go back to an earlier version
+
+An older Pier cannot count on a database that a newer one has migrated. Its `migrate` changes nothing and stops, and Compose does not start the server. Versions from before this check, such as v0.30.0, say `Migrations applied.` instead, and the server may then stop at start or fail later.
+
+**The quickest way out is the newer version**: check out its tag again and run `docker compose up -d --build --wait`. Nothing is lost.
+
+To go back all the same, see whether the two versions differ in their migrations, here v0.32.0 back to v0.31.0:
+
+```bash
+git diff --stat v0.31.0 v0.32.0 -- packages/server/drizzle
+```
+
+If that prints nothing, check out the older tag and run `docker compose up -d --build --wait`. The data stays as it is.
+
+If it lists files, you need the backup taken before the upgrade, with both `pier.dump` and `data.tar`. **What was written after that backup will not be in the restored Pier.** These steps restore it into new, empty volumes and leave the present ones alone, so that you can still return to them.
+
+1. If the web page opens, pause each computer and wait for active turns to finish. Check that both archives are readable, as [above](#back-up-and-update-docker).
+2. Stop Pier, check out the older tag, and give Compose another project name, which is what makes the volumes new. If `.env` has a `COMPOSE_PROJECT_NAME` line already, change that one instead.
+
+   ```bash
+   docker compose down   # without -v, which would delete the present volumes
+   git checkout v0.31.0
+   echo 'COMPOSE_PROJECT_NAME=pier-restored' >> .env
+   docker compose build pier
+   docker compose up -d --wait postgres
+   ```
+
+3. Set `backup` to the backup's directory and restore both parts:
+
+   ```bash
+   docker compose exec -T postgres pg_restore -U 'pier' -d 'pier' --exit-on-error < "$backup/pier.dump"
+   docker compose run --rm --no-deps -T --entrypoint tar 'pier' -C /data -xf - < "$backup/data.tar"
+   ```
+
+4. Run `docker compose up -d --wait`, reload open web pages, and check a known message, an attachment and an agent's memory.
+5. Resume each computer, as they are paused in a backup made as above. Then run the command from **Add a computer** on it again, which moves it to the package of this version and is refused while you have the computer paused. A computer added after the backup has to be added again.
+
+Keep the `COMPOSE_PROJECT_NAME` line from now on, later upgrades included. To return to the newer data instead, run `docker compose down`, take the line out, check out the newer tag and run `docker compose up -d --build --wait`. Once you are sure you will not, `docker volume rm pier_pgdata pier_data` deletes it. With [compose.https.yaml](#a-server-on-another-machine), Caddy's volumes are new as well, and it obtains a new certificate.
 
 ## Email and forgotten passwords
 

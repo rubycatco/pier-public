@@ -1,9 +1,9 @@
 /**
  * Pure presentation logic for message receipts on a person's sent chat messages:
  *
- * 1. A row of small avatars appears only under the latest loaded chat message sent by the signed-in person
- *    (`sender_id === myId`, `by_server !== true`) that has one or more recipients (`receipts.length > 0`): one per
- *    recipient, dimmed until its runtime received the message (T-929). An agent whose Run at work was given this
+ * 1. Only the latest loaded own chat message with recipients shows inline receipts. The channel byline gives a
+ *    count and opens the details. Elsewhere, one avatar per recipient is dimmed until the message arrives (T-929).
+ *    Both keep a transcript button for each thinking agent. An agent whose Run at work was given this
  *    message in a turn that has not ended is `thinking`; that is read from the message's wake trace, never guessed
  *    from a Run being busy in the conversation, so a later turn of the same Run does not light it again. A Run of a
  *    recipient at work in the message's own thread is `thinking` too, and the working line under the message then
@@ -147,6 +147,13 @@ export function buildReceiptDetails(
       description,
     };
   });
+}
+
+/** Receipt counts include people who have already read the message. */
+export function deliverySummary(receipts: readonly Pick<ReceiptDto, "state">[]) {
+  const received = receipts.filter(({ state }) => state !== "pending").length;
+  const label = receipts.length === 1 ? (received ? "Received" : "Pending") : `${received}/${receipts.length} received`;
+  return { label, complete: received === receipts.length };
 }
 
 /** Hover tooltip text summarizing every recipient's state on the inline receipt caption. */

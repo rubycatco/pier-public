@@ -68,6 +68,11 @@ export interface EventEntry {
 
 export type ActivityEntry = ProjectionEntry | EventEntry;
 
+/** Only a Pier server announcement belongs under the server's release heading. */
+export function isServerRelease(entry: ActivityEntry): entry is EventEntry & { readonly release: ReleaseAnnouncement } {
+  return entry.kind === "event" && entry.release !== undefined && entry.release.repo === undefined;
+}
+
 export type TimelineItem =
   | {
       readonly kind: "chat";
@@ -146,8 +151,8 @@ export function originMessageBatches(
  * Batches of distinct `T-n` references named by projections and release announcements in `messages`.
  * A collapsed release shows its Tasks' titles, so the whole list looks them up in one go rather than row by row.
  */
-export function timelineTaskRefBatches(messages: readonly MessageDto[]): (readonly string[])[] {
-  const refs = new Set<string>();
+export function timelineTaskRefBatches(messages: readonly MessageDto[], extra?: Iterable<string>): (readonly string[])[] {
+  const refs = new Set<string>(extra);
   for (const message of messages) {
     if (message.kind === "projection") {
       const ref = message.task_ref ?? parseProjection(message.content, undefined).ref;
@@ -242,6 +247,7 @@ export function groupedRemovals(entries: readonly ActivityEntry[]) {
 /** Summary line shown on a folded run of 2 or more consecutive activity rows. */
 export function describeActivityGroup(entries: readonly ActivityEntry[]): string {
   const count = entries.length;
+  if (count > 0 && entries.every(isServerRelease)) return `${count} releases`;
   // An agent's own wakes coming back again and again (T-629): which, and how often.
   const wakes = entries.map((entry) => (entry.kind === "event" ? entry.message.wake_return : undefined));
   const senders = new Set(entries.map((entry) => entry.message.sender_id));
@@ -434,6 +440,7 @@ export function buildTimelineItems(
   options: {
     readonly newFrom: number | undefined;
     readonly readSeqAtOpen?: number | undefined;
+    readonly channel?: boolean;
     readonly myHandle: string;
     readonly tasksByRef: ReadonlyMap<string, TaskDto>;
     readonly now?: Date | undefined;
@@ -479,8 +486,8 @@ export function buildTimelineItems(
   );
 
   const items: TimelineItem[] = [];
-  // Pull request events fold among themselves only, so their row can say where the pull requests stand.
-  type Pending = { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined; prs: boolean };
+  // Pull requests and releases each have their own summary and cannot be mixed with other updates.
+  type Pending = { entries: ActivityEntry[]; startsNew: boolean; dayDivider: string | undefined; kind: "updates" | "prs" | "releases" };
   let pendingGroup: Pending | undefined;
   // Riders with no activity before them, waiting for the activity after them, if it comes before anything else.
   let heldRiders: Pending | undefined;
@@ -491,7 +498,8 @@ export function buildTimelineItems(
     return pr === undefined ? [] : [pr];
   });
 
-  const push = ({ entries, startsNew, dayDivider, prs }: Pending): void => {
+  const push = ({ entries, startsNew, dayDivider, kind }: Pending): void => {
+    const prs = kind === "prs";
     const first = entries[0];
     const last = entries.at(-1);
     if (first === undefined || last === undefined) return;
@@ -521,9 +529,9 @@ export function buildTimelineItems(
     if (pendingGroup === undefined) return;
     const pending = pendingGroup;
     pendingGroup = undefined;
-    if (pending.prs || !ridersOnly(pending.entries)) return push(pending);
+    if (pending.kind !== "updates" || !ridersOnly(pending.entries)) return push(pending);
     const before = items.at(-1);
-    if (before?.kind === "activity_group" && !pending.startsNew && pending.dayDivider === undefined) {
+    if (before?.kind === "activity_group" && !before.entries.every(isServerRelease) && !pending.startsNew && pending.dayDivider === undefined) {
       const entries = [...before.entries, ...pending.entries];
       items[items.length - 1] = {
         ...before,
@@ -544,19 +552,21 @@ export function buildTimelineItems(
     push(held);
   };
 
-  const fold = (entry: ActivityEntry, prs: boolean, startsNew: boolean, dayDivider: string | undefined): void => {
-    if (pendingGroup !== undefined && pendingGroup.prs !== prs) flushGroup();
+  const fold = (entry: ActivityEntry, kind: Pending["kind"], startsNew: boolean, dayDivider: string | undefined): void => {
+    // A missing or absorbed message between two releases breaks their run too.
+    if (pendingGroup !== undefined && (pendingGroup.kind !== kind ||
+      (kind === "releases" && pendingGroup.entries.at(-1)!.message.conv_seq + 1 !== entry.message.conv_seq))) flushGroup();
     if (pendingGroup !== undefined) {
       pendingGroup.entries.push(entry);
       return;
     }
-    if (heldRiders !== undefined && !startsNew && dayDivider === undefined) {
-      pendingGroup = { ...heldRiders, entries: [...heldRiders.entries, entry], prs };
+    if (kind !== "releases" && heldRiders !== undefined && !startsNew && dayDivider === undefined) {
+      pendingGroup = { ...heldRiders, entries: [...heldRiders.entries, entry], kind };
       heldRiders = undefined;
       return;
     }
     releaseRiders();
-    pendingGroup = { entries: [entry], startsNew, dayDivider, prs };
+    pendingGroup = { entries: [entry], startsNew, dayDivider, kind };
   };
 
   /** Ends any run before a row that does not fold. */
@@ -630,7 +640,7 @@ export function buildTimelineItems(
         items.push({ kind: "activity", entry, startsNew, ...dayProp });
         return;
       }
-      fold(entry, false, startsNew, dayDivider);
+      fold(entry, "updates", startsNew, dayDivider);
       return;
     }
 
@@ -654,12 +664,16 @@ export function buildTimelineItems(
       ...(follow === undefined ? {} : { follow }),
       ...(said === undefined || said === message.content ? {} : { said }),
     };
+    if (options.channel && isServerRelease(entry)) {
+      fold(entry, "releases", startsNew, dayDivider);
+      return;
+    }
     if (pr !== undefined) {
-      fold(entry, true, startsNew, dayDivider);
+      fold(entry, "prs", startsNew, dayDivider);
       return;
     }
     // Who joined a channel (especially a private one) stays visible in the stream rather than folding under Task/Doc updates,
-    // and so does what the server said went live: it is news, and opening the conversation reads it. Keep Task requests and
+    // as do other server notices, including deployments of other repositories. Keep Task requests and
     // replies visible too, including answers from older servers that we can only show verbatim, and a return set or a
     // Task needed first, whose row says how it ended. An outcome pointing back up folds like any event.
     if (
@@ -675,7 +689,7 @@ export function buildTimelineItems(
       items.push({ kind: "activity", entry, startsNew, ...dayProp });
       return;
     }
-    fold(entry, false, startsNew, dayDivider);
+    fold(entry, "updates", startsNew, dayDivider);
   });
 
   breakRun();

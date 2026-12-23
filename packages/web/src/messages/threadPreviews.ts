@@ -3,7 +3,7 @@
  * lighter list of threads. Fetch just the changed previews from `/threads?previews=…`, in groups of 50.
  */
 
-import type { MessageDto, TaskReportDto, ThreadReplyPreview, ThreadsResponse } from "@pier/shared/protocol";
+import type { MessageDto, TaskDto, TaskReportDto, ThreadReplyPreview, ThreadsResponse } from "@pier/shared/protocol";
 
 import { stillEnded, type KnownTasks } from "./taskReports.ts";
 
@@ -113,4 +113,19 @@ export function previewLines(
   if (!options.unread) return { lines: reports.length > 0 ? [] : replies.slice(-1), more: 0, reports };
   const lines = replies.slice(-3);
   return { lines, more: replies.length === 0 ? 0 : Math.max(0, options.chatReplies - lines.length), reports };
+}
+
+/** Only a lone reply naming its author's one current Task can share that Task's branch. */
+export function sharedBranch(
+  task: Pick<TaskDto, "assignee" | "ref" | "status"> | undefined,
+  preview: PreviewLines,
+): "brief" | "preview" | undefined {
+  if (!task || task.status !== "in_progress" || preview.reports.length || preview.more || preview.lines.length !== 1) return;
+  const reply = preview.lines[0];
+  if (!reply || reply.sender_handle !== task.assignee) return;
+  const text = reply.text.trim();
+  const refs = text.match(/\bT-\d+\b/g);
+  if (refs?.length !== 1 || refs[0] !== task.ref) return;
+  // A clipped preview ends in an ellipsis. Keep it and anything beyond a simple acknowledgement visible.
+  return /^(?:On it in T-\d+\.?|接了，见\s*T-\d+。?)$/.test(text) ? "brief" : "preview";
 }

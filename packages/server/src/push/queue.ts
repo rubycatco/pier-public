@@ -1,7 +1,7 @@
 /**
  * The Web Push queue (docs/DESIGN.md §4.7 items 1 and 5): what is pushed, to whom, and when. A push is a reminder,
- * not a second inbox: what needs a person is computed by the inbox (inbox/needsMe.ts), so a lost or rate-limited push
- * loses nothing. Only people get pushes, never agents, and only for three kinds of event (T-578, T-1027):
+ * not a second inbox: what needs a person is on record, as the inbox reads it (inbox/needsMe.ts), so a lost or
+ * rate-limited push loses nothing. Only people get pushes, never agents, and only for three kinds of event (T-578, T-1027):
  * - A Task starts waiting on a person's answer or approval (`waiting_on` is `answer` or `approval`, and
  *   `waiting_for_id` is a person). Each question is pushed once and at once, enqueued in the same transaction as the
  *   Task change (`enqueueTaskPush`, from tasks/updateTask.ts). The earlier question it replaces is not counted
@@ -31,24 +31,14 @@
  * them. Beyond a limit nothing is pushed, and the change that asked for the push is unaffected (a savepoint).
  */
 
-import { and, asc, countDistinct, eq, gt, inArray, ne, sql, TransactionRollbackError, type SQL } from "drizzle-orm";
+import { and, asc, countDistinct, eq, gt, inArray, ne, sql, TransactionRollbackError } from "drizzle-orm";
 
 import type { DbTx } from "../db/client.ts";
-import { isRootOfConversation, root } from "../conversations/access.ts";
-import { actors, conversationMembers, conversations, messages, pushDeliveries, pushRateLimits, pushSubscriptions, tasks, webSessions } from "../db/schema.ts";
-import { bringBackForNews, newestNeedingMessage } from "../inbox/needsMe.ts";
+import { actors, messages, obligations, pushDeliveries, pushRateLimits, pushSubscriptions, webSessions } from "../db/schema.ts";
+import { bringBackForNews, newestNeedingMessage, taskWaitsOnSql } from "../inbox/needsMe.ts";
 import { isRequest } from "../messages/requestStanding.ts";
 import { recordPushOutcome } from "./outcomes.ts";
 import { activeSubscription, MAX_INSTALLATIONS_PER_ACTOR } from "./subscriptions.ts";
-
-/**
- * True while the Task whose workroom is `conversationId` waits on this person's answer or approval: that question is
- * what rings for the Task (`enqueueTaskPush`), once, so a mention of them in its workroom meanwhile is not pushed (T-1186).
- */
-export const taskWaitsOnSql = (personId: string, conversationId: string): SQL<boolean> => sql<boolean>`EXISTS (
-  SELECT 1 FROM ${tasks} WHERE ${tasks.workroomConversationId} = ${conversationId} AND ${tasks.status} = 'waiting'
-     AND ${tasks.waitingOn} IN ('answer', 'approval') AND ${tasks.waitingForId} = ${personId}
-)`;
 
 export const PENDING_PER_SENDER_RECIPIENT = 3;
 export const PENDING_PER_RECIPIENT = 12;
@@ -190,27 +180,24 @@ export async function enqueueReturnPush(
 }
 
 /**
- * Queues a push about a message just stored for each person it needs (inbox/needsMe.ts) among those it mentions, the
- * members of the direct conversation it is in or under, and `also` (those a Doc review is for). Call it in the same
- * transaction, after whatever the message makes them follow, since following decides what needs them. One that needs a
- * person with no device to push to counts as `no_device` for them (outcomes.ts).
+ * Queues a push about a message just stored for each person who owes it a look (obligations/owedBy.ts) and whom it needs
+ * where it is (inbox/needsMe.ts). Call it in the same transaction, after whatever the message makes them follow, since
+ * following decides what needs them. One that needs a person with no device to push to counts as `no_device` for them
+ * (outcomes.ts).
  */
 export async function enqueueMessagePush(
   tx: DbTx,
-  message: { readonly id: string; readonly conversationId: string; readonly senderId: string; readonly mentions: readonly string[] },
-  also: readonly string[] = [],
+  message: { readonly id: string; readonly conversationId: string; readonly senderId: string },
 ) {
-  const members = await tx.select({ id: conversationMembers.actorId }).from(conversations)
-    .innerJoin(root, isRootOfConversation).innerJoin(conversationMembers, eq(conversationMembers.conversationId, root.id))
-    .where(and(eq(conversations.id, message.conversationId), eq(root.kind, "dm")));
-  const ids = [...new Set([...message.mentions, ...also, ...members.map(member => member.id)])].filter(id => id !== message.senderId);
-  if (ids.length === 0) return;
-  const people = await tx.select({ id: actors.id, kind: actors.kind }).from(actors)
-    .where(and(inArray(actors.id, ids), eq(actors.kind, "human")));
+  const people = await tx.select({ id: actors.id, kind: actors.kind }).from(obligations)
+    .innerJoin(actors, and(eq(actors.id, obligations.debtorId), eq(actors.kind, "human"), ne(actors.id, message.senderId)))
+    .where(and(eq(obligations.causeId, message.id), eq(obligations.kind, "turn")));
   const admissions: Admission[] = [];
   for (const person of people) {
     if ((await newestNeedingMessage(tx, person, message.conversationId))?.id !== message.id) continue;
-    // A Task that waits on them rang for its question: a mention of them in it rings no more, nor brings back what they put off.
+    // A Task that waits on them rang for its question (`enqueueTaskPush`), once: a mention of them in its workroom meanwhile
+    // rings no more, nor brings back what they put off (T-1186). The Task itself is asked, not the record of what they owe
+    // it: a server stores messages before it has made that agree with the Tasks (obligations/peopleAtStart.ts).
     const [asked] = await tx.select({ yes: taskWaitsOnSql(person.id, message.conversationId) }).from(sql`(SELECT 1) AS one`);
     if (asked?.yes === true) continue;
     // Something new needs them there: what they put off there comes back now, and this rings for itself.

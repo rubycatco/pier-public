@@ -9,8 +9,9 @@ import { COMPUTERS_HASH, hashForManageSection } from "../routes.ts";
 import { AvatarPickerDialog } from "./AvatarPicker.tsx";
 import {
   ALERT, Avatar, BackLink, FIELD, FIELD_HELP, FIELD_LABEL, HEADER, Icon, OUTLINE_BUTTON, PAGE_TITLE, PRESSED_BUTTON, PRIMARY_BUTTON,
+  SECTION_TITLE,
 } from "./bits.tsx";
-import { toasts } from "./kit.tsx";
+import { NativeSelect, toasts } from "./kit.tsx";
 import { NOTE } from "./ManageShared.tsx";
 import type { DeviceNotificationsState } from "./PushSettings.tsx";
 import { Segmented } from "./Segmented.tsx";
@@ -19,8 +20,8 @@ import { DisplayTimeZoneSection } from "./TimeZoneSettings.tsx";
 import { TwoFactorSettings } from "./TwoFactorSettings.tsx";
 
 const ROW = "flex flex-wrap items-center justify-between gap-x-5 gap-y-2 py-3";
-const GROUP = "divide-y divide-ink-200 border-y border-ink-200 dark:divide-ink-800 dark:border-ink-800";
-const TITLE = "mb-2 text-base font-semibold tracking-tight";
+const GROUP = "divide-y divide-hairline border-y border-hairline";
+const TITLE = `mb-2 ${SECTION_TITLE}`;
 
 export function Settings({ notifications }: { readonly notifications: DeviceNotificationsState }) {
   const { me } = useSession();
@@ -127,16 +128,15 @@ function DeviceNotifications({ state }: { readonly state: DeviceNotificationsSta
           <div className="flex flex-wrap items-center justify-between gap-2">
             <label className={FIELD_LABEL} htmlFor="device-notification-preview">Notification preview</label>
             <div className="flex max-w-full flex-wrap items-center gap-2">
-              <select
+              <NativeSelect
                 id="device-notification-preview"
-                className={FIELD}
                 value={state.preview ? "show" : "hide"}
                 onChange={(event) => state.setPreview(event.target.value === "show")}
                 disabled={state.busy}
               >
                 <option value="hide">Hide content</option>
                 <option value="show">Show source and summary</option>
-              </select>
+              </NativeSelect>
               {state.enabled && state.preview !== state.savedPreview && (
                 <button type="button" className={PRIMARY_BUTTON} disabled={state.busy || !canSend} onClick={() => void state.save(false)}>
                   Save preview
@@ -258,7 +258,7 @@ function ManageLinks() {
       <h2 id="settings-manage" className={TITLE}>Manage</h2>
       <div className="grid gap-x-6 sm:grid-cols-2">
         {MANAGE_LINKS.map(([section, title, note]) => (
-          <a key={section} className="flex items-center justify-between gap-3 border-t border-ink-200 py-3 hover:text-signal-700 dark:border-ink-800 dark:hover:text-signal-400" href={section === "computers" ? COMPUTERS_HASH : hashForManageSection(section)}>
+          <a key={section} className="flex items-center justify-between gap-3 border-t border-hairline py-3 hover:bg-ink-100 dark:hover:bg-ink-800" href={section === "computers" ? COMPUTERS_HASH : hashForManageSection(section)}>
             <div>
               <span className="font-semibold">{title}</span>
               <p className={FIELD_HELP}>{note}</p>

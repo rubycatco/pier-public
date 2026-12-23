@@ -33,7 +33,7 @@
 
 import { randomUUID } from "node:crypto";
 
-import { and, eq, lt } from "drizzle-orm";
+import { and, eq, lt, sql } from "drizzle-orm";
 
 import {
   SIDE_ANSWER_KEPT_MS,
@@ -68,9 +68,19 @@ export interface SideQuestionRun {
   /** The agent's runtime, as the Run was started with. */
   readonly runtime: string | null;
   readonly config?: Readonly<Record<string, unknown>>;
-  /** What each runtime on the Run's machine offers, as its daemon last said. */
-  readonly runtimes: Readonly<Record<string, RuntimeCatalogDto>> | null;
+  /** Whether that runtime on the Run's machine answers side questions, as its daemon last said (`answersSideQuestionsSql`). */
+  readonly answers: boolean;
 }
+
+/** What a runtime's catalogue in `runners.runtime_models` holds when it answers side questions. */
+const ANSWERS = { status: "ok", side_question: true } as const satisfies Partial<RuntimeCatalogDto>;
+
+/**
+ * Whether the catalogue of the agent's runtime says it answers side questions, with `runners` and `actors` in scope.
+ * Worked out in the database: a machine's catalogues hold every model of every runtime, and reading them once for each
+ * live Run was over half of all the server read from its database (T-1721).
+ */
+export const answersSideQuestionsSql = sql<boolean>`coalesce((${runners.runtimeModels} -> ${actors.runtime}) @> ${JSON.stringify(ANSWERS)}::jsonb, false)`;
 
 /**
  * Whether `actor` can ask the Run's agent a side question now. Only the person Pier serves, as for its transcript:
@@ -90,8 +100,7 @@ export function sideQuestionAvailability(actor: Actor, run: SideQuestionRun): Si
   if (forbidden !== undefined) return no(forbidden, false);
   if (!isLive(run.status)) return no("The Run has ended. Its transcript is still there to read.");
   if (run.runtime !== null && disabledRuntimesOf(run.config).includes(run.runtime)) return no(TURNED_OFF);
-  const catalog = run.runtime === null ? undefined : run.runtimes?.[run.runtime];
-  if (catalog?.status !== "ok" || catalog.side_question !== true) {
+  if (!run.answers) {
     return no(
       run.runtime === "claude"
         ? "The Run's machine has not said it can answer side questions: that needs Claude Code 2.1.326 or later, and a daemon as new as this server."
@@ -350,7 +359,7 @@ export function createSideQuestions({
           agentId: runs.agentId,
           runnerId: runs.runnerId,
           config: runners.config,
-          runtimes: runners.runtimeModels,
+          answers: answersSideQuestionsSql,
           runtime: actors.runtime,
           model: actors.model,
         })

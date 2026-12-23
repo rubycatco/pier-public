@@ -5,10 +5,12 @@ import type { TaskWaitingQuestion } from "@pier/shared/protocol";
 import {
   answerButtonLabel,
   answerOfDrafts,
+  answerShown,
   answersOnTap,
   draftsFor,
   EMPTY_QUESTION_DRAFT,
   isAnswered,
+  nextUnanswered,
   questionsAsked,
   readQuestionDrafts,
   tapOption,
@@ -49,6 +51,20 @@ describe("answering", () => {
     expect(isAnswered({ chosen: [], writing: false, other: "kept" })).toBe(false);
     expect(isAnswered({ chosen: [], writing: true, other: "kept" })).toBe(true);
     expect(unansweredQuestions([{ ...EMPTY_QUESTION_DRAFT, chosen: ["Yes"] }, EMPTY_QUESTION_DRAFT])).toEqual([1]);
+  });
+
+  it("goes on to the next question left, past the last from the first again, and nowhere once the others are answered", () => {
+    const yes = { ...EMPTY_QUESTION_DRAFT, chosen: ["Yes"] };
+    expect(nextUnanswered([yes, EMPTY_QUESTION_DRAFT, EMPTY_QUESTION_DRAFT], 0)).toBe(1);
+    expect(nextUnanswered([yes, yes, EMPTY_QUESTION_DRAFT], 0)).toBe(2);
+    expect(nextUnanswered([EMPTY_QUESTION_DRAFT, yes, EMPTY_QUESTION_DRAFT], 2)).toBe(0);
+    expect(nextUnanswered([yes, yes, EMPTY_QUESTION_DRAFT], 2)).toBeUndefined();
+  });
+
+  it("says in a few words what is answered: the options, and what was written while Other is open", () => {
+    expect(answerShown({ chosen: ["README", "D-2"], writing: true, other: " the API doc " })).toBe("README, D-2, the API doc");
+    expect(answerShown({ chosen: ["Yes"], writing: false, other: "kept" })).toBe("Yes");
+    expect(answerShown({ chosen: [], writing: true, other: " " })).toBe("");
   });
 
   it("writes one numbered line per question, with what was written only while Other is open", () => {

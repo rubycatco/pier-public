@@ -279,7 +279,7 @@ async function runs(context: Context, args: string[]): Promise<number> {
 function formatBackground(processes: readonly BackgroundProcessDto[]): string {
   if (processes.length === 0) return "No background processes.";
   return processes
-    .map((entry) => `${entry.name}  pid ${entry.pid}  since ${entry.started_at}\n  ${entry.command.join(" ")}  (in ${entry.cwd})\n  log: ${entry.log_path}`)
+    .map((entry) => `${entry.name}  pid ${entry.pid}  since ${entry.started_at}${entry.wake === undefined ? "" : "  wakes you when it ends"}\n  ${entry.command.join(" ")}  (in ${entry.cwd})\n  log: ${entry.log_path}`)
     .join("\n");
 }
 
@@ -309,19 +309,28 @@ async function bg({ client, env, show }: Context, args: string[]): Promise<numbe
   const { values, positionals } = parseArgs({
     args: split === -1 ? args : args.slice(0, split),
     allowPositionals: true,
-    options: { cwd: { type: "string" } },
+    options: { cwd: { type: "string" }, wake: { type: "string" } },
   });
   const name = positionals[0];
   if (name === undefined || positionals.length > 1 || command.length === 0) {
-    throw new UsageError("Start one like this: pier bg <name> [--cwd <dir>] -- <command...>, such as pier bg web -- pnpm dev.");
+    throw new UsageError("Start one like this: pier bg <name> [--cwd <dir>] [--wake <what to do then>] -- <command...>, such as pier bg web -- pnpm dev.");
   }
+  const wake = values.wake?.trim();
+  if (wake === "") throw new UsageError('Say what to come back for: pier bg <name> --wake "look at what failed" -- <command...>. You are given it back when woken.');
   if (!BACKGROUND_NAME_PATTERN.test(name)) {
     throw new UsageError(`"${name}" cannot name a process: up to 40 letters, digits, ., _ and -, starting with a letter or digit.`);
   }
-  const started = await client.post<BackgroundAnswer>(LOCAL_BACKGROUND_PATHS.start, { name, command, cwd: resolve(values.cwd ?? ".") });
-  show(started, ({ process: entry }) =>
-    entry === undefined ? `Started ${name}.` : `Started ${name} as pid ${entry.pid}. Its output goes to ${entry.log_path}.\nIt keeps running after this Run ends; pier bg stop ${name} stops it.`,
-  );
+  const started = await client.post<BackgroundAnswer>(LOCAL_BACKGROUND_PATHS.start, { name, command, cwd: resolve(values.cwd ?? "."), ...(wake === undefined ? {} : { wake }) });
+  show(started, ({ process: entry }) => {
+    // A Run that began before its daemon was upgraded passes on what it knows, and that is no --wake.
+    const then =
+      wake === undefined
+        ? `It keeps running after this Run ends; pier bg stop ${name} stops it.`
+        : entry?.wake === undefined
+          ? `But NOTHING WAKES YOU when it ends: this Run is older than --wake. Set a pier wake to look at it.`
+          : `Pier wakes you here when it ends, with how it ended: end your turn when you are done. pier bg stop ${name} stops it, and then nothing wakes you.`;
+    return entry === undefined ? `Started ${name}.\n${then}` : `Started ${name} as pid ${entry.pid}. Its output goes to ${entry.log_path}.\n${then}`;
+  });
   return EXIT.done;
 }
 

@@ -5,7 +5,7 @@ import { readAgo, SWITCHABLE_RUNTIMES, type RunnerDto, type RuntimeAccountDto, t
 import { blockOf, computersToAsk, noUsage, staleRead, waited, windowView, type AccountsBlock } from "../agents/accountsUsage.ts";
 import { runtimeName } from "../agents/agentDetails.ts";
 import { accountLabel } from "../agents/runtimeAccounts.ts";
-import { ALERT, ALERT_TEXT, CHIP, formatTime, METER_FILL, QUIET_BUTTON, RuntimeIcon, TONE } from "./bits.tsx";
+import { ALERT, ALERT_TEXT, CHIP, formatTime, METER_FILL, QUIET_BUTTON, RuntimeIcon, TONE, INSET } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import { messageOf, useNow, useRunners, useSession } from "./session.ts";
 
@@ -108,7 +108,7 @@ function RuntimeBlock({ runner, runtime, round }: { readonly runner: RunnerDto; 
   const name = runtimeName(runtime);
 
   return (
-    <article aria-label={`${name} accounts on ${runner.name}`} aria-busy={block.kind === "reading"} className="rounded-lg border border-ink-200 p-2.5 dark:border-ink-700">
+    <article aria-label={`${name} accounts on ${runner.name}`} aria-busy={block.kind === "reading"} className={`${INSET} p-2.5`}>
       <h4 className="flex items-center gap-1.5 text-sm font-medium">
         <RuntimeIcon runtime={runtime} className="size-4" />
         {name}
@@ -124,7 +124,7 @@ function RuntimeBlock({ runner, runtime, round }: { readonly runner: RunnerDto; 
       ) : block.kind === "none" ? (
         <p className={`mt-1 ${NOTE}`}>magpie keeps no {name} account on {runner.name}.</p>
       ) : (
-        <ul className="mt-2 divide-y divide-ink-100 dark:divide-ink-700">
+        <ul className="mt-2 divide-y divide-hairline">
           {block.accounts.map((account) => (
             <Account key={account.id} account={account} now={now} />
           ))}

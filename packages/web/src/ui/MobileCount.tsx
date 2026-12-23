@@ -1,7 +1,7 @@
 import { describeMobileUnread, type MobileUnread } from "../mobileSidebar.ts";
 
 const TONES = {
-  unread: "bg-ink-800 text-white dark:bg-ink-200 dark:text-ink-950",
+  unread: "bg-signal-800 text-white dark:bg-ink-200 dark:text-ink-950",
   mention: "bg-you text-on-you",
   action: "bg-you text-on-you",
 };
@@ -26,7 +26,7 @@ export function MobileCount({
     <span
       aria-hidden={compact}
       aria-label={label}
-      className={`inline-flex shrink-0 items-center justify-center rounded-full px-1 font-semibold tabular-nums ${TONES[tone]} ${
+      className={`inline-flex shrink-0 items-center justify-center px-1 font-semibold tabular-nums ${TONES[tone]} ${
         compact ? "min-w-4 text-[10px] leading-[15px] @max-[5.25rem]/tab:px-0.5 @max-[3.75rem]/tab:px-px" : "min-w-4.5 text-[11px] leading-4.5"
       }`}
     >

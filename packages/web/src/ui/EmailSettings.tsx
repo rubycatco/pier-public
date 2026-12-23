@@ -2,11 +2,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { emailOffered } from "../api/email.ts";
-import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL } from "./bits.tsx";
 import { toasts } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
-const PANEL = "mt-3 space-y-3 rounded-xl bg-ink-50 p-4 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-800";
+const FORM_PANEL = `${PANEL} mt-3 space-y-3 p-4`;
 const INPUT = `${FIELD} mt-1.5 w-full max-w-xs py-1.5`;
 
 type Step = { readonly kind: "idle" } | { readonly kind: "change" } | { readonly kind: "remove" };
@@ -46,7 +46,7 @@ export function EmailSettings() {
   };
 
   return (
-    <div className="border-b border-ink-200 py-3 dark:border-ink-800">
+    <div className="border-b border-hairline py-3">
       <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
         <div className="min-w-48 flex-1">
           <h3 className="font-semibold">Email</h3>
@@ -117,7 +117,7 @@ function Confirm({ asksForAddress, busy, problem, onCancel, onSubmit }: {
     onSubmit(address.trim(), withToken ? { token: secret.trim() } : { password: secret });
   };
   return (
-    <form className={PANEL} onSubmit={submit}>
+    <form className={FORM_PANEL} onSubmit={submit}>
       {asksForAddress && (
         <div>
           <label htmlFor="email-address" className={FIELD_LABEL}>Email address</label>

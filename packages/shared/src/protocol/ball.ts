@@ -4,10 +4,11 @@
  *
  * - `you`: the reader answers or approves.
  * - `working`: an agent is at work on it now.
- * - `waiting`: on something else: a person or agent's answer, something outside Pier, a pull request, a planned return,
- *   other Tasks, a start, or Pier's check-in after its agent's turn ended a short while ago.
- * - `nobody`: an open Task in progress that nothing will bring anyone back to: no Run, call, return, pull request or
- *   Task it needs first, and Pier's check-in, if one comes, is past.
+ * - `waiting`: on something else: a person or agent's answer, something outside Pier, a pull request, a command its agent
+ *   comes back to, a planned return, other Tasks, a start, or Pier's check-in after its agent's turn ended a short while
+ *   ago.
+ * - `nobody`: an open Task in progress that nothing will bring anyone back to: no Run, call, command, return, pull
+ *   request or Task it needs first, and Pier's check-in, if one comes, is past.
  * - `closed`: done or canceled.
  *
  * Pier's check-in (the server's tasks/checkIn.ts) looks at the same Tasks: those in `CHECK_IN_STATUSES`, from
@@ -25,8 +26,8 @@ export type BallState = (typeof BALL_STATES)[number];
 /**
  * What, within its state, the Task is on. `working`: an agent at work, the one it asks included. `agent` / `person`:
  * someone else answers (or a person's own Task, theirs to move). `outside`: something outside Pier. `queue`: an agent
- * is called but cannot start yet. `pr`: a pull request's checks, review or merge. `task`: other Tasks first. `time`: a
- * planned return. `check_in`: Pier checks in if nothing comes first. `start`: assigned, not begun. `backlog`: not
+ * is called but cannot start yet. `pr`: a pull request's checks, review or merge. `task`: other Tasks first. `command`:
+ * a command its agent started with `pier bg --wake`, whose end brings it back. `time`: a planned return. `check_in`: Pier checks in if nothing comes first. `start`: assigned, not begun. `backlog`: not
  * planned yet. `owner`: nobody has it. `unseen`: the reader cannot tell (live data missing, or not a person's view).
  */
 export type BallOn =
@@ -38,6 +39,7 @@ export type BallOn =
   | "queue"
   | "pr"
   | "task"
+  | "command"
   | "time"
   | "check_in"
   | "start"
@@ -89,6 +91,11 @@ export interface BallFacts {
   readonly openPrs: number;
   /** The Tasks it needs first that are not done. */
   readonly heldUp: number;
+  /**
+   * The commands running in its workroom whose end brings its agent back (`ConversationBackgroundDto.awaited`, which the
+   * server's check-in goes by too); none from a server that does not say.
+   */
+  readonly awaitedCommands: number;
   /** Pending wakes in its workroom, anyone's. */
   readonly wakes: number;
   /** `TaskDto.quiet_since`: undefined from an older server. */
@@ -115,6 +122,7 @@ export function ballPlace(facts: BallFacts): BallPlace {
   if (facts.queued) return { state: "waiting", on: "queue" };
   if (facts.openPrs > 0) return { state: "waiting", on: "pr" };
   if (facts.heldUp > 0) return { state: "waiting", on: "task" };
+  if (facts.awaitedCommands > 0) return { state: "waiting", on: "command" };
   if (facts.wakes > 0) return { state: "waiting", on: "time" };
   if (status === "backlog") return { state: "waiting", on: "backlog" };
   // An unclaimed To do stays To do: whoever plans the work picks it up there.

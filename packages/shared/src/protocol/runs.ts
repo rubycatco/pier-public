@@ -4,6 +4,7 @@ import type { ActorDto } from "./actors.ts";
 import type { ConversationBackgroundDto } from "./background.ts";
 import type { ConversationDto } from "./conversations.ts";
 import type { RunLogEntry, RunnerPauseDto, TokenUsage } from "./daemonFrames.ts";
+import type { DocBeingEditedDto } from "./docs.ts";
 import type { LivePanelRunDto } from "./panels.ts";
 import type { RunContextReading } from "./usage.ts";
 import type { ActiveRunStatus, RunStatus } from "./vocabulary.ts";
@@ -32,6 +33,11 @@ export interface RunDto {
    * Run is idle or in another kind of conversation, or the caller cannot see it. Absent from older servers.
    */
   readonly last_said?: RunLastSaid | null | undefined;
+  /**
+   * The Docs the Run, at work, changed in this turn and has said nothing of yet (T-1722). Absent when there are none the
+   * caller may see, when the caller cannot see the conversation, and from older servers.
+   */
+  readonly editing?: readonly DocBeingEditedDto[] | undefined;
 }
 
 /** An agent's own words on where a Task is: `activity` names a tool, and never what it is for (T-1525). */

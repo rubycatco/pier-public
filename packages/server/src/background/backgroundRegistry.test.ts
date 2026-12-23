@@ -131,7 +131,7 @@ describe("a background process in the conversation it was started in", () => {
     );
 
     const origin = { target: `#${workspace.channelName}`, home_id: workspace.channelId, tasks: [] };
-    const common = { origin, agent_handle: workspace.agent.handle, runner_name: `laptop-${workspace.owner.handle}`, conversation_id: workspace.channelId, started_at: "2026-12-05T12:00:00.000Z", online: true };
+    const common = { origin, agent_handle: workspace.agent.handle, runner_name: `laptop-${workspace.owner.handle}`, conversation_id: workspace.channelId, started_at: "2026-12-05T12:00:00.000Z", online: true, awaited: false };
     // The agent by the handle it has now, whatever its first one was.
     expect(await shown(workspace.owner)).toEqual([
       { id: "p1", name: "web", end: null, ...common },

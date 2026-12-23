@@ -26,7 +26,7 @@ export function BusyWaitNote({
           in{" "}
           <PlaceLink
             href={DOC_REF_PATTERN.test(target) ? hashForDoc(target) : hashForTarget(target)}
-            className={`rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-signal-500 ${linkClassName}`}
+            className={`rounded-xs focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus ${linkClassName}`}
           >
             {target}
           </PlaceLink>

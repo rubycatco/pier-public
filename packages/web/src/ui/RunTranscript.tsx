@@ -14,15 +14,15 @@ import type { RunLogEntry, RunLogsResponse } from "@pier/shared/protocol";
 
 import { cleanToolOutput, describeToolCall, lineCount, needsFold } from "../runs/transcriptView.ts";
 import { formatClockSeconds, formatHourMinute } from "../time.ts";
-import { ALERT_TEXT, CHIP, Icon, TONE } from "./bits.tsx";
+import { ALERT_TEXT, CHIP, Icon, TONE, INSET } from "./bits.tsx";
 import { messageOf, usePageVisible, useSession } from "./session.ts";
 
 const FOLD_BUTTON =
   "mt-0.5 inline-flex items-center rounded px-1 py-0.5 -ml-1 text-[11px] font-medium text-ink-500 transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-800 dark:hover:text-ink-100";
 const MONO = "font-mono whitespace-pre-wrap break-words";
 const COMMAND = `mt-1 rounded-md bg-ink-100 px-2 py-1 text-xs leading-[1.45] text-ink-900 dark:bg-ink-800/70 dark:text-ink-100 ${MONO}`;
-const OUTPUT = `mt-1 rounded-md px-2 py-1 text-[11px] leading-[1.5] text-ink-600 ring-1 ring-ink-200/80 ring-inset dark:text-ink-400 dark:ring-ink-800 ${MONO}`;
-const DETAILS = `mt-1 rounded-md bg-ink-50 px-2 py-1 text-[11px] leading-[1.5] text-ink-700 dark:bg-ink-900/60 dark:text-ink-300 ${MONO}`;
+const OUTPUT = `${INSET} mt-1 px-2 py-1 text-[11px] leading-[1.5] text-ink-600 dark:text-ink-400 ${MONO}`;
+const DETAILS = `${INSET} mt-1 px-2 py-1 text-[11px] leading-[1.5] text-ink-700 dark:text-ink-300 ${MONO}`;
 /** A command in the popup: a line or two of quiet monospace under what the step did, with no box around it. */
 const COMMAND_COMPACT = `mt-0.5 text-[11px] leading-normal text-ink-600 dark:text-ink-400 ${MONO}`;
 
@@ -194,7 +194,7 @@ function EntryBody({ entry, compact }: { readonly entry: RunLogEntry; readonly c
           <Folded
             text={entry.text}
             lines={compact ? 2 : 3}
-            className="mt-0.5 rounded-md bg-ink-50 px-2 py-1.5 text-[13px] leading-normal whitespace-pre-wrap break-words text-ink-700 ring-1 ring-ink-200/70 ring-inset dark:bg-ink-900/60 dark:text-ink-300 dark:ring-ink-800"
+            className={`${INSET} mt-0.5 px-2 py-1.5 text-[13px] leading-normal whitespace-pre-wrap break-words text-ink-700 dark:text-ink-300`}
           />
         </>
       );

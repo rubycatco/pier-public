@@ -30,9 +30,8 @@ import { lockConversationsInOrder } from "../db/locks.ts";
 import { actors, conversations, messages, pushDeliveries, pushSubscriptions, readStates, tasks, webSessions } from "../db/schema.ts";
 import { ConversationNotFoundError, ForbiddenError, InvalidRequestError } from "../errors.ts";
 import { isUuid } from "../ids.ts";
-import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
 import { enqueueReturnPush } from "../push/queue.ts";
-import { newestNeedingMessage } from "./needsMe.ts";
+import { newestNeedingMessage, requestAsksSql, taskAsksSql } from "./needsMe.ts";
 
 export const setLaterBodySchema: z.ZodType<SetLaterBody> = z.strictObject({
   for: z.enum(LATER_CHOICE_KEYS as [keyof typeof LATER_CHOICES, ...(keyof typeof LATER_CHOICES)[]]),
@@ -61,8 +60,7 @@ async function whatNeeds(db: DbPool | DbTx, actor: Pick<Actor, "id" | "kind">, c
     .innerJoin(conversations, eq(conversations.id, tasks.workroomConversationId))
     .innerJoin(root, isRootOfConversation)
     .where(and(
-      eq(tasks.workroomConversationId, conversationId), eq(tasks.status, "waiting"),
-      inArray(tasks.waitingOn, ["answer", "approval"]), eq(tasks.waitingForId, actor.id),
+      eq(tasks.workroomConversationId, conversationId), taskAsksSql(actor.id),
       sql`${conversations.archivedAt} IS NULL`, visibleTo(actor.id),
     ));
   const [request] = await db
@@ -71,8 +69,7 @@ async function whatNeeds(db: DbPool | DbTx, actor: Pick<Actor, "id" | "kind">, c
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(root, isRootOfConversation)
     .where(and(
-      eq(messages.conversationId, conversationId), isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${actor.id}`,
-      stillWaits(), isNotArchived, visibleTo(actor.id),
+      eq(messages.conversationId, conversationId), requestAsksSql(actor.id), isNotArchived, visibleTo(actor.id),
     ))
     .orderBy(desc(messages.convSeq))
     .limit(1);

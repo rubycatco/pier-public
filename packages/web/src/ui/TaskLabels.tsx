@@ -138,7 +138,7 @@ function LabelEditor({ task, busy, change }: { readonly task: TaskDto; readonly 
         <p className={`${FIELD_HELP} mt-0 text-xs`}>The Task then counts in that Doc's progress.</p>
       </form>
 
-      <div className="border-t border-ink-200 pt-2 dark:border-ink-700">
+      <div className="border-t border-hairline pt-2">
         {others.length > 0 && (
           <ul className="mb-1.5 flex flex-col gap-0.5">
             {others.map(({ name, value }) => (

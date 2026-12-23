@@ -213,7 +213,7 @@ export function SortableRows({
         ref={sortable.indicatorRef}
         aria-hidden="true"
         hidden
-        className="pointer-events-none absolute inset-x-1 z-20 h-0.5 rounded-full bg-signal-500"
+        className="pointer-events-none absolute inset-x-1 z-20 h-0.5 bg-ink-900 dark:bg-ink-50"
       />
     </ul>
   );

@@ -31,12 +31,12 @@ describeWeb("Owner settings", () => {
       expect(await page.locator("html").getAttribute("data-theme")).toBe("pixel-pier");
       expect(await page.getByRole("radiogroup", { name: "Theme" }).count()).toBe(0);
       const tint = page.locator('meta[name="theme-color"]');
-      expect(await tint.getAttribute("content")).toBe("#f3f9fd");
+      expect(await tint.getAttribute("content")).toBe("#f8f4ed");
       const background = () => page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--color-sidebar').trim()");
-      expect(await background()).toBe("#a9d5ec");
+      expect(await background()).toBe("#f3d9c8");
       await page.emulateMedia({ colorScheme: "dark" });
-      await expect.poll(background).toBe("#0a0e23");
-      expect(await tint.getAttribute("content")).toBe("#0c1c30");
+      await expect.poll(background).toBe("#17163a");
+      expect(await tint.getAttribute("content")).toBe("#12100d");
       expect(errors).toEqual([]);
     } finally {
       await context.close();
@@ -53,7 +53,7 @@ describeWeb("Owner settings", () => {
       await page.goto(`${server.url}/#/settings`);
       await page.getByRole("heading", { name: "This device" }).waitFor();
       await page.getByRole("group", { name: "Appearance" }).getByRole("button", { name: "Dark" }).click();
-      expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#0c1c30");
+      expect(await page.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#12100d");
       await page.evaluate("navigator.serviceWorker.ready.then(() => true)");
       await page.close();
 
@@ -62,9 +62,9 @@ describeWeb("Owner settings", () => {
       await draft.goto(`${server.url}/#/c/${workspace.channelName}`, { waitUntil: "domcontentloaded" });
       await draft.getByRole("button", { name: "Offline", exact: true }).waitFor();
       expect(await draft.evaluate("getComputedStyle(document.body).colorScheme")).toBe("dark");
-      expect(await draft.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#0c1c30");
+      expect(await draft.locator('meta[name="theme-color"]').getAttribute("content")).toBe("#12100d");
       const fontStatus = () => draft.evaluate(
-        "document.fonts.ready.then(() => [...document.fonts].find(font => font.family === 'Inter')?.status)",
+        "document.fonts.ready.then(() => [...document.fonts].find(font => font.family.includes('Pier Sans'))?.status)",
       );
       expect(await fontStatus()).toBe("unloaded");
       await context.setOffline(false);

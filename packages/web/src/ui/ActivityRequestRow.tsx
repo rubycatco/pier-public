@@ -57,13 +57,13 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
             if (doc) navigateHash(row.href, "push", { activityComments: target, fromActivity: backHref });
             else onOpenTask(hashForTarget(target), event.currentTarget);
           }}
-          className={`flex min-w-0 flex-1 gap-2 pl-2.5 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-signal-500 focus-visible:after:ring-inset @[34rem]:gap-3 @[34rem]:pl-4 ${
+          className={`flex min-w-0 flex-1 gap-2 pl-2.5 outline-none after:absolute after:inset-0 focus-visible:after:ring-2 focus-visible:after:ring-focus focus-visible:after:ring-inset @[34rem]:gap-3 @[34rem]:pl-4 ${
             compact ? "min-h-[45px] items-center py-1" : note ? "items-center pt-3" : "min-h-16 items-baseline py-3"
           }`}
         >
           <span
             title={request?.since ? formatTime(request.since) : undefined}
-            className={`flex shrink-0 items-center text-[11px] font-semibold whitespace-nowrap text-ink-500 tabular-nums @[34rem]:text-xs dark:text-ink-400 ${note ? "" : "w-11 justify-end @[34rem]:w-14"}`}
+            className={`flex shrink-0 items-center font-mono text-[11px] font-semibold whitespace-nowrap text-ink-500 tabular-nums @[34rem]:text-xs dark:text-ink-400 ${note ? "" : "w-11 justify-end @[34rem]:w-14"}`}
           >
             {request?.age ? (
               <span className="text-you">
@@ -121,7 +121,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
       </div>
       {note && (
         <div className={`request-prose mt-1.5 max-w-3xl px-2.5 @[34rem]:px-4 [&_:is(a,button,pre,table)]:relative ${quick || row.kind === "task" ? "" : "pb-3"}`}>
-          <Markdown text={note} tldr deferMedia deferBlocks />
+          <Markdown text={note} tldr requestLead={Boolean(quick)} deferMedia deferBlocks />
         </div>
       )}
       {note && !quick && row.kind === "task" && (
@@ -130,7 +130,7 @@ export function ActivityRequestRow({ row, compact, backHref, onRegisterRow, onOp
         </div>
       )}
       {quick && (
-        <div className="relative flex max-w-3xl flex-wrap gap-1.5 px-2.5 pt-2 pb-3 @[34rem]:px-4">
+        <div className="relative flex max-w-3xl flex-wrap items-center gap-2 px-2.5 pt-2 pb-3 @[34rem]:px-4">
           <WaitingOptionButtons
             key={quick.task.waiting_event_id}
             task={quick.task}

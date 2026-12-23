@@ -122,6 +122,35 @@ export interface DocDto {
   readonly updated_at: string;
 }
 
+/** Versions one conversation's agent wrote one after another, with nobody else's between: compare its two ends. */
+export interface DocSpanDto {
+  /** The version before the first of them; null when the Doc was made there. */
+  readonly from: number | null;
+  readonly to: number;
+}
+
+/**
+ * A Doc changed for a Task (`TaskDto.doc_changes`), among those the caller may see. More than one span: others changed
+ * the Doc in between, or the agent did for another conversation, so its first version to its last holds their changes too.
+ */
+export interface TaskDocChangeDto {
+  /** `D-12`. */
+  readonly doc_ref: string;
+  readonly title: string;
+  /** Ascending; at least one. */
+  readonly spans: readonly DocSpanDto[];
+}
+
+/** A Doc an agent changed before it said the message it is under (`MessageDto.doc_changes`). */
+export interface DocChangeDto extends TaskDocChangeDto {
+  /** Lines of its spans, blank ones left out: only what this agent changed, between the two ends of each span. */
+  readonly added: number;
+  readonly removed: number;
+}
+
+/** A Doc a Run has changed in the turn it is in and said nothing of yet (`RunDto.editing`). */
+export type DocBeingEditedDto = Pick<TaskDocChangeDto, "doc_ref" | "title">;
+
 /** Who last changed a block of the Doc, and in which version. */
 export interface DocBlockDto {
   /**

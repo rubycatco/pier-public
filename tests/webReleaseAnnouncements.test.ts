@@ -9,8 +9,10 @@ import { describeWeb, webTest as it } from "./web/harness.ts";
 const merged = (repo: string, number: number) => ({ number, repo, merge_commit: "a".repeat(40), url: `https://github.com/${repo}/pull/${number}` });
 const deployment = (id: number, commit: string, tasks: { task_id: string; prs: number[] }[]) => ({ id, commit, liveAt: new Date(), prs: new Map<string, boolean>(), tasks });
 
+const middle = (box: { x: number; width: number }) => box.x + box.width / 2;
+
 describeWeb("Channel release announcements", () => {
-  it("keeps builds and the unread divider visible and reveals the last build’s Tasks on a phone", { timeout: 60_000 }, async ({ web }) => {
+  it("folds builds up to the unread divider and opens each build’s Tasks separately on a phone", { timeout: 60_000 }, async ({ web }) => {
     const { api, browser, database, server, signIn, workspace } = web;
     const { channelId, ownerId, channelName } = workspace;
     const path = `/api/conversations/${encodeURIComponent(`#${channelName}`)}/messages`;
@@ -68,18 +70,22 @@ describeWeb("Channel release announcements", () => {
       await page.goto(`${server.url}/#/c/${channelName}`, { waitUntil: "networkidle" });
       const releases = page.locator("ol > li[data-release]");
       await releases.last().waitFor();
-      expect(await releases.count()).toBe(3);
+      const group = page.locator("ol > li[data-release-group]").getByRole("button", { name: /2 releases/ });
+      expect(await group.getAttribute("aria-expanded")).toBe("false");
+      expect(await group.locator("time").count()).toBe(2);
+      expect(await releases.count()).toBe(1);
       expect(await page.locator('ol > li:has([data-new-divider]) + li[data-release]').allInnerTexts()).toEqual([expect.stringContaining("ddddddd")]);
-      // One lookup for every release in the list; each row shows its first Task's title and how many more it brought.
+      // Load every title together, including those behind both levels of disclosure.
       await expect.poll(() => [...new Set(lookups)]).toEqual([`T-${task.number},T-${another.number}`]);
-      for (const row of await releases.all()) {
-        // A tagged build may take a second line on a phone rather than push the row past the screen.
-        const tagged = (await row.innerText()).includes("v1.4.0-rc.1 (bbbbbbb)");
-        expect((await row.boundingBox())!.height).toBeLessThanOrEqual(tagged ? 40 : 28);
-        await row.getByText(title, { exact: true }).waitFor();
-        expect(await row.innerText()).toContain("+1");
-        expect(await row.innerText()).not.toContain("PRs #1");
+      await releases.last().getByText(title, { exact: true }).waitFor();
+      expect(await releases.last().innerText()).toContain("+1");
+      expect((await releases.last().boundingBox())!.height).toBeLessThanOrEqual(44);
+
+      // Nobody said a release: folded, it is a line across the list, with its words in the middle (T-1694).
+      for (const row of [page.locator("ol > li[data-release-group]"), releases.last()]) {
+        expect(middle((await row.getByRole("button").first().boundingBox())!)).toBeCloseTo(middle((await row.boundingBox())!), 0);
       }
+      expect(await releases.last().innerText()).toContain("Release");
 
       const latest = releases.last();
       const toggle = latest.getByRole("button", { name: /Pier server.*ddddddd/ });
@@ -87,6 +93,9 @@ describeWeb("Channel release announcements", () => {
       const collapsed = (await latest.boundingBox())!;
       expect(collapsed.y + collapsed.height).toBeGreaterThan(scroller.y + scroller.height - 16);
       await page.touchscreen.tap(collapsed.x + collapsed.width / 2, collapsed.y + collapsed.height / 2);
+      // Opened, it starts where the words of a message do.
+      const words = (await page.locator("[data-chat-row] .message-prose").last().boundingBox())!;
+      expect((await toggle.boundingBox())!.x).toBe(words.x);
       const ref = `T-${task.number}`;
       const link = latest.getByRole("link", { name: ref });
       expect(await link.getAttribute("href")).toBe(`#/t/${ref}`);
@@ -103,13 +112,47 @@ describeWeb("Channel release announcements", () => {
       expect(shown.y + shown.height).toBeLessThanOrEqual(scroller.y + scroller.height);
       expect(await latest.getByRole("button", { name: /More actions for message/ }).isVisible()).toBe(true);
       await page.setViewportSize({ width: 320, height: 750 });
-      expect((await toggle.boundingBox())!.height).toBeLessThanOrEqual(32);
+      expect((await toggle.boundingBox())!.height).toBeLessThanOrEqual(38);
       expect((await link.getByText(title).boundingBox())!.height).toBeLessThanOrEqual(40);
       expect(await page.evaluate("document.querySelector('[data-message-scroller]').scrollWidth")).toBe(320);
       expect((await releases.first().boundingBox())!.width).toBeLessThanOrEqual(320);
       await toggle.tap();
       expect(await link.count()).toBe(0);
       expect(await toggle.getAttribute("aria-expanded")).toBe("false");
+
+      await group.tap();
+      expect(await releases.allInnerTexts()).toEqual(["v1.4.0-rc.1 (bbbbbbb)", "ccccccc", "ddddddd"].map((version) => expect.stringContaining(version)));
+      for (const row of (await releases.all()).slice(0, 2)) {
+        await row.getByText(title, { exact: true }).waitFor();
+        expect(await row.innerText()).toContain("+1");
+        expect(await row.getByRole("link").count()).toBe(0);
+        expect((await row.boundingBox())!.height).toBeLessThanOrEqual(38);
+      }
+      const older = releases.nth(1);
+      const seq = await older.getAttribute("data-conv-seq");
+      await older.getByRole("button", { name: /Show Tasks/ }).tap();
+      expect(await older.getByRole("link", { name: ref }).innerText()).toContain("PRs #1, #2");
+      expect(await older.getByRole("button", { name: /More actions for message/ }).isVisible()).toBe(true);
+      expect(await page.evaluate("document.querySelector('[data-message-scroller]').scrollWidth")).toBe(320);
+      await group.tap();
+      expect(await releases.count()).toBe(1);
+      await group.tap();
+      expect(await older.getByRole("link").count()).toBe(0);
+      await group.tap();
+
+      // A link discloses the containing group once, leaving the Task lists closed.
+      await page.goto(`${server.url}/#/c/${channelName}?m=${seq}`);
+      const located = page.locator(`ol > li[data-release][data-conv-seq="${seq}"]`);
+      await located.waitFor();
+      expect(await located.getByRole("button", { name: /ccccccc/ }).getAttribute("aria-expanded")).toBe("false");
+      const heading = page.locator("ol > li[data-release-group] button");
+      await heading.press("Enter");
+      expect(await located.count()).toBe(0);
+      // When the run ends at the composer, its first branch is visible without a second gesture.
+      await heading.press("Enter");
+      const first = (await releases.first().boundingBox())!;
+      const box = (await page.locator("[data-message-scroller]").boundingBox())!;
+      expect(first.y + first.height).toBeLessThanOrEqual(box.y + box.height);
     } finally {
       await context.close();
     }
@@ -141,7 +184,7 @@ describeWeb("Channel release announcements", () => {
         expect(shop).toContain(`acme/shop bbbbbbb${env}`);
         expect(blog).toContain(`acme/blog ccccccc${env}`);
         if (!phone) expect(shop).toContain("1 PR here");
-        if (phone) for (const row of (await releases.all()).slice(-2)) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(28);
+        if (phone) for (const row of (await releases.all()).slice(-2)) expect((await row.boundingBox())!.height).toBeLessThanOrEqual(36);
       } finally {
         await context.close();
       }

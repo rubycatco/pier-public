@@ -5,7 +5,7 @@ import type { MessageDto } from "@pier/shared/protocol";
 import { outcomeRowText, type canceledReminder, type FollowEnd, type FollowOutcome, type FollowStart, type FollowUp } from "../messages/followUps.ts";
 import { roughSpan } from "../messages/handoff.ts";
 import { formatFullDateTime, formatMessageTime } from "../time.ts";
-import { Icon, MESSAGE_ROW } from "./bits.tsx";
+import { Icon, MESSAGE_ROW, INSET } from "./bits.tsx";
 import { MessageTime, RowTime } from "./MessageBody.tsx";
 import { ChannelActivityButton, HandoffJump, JumpDown, later } from "./TaskUpdates.tsx";
 import { Who, WhoText } from "./Who.tsx";
@@ -31,7 +31,7 @@ export function CanceledReminder({ reminder, message, expanded, toggle, menu }: 
         <span>{outcome.handle}</span> canceled the {start.every ? "recurring" : due} reminder
       </ChannelActivityButton>
       {expanded && (
-        <div className="mb-2 ml-9 space-y-2 rounded-[10px] border border-ink-200 bg-ink-50 px-3 py-2 text-[13px] leading-5 wrap-anywhere text-ink-900 dark:border-ink-700 dark:bg-ink-950/40 dark:text-ink-100">
+        <div className={`${INSET} mb-2 ml-9 space-y-2 px-3 py-2 text-[13px] leading-5 wrap-anywhere text-ink-900 dark:text-ink-100`}>
           <div className="flex flex-wrap items-center justify-between gap-x-2">
             <strong>Reminder {start.wake}</strong>
             <span className={`ml-auto text-xs max-[375px]:order-last max-[375px]:basis-full ${QUIET_TEXT}`}>{start.every ? <>Was scheduled {start.every}, first at {due}</> : <>Scheduled for {due}</>}</span>

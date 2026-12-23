@@ -3,7 +3,7 @@
  * control, and keeps the reader where they were reading.
  */
 
-import { Icon } from "./bits.tsx";
+import { Icon, INLINE_QUIET_BUTTON } from "./bits.tsx";
 
 /** A fold the reader just opened or closed, waiting to be laid out. */
 export type PendingFold =
@@ -63,7 +63,7 @@ export function FoldToggle({
       data-code-fold-toggle={what === "code" ? state : undefined}
       aria-expanded={expanded}
       onClick={onClick}
-      className="mt-1 inline-flex items-center pointer-coarse:min-h-11 gap-1 rounded px-1.5 py-0.5 text-xs font-medium text-signal-700 transition-colors hover:bg-signal-50 hover:text-signal-800 dark:text-signal-400 dark:hover:bg-signal-950/50 dark:hover:text-signal-300"
+      className={`mt-1 ${INLINE_QUIET_BUTTON} pointer-coarse:min-h-11`}
     >
       <Icon name="chevronDown" className={`size-2.5 ${expanded ? "rotate-180" : ""}`} />
       {expanded ? "Show less" : expandLabel}

@@ -40,9 +40,18 @@ export function tapOther(question: TaskWaitingQuestion, draft: QuestionDraft): Q
 
 export const isAnswered = (draft: QuestionDraft): boolean => draft.chosen.length > 0 || (draft.writing && draft.other.trim() !== "");
 
+/** What is chosen or written for one question so far, in a few words. */
+export const answerShown = ({ chosen, writing, other }: QuestionDraft): string => [...chosen, ...(writing && other.trim() !== "" ? [other.trim()] : [])].join(", ");
+
 /** Questions not answered yet, by index. */
 export const unansweredQuestions = (drafts: readonly QuestionDraft[]): number[] =>
   drafts.flatMap((draft, index) => (isAnswered(draft) ? [] : [index]));
+
+/** Where to go on from a question: the next one not answered yet, and past the last from the first again. */
+export function nextUnanswered(drafts: readonly QuestionDraft[], from: number): number | undefined {
+  const others = unansweredQuestions(drafts).filter((index) => index !== from);
+  return others.find((index) => index > from) ?? others[0];
+}
 
 const pickOf = (draft: QuestionDraft): WaitingQuestionPick => ({ chosen: draft.chosen, ...(draft.writing ? { other: draft.other } : {}) });
 

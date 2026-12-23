@@ -665,7 +665,10 @@ describeWeb("Board live Task status in WebKit (T-201)", () => {
       const clear = requests.getByRole("status").filter({ hasText: "All clear. Nothing waits on you." });
       await clear.waitFor();
       // The scene is decoration: only the sentence is read out.
-      expect(await clear.locator("[aria-hidden=true]").count()).toBe(1);
+      const spoken = await clear.ariaSnapshot();
+      expect(spoken).toContain("All clear.");
+      expect(spoken).toContain("Nothing waits on you.");
+      expect(spoken).not.toContain("- img");
 
       // A failed waiting list cannot confirm an empty Board, even when the open list loaded.
       await page.route("**/api/tasks?waiting_for=me*", (route) => route.fulfill({ status: 500, json: { error: "unavailable" } }));

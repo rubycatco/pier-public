@@ -7,6 +7,7 @@ import type { MessageDto, ReceiptDto } from "@pier/shared/protocol";
 import {
   broadcastDecision,
   candidateRuns,
+  deliverySummary,
   describeReceiptAvatars,
   formatInlineReceiptTitle,
   needsBroadcastTrace,
@@ -15,7 +16,7 @@ import {
   thinkingInThread,
   type ReceiptAvatar,
 } from "../messages/receipts.ts";
-import { Icon, Avatar, formatTime } from "./bits.tsx";
+import { Icon, Avatar, formatTime, MESSAGE_ROW } from "./bits.tsx";
 import { useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { POP, SURFACE } from "./kit.tsx";
 import { createLazyComponent, LazySlot } from "./LazySlot.tsx";
@@ -37,7 +38,7 @@ export function useUnwokenMessage(candidate: MessageDto | undefined): string | u
 }
 
 /**
- * Small avatars under the signed-in person's latest message with recipients (T-929): dimmed until received, a check
+ * The latest own message has a receipt summary on a channel or small avatars elsewhere. Each avatar has a check
  * mark once received or read, and greyed with a spinner while a turn that was given this message is at work (T-934).
  * A recipient at work in the message's thread is thinking too (T-948). Hovering or tapping a thinking avatar opens
  * that Run's live transcript. Only the owner, who may read traces and
@@ -48,7 +49,10 @@ export function ReceiptAvatars({
   receipts,
   threadRunIds,
   thinkingOnly,
+  onDetails,
 }: {
+  /** Channel bylines use a count that opens details. Keep live transcript buttons beside it. */
+  readonly onDetails?: ((opener: HTMLElement) => void) | undefined;
   readonly message: Pick<MessageDto, "id" | "conversation_id">;
   readonly receipts: readonly ReceiptDto[];
   readonly thinkingOnly: boolean;
@@ -82,6 +86,8 @@ export function ReceiptAvatars({
   const seedOf = (actorId: string) => seeds?.find((actor) => actor.id === actorId)?.avatar_seed;
 
   if (avatars.length === 0) return null;
+  const delivery = onDetails && !thinkingOnly ? deliverySummary(receipts) : undefined;
+  const visible = delivery ? avatars.filter(({ state }) => state === "thinking") : avatars;
   return (
     <span
       data-message-receipts="inline"
@@ -90,7 +96,15 @@ export function ReceiptAvatars({
       title={title}
       className="inline-flex min-w-0 flex-wrap items-center gap-x-[7px] gap-y-1"
     >
-      {avatars.map((avatar) =>
+      {delivery && onDetails && (
+        <button type="button" data-receipt-summary aria-haspopup="dialog" className={MESSAGE_ROW.receipt}
+          onClick={(event) => onDetails(event.currentTarget)}>
+          <Icon name={delivery.complete ? "check" : "clock"} monochrome className={`size-3 ${delivery.complete ? "text-emerald-700 dark:text-emerald-300" : ""}`} />
+          <span className="text-[11px] tabular-nums">{delivery.label}</span>
+          <span className="sr-only">, view receipts</span>
+        </button>
+      )}
+      {visible.map((avatar) =>
         avatar.state === "thinking" && avatar.runId !== undefined ? (
           <ThinkingAvatar key={avatar.actorId} avatar={avatar} runId={avatar.runId} seed={seedOf(avatar.actorId)} />
         ) : (
@@ -140,7 +154,7 @@ function ThinkingAvatar({
         data-receipt-state="thinking"
         aria-label={`${avatar.label}: open its live transcript`}
         title={avatar.label}
-        className="relative inline-flex rounded-sm outline-none before:absolute before:-inset-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-signal-500"
+        className="relative inline-flex rounded-sm outline-none before:absolute before:-inset-2 before:content-[''] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-solid focus-visible:outline-focus"
       >
         <span className="inline-flex opacity-75 grayscale-60">
           <Avatar handle={avatar.handle} agent size="icon" seed={seed} />
@@ -179,7 +193,7 @@ function ReadBadge() {
 /** A small spinner: a turn given the message is at work. Still, as an open arc, under `prefers-reduced-motion`. */
 function ThinkingBadge() {
   return (
-    <span aria-hidden="true" data-receipt-spinner="" className={`${BADGE} bg-white dark:bg-ink-900`}>
+    <span aria-hidden="true" data-receipt-spinner="" className={`${BADGE} bg-paper dark:bg-ink-900`}>
       <Icon name="spinner" className="size-[9px] text-working motion-safe:animate-spin" />
     </span>
   );

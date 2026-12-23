@@ -199,6 +199,10 @@ describe("the Doc pages", () => {
       title: "Hide comments (3 open)",
       badge: { text: "3", tone: "neutral", srSuffix: " open" },
     });
+    // Blue only when something there is unread, not for the reader's own open comment (T-1693:47).
+    expect(describeDocCommentsToggle({ collapsed: true, openCount: 1, draftCount: 0 }).badge).toEqual({
+      text: "1", tone: "neutral", srSuffix: " open",
+    });
     expect(describeDocCommentsToggle({ collapsed: true, openCount: 3, draftCount: 1, hasUnseenActivity: true })).toEqual({
       title: "Show comments (3 open, 1 draft, unread)",
       badge: { text: "3", tone: "signal", srSuffix: " open, 1 draft, unread" },

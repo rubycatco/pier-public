@@ -1,21 +1,33 @@
-import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from "react";
+import { useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import { MAX_TASK_NOTE_LENGTH, MAX_TASK_RESULT_LENGTH, type TaskDto } from "@pier/shared/protocol";
 
 import { enterKeyAction } from "../keyboard.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
+import { waitsOnMeNow } from "../tasks/board.ts";
 import { answerButtonLabel } from "../tasks/questionCard.ts";
-import { approvesImmediately, createRequestClickGuard } from "../tasks/approval.ts";
+import { approvesImmediately } from "../tasks/approval.ts";
 import { foldsOnPhone, offeredOptions } from "../tasks/waitingOptions.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
-import { ANSWER_BUTTON, FIELD, formatTime, Icon, OUTLINE_BUTTON, QUESTION_BOX, QUIET_BUTTON } from "./bits.tsx";
+import {
+  ANSWER_BUTTON,
+  DECLINE_BUTTON,
+  FIELD,
+  formatTime,
+  Icon,
+  LINK_BUTTON,
+  QUESTION_BOX,
+  QUIET_BUTTON,
+} from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
-import { QuestionCardForm } from "./QuestionCardForm.tsx";
+import { QuestionCardForm, QuestionTitle } from "./QuestionCardForm.tsx";
 import { ReferencesChip } from "./References.tsx";
+import { useRequestGuard } from "./requestGuard.ts";
+import { observeReplyLayout, PINNED_HEADING, usePinnedRequest } from "./requestLayout.ts";
 import { AllContextButton } from "./decisionContextOpen.tsx";
 import { DecisionDiscuss, useDiscussElsewhere } from "./DiscussRequest.tsx";
-import { useCoarsePointer, useKeyboardViewport, useSession } from "./session.ts";
+import { useCoarsePointer, useSession } from "./session.ts";
 import { SetPinnedRequest } from "./TaskUpdates.tsx";
 import { WaitingOptionButtons } from "./WaitingOptions.tsx";
 import { WhoText } from "./Who.tsx";
@@ -58,11 +70,13 @@ function TaskDecisionForm({
   const coarsePointer = useCoarsePointer();
   const composition = useCompositionTracker();
   const form = useRef<HTMLDivElement>(null);
-  const { visualHeightPx } = useKeyboardViewport();
-  // Keep the confirmation beside its note after the software keyboard reduces the available height.
-  useLayoutEffect(() => {
-    if (form.current?.contains(document.activeElement)) form.current.scrollIntoView({ block: "nearest" });
-  }, [visualHeightPx]);
+  // Keep the field and its confirmation together as the keyboard opens. A taller form can scroll from the focused field.
+  useLayoutEffect(() => observeReplyLayout(form.current, (reply, view) => {
+    const focused = document.activeElement;
+    if (focused instanceof HTMLElement && reply.contains(focused)) {
+      (reply.offsetHeight <= view.clientHeight ? reply : focused).scrollIntoView({ block: "nearest" });
+    }
+  }), []);
   // An answer, or a discussion, is its words: empty, it withdraws nothing.
   const canSubmit = !busy && ((deciding !== "answer" && deciding !== "discuss") || note.trim() !== "");
 
@@ -76,7 +90,7 @@ function TaskDecisionForm({
   };
 
   return (
-    <div ref={form}>
+    <div ref={form} className="scroll-my-3">
       <textarea
         rows={2}
         autoFocus
@@ -99,19 +113,16 @@ function TaskDecisionForm({
           Sending this closes the request without approval. The agent can ask again.
         </p>
       )}
-      <div className="mt-2 flex flex-wrap gap-1.5">
+      <div className="mt-2 flex flex-wrap items-center gap-2">
         {either ? (
           <>
             <button type="button" data-send-decision className={ANSWER_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("approve")}>
-              <Icon name="check" />
               Approve
             </button>
-            <button type="button" data-send-decision className={OUTLINE_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
-              <Icon name="close" />
+            <button type="button" data-send-decision className={DECLINE_BUTTON} disabled={!canSubmit} onClick={() => onSubmit("decline")}>
               Decline
             </button>
-            <button type="button" data-send-decision className={OUTLINE_BUTTON} disabled={!canSubmit || note.trim() === ""} onClick={() => onSubmit("discuss")}>
-              <Icon name="thread" />
+            <button type="button" data-send-decision className={DECLINE_BUTTON} disabled={!canSubmit || note.trim() === ""} onClick={() => onSubmit("discuss")}>
               Send back for discussion
             </button>
           </>
@@ -119,7 +130,7 @@ function TaskDecisionForm({
           <button
             type="button"
             data-send-decision
-            className={ANSWER_BUTTON}
+            className={deciding === "decline" || deciding === "discuss" ? DECLINE_BUTTON : ANSWER_BUTTON}
             disabled={!canSubmit}
             onClick={() => onSubmit(deciding)}
           >
@@ -132,25 +143,6 @@ function TaskDecisionForm({
       </div>
     </div>
   );
-}
-
-/** Capture before any reply button, including a preset or the next card's button under the pointer. */
-export function useRequestGuard(key: string) {
-  const [allow] = useState(createRequestClickGuard);
-  return {
-    onClickCapture(event: MouseEvent) {
-      // A fast tap on Continue reply or a navigation button cannot send anything.
-      const sends = event.target instanceof Element &&
-        !!event.target.closest("[data-send-decision], [data-waiting-option], [data-question-option], [data-request-option]");
-      if (!allow(key, event, sends)) {
-        event.preventDefault();
-        event.stopPropagation();
-      }
-    },
-    onKeyDownCapture(event: KeyboardEvent) {
-      if (event.repeat && event.key === "Enter" && event.target instanceof HTMLButtonElement) event.preventDefault();
-    },
-  };
 }
 
 export function TaskWaitingBox({
@@ -178,7 +170,7 @@ export function TaskWaitingBox({
   readonly variant: "banner" | "card" | "phone" | "dock" | "board";
 }) {
   const request = requestKeyForTask(task);
-  const { taskDrafts } = useSession();
+  const { me, taskDrafts } = useSession();
   // A phone's folded card opens where a reply was already begun on it: a reply box opened from elsewhere, or answers
   // picked on its questions (after a reload too). Only a folding card reads this; any other is open on a phone.
   const [toggledFor, setToggledFor] = useState<string | null>(() =>
@@ -186,12 +178,15 @@ export function TaskWaitingBox({
   );
   const [seenDeciding, setSeenDeciding] = useState(deciding);
   const hasDecisionControls = mayDecide || answerable;
+  // The answer controls stay after Later, and on an approval asked of someone else. The red dot does not.
+  const waitsNow = waitsOnMeNow(task, me.handle);
   const toggled = toggledFor !== null && toggledFor === request;
   const options = offeredOptions(task, { answerable, mayDecide });
   const immediate = mayDecide && approvesImmediately(task, note);
   // Several questions asked at once (T-473): the one asked answers them on the card; anyone else may look at them.
   const questions = task.waiting_on === "answer" ? (task.waiting_questions ?? []) : [];
   const asksQuestions = questions.length > 0;
+  const question = questions.length === 1 ? questions[0] : undefined;
   const whole = task.waiting_action != null || options.length > 0;
   const prompt = useMemo(() => splitWaitingPrompt(task.waiting_note, { whole }), [task.waiting_note, whole]);
   const phone = variant === "phone";
@@ -212,6 +207,9 @@ export function TaskWaitingBox({
   const board = variant === "board";
   const controlsOnly = board || variant === "dock";
   const isBanner = variant === "banner" || phone;
+  // While a reply is written its field and its button take the room of the heading.
+  const headRef = useRef<HTMLDivElement>(null);
+  usePinnedRequest(headRef, isBanner && deciding === undefined, request);
   const setPinned = useContext(SetPinnedRequest);
   useLayoutEffect(() => {
     if (!setPinned || controlsOnly || !hasDecisionControls || folded || !task.waiting_event_id ||
@@ -259,8 +257,8 @@ export function TaskWaitingBox({
   };
 
   /** Above a Task's messages, on the page and on a phone. */
-  const pinned = `mx-3 rounded-2xl text-sm text-ink-900 dark:text-ink-100 ${
-    hasDecisionControls ? "bg-ink-50 dark:bg-ink-800" : "bg-ink-50/70 dark:bg-ink-800/60"
+  const pinned = `mx-3 text-sm text-ink-900 dark:text-ink-100 ${
+    hasDecisionControls ? QUESTION_BOX.frame : "bg-ink-50/70 dark:bg-ink-800/60"
   }`;
 
   const head = (
@@ -269,7 +267,7 @@ export function TaskWaitingBox({
         <div className={`mb-1.5 flex gap-2 ${phone ? "items-center" : "items-start"}`}>
           <h2
             title={phone ? task.title : undefined}
-            className={`min-w-0 flex-1 font-bold ${phone ? "truncate text-[15px] leading-snug" : "text-[17px] leading-snug break-words"}`}
+            className={`min-w-0 flex-1 title-type text-[15px] leading-tight ${phone ? "truncate" : "break-words"}`}
           >
             {task.title}
           </h2>
@@ -284,7 +282,7 @@ export function TaskWaitingBox({
           {task.waiting_since !== null && (
             <span className="text-xs font-normal text-ink-500 dark:text-ink-400">
               {" · "}
-              <time dateTime={task.waiting_since}>{formatTime(task.waiting_since)}</time>
+              <time className="whitespace-nowrap" dateTime={task.waiting_since}>{formatTime(task.waiting_since)}</time>
             </span>
           )}
         </p>
@@ -295,7 +293,7 @@ export function TaskWaitingBox({
             type="button"
             aria-expanded={expanded}
             onClick={() => setToggledFor(toggled ? null : request)}
-            className="cursor-pointer text-xs font-medium text-signal-900 underline decoration-signal-400 underline-offset-2 hover:text-signal-950 dark:text-signal-200 dark:decoration-signal-600 dark:hover:text-white"
+            className={LINK_BUTTON}
           >
             {expanded ? "Show less" : "Show full request"}
           </button>
@@ -307,10 +305,10 @@ export function TaskWaitingBox({
 
   const body = folded ? (
     <>
-      {/* Its first two lines, as written: a headline cut out of it may need more, or break its Markdown. */}
-      {prompt.full !== null && (
-        <div className="request-prose mt-1.5 line-clamp-2">
-          <Markdown text={prompt.full} tldr />
+      {/* Fold visually so links and references still belong to the complete Markdown document. */}
+      {(question || prompt.full) && (
+        <div className="request-prose mt-1 line-clamp-2">
+          {question ? <QuestionTitle question={question} yours={waitsNow} /> : <Markdown text={prompt.full ?? ""} requestLead youDot={waitsNow} />}
         </div>
       )}
       <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -322,9 +320,10 @@ export function TaskWaitingBox({
     </>
   ) : (
     <>
+      {!board && question && <QuestionTitle question={question} yours={waitsNow} />}
       {shownText !== null && !controlsOnly && (
-        <div className="request-prose mt-1.5">
-          <Markdown chat text={shownText} tldr />
+        <div className="request-prose mt-1">
+          <Markdown chat text={shownText} requestLead={!asksQuestions && hasDecisionControls} youDot={!asksQuestions && waitsNow} tldr={!hasDecisionControls} />
         </div>
       )}
       {board && mayDecide && deciding === undefined && note === "" && options.length > 0 && (
@@ -347,7 +346,7 @@ export function TaskWaitingBox({
         </div>
       ) : (
         (mayDecide || (prompt.hasMore && !hasDecisionControls) || (answerable && !asksQuestions) || discussHere) && (
-          <div className={board && mayDecide && options.length > 0 ? "grid grid-cols-1 gap-1" : `${board ? "" : "mt-2.5"} flex flex-wrap items-center gap-2`}>
+          <div data-request-actions={controlsOnly || asksQuestions ? undefined : ""} className={`${board ? "" : "mt-2.5"} flex flex-wrap items-center gap-2`}>
             {options.length > 0 && (
               <WaitingOptionButtons
                 task={task}
@@ -403,7 +402,7 @@ export function TaskWaitingBox({
                     decisionButtonRefs.current.decline = node;
                   }}
                   type="button"
-                  className={OUTLINE_BUTTON}
+                  className={DECLINE_BUTTON}
                   disabled={busy}
                   onClick={() => setDeciding("decline")}
                 >
@@ -452,26 +451,15 @@ export function TaskWaitingBox({
           : variant === "dock"
           ? // Under All context, whose height follows what it holds on a wide screen: a share of the window, not of the view.
             `max-h-[calc(var(--app-height,100dvh)*0.45)] shrink-0 overflow-y-auto px-4 py-3 ${pinned}`
-          : phone
-          ? // Open, its head stays put and the rest scrolls. Two questions with three options each fit; the messages keep the rest.
-            `flex max-h-[calc(var(--app-height,100dvh)*0.58)] shrink-0 flex-col ${pinned}`
           : isBanner
-          ? `${asksQuestions ? "max-h-[calc(var(--app-height,100dvh)*0.72)]" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} shrink-0 overflow-y-auto px-4 py-3 ${pinned}`
+          ? // As tall as what it says: the column it stands in keeps some of the messages in view, and it scrolls only past that.
+            `${hasDecisionControls ? "" : "max-h-[calc(var(--app-height,100dvh)*0.46)]"} min-h-0 overflow-y-auto overscroll-contain px-3 pt-2.5 pb-3 sm:px-4 ${pinned}`
           : `mt-3 ${hasDecisionControls ? QUESTION_BOX.yours : QUESTION_BOX.others}`
       }
     >
-      {phone ? (
-        <>
-          <div className="shrink-0 px-4 pt-2.5">{head}</div>
-          <div className="min-h-0 overflow-y-auto overscroll-contain px-4 pb-3">{body}</div>
-        </>
-      ) : (
-        <>
-          {head}
-          {body}
-          {variant === "dock" && <DecisionDiscuss key={request} task={task} />}
-        </>
-      )}
+      {isBanner ? <div ref={headRef} className={`-mt-2.5 pt-2.5 ${PINNED_HEADING} data-in-view:-top-2.5`}>{head}</div> : head}
+      {body}
+      {variant === "dock" && <DecisionDiscuss key={request} task={task} />}
     </div>
   );
 }

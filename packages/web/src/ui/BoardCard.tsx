@@ -13,15 +13,17 @@ import {
   statusLabel,
   type TaskCard,
 } from "../tasks/board.ts";
-import { handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
+import { commandLabel, handoffLabel, returnLabel, waitAge, waitLabel, wakePreview } from "../tasks/liveLabels.ts";
 import { mergedPrsChip } from "../tasks/mergedPrs.ts";
 import { requestKeyForTask, shortenPullRequestLinks, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
   ChannelIcon,
+  CHIP,
   formatTime,
   Icon,
   LINK,
   QUIET_BUTTON,
+  TONE,
   UnreadBadge,
   Working,
 } from "./bits.tsx";
@@ -32,7 +34,7 @@ import { BoardStageStep } from "./TaskStage.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
 const SECONDARY = "mt-[5px] text-xs leading-[17px] text-ink-500 dark:text-ink-300";
-const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-sky-800 dark:text-sky-300";
+const FOLLOW_UP = "mt-[5px] flex min-w-0 gap-[5px] text-xs leading-[17px] font-semibold text-ink-900 dark:text-ink-50";
 
 export function Card({
   card,
@@ -64,7 +66,7 @@ export function Card({
    */
   readonly inView?: TaskView["show"] | undefined;
 }) {
-  const { task, inbox, queued, scheduledWakes, heldUpBy, waitsOnMe } = card;
+  const { task, inbox, queued, scheduledWakes, awaitedCommands, heldUpBy, waitsOnMe } = card;
   const nobody = card.ball.state === "nobody";
   const closed = task.status === "done" || task.status === "canceled";
   // An open Task's pull requests are said as its step (T-918); a closed one keeps its merged chip.
@@ -123,14 +125,14 @@ export function Card({
 
   const reason = wakePreview(task.ref, scheduledWake?.reason ?? null);
   const rowTone = selected
-    ? "bg-signal-50 ring-1 ring-signal-500 ring-inset dark:bg-signal-950/70 dark:ring-signal-300"
+    ? "bg-ink-100 dark:bg-ink-700"
     : "hover:bg-ink-50 dark:hover:bg-ink-800/60";
 
   const nonBusyTitle =
     queued !== undefined && queued.reason !== "busy"
       ? `@${queued.agent_handle}: ${formatWakeWait(queued, queued.heldBy, (iso) => formatTime(iso, new Date(now), displayTimeZone))}`
       : undefined;
-  const nobodyTitle = nobody ? "No Run, queue, scheduled return, open PR or check-in is coming." : undefined;
+  const nobodyTitle = nobody ? "No Run, queue, command, scheduled return, open PR or check-in is coming." : undefined;
   const cardTitle = nonBusyTitle ?? scheduledWake?.title ?? nobodyTitle;
   const doing = liveActivity && (doingNow(liveActivity, now) ?? (liveActivity.status === "starting" ? "Starting…" : "Working"));
   const activityText = liveActivity?.byOtherAgent ? `@${liveActivity.agentHandle}: ${doing}` : doing;
@@ -173,7 +175,7 @@ export function Card({
       {desktopRow && (
         <>
           {task.waiting_by && <Who handle={task.waiting_by} size="icon" className="max-w-full truncate font-medium" />}
-          {task.waiting_on === "approval" && <span className="rounded bg-signal-50 px-1 font-semibold text-signal-800 dark:bg-signal-950 dark:text-signal-200">Approval</span>}
+          {task.waiting_on === "approval" && <span className={`${CHIP} ${TONE.sea}`}>Approval</span>}
           <span className="font-mono text-[11px]">{task.ref}</span>
         </>
       )}
@@ -206,7 +208,7 @@ export function Card({
       {desktopRow ? (
         <>
           {inbox !== undefined && <span className="board-unread" data-mentioned={inbox.mentioned || undefined}>{badge}<span aria-hidden="true">unread</span></span>}
-          {age && <span className="tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
+          {age && <span className="font-mono tabular-nums"><span className="sr-only">Waiting for </span>{age}</span>}
         </>
       ) : (
         <span className="ml-auto shrink-0 font-mono text-[11px] tabular-nums">{task.ref}</span>
@@ -265,6 +267,12 @@ export function Card({
           ) : WAKE_WAIT_LABEL[queued.reason]}
         </p>
       )}
+      {awaitedCommands.length > 0 && (
+        <p data-task-live-state="scheduled" className={`${FOLLOW_UP} items-center`}>
+          <Icon name="waiting" className="size-3.5" />
+          <span className="truncate">Waiting for {commandLabel(awaitedCommands)}</span>
+        </p>
+      )}
       {scheduledWake !== null && (
         <p data-task-live-state="scheduled" title={scheduledWake.title} className={`${FOLLOW_UP} items-center`}>
           <Icon name="clock" className="size-3.5" />
@@ -286,7 +294,7 @@ export function Card({
       )}
       {heldUpBy.length > 0 && <p className={`${SECONDARY} font-medium break-words`}>Needs {heldUpBy.join(", ")} first</p>}
       {merged !== null && (
-        <p className={`${SECONDARY} break-words ${merged.tone === "sea" ? "text-sky-800 dark:text-sky-300" : ""}`} title={merged.title} aria-label={merged.title}>
+        <p className={`${SECONDARY} break-words ${merged.tone === "sea" ? "font-medium text-ink-900 dark:text-ink-50" : ""}`} title={merged.title} aria-label={merged.title}>
           {merged.text}
         </p>
       )}
@@ -298,7 +306,7 @@ export function Card({
       <div
         title={cardTitle}
         data-task-nobody={nobody ? "true" : undefined}
-        className={`relative transition-colors ${desktopRow ? "board-request" : boardRequest ? "px-3 py-2.5" : "px-3.5 py-3"} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-signal-500 has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
+        className={`relative transition-colors ${desktopRow ? "board-request" : boardRequest ? "px-3 py-2.5" : "px-3.5 py-3"} has-[[data-task-card]:focus-visible]:ring-2 has-[[data-task-card]:focus-visible]:ring-focus has-[[data-task-card]:focus-visible]:ring-inset ${rowTone}`}
       >
         {desktopRow ? (
           <>
@@ -317,7 +325,7 @@ export function Card({
             {isWaiting && (
               <p className={`mb-1.5 flex items-baseline justify-between gap-2 text-xs leading-[17px] font-semibold ${waitsOnMe ? "text-you" : "text-ink-600 dark:text-ink-300"}`}>
                 <WhoText text={handoff ?? (showWaitingBox ? heading : waitLabel(task, waitsOnMe))} className="min-w-0 break-words" />
-                {age && <span className="shrink-0 tabular-nums"><span className="sr-only">{handoff === null ? "Waiting for " : "Handed over for "}</span>{age}</span>}
+                {age && <span className="shrink-0 font-mono tabular-nums"><span className="sr-only">{handoff === null ? "Waiting for " : "Handed over for "}</span>{age}</span>}
               </p>
             )}
             {subject}

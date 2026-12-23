@@ -1,13 +1,13 @@
 /* One link per conversation. A phone puts the source beside the time and gives the title its own line.
    On desktop the source and status sit below the title and the preview moves alongside it when there is room. */
 .activity {
-  --paper: light-dark(white, var(--color-ink-950));
+  --paper: var(--color-paper);
   --muted: light-dark(var(--color-ink-500), var(--color-ink-400));
   --title: light-dark(var(--color-ink-950), var(--color-ink-50));
   --sub: light-dark(var(--color-ink-700), var(--color-ink-200));
   --rule: light-dark(var(--color-ink-100), var(--color-ink-800));
   --tint: light-dark(var(--color-ink-50), var(--color-ink-900));
-  --active: light-dark(var(--color-signal-700), var(--color-signal-300));
+  --active: light-dark(var(--color-ink-950), var(--color-ink-50));
 }
 
 .activity-row { color: var(--muted); font-size: 12px; line-height: 18px; }
@@ -95,7 +95,7 @@
     background: var(--paper);
     column-gap: 6px;
   }
-  .activity .page-title { font-size: 22px; font-weight: var(--font-weight-bold); letter-spacing: -.6px; margin-right: 4px; }
+  .activity .page-title { margin-right: 4px; }
   .activity-summary {
     display: flex;
     flex-wrap: wrap;
@@ -118,7 +118,7 @@
     .activity header:has(li:nth-child(3)) .activity-summary { order: 1; flex-basis: 100%; }
   }
   @media (width < 25rem) {
-    .activity .page-title { font-size: 20px; margin-right: 0; }
+    .activity .page-title { margin-right: 0; }
     .activity > header { column-gap: 5px; }
     .activity-summary { column-gap: 4px; letter-spacing: -.1px; }
   }
@@ -158,30 +158,19 @@
     content: "";
     position: absolute;
     inset: auto 0 -10px;
-    height: 3px;
+    height: 2px;
     background: currentColor;
-    border-radius: 3px 3px 0 0;
   }
   @media (width < 22rem) {
     .activity-filters [role=group] { gap: 11px; }
     .activity-filters [role=group] button { font-size: 12px; }
     .activity-filters button { font-size: 11.5px; gap: 4px; }
   }
-  .activity-check {
-    display: grid;
-    place-items: center;
-    width: 15px;
-    height: 15px;
-    border: 1px solid currentColor;
-    border-radius: 4px;
-  }
-  [aria-pressed=true] .activity-check { color: var(--paper); background: var(--active); border-color: var(--active); }
   .activity [data-activity-day="Waiting on you"] { padding-top: 10px; margin-bottom: 12px; }
   .activity-timeline { margin-inline: calc(-1 * var(--pad)); }
   .activity-timeline section { margin: 0; }
   .activity-timeline h2 {
     padding: 7px var(--pad);
-    font-size: 13px;
     background: var(--tint);
     border-bottom: 1px solid var(--rule);
   }
@@ -216,7 +205,6 @@
     color: var(--active);
     min-width: 20px;
     font-size: 11.5px;
-    border-radius: 6px;
   }
   .activity-title { order: 2; flex-basis: 100%; text-wrap: pretty; letter-spacing: -.1px; }
   .activity-progress { order: 3; font-size: 12.5px; }

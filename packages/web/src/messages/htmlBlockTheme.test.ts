@@ -49,10 +49,10 @@ describe("an html block's frame in the page's look (T-1268)", () => {
       "--color-ink-100": "red; } body { display: none",
       "--color-ink-200": "</style><script>alert(1)</script>",
       "--color-ink-300": "a\\3c /style",
-      "--font-mono": ' "DM Mono", ui-monospace, monospace ',
+      "--font-mono": ' "Ioskeley Mono", ui-monospace, monospace ',
     };
     const { tokens } = frameTheme((name) => values[name] ?? "", true);
-    expect(tokens).toEqual([["--font-mono", '"DM Mono", ui-monospace, monospace']]);
+    expect(tokens).toEqual([["--font-mono", '"Ioskeley Mono", ui-monospace, monospace']]);
     expect(frameStyle({ dark: true, tokens })).not.toMatch(/<|\\/);
   });
 

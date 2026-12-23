@@ -16,7 +16,7 @@ import {
 
 import { PORTRAIT_NAMES } from "../pixel/portraitNames.ts";
 import { queryRefresherOf, refreshActorQueries } from "../sync/queryRefresh.ts";
-import { ALERT, Avatar, GROUP_LABEL, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, Avatar, GROUP_LABEL, Icon, LIST_CHOICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { ModalDialog } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -91,11 +91,11 @@ export function AvatarPickerDialog({
         title={PORTRAIT_NAMES[id]}
         disabled={saving}
         onClick={() => { setChoice(id); setError(null); }}
-        className={`relative flex items-center justify-center rounded-lg border border-ink-200 bg-white hover:bg-ink-50 aria-pressed:border-signal-500 aria-pressed:bg-signal-50 aria-pressed:ring-2 aria-pressed:ring-signal-500 dark:border-ink-700 dark:bg-ink-900 dark:hover:bg-ink-800 dark:aria-pressed:bg-signal-950 ${agent === undefined ? "py-2" : "py-1"}`}
+        className={`${LIST_CHOICE} relative justify-center`}
       >
         <Avatar handle={handle} agent={agent !== undefined} size={agent === undefined ? "medium" : "normal"} seed={id} />
         {choice === id && (
-          <span className="absolute -top-1 -right-1 rounded-full bg-signal-600 p-0.5 text-white">
+          <span className="absolute top-0 right-0 bg-ink-950 p-0.5 text-paper dark:bg-ink-50">
             <Icon name="check" className="size-3.5" />
           </span>
         )}
@@ -104,7 +104,7 @@ export function AvatarPickerDialog({
   }
 
   const footer = (
-    <footer className="shrink-0 border-t border-ink-200 px-4 py-3 dark:border-ink-700">
+    <footer className="shrink-0 border-t border-hairline px-4 py-3">
       {error !== null && <p role="alert" className={`mb-2 max-h-20 overflow-y-auto ${ALERT}`}>{error}</p>}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button type="button" className={QUIET_BUTTON} disabled={choice === null || saving}

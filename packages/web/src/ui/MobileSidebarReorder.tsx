@@ -5,7 +5,7 @@ import { SIDEBAR_SECTIONS, type SidebarSection } from "@pier/shared/protocol";
 
 import { SIDEBAR_SECTION_TITLES } from "../sidebarOrder.ts";
 import { SECTION_HEADING } from "./SidebarSection.tsx";
-import { Icon } from "./bits.tsx";
+import { Icon, ICON_BUTTON } from "./bits.tsx";
 import { MENU_ITEM, POP, SURFACE } from "./kit.tsx";
 import { SORTABLE_ROW, SortableRows, type SidebarSections, type SortRow } from "./SidebarOrder.tsx";
 import type { SortableItemProps } from "./useSortableList.ts";
@@ -47,7 +47,7 @@ export function MobileSidebarReorder({ sections }: { readonly sections: SidebarS
               enabled={sections.ready[section]}
               grab="handle"
               reorder={sections.reorder}
-              className="divide-y divide-ink-200/70 dark:divide-ink-800"
+              className="divide-y divide-hairline"
             >
               {(sortable) =>
                 sections.rows[section].map((row, index, all) => (
@@ -115,7 +115,7 @@ function ReorderRow({
         aria-label={`Move ${row.label}`}
         aria-haspopup="menu"
         onClick={(event) => onOpenMenu(event.currentTarget)}
-        className="inline-flex size-11 shrink-0 touch-none items-center justify-center rounded-lg text-ink-400 [-webkit-touch-callout:none] hover:bg-ink-100 hover:text-ink-700 focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:outline-none disabled:opacity-40 dark:text-ink-500 dark:hover:bg-ink-800 dark:hover:text-ink-200"
+        className={`${ICON_BUTTON} min-h-11 min-w-11 touch-none [-webkit-touch-callout:none]`}
       >
         <Icon name="grip" className="size-4.5" />
       </button>

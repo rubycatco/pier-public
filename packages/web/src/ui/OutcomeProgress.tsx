@@ -7,7 +7,7 @@ import { useState } from "react";
 
 import { hashForBoard } from "../routes.ts";
 import { decisionsLabel, outcomeLine, outcomeSummary, OUTCOME_ROWS_SHOWN, waitsLabel, type OutcomeRow } from "@pier/shared/protocol";
-import { CHIP, REF, TONE } from "./bits.tsx";
+import { CHIP, REF, TONE, INSET, GROUP_LABEL } from "./bits.tsx";
 import { formatFullDateTime } from "../time.ts";
 import { useDisplayTimeZone, useOutcomeTasks, useSession } from "./session.ts";
 import { TASK_STATUS_TONE } from "./TaskPanel.tsx";
@@ -73,10 +73,10 @@ export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
     <section
       aria-label={`Progress of ${docRef}`}
       data-outcome-progress={docRef}
-      className="mx-auto mb-4 max-w-[51rem] rounded-lg bg-ink-50/70 px-3 py-2 font-sans ring-1 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700"
+      className={`${INSET} mx-auto mb-4 max-w-[51rem] px-3 py-2 font-sans`}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
-        <h2 className="text-xs font-semibold tracking-wide text-ink-600 uppercase dark:text-ink-300">Progress</h2>
+        <h2 className={GROUP_LABEL}>Progress</h2>
         <PlaceLink href={hashForBoard(undefined, docRef)} className={`text-xs ${MUTED} underline underline-offset-2 hover:text-ink-800 dark:hover:text-ink-100`}>
           Board
         </PlaceLink>
@@ -84,7 +84,7 @@ export function OutcomeProgress({ docRef }: { readonly docRef: string }) {
       <p data-outcome-line className="mt-0.5 text-sm text-ink-800 dark:text-ink-100">
         {outcomeLine(summary)}
       </p>
-      <ul className="mt-1 divide-y divide-ink-200/70 dark:divide-ink-700/70">
+      <ul className="mt-1 divide-y divide-hairline">
         {shown.map((row) => (
           <Row key={row.task.ref} row={row} me={me.handle} timeZone={timeZone} />
         ))}

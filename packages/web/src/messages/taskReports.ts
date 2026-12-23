@@ -9,17 +9,19 @@ import { summarizeThreadTopic, type InboxEntry, type TaskDto, type TaskReportDto
 /** How long a report must stay in view to count as seen, so that scrolling past reads nothing. */
 export const REPORT_SEEN_AFTER_MS = 1_000;
 
-/** What a report says of its Task, before its text. */
-export function reportLead(report: TaskReportDto): string {
+/** A report is shared with the thread. Address the reader only when the live Task asks them. */
+export function reportLead(report: TaskReportDto, yours = false): string {
   switch (report.status) {
     case "done": return "is done";
     case "canceled": return "was canceled";
-    case "waiting": return report.waiting_on === "approval" ? "waits for your approval" : "waits for your answer";
+    case "waiting":
+      if (report.waiting_on === "approval") return yours ? "waits for your approval" : "waits for approval";
+      return yours ? "waits for your answer" : "waits for an answer";
   }
 }
 
-export const reportSentence = (report: TaskReportDto): string =>
-  `${report.task_ref} ${reportLead(report)}${report.text === "" ? "" : `: ${report.text}`}`;
+export const reportSentence = (report: TaskReportDto, yours = false): string =>
+  `${report.task_ref} ${reportLead(report, yours)}${report.text === "" ? "" : `: ${report.text}`}`;
 
 /**
  * How far a thread is read once the reports in `seen` were: through the last of them with every one before it seen
@@ -47,7 +49,7 @@ export type KnownTasks = ReadonlyMap<string, Pick<TaskDto, "status">>;
  * False once a Task that was reported done or canceled is at work again. That posts nothing in the thread, so neither
  * the thread's preview nor what was read here would change by itself. A Task the page does not know counts as ended.
  */
-export function stillEnded(report: TaskReportDto, tasks: KnownTasks): boolean {
+export function stillEnded(report: Pick<TaskReportDto, "status" | "task_ref">, tasks: KnownTasks): boolean {
   const task = tasks.get(report.task_ref.toUpperCase());
   return report.status === "waiting" || task === undefined || task.status === report.status;
 }
@@ -57,7 +59,7 @@ export function stillEnded(report: TaskReportDto, tasks: KnownTasks): boolean {
  * ending while the Task stays ended (`stillEnded`), a question or a request for approval while the Task still waits
  * for that. Answered or approved, it asks nothing any more. A Task the page does not know is taken at the report's word.
  */
-export function reportStillHolds(report: TaskReportDto, tasks: ReadonlyMap<string, Pick<TaskDto, "status" | "waiting_on">>): boolean {
+export function reportStillHolds(report: Pick<TaskReportDto, "status" | "task_ref" | "waiting_on">, tasks: ReadonlyMap<string, Pick<TaskDto, "status" | "waiting_on">>): boolean {
   if (report.status !== "waiting") return stillEnded(report, tasks);
   const task = tasks.get(report.task_ref.toUpperCase());
   return task === undefined || (task.status === "waiting" && (report.waiting_on === undefined || task.waiting_on === report.waiting_on));

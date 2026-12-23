@@ -54,7 +54,7 @@ export interface DayFigures {
   readonly usd: Compared;
   /** Their tokens. */
   readonly tokens: Compared;
-  /** Some of today's cost has no price, so `usd.today` is a lower bound. */
+  /** Some usage is unpriced or priced at the lowest rate, so `usd.today` is a lower bound. */
   readonly costPartial: boolean;
 }
 
@@ -108,10 +108,10 @@ export function countText(value: number | null): string {
   return value >= 10 || Number.isInteger(value) ? String(Math.round(value)) : value.toFixed(1);
 }
 
-/** Dollars at API list prices, as the usage pages write them; `whole` rounds an average of ten or more to dollars. */
-export function usdText(usd: number | null, whole = false): string {
+/** Keep small amounts precise and round larger figures the same way for today and the previous days. */
+export function usdText(usd: number | null): string {
   if (usd === null) return "—";
-  return whole && usd >= 10 ? `$${Math.round(usd)}` : formatUsd(usd);
+  return usd >= 10 ? `$${Math.round(usd).toLocaleString("en-US")}` : formatUsd(usd);
 }
 
 export function tokenText(tokens: number | null): string {

@@ -580,7 +580,7 @@ export async function trySettlePanel(
         notWoken = await sayWhoWasNotWoken(tx, [msg.id], options.wakeDepthLimit, options.now);
         if (notWoken !== undefined) traced = true;
 
-        // When `task.status === 'waiting'` and `waiting_on === 'external'`, `wouldWake` omits `isTaskRunnable` while
+        // While `task.status === 'waiting'` and `waiting_on === 'external'`, a change to the Task calls on nobody, and
         // `SELF_WAKE` was withheld solely due to `panel.wakeDepth >= taskLimit`. Emit the same `not_woken` notice & trace.
         if (
           notWoken === undefined &&

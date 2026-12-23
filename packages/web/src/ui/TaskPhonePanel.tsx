@@ -21,9 +21,9 @@ export function TaskPhoneStrip({ taskRef }: { readonly taskRef: string }) {
   if (task === undefined) return null;
   const showWaiting = task.status === "waiting" && !asking && (task.waiting_note !== null || mayDecide || answerable);
   return (
-    <section aria-label={`Task ${task.ref}`} className="shrink-0">
+    <section aria-label={`Task ${task.ref}`} className="flex min-h-0 flex-col">
       {!(mayDecide || answerable) && (
-        <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-ink-200/80 bg-ink-50/50 px-3 py-1.5 dark:border-ink-800 dark:bg-ink-900/50">
+        <div className="flex min-w-0 shrink-0 items-center gap-2 border-b border-hairline bg-ink-50/50 px-3 py-1.5 dark:bg-ink-900/50">
           <span className={`${CHIP} max-w-[55%] min-w-0 shrink-0 ${asking ? TONE.sea : TASK_STATUS_TONE[task.status]}`}><span className="truncate" title={step === undefined ? undefined : statusLabel(task)}>{step?.label ?? statusLabel(task)}</span></span>
           <p title={task.title} className="min-w-0 flex-1 truncate text-xs font-medium text-ink-700 dark:text-ink-300">
             {task.title}

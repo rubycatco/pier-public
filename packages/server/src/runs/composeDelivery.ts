@@ -29,7 +29,7 @@ import { isRootOfConversation, root, targetFor, visibleTo } from "../conversatio
 import { guideGivenFor } from "../conversations/guides.ts";
 import { standingBy } from "../conversations/attention.ts";
 import type { DbPool } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages, readStates, tasks, type PendingDelivery, type SessionStart } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, obligations, readStates, tasks, type PendingDelivery, type SessionStart } from "../db/schema.ts";
 import { getInbox } from "../inbox/getInbox.ts";
 import { BY_SERVER } from "../messages/byServer.ts";
 import { firstOwedIn, isOwedTo, owesInSql } from "../obligations/owed.ts";
@@ -38,9 +38,9 @@ import { composeDocBlock } from "./docBlock.ts";
 import { namedElsewhere } from "./namedElsewhere.ts";
 import { answeredInPassing, askedLine, composeTaskBlock } from "./taskBlock.ts";
 import {
+  BACKGROUND_END_KEY,
   isOwnEveryWake,
   isOwnWake,
-  isQuestionFor,
   isWorkroomOfTaskAsking,
   isWorkroomOfTaskOf,
   needsAgent,
@@ -133,6 +133,8 @@ interface Row {
   readonly mentioned: boolean;
   /** The event of a wake the agent set for itself. */
   readonly ownWake: boolean;
+  /** Of those, the end of a process it started with `pier bg --wake`. */
+  readonly backgroundEnd: boolean;
   /** The return of a wake the agent set for itself with a rule (`pier wake --every`). */
   readonly everyWake: boolean;
   /** A person's new message in a channel the agent watches. */
@@ -191,6 +193,7 @@ function selectRowsFor(db: DbPool, agentId: string, needs: SQL) {
       needs: sql<boolean>`${needs}`,
       mentioned: sql<boolean>`${agentId} = ANY(${messages.mentions})`,
       ownWake: sql<boolean>`${isOwnWake(agentId)}`,
+      backgroundEnd: sql<boolean>`${messages.metadata} ? ${sql.raw(`'${BACKGROUND_END_KEY}'`)}`,
       everyWake: sql<boolean>`${isOwnEveryWake(agentId)}`,
       watchedTopic: sql<boolean>`${isWatchedTopic(agentId)}`,
       passedReply: sql<string | null>`CASE WHEN ${messages.kind} = 'event' THEN ${messages.metadata} ->> ${PASSED_REPLY_KEY} END`,
@@ -242,9 +245,10 @@ export async function composeDelivery(
       following: sql<boolean>`coalesce(${readStates.following}, false)`,
       ownTask: sql<boolean>`${isWorkroomOfTaskOf(agent.id)}`,
       asked: sql<boolean>`${isWorkroomOfTaskAsking(agent.id)}`,
-      // The question the Task whose workroom this is asks the agent, while it waits for the answer.
-      questionSeq: sql<string | number | null>`(SELECT ${messages.convSeq} FROM ${messages}
-        WHERE ${messages.conversationId} = ${conversations.id} AND ${isQuestionFor(agent.id)})`,
+      // The question the Task whose workroom this is asks the agent, while it is owed an answer: a reminder of it comes later.
+      questionSeq: sql<string | number | null>`(SELECT min(${obligations.causeSeq}) FROM ${obligations}
+        WHERE ${obligations.debtorId} = ${agent.id} AND ${obligations.conversationId} = ${conversations.id}
+          AND ${obligations.kind} = 'answer' AND ${obligations.settledAt} IS NULL)`,
       watches: sql<boolean>`EXISTS (SELECT 1 FROM ${conversationMembers} WHERE ${conversationMembers.conversationId} = ${conversations.id}
         AND ${conversationMembers.actorId} = ${agent.id} AND ${conversationMembers.watchFromSeq} IS NOT NULL)`,
       // The first message here the agent owes a response to and may be handed now (obligations/owed.ts).
@@ -501,7 +505,7 @@ function wokenBy(
       ? // What became of the Task's pull request comes back as the agent's own wake does (tasks/prWatch.ts).
         row.byServer
         ? "your Task's pull request"
-        : "your own pier wake"
+        : row.backgroundEnd ? "the end of your background process" : "your own pier wake"
       : row.passedReply !== null
         ? "a person's reply where your Task reports"
         : conversation.ownTask
@@ -524,7 +528,7 @@ function wokenBy(
   const hops = `Woken by: ${rules}. Hops since a person's message: ${wakeDepth} of ${wakeDepthLimit}`;
   if (sent < wakeDepthLimit) return `${hops}.`;
   // A wake of its own goes by the limit for changes to Tasks (wakes/wakes.ts): refused where they wake nobody either.
-  if (sent >= taskLimit) return `${hops}, and of ${taskLimit} for changes to Tasks. What you send or do now wakes no agent, and pier wake is refused.`;
+  if (sent >= taskLimit) return `${hops}, and of ${taskLimit} for changes to Tasks. What you send or do now wakes no agent, and pier wake and pier bg --wake are refused.`;
   return (
     `${hops}. What you say now wakes no agent; changes to Tasks (giving one, asking with --for, answering, reopening) and pier wake ` +
     `still wake whoever they are for until hop ${taskLimit}: yours now are hop ${sent}.`

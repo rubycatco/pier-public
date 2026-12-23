@@ -41,7 +41,7 @@ import { closeTask, handOn, settleQuestion } from "../obligations/settle.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { mentionedActorIds } from "../messages/sendMessage.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
-import { listedAnswers, listedAnswersRefusal } from "./listedAnswers.ts";
+import { askToMerge, listedAnswers, listedAnswersRefusal, mergedAnswer, mergedAnswerRefusal } from "./listedAnswers.ts";
 import { refuseUntakenAnswer } from "./answerTakenUp.ts";
 import { dropRetriesOfTask, endRun, type EndedRun } from "../runs/runLifecycle.ts";
 import { WAKES_ASSIGNEE } from "../runs/wake.ts";
@@ -62,9 +62,10 @@ import {
   WAITING_QUESTIONS_KEY,
 } from "./waitingOptions.ts";
 import type { DocChange } from "../docs/changeDoc.ts";
+import { putDocChangesUnder } from "../docs/docChanges.ts";
 import { heldActionOfEvent, prepareAction, sameHeldAction, WAITING_ACTION_KEY, type PreparedAction } from "./waitingAction.ts";
 import { reopenWorkspaces } from "./workspaces.ts";
-import { callOffWakesOfClosedTask } from "../wakes/wakes.ts";
+import { callOffWakesOfClosedTask, CLOSES_TASK } from "../wakes/wakes.ts";
 import { refuseArchivedAgents } from "../actors/agentArchive.ts";
 import { checkReviewLabelPermission } from "../panels/panelView.ts";
 import { cancelRunningPanelsOfClosedTask, type StoppedPanelRun } from "../panels/settlePanel.ts";
@@ -93,6 +94,8 @@ export interface TaskChange {
   readonly docChange?: (DocChange & { readonly event: MessageDto }) | undefined;
   /** In-flight review `panel_runs` aborted because the Task was closed; their daemons are told after commit. */
   readonly stoppedPanelRuns?: readonly StoppedPanelRun[] | undefined;
+  /** An agent's Run began or stopped `editing` a Doc with this (`RunDto.editing`): the live Runs are to be read again. */
+  readonly editingChanged?: boolean | undefined;
 }
 
 /**
@@ -251,14 +254,12 @@ export async function updateTask(
         throw new PrCheckFailedError(`${ref} is not done: ${check.reason}. Nothing was changed; try again in a moment.`);
       }
       if (check.kind === "checked" && check.open.length > 0) {
-        const waitFor = await ownerWhoSees(tx, task);
-        const whom = waitFor === undefined ? "<person>" : `@${(await handleOf(tx, waitFor)) ?? "<person>"}`;
         throw new PrNotMergedError(
           [
             `${ref} is not done: ${check.open.length === 1 ? "its pull request is" : "its pull requests are"} not merged yet:`,
             ...check.open.map((pr) => `  ${describePr(pr)}`),
-            "A Task is done once its work is merged. Until then, wait for the merge:",
-            `  pier task block ${ref} --on answer --for ${whom} --reason "Please merge ${check.open.map((pr) => `PR #${pr.number} (${pr.url})`).join(" and ")}; Answer 'merged' once ${check.open.length === 1 ? "it is" : "they are"} in"`,
+            "A Task is done once its work is merged. Unless a person already told you to merge, ask for a yes, and merge once approved:",
+            askToMerge(ref, check.open.map((pr) => `PR #${pr.number} (${pr.url})`).join(" and "), check.open.length === 1 ? "it" : "them"),
             `If it is given up, close it on GitHub; then ${ref} can be done or canceled.`,
           ].join("\n"),
           check.open,
@@ -392,13 +393,23 @@ export async function updateTask(
       !sameWaitingOptions(waitingOptions, earlier.options) ||
       !sameWaitingQuestions(waitingQuestions, earlier.questions) ||
       (action !== undefined && !sameHeldAction(action.held, earlierAction)));
-  // A person picks among answers with buttons: a question listing them in its text, with none, is refused (T-697).
+  // A question to a person is refused when it offers "it is merged" as an answer, with buttons or without: a merge is
+  // asked for as an approval (T-1710). So is one listing the answers to pick from in its text, with no buttons (T-697).
   // Not when it is only handed on while it waits: the question is the one asked before.
   const handedOnOnly =
-    assigneeId !== task.assigneeId && status === task.status && waitingOn === task.waitingOn && waitingNote === task.waitingNote && waitingForId === task.waitingForId;
-  if (asksAnew && !handedOnOnly && waitingOn === "answer" && waitingForKind === "human" && action === undefined && waitingOptions.length === 0 && waitingQuestions.length === 0) {
-    const found = waitingNote === null ? undefined : listedAnswers(waitingNote);
-    if (found !== undefined) throw new InvalidRequestError(listedAnswersRefusal(ref, found));
+    assigneeId !== task.assigneeId &&
+    status === task.status &&
+    waitingOn === task.waitingOn &&
+    waitingNote === task.waitingNote &&
+    waitingForId === task.waitingForId &&
+    sameWaitingOptions(waitingOptions, earlier.options) &&
+    sameWaitingQuestions(waitingQuestions, earlier.questions);
+  if (asksAnew && !handedOnOnly && waitingOn === "answer" && waitingForKind === "human" && action === undefined) {
+    const offered = [...waitingOptions, ...waitingQuestions.flatMap((question) => question.options)].map((option) => option.text);
+    const merged = mergedAnswer([waitingNote ?? "", ...waitingQuestions.map((question) => question.text)].join("\n"), offered);
+    if (merged !== undefined) throw new InvalidRequestError(mergedAnswerRefusal(ref, merged));
+    const listed = offered.length > 0 || waitingNote === null ? undefined : listedAnswers(waitingNote);
+    if (listed !== undefined) throw new InvalidRequestError(listedAnswersRefusal(ref, listed));
   }
   if (asksAnew) {
     waitingForHandle ??= waitingForId === null ? undefined : (await handleOf(tx, waitingForId));
@@ -517,6 +528,7 @@ export async function updateTask(
     // unless it is only bookkeeping.
     metadata: {
       ...(fromItsOwnRun || changes.every((change) => change === LABELS_CHANGED) ? {} : WAKES_ASSIGNEE),
+      ...(!isClosed(task.status) && isClosed(status) ? CLOSES_TASK : {}),
       // What was offered with the question, with the event that asks it.
       ...(asksAnew && waitingOptions.length > 0 ? { [WAITING_OPTIONS_KEY]: waitingOptions } : {}),
       ...(asksAnew && waitingQuestions.length > 0 ? { [WAITING_QUESTIONS_KEY]: waitingQuestions } : {}),
@@ -532,6 +544,10 @@ export async function updateTask(
     breaksFreshness: false,
   });
   if ("wakes_assignee" in recorded.metadata) wakingEventIds.push(recorded.id);
+  // With these its own Run says something there: what came of the Task, or what it asks of someone.
+  const speaks = (status === "done" && task.status !== "done") || (asksAnew && !handedOnOnly && waitsForSomeone);
+  const editingChanged =
+    speaks && fromItsOwnRun && callersRun !== undefined && (await putDocChangesUnder(tx, { ...callersRun, id: tasksRun.id }, recorded));
   for (const other of unblocked) {
     const told = await appendMessage(tx, {
       conversationId: other.workroomConversationId,
@@ -596,6 +612,7 @@ export async function updateTask(
     said,
     unblockedWorkroomIds: unblocked.map((other) => other.workroomConversationId),
     wakingEventIds,
+    editingChanged,
     ...(stoppedPanelRuns === undefined || stoppedPanelRuns.length === 0 ? {} : { stoppedPanelRuns }),
   };
 }

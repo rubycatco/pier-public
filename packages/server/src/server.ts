@@ -22,7 +22,7 @@ import { databaseWebhookSecretStore, githubWebhookKeys } from "./github/webhookK
 import { createBackgroundRegistry } from "./background/backgroundRegistry.ts";
 import { createLiveReleases, hasTrackedRelease, loadRelease, type RuntimeRelease } from "./release.ts";
 import type { RunnerPackage } from "./http/runnerPackage.ts";
-import { startPeopleShadow } from "./obligations/peopleShadow.ts";
+import { peopleRowsReady } from "./obligations/peopleAtStart.ts";
 import { startPushDelivery } from "./push/delivery.ts";
 import { createApp } from "./http/app.ts";
 import { routeUpgrades, type UpgradeHandler } from "./http/upgrades.ts";
@@ -49,11 +49,6 @@ export interface ServerOptions {
   readonly port: number;
   readonly hostname: string;
   readonly orchestrator?: Partial<OrchestratorConfig>;
-  /**
-   * Compare what needs people on the record of who owes a response with what needs them by the inbox's rules, and log
-   * how they differ (obligations/peopleShadow.ts, T-1254): `main.ts` sets it, tests do not.
-   */
-  readonly comparePeople?: boolean;
   /** How far ahead a wake may be set, and how many an agent may have still to come. How many hops is the orchestrator's `wakeDepthLimit` (four times that for changes to Tasks). */
   readonly wakes?: Partial<Pick<WakeLimits, "maxDelayMs" | "maxTaskDelayMs" | "maxPending">>;
   /** How often daemon and browser connections are pinged. */
@@ -126,6 +121,8 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     onFrame: (runnerId, frame, connection) => {
       if (frame.type === "bg:snapshot") return background.reported(runnerId, frame.processes, frame.ended);
       if (frame.type === "bg:output") return background.answered(runnerId, frame);
+      if (frame.type === "bg:wake_request") return void background.wakeRequested(runnerId, frame);
+      if (frame.type === "bg:wakes") return void background.endedToWake(runnerId, frame.wakes);
       if (frame.type === "run:logs" || frame.type === "run:context" || frame.type === "run:mcp") return runLogs.answered(runnerId, frame);
       if (frame.type === "task:prs" || frame.type === "task:pr_watch" || frame.type === "release:watch" || frame.type === "repo:pulls") return taskPrs.answered(runnerId, frame);
       if (frame.type === "task:review_material") return panels.materialAnswered(runnerId, frame);
@@ -193,7 +190,16 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     ...heartbeat,
   });
   // Shown on the Runs panel and, with the Runs, in conversations, so a change is announced the way a Run's is.
-  const background = createBackgroundRegistry({ db: options.db, send: (runnerId, frame) => daemons.send(runnerId, frame), onChange: () => browsers.runsChanged() });
+  const background = createBackgroundRegistry({
+    db: options.db,
+    send: (runnerId, frame) => daemons.send(runnerId, frame),
+    onChange: () => browsers.runsChanged(),
+    onEndSaid: ({ conversationId, wakes }) => {
+      browsers.conversationUpdated(conversationId);
+      if (wakes) orchestrator.taskChanged();
+    },
+    wakeDepthLimit: options.orchestrator?.wakeDepthLimit ?? DEFAULT_ORCHESTRATOR_CONFIG.wakeDepthLimit,
+  });
   const runLogs = createRunLogs({ db: options.db, send: (runnerId, frame) => daemons.send(runnerId, frame) });
   const taskPrs = createTaskPrs({ send: (runnerId, frame) => daemons.send(runnerId, frame), isRunnerOnline: (runnerId) => daemons.isConnected(runnerId) });
   // Neither a side question nor a limit reset goes to a runner that takes no work, such as one paused for an upgrade.
@@ -253,6 +259,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     send: (runnerId, frame) => daemons.send(runnerId, frame),
     onRunsChanged: () => browsers.runsChanged(),
     onConversationUpdated: (conversationId) => browsers.conversationUpdated(conversationId),
+    bringsBack: () => background.bringsBack(),
     onReceiptsChanged: (conversationId) => browsers.receiptsUpdated(conversationId),
     onTasksChanged: () => browsers.tasksChanged(),
     onTraced: tracesChanged,
@@ -312,8 +319,10 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     ),
     ...(options.prWatchIntervalMs === undefined ? {} : { intervalMs: options.prWatchIntervalMs }),
   });
+  const peopleReady = peopleRowsReady(options.db);
   const app = createApp({
     release,
+    peopleReady,
     liveReleases: liveReleases.current,
     db: options.db,
     isDraining: () => draining,
@@ -332,6 +341,7 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
         browsers.conversationUpdated(workroomId);
       }
       browsers.tasksChanged();
+      if (change.editingChanged === true || change.docChange?.startsEditing === true) browsers.runsChanged();
       if (change.endedRun !== undefined) orchestrator.runEnded(change.endedRun);
       if (change.stoppedPanelRuns !== undefined) panels.stopRuns(change.stoppedPanelRuns, "ended");
       orchestrator.taskChanged();
@@ -380,7 +390,6 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
 
   const listener = getRequestListener(app.fetch, { hostname: options.hostname });
   let stopPush: (() => Promise<void>) | undefined;
-  let stopPeopleShadow: (() => Promise<void>) | undefined;
   let announcement: { stop(): Promise<void> } | undefined;
 
   return {
@@ -390,9 +399,9 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
     start() {
       orchestrator.start();
       stopPush = startPushDelivery(options.db, {
+        ready: peopleReady,
         onLaterReturned: (actorIds) => { for (const actorId of actorIds) browsers.inboxChanged(actorId); browsers.tasksChanged(); },
       });
-      if (options.comparePeople === true) stopPeopleShadow = startPeopleShadow(options.db);
       // Which Tasks' pull requests went live with this build, said where they are once it serves.
       announcement = startReleaseAnnouncement({
         db: options.db,
@@ -413,7 +422,6 @@ function createPierApp(options: Omit<ServerOptions, "port">): PierApp {
       await announcement?.stop();
       await prWatch.stop();
       await stopPush?.();
-      await stopPeopleShadow?.();
       sideQuestions.close();
       panels.close();
       runtimeAccounts.close();

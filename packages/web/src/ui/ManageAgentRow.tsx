@@ -133,7 +133,7 @@ export function AgentRow({
           agent={agent}
           description={view.description}
           runners={runners}
-          className="border-t border-ink-200/80 px-3 pt-3 pb-3.5 sm:px-3.5 sm:pl-[3.25rem] dark:border-ink-800"
+          className="border-t border-hairline px-3 pt-3 pb-3.5 sm:px-3.5 sm:pl-[3.25rem]"
           before={
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs text-ink-500 dark:text-ink-400">
               {agent.channels.length === 0 ? (

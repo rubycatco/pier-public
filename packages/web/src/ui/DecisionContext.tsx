@@ -18,8 +18,8 @@ import { statusLabel } from "../tasks/board.ts";
 import { citedItems, type CitedItem } from "../tasks/decisionContext.ts";
 import { decisionExcerpts, otherCitations } from "../tasks/decisionExcerpts.ts";
 import { waitingHeading } from "../tasks/waitingPrompt.ts";
-import { ICON_BUTTON, Icon, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
-import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED, SECTION_TITLE } from "./DecisionContextCards.tsx";
+import { GROUP_LABEL, Icon, ICON_BUTTON, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
+import { CitedMessageCard, CitedOtherCard, ExcerptCards, messageQuery, MUTED } from "./DecisionContextCards.tsx";
 import { SURFACE } from "./kit.tsx";
 import { MessageTime } from "./MessageBody.tsx";
 import { useSession, useTask } from "./session.ts";
@@ -34,7 +34,7 @@ type OtherItem = Exclude<CitedItem, { kind: "message" }>;
 function Section({ title, count, children }: { readonly title: string; readonly count?: number; readonly children: ReactNode }) {
   return (
     <section aria-label={title} className="flex min-w-0 flex-col gap-2">
-      <h3 className={SECTION_TITLE}>
+      <h3 className={GROUP_LABEL}>
         {title}
         {count !== undefined && <span className="ml-1.5 font-medium text-ink-400 dark:text-ink-500">{count}</span>}
       </h3>
@@ -122,7 +122,7 @@ function Dock({ taskRef }: { readonly taskRef: string }) {
   if (task === undefined) return null;
   if (task.status !== "waiting" || !(mayDecide || answerable)) {
     return (
-      <footer className="shrink-0 border-t border-ink-200 px-4 py-3 text-sm dark:border-ink-700">
+      <footer className="shrink-0 border-t border-hairline px-4 py-3 text-sm">
         <span className={MUTED}>
           {task.status === "waiting" ? `Waiting on ${task.waiting_for === null ? "someone" : `@${task.waiting_for}`}, not on you.` : `Nothing waits on you here now: ${statusLabel(task)}.`}
         </span>
@@ -186,7 +186,7 @@ export function DecisionContext({ taskRef, onClose }: DecisionContextProps) {
             data-decision-context={taskRef}
             className={`${SURFACE} flex w-full max-w-[56rem] flex-col overflow-hidden sm:max-h-full max-sm:rounded-none max-sm:border-0 max-sm:pt-[var(--safe-top)] max-sm:pb-[var(--safe-bottom)]`}
           >
-            <header className="flex shrink-0 items-start gap-3 border-b border-ink-200 px-4 py-3 dark:border-ink-700/80">
+            <header className="flex shrink-0 items-start gap-3 border-b border-hairline px-4 py-3">
               <div className="min-w-0 flex-1">
                 <p className={`text-xs ${MUTED}`}>All context for {taskRef}</p>
                 <Dialog.Title className="mt-0.5 text-base leading-snug font-semibold tracking-tight break-words sm:text-lg">

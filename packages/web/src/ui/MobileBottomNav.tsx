@@ -39,11 +39,10 @@ function describeActionIndicator(indicator: SidebarActionIndicator): string | un
   } your attention`;
 }
 
-const TAB = "relative isolate flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-hidden pt-[min(var(--safe-bottom),0.25rem)] transition-colors select-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset focus-visible:outline-none";
+const TAB = "relative isolate flex min-w-0 flex-1 flex-col items-center justify-center gap-0.5 overflow-x-clip pt-[min(var(--safe-bottom),0.25rem)] transition-colors select-none focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset focus-visible:outline-none";
 
 function tabTone(open: boolean): string {
-  if (open) return "font-bold text-signal-700 dark:text-signal-300";
-  return "font-medium text-ink-500 hover:text-ink-800 dark:text-ink-400 dark:hover:text-ink-200";
+  return open ? "font-bold text-signal-700" : "font-medium hover:text-white";
 }
 
 function CompactActionPill({ indicator }: { readonly indicator: SidebarActionIndicator }) {
@@ -64,9 +63,10 @@ function MobileTabContents({
 }) {
   return (
     <>
-      {open && <span data-tab-indicator aria-hidden="true" className="absolute inset-x-1 inset-y-0.5 -z-1 rounded-md bg-sidebar-open min-[375px]:inset-x-2" />}
+      {/* The sun's path runs on under the home indicator, where a tap still does nothing. */}
+      {open && <span data-tab-indicator aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-0 -bottom-[var(--safe-bottom)] -z-1" />}
       <span aria-hidden="true" className="@container/tab relative flex h-4 w-full items-center justify-center">
-        <Icon name={sigil} className={`size-4 ${open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`} />
+        <Icon name={sigil} className="size-4" />
         {/* Only the space before a wide count shrinks. The icon stays over the middle of its label. */}
         <span className="absolute inset-x-0 -top-1 flex items-center before:w-[calc(50%+0.5rem)]">
           {children}
@@ -129,6 +129,7 @@ export interface MobileBottomNavProps {
 /**
  * Single-handed bottom navigation bar (`40px` + `--safe-bottom`) shown on narrow screens (`< 768px`)
  * and hidden automatically while the software keyboard is open (`html[data-keyboard-open="true"]`).
+ * It is the water under the pier, dark in both schemes, so its `dark:` classes always apply.
  */
 export function MobileBottomNav({
   boardLink,
@@ -214,7 +215,8 @@ export function MobileBottomNav({
     <nav
       aria-label="Workspace"
       data-mobile-bottom-nav=""
-      className="on-sky shrink-0 border-t border-sidebar-line bg-sidebar pb-[var(--safe-bottom)] md:hidden"
+      data-scheme="dark"
+      className="mobile-water relative shrink-0 bg-sidebar-water pb-[var(--safe-bottom)] md:hidden"
     >
       <div className="flex h-10 items-stretch">
         <MobileNavLink
@@ -263,14 +265,14 @@ export function MobileBottomNav({
             data-mobile-nav="more"
             data-liveness={liveness}
             aria-label={moreParts.join(", ")}
-            className={`${TAB} data-popup-open:bg-ink-200/60 dark:data-popup-open:bg-ink-800/70 ${tabTone(moreOpen)}`}
+            className={`${TAB} data-popup-open:bg-white/10 ${tabTone(moreOpen)}`}
           >
             <MobileTabContents open={moreOpen} sigil="more" label="More">
               {liveness !== "live" && (
                 <span className={`size-1.5 shrink-0 rounded-full ${LIVENESS[liveness].dot}`} />
               )}
               {liveness === "live" && atWork.length === 0 && undeployedSummary !== null && (
-                <span className="size-1.5 shrink-0 rounded-full bg-sky-500" />
+                <span className="size-1.5 shrink-0 rounded-full bg-current" />
               )}
             </MobileTabContents>
           </Menu.Trigger>

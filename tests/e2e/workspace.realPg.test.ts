@@ -191,7 +191,7 @@ describe("a Task's worktree", () => {
     const refused = await eventually(async () => tried[0], "the agent to have tried to finish");
     expect(refused.code).toBe(1);
     expect(refused.stdout).toContain(`${ref} is not done: its pull request is not merged yet:\n  rubycatco/pier#33 (open, has conflicts) ${pr33.url}`);
-    expect(refused.stdout).toContain(`pier task block ${ref} --on answer --for @${stack.workspace.owner.handle} --reason "Please merge PR #33 (${pr33.url}); Answer 'merged' once it is in"`);
+    expect(refused.stdout).toContain(`pier task block ${ref} --on approval --reason "May I merge PR #33 (${pr33.url})? Approve and I merge it."`);
     expect(asked).toEqual([{ type: "task:prs_request", request_id: expect.any(String), task_ref: ref, workspaces: [{ repo_path: repo, branch: `pier/${ref}` }], links: [pr33.url], since: expect.any(String) }]);
 
     // The owner from the terminal, as the board would: refused alike, and the Task and its worktree stay.

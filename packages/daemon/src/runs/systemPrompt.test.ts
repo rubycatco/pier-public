@@ -73,7 +73,7 @@ describe("Pier's system prompt", () => {
   it("asks a Task's session for the one thing wanted, who then acts and how to answer, in the first line of a reason", () => {
     const prompt = inTask();
     expect(prompt).toContain("The reason's first line says the one thing you ask, who then acts and how to answer");
-    expect(prompt).toContain(`"Please merge PR #81 (<link>); Answer 'merged' once it is in"`);
+    expect(prompt).toContain(`such as "Which layout (T-42:5)? Pick one and I build it"`);
     expect(prompt).not.toContain("May I delete the old backups");
     expect(manual("task-waiting")).toContain("Use the **first line** to name the decision");
     expect(everywhere()).not.toContain("pier task block T-42 --reason");
@@ -84,6 +84,15 @@ describe("Pier's system prompt", () => {
     expect(prompt).toContain("answers to pick from go in `--option`s.");
     expect(prompt).toContain("Add `--on approval` when you need a yes before you act");
     expect(prompt).toContain("`--for @handle` asks an agent for an answer instead.");
+  });
+
+  it("has a Task's session ask to merge as an approval, never for word that a person merged (T-1710)", () => {
+    const prompt = inTask();
+    expect(prompt).toContain(`such as "May I merge PR #81 (<link>)? Approve and I merge it"`);
+    expect(prompt).toContain("Never ask a person to merge and say so: Pier tells you.");
+    for (const text of [prompt, ...["wakes", "tasks", "task-workspace", "task-waiting"].map(manual)]) {
+      expect(text).not.toMatch(/answer 'merged'|who merges>/i);
+    }
   });
 
   it("asks a Task's session for what the reader can now do or what was found, and any action or limit, before the PRs, in a result", () => {
@@ -123,11 +132,20 @@ describe("Pier's system prompt", () => {
   it("points to the commands and the manual for Docs, attached files and processes that outlive a turn (T-1184)", () => {
     const prompt = everywhere();
     expect(prompt).toContain(
-      "`pier --help` the other commands, such as those for Docs and attached files, and `pier bg`, which keeps a process such as a dev server after your turn, as your shell may not.",
+      "`pier --help` the other commands, such as those for Docs and attached files, and `pier bg`, which keeps a process such as a dev server after your turn.",
     );
     expect(prompt).toContain("read the one that applies (`pier manual <id>`) before guessing how a mechanism behaves.");
     expect(manual("docs")).toContain("--old");
     expect(manual("sessions")).toContain("A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>`");
+  });
+
+  it("has an agent wait for its own command by its end, not by a guess at the time (T-1712)", () => {
+    const prompt = everywhere();
+    expect(prompt).toContain('run a long command with `pier bg <name> --wake "what to do then" -- <command>`: Pier wakes you here when it ends.');
+    expect(prompt).toContain('For anything else, run `pier wake --in 10m "what to look at"`');
+    expect(manual("sessions")).toContain("Several commands you wait for together go in one script");
+    expect(manual("sessions")).not.toContain("Nothing wakes you when it ends");
+    expect(manual("wakes")).toContain("guess no time: `pier bg <name> --wake");
   });
 
   it("calls someone with @ only to have them act now, and says that quotation marks do not stop a mention (D-71 A1)", () => {
@@ -218,7 +236,6 @@ describe("Pier's system prompt", () => {
       "pier task workspace <path of the repository>",
       "pier task done T-42",
       "pier task block T-42 --reason",
-      "pier task block T-42 --on answer --for <the person who merges>",
     ];
 
     for (const command of commands) expect(prompt).toContain(command);

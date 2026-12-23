@@ -8,7 +8,10 @@
  * not send (docs/SUBSTRATE_AND_STACK.md §2.1).
  */
 
-import type { BackgroundEndedDto, BackgroundOutputFrame, BackgroundOutputRequestFrame, BackgroundProcessDto, BackgroundSnapshotFrame, BackgroundStopFrame } from "./background.ts";
+import type {
+  BackgroundEndedDto, BackgroundOutputFrame, BackgroundOutputRequestFrame, BackgroundProcessDto, BackgroundSnapshotFrame, BackgroundStopFrame,
+  BackgroundWakeAnswerFrame, BackgroundWakeRequestFrame, BackgroundWakesFrame, BackgroundWakesTakenFrame,
+} from "./background.ts";
 import type { TaskMergedPrDto, TaskPullRequestDto } from "./tasks.ts";
 import type { PanelAnswerFrame, PanelEventFrame, PanelStartFrame, PanelStopFrame, TaskReviewMaterialFrame, TaskReviewMaterialRequestFrame } from "./panels.ts";
 import type { ReleaseWatchFrame, ReleaseWatchRequestFrame } from "./releaseWatch.ts";
@@ -401,6 +404,8 @@ export type ServerFrame =
   | WorkspaceSettleFrame
   | BackgroundStopFrame
   | BackgroundOutputRequestFrame
+  | BackgroundWakeAnswerFrame
+  | BackgroundWakesTakenFrame
   | PingFrame
   | PongFrame;
 
@@ -831,6 +836,8 @@ export type DaemonFrame =
   | PanelAnswerFrame
   | BackgroundSnapshotFrame
   | BackgroundOutputFrame
+  | BackgroundWakeRequestFrame
+  | BackgroundWakesFrame
   | PingFrame
   | PongFrame
   | RunnerDrainingFrame

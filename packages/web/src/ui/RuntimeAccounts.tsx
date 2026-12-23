@@ -4,7 +4,7 @@ import type { RunnerDto, RuntimeAccountDto, RuntimeAccountsResponse } from "@pie
 
 import { runtimeName } from "../agents/agentDetails.ts";
 import { ACCOUNTS_GUIDE_URL, accountCommands, accountLabel, accountsSay, needsSetup } from "../agents/runtimeAccounts.ts";
-import { ALERT, CHIP, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE } from "./bits.tsx";
+import { ALERT, CHIP, LINK, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, TONE, INSET } from "./bits.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 const NOTE = "text-xs text-ink-500 dark:text-ink-400";
@@ -118,7 +118,7 @@ export function RuntimeAccounts({
   const accounts = answer?.accounts ?? [];
   const said = answer === undefined ? undefined : accountsSay(answer);
   return (
-    <section aria-label={`${name} accounts`} className="mt-2 rounded-md bg-ink-50 p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-900/60 dark:ring-ink-800">
+    <section aria-label={`${name} accounts`} className={`${INSET} mt-2 p-2.5`}>
       <div className="flex items-center justify-between gap-2">
         <p className="text-sm font-medium">Accounts on {runner.name}</p>
         <button type="button" className={`${QUIET_BUTTON} -my-1 text-xs`} onClick={() => setOpen(false)} disabled={busy === "switching"}>
@@ -152,7 +152,7 @@ export function RuntimeAccounts({
         </ul>
       )}
       {chosen !== undefined && (
-        <div className="mt-2 border-t border-ink-200 pt-2 dark:border-ink-800">
+        <div className="mt-2 border-t border-hairline pt-2">
           <p className="text-sm break-words">
             Switch {name} on {runner.name} to {accountLabel(chosen)}? Every {name} agent on this computer starts its next session on it, and
             conversations begun on the account in use go on there. Sessions at work finish their turn first.
@@ -167,7 +167,7 @@ export function RuntimeAccounts({
           </div>
         </div>
       )}
-      <div className="mt-2 border-t border-ink-200 pt-1 dark:border-ink-800">
+      <div className="mt-2 border-t border-hairline pt-1">
         {toggle}
         {howItWorks}
       </div>

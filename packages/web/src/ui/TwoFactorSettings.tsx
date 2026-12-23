@@ -5,14 +5,14 @@ import { encode } from "uqr";
 import type { TwoFactorSetupResponse } from "@pier/shared/protocol";
 
 import { codeReady, groupedSecret, qrPath, recoveryCodesFile, recoveryCodesNote, typedCode } from "../twoFactor.ts";
-import { ALERT, DANGER_BUTTON, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, DANGER_BUTTON, FIELD, FIELD_HELP, FIELD_LABEL, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON, PANEL, SECTION_TITLE } from "./bits.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
 import { EmailSettings } from "./EmailSettings.tsx";
 import { SecondFactorInput } from "./SecondFactorInput.tsx";
 import { messageOf, useSession } from "./session.ts";
 
-const TITLE = "mb-2 text-base font-semibold tracking-tight";
-const PANEL = "mt-3 space-y-3 rounded-xl bg-ink-50 p-4 ring-1 ring-ink-200 dark:bg-ink-900 dark:ring-ink-800";
+const TITLE = `mb-2 ${SECTION_TITLE}`;
+const FORM_PANEL = `${PANEL} mt-3 space-y-3 p-4`;
 const INPUT = `${FIELD} mt-1.5 w-full max-w-xs py-1.5`;
 
 /** What the section shows besides its state line: nothing, a step of turning it on, a code to confirm a change, or new recovery codes. */
@@ -57,7 +57,7 @@ export function TwoFactorSettings() {
   return (
     <section aria-labelledby="settings-sign-in">
       <h2 className={TITLE} id="settings-sign-in">Sign-in</h2>
-      <div className="border-y border-ink-200 py-3 dark:border-ink-800">
+      <div className="border-y border-hairline py-3">
         <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2">
           <div className="min-w-48 flex-1">
             <h3 className="font-semibold">Two-factor sign-in</h3>
@@ -79,7 +79,7 @@ export function TwoFactorSettings() {
           ))}
         </div>
         {step.kind === "warning" && (
-          <div className={PANEL}>
+          <div className={FORM_PANEL}>
             <p>Turning it on signs you out of Pier in every other browser and on every other device.</p>
             <p className={FIELD_HELP}>
               Send or copy any drafts you have open there first. After you sign in there again, turn that device&apos;s notifications back on.
@@ -150,7 +150,7 @@ function TurnOn({ setup, busy, problem, onCancel, onSubmit }: {
     onSubmit({ code: typedCode(code), ...(withToken ? { token: secret.trim() } : { password: secret }) });
   };
   return (
-    <form className={PANEL} onSubmit={submit}>
+    <form className={FORM_PANEL} onSubmit={submit}>
       <p>Scan this with an authenticator app, such as 1Password, Google Authenticator or the iPhone&apos;s Passwords.</p>
       <svg
         viewBox={`0 0 ${qr.size} ${qr.size}`}
@@ -220,7 +220,7 @@ function ConfirmWithCode({ action, busy, problem, onCancel, onSubmit }: {
     if (codeReady(code) && !busy) onSubmit(typedCode(code));
   };
   return (
-    <form className={PANEL} onSubmit={submit}>
+    <form className={FORM_PANEL} onSubmit={submit}>
       <p>{action === "off" ? "Turning it off lets your password or token alone sign in again." : "New recovery codes replace all of your old ones."}</p>
       <div>
         <label htmlFor="two-factor-code" className={FIELD_LABEL}>Code</label>
@@ -258,7 +258,7 @@ function RecoveryCodes({ handle, codes, onDone }: { readonly handle: string; rea
     setTimeout(() => URL.revokeObjectURL(link.href), 0);
   };
   return (
-    <div className={PANEL}>
+    <div className={FORM_PANEL}>
       <p className="font-semibold">Save your recovery codes</p>
       <p className={FIELD_HELP}>
         Each signs you in once in place of a code from the app, if you lose your phone. They are shown only now. Keep them apart from your phone.

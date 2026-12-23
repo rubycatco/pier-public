@@ -33,7 +33,7 @@ const WEB_BUNDLE_BUDGET: BundleBudgetLimits = {
   maxInitialJsBrotliBytes: 390_500,
   maxInitialCssTotalBytes: 493_000,
   maxInitialCssBrotliBytes: 56_500,
-  // Only the two Latin weights of DM Mono are precached. Inter loads when the workspace opens.
+  // Only the two Latin weights of Ioskeley Mono are precached. Pier Sans loads when the workspace opens.
   expectedPrecachedFontCount: 2,
   maxPrecachedFontBytes: 200_000,
 };
@@ -119,6 +119,9 @@ describe("web bundle size and SW font precache budget", () => {
       }
     }
 
+    for (const weight of [400, 500]) {
+      expect(precachedFonts.map((font) => font.path)).toContainEqual(expect.stringContaining(`/assets/ioskeley-mono-latin-${weight}-normal-`));
+    }
     expect(
       evaluateBundleBudget(
         {

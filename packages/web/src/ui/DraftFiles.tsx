@@ -3,7 +3,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { formatFileSize } from "../fileSize.ts";
 import { oversize, type DraftFile } from "../messages/draftFiles.ts";
 import { isPreviewableImageMime } from "../messages/imagePreview.ts";
-import { Icon } from "./bits.tsx";
+import { ALERT_TEXT, Icon, INSET, METER_FILL, OUTLINE_BUTTON } from "./bits.tsx";
 import { useAttachmentObjectUrl, useBlobUrl } from "./ImagePreview.tsx";
 
 interface Actions {
@@ -46,7 +46,7 @@ function DraftCard({ item, disabled, canUpload, remove, retry }: { readonly item
       ref={ref}
       data-upload-state={item.state}
       title={failed ? item.error : item.name}
-      className={`relative shrink-0 text-xs ${image ? "w-[84px] sm:w-[90px]" : "flex h-[54px] w-[148px] items-center gap-2 rounded-md border border-ink-200 bg-ink-50 px-2 pr-4 sm:w-44 dark:border-ink-700 dark:bg-ink-900"}`}
+      className={`relative shrink-0 text-xs ${image ? "w-[84px] sm:w-[90px]" : `${INSET} flex h-[54px] w-[148px] items-center gap-2 px-2 pr-4 sm:w-44`}`}
     >
       {image ? (
         <span className="grid h-[54px] place-items-center overflow-hidden rounded-md bg-ink-100 outline-1 -outline-offset-1 outline-ink-900/15 dark:bg-ink-800 dark:outline-white/20">
@@ -63,24 +63,27 @@ function DraftCard({ item, disabled, canUpload, remove, retry }: { readonly item
             role="progressbar"
             aria-label={`Uploading ${item.name}`}
             aria-valuenow={item.percent}
-            className={image ? "absolute inset-x-0 top-0 grid h-[54px] place-items-center rounded-md bg-ink-950/65 font-semibold text-white" : "text-working"}
+            className={image ? "absolute inset-x-0 top-0 grid h-[54px] place-items-center rounded-md bg-ink-950/65 font-semibold text-white" : "text-ink-700 dark:text-ink-200"}
           >
             {item.percent}%
             <span className={`absolute inset-x-1.5 bottom-1 h-[3px] overflow-hidden rounded-full ${image ? "bg-white/30" : "bg-ink-500/25"}`}>
-              <span className={`block h-full rounded-full ${image ? "bg-white" : "bg-working"}`} style={{ width: `${item.percent}%` }} />
+              <span className={`block h-full rounded-full ${image ? "bg-white" : METER_FILL.normal}`} style={{ width: `${item.percent}%` }} />
             </span>
           </span>
         )}
-        {failed && (tooLarge ? <span className="text-signal-700 dark:text-signal-300">Too large</span> : (
-          <button
-            type="button"
-            aria-label={`Retry ${item.name}`}
-            disabled={!canUpload || disabled}
-            onClick={() => retry(item.file, item.id)}
-            className={`flex items-center justify-center gap-1 rounded-md font-semibold disabled:opacity-70 ${image ? "absolute inset-x-0 top-0 h-[54px] bg-ink-950/70 text-white" : "text-signal-700 dark:text-signal-300"}`}
-          >
-            <Icon name="retry" className="size-3.5" /> Retry
-          </button>
+        {failed && (tooLarge ? <span className={ALERT_TEXT}>Too large</span> : (
+          // Low on a picture: the cross in the corner takes touches from around it too.
+          <span className={image ? "absolute inset-x-0 top-0 flex h-[54px] items-end justify-center bg-ink-950/70 pb-1" : ""}>
+            <button
+              type="button"
+              aria-label={`Retry ${item.name}`}
+              disabled={!canUpload || disabled}
+              onClick={() => retry(item.file, item.id)}
+              className={OUTLINE_BUTTON}
+            >
+              <Icon name="retry" className="size-3.5" /> Retry
+            </button>
+          </span>
         ))}
       </div>
       <button
@@ -105,7 +108,7 @@ export function DraftFiles({ files, ...actions }: { readonly files: readonly Dra
         {files.map((item) => <DraftCard key={item.id} item={item} {...actions} />)}
       </ul>
       {failure && (
-        <p role="alert" className="max-h-12 overflow-y-auto px-1.5 text-xs wrap-anywhere text-signal-700 dark:text-signal-300">
+        <p role="alert" className={`max-h-12 overflow-y-auto px-1.5 text-xs wrap-anywhere ${ALERT_TEXT}`}>
           {failure.name}: {failure.error} {oversize(failure) ? "Remove it to continue." : "Retry or remove it to continue."}
         </p>
       )}

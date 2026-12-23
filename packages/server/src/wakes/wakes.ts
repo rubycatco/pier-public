@@ -119,6 +119,12 @@ export const DEFAULT_WAKE_LIMITS: WakeLimits = {
   maxPending: 5,
 };
 
+/**
+ * In the metadata of the record that closes a Task: what was to come back there and is no row of `wakes`, the end of
+ * a process (background/backgroundWakes.ts), was called off by it, also once the Task is open again.
+ */
+export const CLOSES_TASK = { closes_task: true } as const;
+
 const isOpen = (status: string): boolean => (OPEN_TASK_STATUSES as readonly string[]).includes(status);
 
 /** Neither come due nor called off. */
@@ -205,6 +211,60 @@ export interface WakeSet extends WakeChange {
 }
 
 /**
+ * Holds a Run that asks to be brought back to where it works, at a time or by the end of a process it starts
+ * (background/backgroundWakes.ts), and the Task whose workroom that is. Refused when that Task is closed, or when
+ * the return, one hop more than the Run, would reach the limit.
+ */
+export async function holdReturningRun(
+  tx: DbTx,
+  runId: string,
+  depthLimit: number,
+): Promise<{ readonly run: Awaited<ReturnType<typeof holdRunLive>>; readonly task: { readonly number: number; readonly status: string } | undefined }> {
+  // In a Task's workroom, whoever's Run it is, the Task's row is locked first, as every change to a Task takes it
+  // (Task, Run, wake, conversation): setting a wake there and closing the Task, which calls its wakes off, happen
+  // one after the other. Where a Run works never changes, so it is read before the Run is held.
+  const [where] = await tx.select({ conversationId: runs.targetConversationId }).from(runs).where(eq(runs.id, runId));
+  const [task] =
+    where?.conversationId == null
+      ? []
+      : await tx
+          .select({ number: tasks.taskNumber, status: tasks.status })
+          .from(tasks)
+          .where(eq(tasks.workroomConversationId, where.conversationId))
+          .for("share");
+  const run = await holdRunLive(tx, runId);
+  if (task !== undefined && !isOpen(task.status)) {
+    const ref = taskRef(task.number);
+    throw new WakeRefusedError(
+      `No wake was set. ${ref} is ${task.status}, and a closed Task's wakes are called off. If there is more to do in it, reopen it: pier task reopen ${ref} "<what is asked now>".`,
+    );
+  }
+
+  const taskLimit = taskWakeDepthLimit(depthLimit);
+  if (run.wakeDepth + 1 >= taskLimit) {
+    throw new WakeRefusedError(
+      `No wake was set. This Run is hop ${run.wakeDepth} since a person's message, and from hop ${taskLimit} on nothing agents do wakes an agent, its own wake included. ` +
+        "A person's message starts the count over: say where things stand, and wait for one.",
+    );
+  }
+  return { run, task };
+}
+
+/**
+ * Locks the conversation a return is set for and reads its last message: what a person says from here on comes after
+ * the return was set, and archiving the channel (or a thread's parent channel) serializes here too.
+ */
+export async function lockPlaceToReturnTo(tx: DbTx, agentId: string, conversationId: string) {
+  const conversation = await findConversation(tx, agentId, { type: "id", id: conversationId });
+  if (conversation === undefined) throw new ConversationNotFoundError(conversationId);
+  if (conversation.archivedAt !== null) throw new ConversationArchivedError(conversation.target);
+  await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
+  await assertNotArchived(tx, conversation, conversation.target);
+  const [place] = await tx.select({ lastSeq: conversations.lastSeq }).from(conversations).where(eq(conversations.id, conversation.id));
+  return { ...conversation, lastSeq: place?.lastSeq ?? 0 };
+}
+
+/**
  * Sets a wake for the agent, in the conversation its Run is in: once `in_seconds` have passed, or at every time
  * the rule `every` names, the agent is woken there with its reason. Refused when the agent has come back as
  * often as it may without a person speaking, when it asks for longer than a wake may wait or for a rule that is
@@ -216,33 +276,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
   if (agent.run === undefined) {
     throw new InvalidRequestError("A wake is set from inside a Run: it brings the agent back to the conversation that Run is in.");
   }
-  // In a Task's workroom, whoever's Run it is, the Task's row is locked first, as every change to a Task takes it
-  // (Task, Run, wake, conversation): setting a wake there and closing the Task, which calls its wakes off, happen
-  // one after the other. Where a Run works never changes, so it is read before the Run is held.
-  const [where] = await tx.select({ conversationId: runs.targetConversationId }).from(runs).where(eq(runs.id, agent.run.id));
-  const [task] =
-    where?.conversationId == null
-      ? []
-      : await tx
-          .select({ number: tasks.taskNumber, status: tasks.status })
-          .from(tasks)
-          .where(eq(tasks.workroomConversationId, where.conversationId))
-          .for("share");
-  const run = await holdRunLive(tx, agent.run.id);
-  if (task !== undefined && !isOpen(task.status)) {
-    const ref = taskRef(task.number);
-    throw new WakeRefusedError(
-      `No wake was set. ${ref} is ${task.status}, and a closed Task's wakes are called off. If there is more to do in it, reopen it: pier task reopen ${ref} "<what is asked now>".`,
-    );
-  }
-
-  const taskLimit = taskWakeDepthLimit(limits.depthLimit);
-  if (run.wakeDepth + 1 >= taskLimit) {
-    throw new WakeRefusedError(
-      `No wake was set. This Run is hop ${run.wakeDepth} since a person's message, and from hop ${taskLimit} on nothing agents do wakes an agent, its own wake included. ` +
-        "A person's message starts the count over: say where things stand, and wait for one.",
-    );
-  }
+  const { run, task } = await holdReturningRun(tx, agent.run.id, limits.depthLimit);
   let rule: EveryRule | undefined;
   let once: Date | undefined;
   if (body.every !== undefined) {
@@ -287,15 +321,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
     );
   }
 
-  const conversation = await findConversation(tx, agent.id, { type: "id", id: run.targetConversationId });
-  if (conversation === undefined) throw new ConversationNotFoundError(run.targetConversationId);
-  if (conversation.archivedAt !== null) throw new ConversationArchivedError(conversation.target);
-
-  // Locked before its last message is read: what a person says from here on comes after the wake was set,
-  // and archiving the channel (or a thread's parent channel) serializes here too.
-  await lockConversationsInOrder(tx, conversation.kind === "thread" ? [conversation.id, conversation.rootId] : [conversation.id]);
-  await assertNotArchived(tx, conversation, conversation.target);
-  const [place] = await tx.select({ lastSeq: conversations.lastSeq }).from(conversations).where(eq(conversations.id, conversation.id));
+  const conversation = await lockPlaceToReturnTo(tx, agent.id, run.targetConversationId);
   const dueAt = once ?? (rule === undefined ? now : nextEvery(rule, now, now));
   const [wake] = await tx
     .insert(wakes)
@@ -306,7 +332,7 @@ export async function setWake(tx: DbTx, agent: Actor, body: SetWakeBody, limits:
       reason: body.reason,
       every: rule === undefined ? null : everyText(rule),
       wakeDepth: run.wakeDepth + 1,
-      setSeq: place?.lastSeq ?? 0,
+      setSeq: conversation.lastSeq,
       createdAt: now,
     })
     .returning({ id: wakes.id, number: wakes.wakeNumber });
@@ -465,25 +491,10 @@ export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<str
     .for("update");
   if (wake === undefined) return undefined;
 
-  const [place] = await tx
-    .select({
-      kind: conversations.kind,
-      rootId: root.id,
-      archivedAt: conversations.archivedAt,
-      rootArchivedAt: root.archivedAt,
-      visible: sql<boolean>`${visibleTo(wake.agentId)}`,
-      // The Task whose workroom this is, when it is closed: there is nothing left there to come back for.
-      closedTask: sql<boolean>`EXISTS (SELECT 1 FROM ${tasks}
-        WHERE ${tasks.workroomConversationId} = ${conversations.id} AND ${tasks.status} IN ('done', 'canceled'))`,
-    })
-    .from(conversations)
-    .innerJoin(root, isRootOfConversation)
-    .where(eq(conversations.id, wake.conversationId));
-  const archived = place === undefined || place.archivedAt !== null || (place.kind === "thread" && place.rootArchivedAt !== null);
-  const gone = archived || !place.visible;
-  if (gone || place.closedTask) {
+  const place = await placeToReturnTo(tx, wake.agentId, wake.conversationId);
+  if (place === undefined || place.closedTask) {
     await tx.update(wakes).set({ canceledAt: now }).where(eq(wakes.id, wake.id));
-    if (gone) return undefined;
+    if (place === undefined) return undefined;
     await record(tx, {
       conversationId: wake.conversationId,
       senderId: wake.agentId,
@@ -494,40 +505,15 @@ export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<str
     return wake.conversationId;
   }
 
-  await lockConversationsInOrder(tx, place.kind === "thread" ? [wake.conversationId, place.rootId] : [wake.conversationId]);
-  const lockedIds = place.kind === "thread" ? [wake.conversationId, place.rootId] : [wake.conversationId];
-  const lockedRows = await tx
-    .select({ archivedAt: conversations.archivedAt })
-    .from(conversations)
-    .where(inArray(conversations.id, lockedIds));
-  if (lockedRows.some((row) => row.archivedAt !== null)) {
+  if (!(await lockUnlessArchived(tx, place.lockIds))) {
     await tx.update(wakes).set({ canceledAt: now }).where(eq(wakes.id, wake.id));
     return undefined;
   }
-  // A person who spoke here since the wake was set has seen where things stand: the hops start over, as they
-  // would have had the agent been woken by that message. Told by who wrote it, not by its depth: Pier's own
-  // notices, such as that of a failed Run, are stored with depth 0 too. What the person said, or did to the
-  // Task whose workroom this is, counts; a line that a person's action left for nobody, such as that of
-  // calling off another wake, does not.
   const parsed = wake.every === null ? undefined : parseEvery(wake.every);
   const rule = parsed !== undefined && "rule" in parsed ? parsed.rule : undefined;
   if (parsed !== undefined && rule === undefined) console.error(`Wake ${wake.wakeNumber} has a rule this server cannot read, ${JSON.stringify(wake.every)}: it comes back this once.`);
 
-  const [spoken] = await tx
-    .select({ id: messages.id })
-    .from(messages)
-    .innerJoin(actors, eq(actors.id, messages.senderId))
-    .where(
-      and(
-        eq(messages.conversationId, wake.conversationId),
-        gt(messages.convSeq, wake.setSeq),
-        eq(actors.kind, "human"),
-        or(eq(messages.kind, "chat"), sql`${messages.metadata} @> ${JSON.stringify(WAKES_ASSIGNEE)}::jsonb`),
-      ),
-    )
-    .limit(1);
-
-  const wakeDepth = spoken === undefined ? wake.wakeDepth : 1;
+  const wakeDepth = await depthOfReturn(tx, wake);
   if (rule === undefined) {
     await record(tx, {
       conversationId: wake.conversationId,
@@ -559,6 +545,64 @@ export async function fireWake(tx: DbTx, wakeId: string, now: Date): Promise<str
   // what is said from here on.
   await tx.update(wakes).set({ ...next, setSeq: event.convSeq }).where(eq(wakes.id, wake.id));
   return wake.conversationId;
+}
+
+/**
+ * Where a return would be posted, with the conversations to lock for it; undefined when there is nothing to come back
+ * to any more: the conversation is archived, or the agent no longer sees it.
+ */
+export async function placeToReturnTo(
+  tx: DbTx,
+  agentId: string,
+  conversationId: string,
+): Promise<{ readonly closedTask: boolean; readonly lockIds: readonly string[] } | undefined> {
+  const [place] = await tx
+    .select({
+      kind: conversations.kind,
+      rootId: root.id,
+      archivedAt: conversations.archivedAt,
+      rootArchivedAt: root.archivedAt,
+      visible: sql<boolean>`${visibleTo(agentId)}`,
+      // The Task whose workroom this is, when it is closed: there is nothing left there to come back for.
+      closedTask: sql<boolean>`EXISTS (SELECT 1 FROM ${tasks}
+        WHERE ${tasks.workroomConversationId} = ${conversations.id} AND ${tasks.status} IN ('done', 'canceled'))`,
+    })
+    .from(conversations)
+    .innerJoin(root, isRootOfConversation)
+    .where(eq(conversations.id, conversationId));
+  if (place === undefined || place.archivedAt !== null || (place.kind === "thread" && place.rootArchivedAt !== null) || !place.visible) return undefined;
+  return { closedTask: place.closedTask, lockIds: place.kind === "thread" ? [conversationId, place.rootId] : [conversationId] };
+}
+
+/** Locks the conversations a return is posted under; false when one was archived meanwhile. */
+export async function lockUnlessArchived(tx: DbTx, lockIds: readonly string[]): Promise<boolean> {
+  await lockConversationsInOrder(tx, [...lockIds]);
+  const rows = await tx.select({ archivedAt: conversations.archivedAt }).from(conversations).where(inArray(conversations.id, [...lockIds]));
+  return rows.every((row) => row.archivedAt === null);
+}
+
+/**
+ * The hop a return is at. A person who spoke there since it was set has seen where things stand: the hops start
+ * over, as they would have had the agent been woken by that message. Told by who wrote it, not by its depth: Pier's
+ * own notices, such as that of a failed Run, are stored with depth 0 too. What the person said, or did to the Task
+ * whose workroom this is, counts; a line that a person's action left for nobody, such as that of calling off another
+ * wake, does not.
+ */
+export async function depthOfReturn(tx: DbTx, set: { readonly conversationId: string; readonly setSeq: number; readonly wakeDepth: number }): Promise<number> {
+  const [spoken] = await tx
+    .select({ id: messages.id })
+    .from(messages)
+    .innerJoin(actors, eq(actors.id, messages.senderId))
+    .where(
+      and(
+        eq(messages.conversationId, set.conversationId),
+        gt(messages.convSeq, set.setSeq),
+        eq(actors.kind, "human"),
+        or(eq(messages.kind, "chat"), sql`${messages.metadata} @> ${JSON.stringify(WAKES_ASSIGNEE)}::jsonb`),
+      ),
+    )
+    .limit(1);
+  return spoken === undefined ? set.wakeDepth : 1;
 }
 
 /** True when an earlier return of this wake is posted and the agent still owes it a turn (obligations/owed.ts). */

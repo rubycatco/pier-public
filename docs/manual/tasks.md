@@ -64,7 +64,7 @@ A Task's Home decides: a public channel or no Home (`--everyone`), everyone; a p
 
 ## When `done` is refused
 
-- `PR_NOT_MERGED`: a pull request of the Task is open. Wait for the merge: `pier task block T-n --on answer --for @<who merges>` (`pier manual task-workspace`).
+- `PR_NOT_MERGED`: a pull request of the Task is open. Ask to merge it: `pier task block T-n --on approval` (`pier manual task-waiting`).
 - After a person answered a question card: something must take up what they chose, which is a pull request merged with it, or a result naming the Task made since to do it (`"Picked A; T-12 builds it."`). If truly nothing follows, start the result with `No follow-up:` and why. A scope you set yourself is no reason; if they must decide again, ask them.
 
 Once merged work goes live, Pier says so in the workroom and the Home: for Pier itself with its next build, for another repository when a GitHub deployment to `production` marked `success` contains the merge. A repository without such deployments gets no message, so none does not mean it is not live. It wakes the agent of a Task still open (`pier manual wakes`), and nobody once the Task is closed.

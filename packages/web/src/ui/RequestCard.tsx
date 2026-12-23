@@ -4,9 +4,9 @@ import { createContext, useContext, useState } from "react";
 import type { MessageDto, MessageRequestDto } from "@pier/shared/protocol";
 
 import { mayDecideRequest, requestStandingText } from "../messages/ownerRequests.ts";
-import { ANSWER_BUTTON, Icon, OUTLINE_BUTTON, QUESTION_BOX } from "./bits.tsx";
+import { ANSWER_BUTTON, DECLINE_BUTTON, INSET, QUESTION_BOX, YouDot } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
-import { messageOf, useSession } from "./session.ts";
+import { messageOf, useInbox, useSession } from "./session.ts";
 
 /** How each request among the conversation's messages stands as the page holds it (messages/ownerRequests.ts). */
 export const LiveRequestsContext = createContext<ReadonlyMap<string, MessageRequestDto> | undefined>(undefined);
@@ -15,7 +15,7 @@ export const LiveRequestsContext = createContext<ReadonlyMap<string, MessageRequ
  * Approve or decline a request asked in a message (T-1027). Each names the request it was shown on: decided or asked
  * again since, the server refuses it, and nothing is decided on a request not seen.
  */
-export function RequestButtons({ messageId, request, compact = false }: { readonly messageId: string; readonly request: MessageRequestDto; readonly compact?: boolean }) {
+export function RequestButtons({ messageId, request }: { readonly messageId: string; readonly request: MessageRequestDto }) {
   const { api } = useSession();
   const queries = useQueryClient();
   const [sending, setSending] = useState<string | undefined>(undefined);
@@ -32,7 +32,7 @@ export function RequestButtons({ messageId, request, compact = false }: { readon
     setSending(undefined);
   };
   return (
-    <>
+    <div className="flex w-full flex-wrap gap-2">
       {request.options.map((option) => {
         const approves = option.decision === "approved";
         return (
@@ -40,24 +40,27 @@ export function RequestButtons({ messageId, request, compact = false }: { readon
             key={option.text}
             type="button"
             data-request-option={option.decision}
+            aria-description={approves ? "Approves this request." : "Declines this request."}
             aria-busy={sending === option.text}
-            className={`${approves ? ANSWER_BUTTON : OUTLINE_BUTTON} max-w-full text-left`}
+            className={approves ? ANSWER_BUTTON : DECLINE_BUTTON}
             disabled={sending !== undefined || decided === messageId}
             onClick={(event) => {
               event.stopPropagation();
               void decide(approves ? "approve" : "decline", option.text);
             }}
           >
-            <Icon name={approves ? "check" : "close"} className={compact ? "size-3.5" : "size-4"} />
-            <span className="min-w-0 break-words">{option.text}</span>
-            <span aria-hidden="true" className="text-[0.7rem] font-normal uppercase tracking-wide opacity-70">
-              {approves ? "Approve" : "Decline"}
-            </span>
+            {option.text}
           </button>
         );
       })}
-    </>
+    </div>
   );
+}
+
+/** The dot leaves when the owner puts the request's conversation off with Later. */
+function RequestDot({ messageId }: { readonly messageId: string }) {
+  const putOff = useInbox().data?.requests?.some(({ message, later_until }) => message.id === messageId && later_until !== undefined);
+  return putOff ? null : <YouDot />;
 }
 
 /** Under a request in its conversation: how it stands, and the owner's buttons while it waits. */
@@ -71,11 +74,11 @@ export function RequestFooter({ message }: { readonly message: MessageDto }) {
     ? QUESTION_BOX.yours
     : request.state === "approved" && request.done !== false
       ? "rounded-lg bg-emerald-50/60 px-3 py-2 ring-1 ring-emerald-600/20 ring-inset dark:bg-emerald-950/30 dark:ring-emerald-400/25"
-      : "rounded-lg bg-ink-50/70 px-3 py-2 ring-1 ring-ink-200/80 ring-inset dark:bg-ink-900/50 dark:ring-ink-800";
+      : `${INSET} px-3 py-2`;
   return (
     <div data-request={request.state} className={`mt-2 flex flex-wrap items-center gap-1.5 ${box}`}>
-      <span className="mr-auto text-xs text-ink-700 dark:text-ink-200">{requestStandingText(request)}</span>
-      {decides && <RequestButtons messageId={message.id} request={request} compact />}
+      <span className="mr-auto flex items-center gap-1 text-xs text-ink-700 dark:text-ink-200">{decides && <RequestDot messageId={message.id} />}{requestStandingText(request)}</span>
+      {decides && <RequestButtons messageId={message.id} request={request} />}
     </div>
   );
 }

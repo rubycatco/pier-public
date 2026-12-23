@@ -6,6 +6,7 @@ import {
   broadcastDecision,
   buildReceiptDetails,
   candidateRuns,
+  deliverySummary,
   describeReceiptAvatars,
   formatInlineReceiptTitle,
   latestOwnReceiptMessageId,
@@ -316,4 +317,12 @@ describe("per-message buildReceiptDetails (scenarios A and B)", () => {
       "@tibo: Seen at 09:41 · @max: Received at 09:41 · @qi: Not received yet · @v50: Not received yet",
     );
   });
+});
+
+it("distinguishes partial delivery from a complete receipt without implying that anyone has read it", () => {
+  expect(deliverySummary([{ state: "pending" }])).toEqual({ label: "Pending", complete: false });
+  expect(deliverySummary([{ state: "received" }])).toEqual({ label: "Received", complete: true });
+  expect(deliverySummary([{ state: "pending" }, { state: "received" }, { state: "read" }]))
+    .toEqual({ label: "2/3 received", complete: false });
+  expect(deliverySummary([{ state: "read" }, { state: "received" }])).toEqual({ label: "2/2 received", complete: true });
 });

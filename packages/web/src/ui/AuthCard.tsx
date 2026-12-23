@@ -1,12 +1,12 @@
 import type { FormEvent, ReactNode } from "react";
 
-import { Wordmark } from "./bits.tsx";
+import { SHEET, SHEET_TITLE, Wordmark } from "./bits.tsx";
 
-/** The card the sign-in page uses, for the pages an emailed link opens. */
+/** Sign-in and email links share the same form over the harbor. */
 export function AuthCard({ title, children, onSubmit }: { readonly title: string; readonly children: ReactNode; onSubmit?(event: FormEvent): void }) {
   return (
-    <div className="flex h-full flex-col items-center overflow-y-auto bg-ink-100 px-4 pt-[max(1rem,var(--safe-top))] pb-[max(1rem,var(--safe-bottom))] dark:bg-ink-950">
-      <div className="my-auto flex w-full max-w-sm flex-col items-center">
+    <div className="auth-page isolate grid h-full grid-rows-[auto_1fr] justify-items-center overflow-y-auto pt-[max(1rem,var(--safe-top))] lg:grid-cols-[9%_1fr] lg:grid-rows-1 lg:justify-items-start lg:pb-[max(1rem,var(--safe-bottom))]">
+      <div className="mt-8 flex w-full max-w-sm flex-col items-center max-lg:w-[calc(100%-2rem)] lg:col-start-2 lg:my-auto">
         <p className="mb-6">
           <Wordmark large />
         </p>
@@ -15,12 +15,13 @@ export function AuthCard({ title, children, onSubmit }: { readonly title: string
             event.preventDefault();
             onSubmit?.(event);
           }}
-          className="w-full rounded-2xl bg-white p-5 shadow-sm ring-1 ring-ink-200 sm:p-7 dark:bg-ink-900 dark:ring-ink-800"
+          className={`${SHEET} w-full p-5 sm:px-6`}
         >
-          <h1 className="font-sans text-xl leading-tight font-semibold tracking-tight">{title}</h1>
+          <h1 className={SHEET_TITLE}>{title}</h1>
           {children}
         </form>
       </div>
+      <div aria-hidden="true" className="auth-harbor relative -z-1 min-h-[max(1rem,var(--safe-bottom))] w-full lg:hidden" />
     </div>
   );
 }

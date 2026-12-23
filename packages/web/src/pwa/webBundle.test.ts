@@ -26,8 +26,8 @@ describe("web bundle precache filtering", () => {
       "/assets/nunito-sans-latin-wght-normal-IvpUvPa2.woff2",
       "/assets/nunito-sans-latin-wght-italic-DKUSOBgV.woff2",
       "/assets/fraunces-latin-wght-normal-DMe4EKeb.woff2",
-      "/assets/dm-mono-latin-400-normal-DMJ8VG8y.woff2",
-      "/assets/dm-mono-latin-500-normal-DSY6xOcd.woff2",
+      "/assets/ioskeley-mono-latin-400-normal-DMJ8VG8y.woff2",
+      "/assets/ioskeley-mono-latin-500-normal-DSY6xOcd.woff2",
     ];
     for (const path of included) {
       expect(shouldPrecacheShellPath(path), path).toBe(true);
@@ -38,11 +38,11 @@ describe("web bundle precache filtering", () => {
       "/assets/index-Abc123.js.br",
       "/assets/index-Abc123.js.gz",
       "/assets/index-Abc123.js.map",
-      "/assets/dm-mono-latin-400-normal-CvHOgSBP.woff",
+      "/assets/ioskeley-mono-latin-400-normal-CvHOgSBP.woff",
       // `-latin-ext-` contains `-latin-` as a prefix and must NOT match the Latin-only filter.
       "/assets/nunito-sans-latin-ext-wght-normal-CIII54If.woff2",
       "/assets/nunito-sans-latin-ext-wght-italic-QwKXLQRc.woff2",
-      "/assets/dm-mono-latin-ext-400-normal-BmRBH3aV.woff2",
+      "/assets/ioskeley-mono-latin-ext-400-normal-BmRBH3aV.woff2",
       "/assets/fraunces-latin-ext-wght-normal-BVZ5su8S.woff2",
       "/assets/nunito-sans-cyrillic-wght-normal-BAAhND-U.woff2",
       "/assets/nunito-sans-cyrillic-ext-wght-normal-d45eAU9y.woff2",

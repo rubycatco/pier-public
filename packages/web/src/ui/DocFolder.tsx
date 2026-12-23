@@ -23,7 +23,7 @@ import {
   type DocFolderTree,
 } from "../docs/docsIndex.ts";
 import { hashForDocs, type DocsStatusTab } from "../routes.ts";
-import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, ALERT_TEXT, FIELD, Icon, PRIMARY_BUTTON, QUIET_BUTTON, GROUP_LABEL } from "./bits.tsx";
 import { ModalDialog, SuggestInput } from "./kit.tsx";
 import { messageOf } from "./session.ts";
 
@@ -261,13 +261,13 @@ const TREE_ROW =
 
 function treeRowTone(selected: boolean): string {
   return selected
-    ? "bg-white font-semibold text-ink-950 shadow-2xs ring-1 ring-ink-200 ring-inset dark:bg-ink-800 dark:text-white dark:ring-ink-700"
+    ? "bg-ink-100 font-semibold text-ink-950 dark:bg-ink-700 dark:text-ink-50"
     : "text-ink-700 hover:bg-ink-100 hover:text-ink-950 dark:text-ink-300 dark:hover:bg-ink-800/60 dark:hover:text-white";
 }
 
 function TreeCount({ count }: { readonly count: number }) {
   return (
-    <span className="ml-auto shrink-0 pl-2 font-mono text-[11px] text-ink-400 tabular-nums dark:text-ink-500">
+    <span className="ml-auto shrink-0 pl-2 font-mono text-[11px] text-ink-600 tabular-nums dark:text-ink-300">
       {count}
     </span>
   );
@@ -381,7 +381,7 @@ export function DocFolderTreeNav({
   return (
     <nav aria-label="Doc folders" className="space-y-1">
       <div className="flex items-center justify-between px-1">
-        <h2 className="text-xs font-semibold tracking-wide text-ink-500 select-none dark:text-ink-400">
+        <h2 className={`${GROUP_LABEL} select-none`}>
           Folders
         </h2>
         <button

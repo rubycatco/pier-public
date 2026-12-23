@@ -3,7 +3,6 @@
 /* One card per computer: its state, memory and disk, then each runtime with its slots, quota and agents. */
 .computers {
   container: computers / inline-size;
-  --rule: light-dark(var(--color-ink-200), var(--color-ink-700));
   --secondary: light-dark(var(--color-ink-500), var(--color-ink-400));
   --track: light-dark(var(--color-ink-100), var(--color-ink-800));
   --node: light-dark(white, var(--color-ink-950));
@@ -37,9 +36,8 @@
   align-content: start;
   gap: 10px;
   padding: 12px 12px 4px;
-  border: 1px solid var(--rule);
-  border-radius: 8px;
-  background: var(--node);
+  border: 1px solid var(--color-line);
+  background: var(--color-paper);
   overflow-wrap: anywhere;
 }
 
@@ -59,7 +57,7 @@
 }
 
 .computer-card.selected {
-  box-shadow: 0 0 0 1.5px var(--color-ink-400);
+  background: light-dark(var(--color-ink-100), var(--color-ink-800));
 }
 
 .card-head,
@@ -200,7 +198,6 @@
 .card-meter {
   width: 100%;
   height: 4px;
-  border-radius: 5px;
   background: var(--track);
 }
 
@@ -218,7 +215,7 @@
 .card-runtimes {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  border-top: 1px solid var(--rule);
+  border-top: 1px solid var(--color-hairline);
 }
 
 .card-runtime {
@@ -239,7 +236,7 @@
 }
 
 .card-runtime + .card-runtime {
-  border-top: 1px solid color-mix(in srgb, var(--rule) 60%, transparent);
+  border-top: 1px solid color-mix(in srgb, var(--color-hairline) 60%, transparent);
 }
 
 .card-runtime .card-line {
@@ -331,7 +328,6 @@
   align-items: center;
   gap: 4px;
   padding: 2px 5px 2px 2px;
-  border-radius: 6px;
   font-weight: 500;
 }
 

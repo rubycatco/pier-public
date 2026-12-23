@@ -1616,7 +1616,7 @@
             "maximum": 9007199254740991
           },
           "thread_summaries": {
-            "description": "With include_previews=true: the threads under the page's messages, newest message first, with their last three replies and what each came to.",
+            "description": "With include_previews=true: the threads under the page's messages, newest message first, with their last three replies.",
             "type": "array",
             "items": {
               "type": "object",
@@ -1713,6 +1713,8 @@
                   ]
                 },
                 "conclusion": {
+                  "deprecated": true,
+                  "description": "No longer sent.",
                   "type": "object",
                   "properties": {
                     "answers": {

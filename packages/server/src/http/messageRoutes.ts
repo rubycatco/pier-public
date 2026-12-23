@@ -29,7 +29,7 @@ import { jsonBody, parseReadAt, parseSeenCursor, parseSeenParentFrom, valid, typ
 
 export function serveMessages(
   app: Hono<Env>,
-  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy, wakeDepthLimit }: {
+  { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onRunsChanged, notWokenBy, wakeDepthLimit }: {
     readonly db: DbPool;
     /** How many hops of agents waking agents wake an agent (`WakeLimits`): what is further reaches nobody. */
     readonly wakeDepthLimit: number;
@@ -40,6 +40,7 @@ export function serveMessages(
     readonly onActorsChanged: AppDependencies["onActorsChanged"];
     readonly onChannelsChanged: AppDependencies["onChannelsChanged"];
     readonly onReachChanged: AppDependencies["onReachChanged"];
+    readonly onRunsChanged: AppDependencies["onRunsChanged"];
     /** `not_woken` for an answer: see `createApp`. */
     readonly notWokenBy: DocsRoutesOptions["notWokenBy"];
   },
@@ -119,7 +120,7 @@ export function serveMessages(
     const parentSeenFrom = parseSeenParentFrom(c.req.header(SEEN_PARENT_FROM_SEQ_HEADER));
     const changes: ReceiptChanges = new Set();
     // Sent again from the start when a Task reported in the thread meanwhile (messages/passToTask.ts).
-    const { joinEvent, passedEvent, ...result } = await retryWhenReportMoves(() => messageTransaction(db, async (tx) => {
+    const { joinEvent, passedEvent, editingChanged, ...result } = await retryWhenReportMoves(() => messageTransaction(db, async (tx) => {
       const sent = await sendMessage(tx, c.var.actor, c.req.param("target"), body, seen, { parentSeenFrom, changes, wakeDepthLimit });
       // A message sent again was answered for the first time it was sent.
       if (sent.replayed) return sent;
@@ -127,6 +128,7 @@ export function serveMessages(
       return { ...sent, ...(await notWokenBy(tx, [sent.message.id])), ...(followers === undefined ? {} : { not_woken_followers: followers }) };
     }, { durable: (sent) => sent.joinEvent !== undefined })); // Putting someone in a channel changes who sees it.
     if (!result.replayed) onMessageSent?.(result.message);
+    if (editingChanged === true) onRunsChanged?.();
     tellReceipts(changes);
     // Those the message put in the channel, recorded there: in another conversation when it was sent in a thread.
     if (joinEvent !== undefined) onMessageSent?.(joinEvent);

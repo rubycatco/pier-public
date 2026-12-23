@@ -20,6 +20,7 @@ export function useLiveSources() {
     runs: runs.isError ? undefined : runs.data?.runs,
     queued: runs.isError ? undefined : runs.data?.queued,
     wakes: wakes.isError ? undefined : wakes.data?.wakes,
+    background: runs.isError ? undefined : runs.data?.background,
   }), [me.handle, me.kind, actors.data, actors.isError, agents, runs.data, runs.isError, wakes.data, wakes.isError]);
   return { live, actors, agents, runs, wakes };
 }

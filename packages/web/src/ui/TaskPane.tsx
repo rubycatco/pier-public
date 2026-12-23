@@ -197,7 +197,7 @@ export function TaskPane({
       {task !== undefined && !mayDecide && !answerable && titleScrolledOut && (
         <p
           title={task.title}
-          className="shrink-0 truncate border-b border-ink-200/80 bg-ink-50/50 px-4 py-1.5 text-xs font-medium text-ink-700 dark:border-ink-800 dark:bg-ink-900/50 dark:text-ink-300"
+          className="shrink-0 truncate border-b border-hairline bg-ink-50/50 px-4 py-1.5 text-xs font-medium text-ink-700 dark:bg-ink-900/50 dark:text-ink-300"
         >
           {task.title}
         </p>
@@ -222,6 +222,7 @@ export function TaskPane({
             <MessageList
               timeline={timeline.data}
               title={upperRef}
+              keepsRoom={showWaitingBanner}
               myId={me.id}
               actors={actors}
               onLoadEarlier={onLoadEarlier}

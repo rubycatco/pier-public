@@ -109,7 +109,7 @@ function LazyFallbackBox({
     return (
       <div
         role="alert"
-        className="flex flex-wrap items-center justify-between gap-2 border-b border-ink-200 bg-ink-50/70 px-4 py-2 text-xs dark:border-ink-800 dark:bg-ink-900/60"
+        className="flex flex-wrap items-center justify-between gap-2 border-b border-hairline bg-ink-50/70 px-4 py-2 text-xs dark:bg-ink-900/60"
       >
         <p className={`min-w-0 ${ALERT_TEXT}`}>
           {copy.title} {copy.detail}
@@ -215,7 +215,7 @@ class LazyBoundary extends Component<Omit<LazySlotProps, "resetKey">, LazyBounda
     }
 
     const loadingNode = fallback !== undefined ? fallback : quiet ? null : compact ? (
-      <p className="border-b border-ink-200 px-4 py-2 text-xs text-ink-500 dark:border-ink-800">{loadingLabel}</p>
+      <p className="border-b border-hairline px-4 py-2 text-xs text-ink-500">{loadingLabel}</p>
     ) : (
       <p className={PAGE_NOTICE}>{loadingLabel}</p>
     );

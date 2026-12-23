@@ -163,6 +163,14 @@ describe("Activity next to a Board whose Task list and history pages are not equ
     expect(nobody[0]?.chips).toContainEqual({ label: "Nobody on it", tone: "amber" });
   });
 
+  it("says which command a Task waits for, not that nobody is on it (T-1719)", () => {
+    const background = [{
+      id: "check.1", name: "check", agent_handle: "v50", runner_name: "mini", conversation_id: "room", started_at: "2026-12-12T12:30:00Z", end: null, online: true, awaited: true,
+    }];
+    const [row] = buildActivityRows({ ...inputs, pages: [page(working)], work: { ...work, open: [working], wakes: [], background } });
+    expect(row?.chips.map(({ label }) => label)).toEqual(["Waiting for command check", "@v50"]);
+  });
+
   it("lists a question the Task list already has, though the loaded history still says the Task is in progress", () => {
     const sources = { ...work, wakes: [], open: [asksOwner] };
     const rows = buildActivityRows({ ...inputs, pages: [page(working)], work: sources });

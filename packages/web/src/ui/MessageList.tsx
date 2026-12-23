@@ -20,6 +20,7 @@ import { isUnauthenticatedError } from "../api/client.ts";
 import {
   buildTimelineItems,
   formatHourMinute,
+  isServerRelease,
   parseJoinEvent,
   visibleOriginTasks,
   type ActivityEntry,
@@ -71,13 +72,15 @@ import {
 import { hashForTarget, navigateHash } from "../routes.ts";
 import { liveRequests } from "../messages/ownerRequests.ts";
 import { LiveRequestsContext, RequestFooter } from "./RequestCard.tsx";
-import { mayAnswer, mayDecideApproval } from "../tasks/board.ts";
+import { mayAnswer, mayDecideApproval, waitsOnMeNow } from "../tasks/board.ts";
 import type { TaskReplyChoice } from "../tasks/taskFormDrafts.ts";
 import { requestKeyForTask, splitWaitingPrompt, waitingHeading } from "../tasks/waitingPrompt.ts";
 import {
   AgentTag,
   ALERT_TEXT,
   ANSWER_BUTTON,
+  AskedOfYou,
+  DECLINE_BUTTON,
   Avatar,
   CHIP,
   formatTime,
@@ -85,6 +88,7 @@ import {
   LINK,
   MESSAGE_ROW,
   OUTLINE_BUTTON,
+  PRIMARY_BUTTON,
   PierMark,
   QUESTION_BOX,
   QUIET_BUTTON,
@@ -114,7 +118,8 @@ import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx"
 import { useStayAtEnd } from "./stayAtEnd.ts";
 import { canceledReminder } from "../messages/followUps.ts";
 import { CanceledReminder, FollowUpRow, showsFollowUp } from "./FollowUpRow.tsx";
-import { ActivitySummary, flashRow, JumpDown, ReleaseRow, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import { ActivitySummary, flashRow, JumpDown, RevealSeqContext, TaskUpdate, TaskWaitUpdate, useActivityFold } from "./TaskUpdates.tsx";
+import { ReleaseGroup, ReleaseRow } from "./ReleaseRows.tsx";
 import type { PrState } from "../messages/prEvents.ts";
 import { usePaneCovered } from "./PaneContext.ts";
 import { ReceiptAvatars, useUnwokenMessage } from "./ReceiptAvatars.tsx";
@@ -137,6 +142,7 @@ function isInteractiveRowTarget(target: EventTarget | null, row: HTMLElement): b
 
 /** Threads under the messages of a channel: reply counts, unread signals, active Runs, and how to open one. */
 export interface ThreadControls {
+  readonly reportRefs: readonly string[];
   /** An open channel or DM may also have drafts saved under its name by the offline page. */
   readonly draftParent?: string | undefined;
   counts(message: MessageDto): ThreadReplyCounts;
@@ -290,7 +296,7 @@ function ThreadLink({
       aria-current={open ? "true" : undefined}
       className={
         starterPlacement === "touchBar"
-          ? `${THREAD_CHIP} bg-white text-ink-700 shadow-2xs ring-ink-300/80 active:bg-ink-100 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700`
+          ? `${THREAD_CHIP} bg-paper text-ink-700 shadow-2xs ring-ink-300/80 active:bg-ink-100 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-700`
           : "inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-xs font-medium whitespace-nowrap text-ink-600 no-underline transition-colors hover:bg-ink-100 hover:text-ink-900 dark:text-ink-300 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
       }
     >
@@ -364,7 +370,7 @@ function EventRow({
   const { message, failure, wait, release } = entry;
   const reminder = phoneChannel ? canceledReminder(entry.follow) : undefined;
   const reveal = reminder && locate && (locate.seq === message.conv_seq || locate.seq === entry.follow?.absorbedSeq) ? locate.nonce : undefined;
-  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, false, reveal);
+  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, { reveal });
   const menu = (
     <MessageMoreMenu
       message={message}
@@ -376,15 +382,7 @@ function EventRow({
     return <PanelRow message={message} panel={message.panel} anchor={anchor} menu={panelMenu} onResize={onUserBodyResize} />;
   }
   if (release) {
-    return (
-      <ReleaseRow
-        release={release}
-        message={message}
-        menu={menu}
-        coarsePointer={coarsePointer}
-        onUserBodyResize={onUserBodyResize}
-      />
-    );
+    return <ReleaseRow release={release} message={message} menu={menu} coarsePointer={coarsePointer} onUserBodyResize={onUserBodyResize} />;
   }
   if (reminder) {
     return (
@@ -496,7 +494,7 @@ function ProjectionRow({
   const { me, taskDrafts } = useSession();
   const openTaskSidebar = useContext(TaskSidebarContext);
   const { message, parsed, liveTask, activeWaiting, waitingOnMe } = entry;
-  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, activeWaiting);
+  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, { initiallyExpanded: activeWaiting });
 
   const activeNote = activeWaiting && liveTask !== undefined ? (liveTask.waiting_note ?? parsed.detail) : undefined;
   const wholeNote = liveTask?.waiting_action != null || (liveTask?.waiting_options?.length ?? 0) > 0;
@@ -510,11 +508,13 @@ function ProjectionRow({
     const mayDecide = mayDecideApproval(liveTask);
     const options = offeredOptions(liveTask, { answerable, mayDecide });
     const actionable = waitingOnMe || answerable || mayDecide;
+    const waitsNow = waitsOnMeNow(liveTask, me.handle);
     const request = requestKeyForTask(liveTask);
     const heading = waitingHeading(liveTask, message.sender_handle);
     const shownPrompt = expanded ? activePrompt.full : activePrompt.headline;
 
     const asked = questionsAsked(liveTask);
+    const question = asked === 1 ? liveTask.waiting_questions?.[0]?.text : undefined;
     const openReply = (choice: TaskReplyChoice | undefined): void => {
       taskDrafts.chooseDecision(liveTask.ref, choice, request);
       if (openTaskSidebar !== undefined) openTaskSidebar(liveTask.ref);
@@ -539,7 +539,7 @@ function ProjectionRow({
         }`}
       >
         <span aria-hidden="true" className={`${MESSAGE_ROW.mark} pt-1 max-sm:hidden`}>
-          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${actionable ? "bg-you text-on-you" : TONE.neutral}`}>?</span>
+          <span className={`grid size-5 place-items-center rounded-full text-sm font-bold ${TONE.neutral}`}>?</span>
         </span>
         <div
           className={`min-w-0 flex-1 ${actionable ? QUESTION_BOX.yours : QUESTION_BOX.others}`}
@@ -558,13 +558,14 @@ function ProjectionRow({
               Open Task {liveTask.ref}<Icon name="next" className="size-3.5" />
             </TaskLink>
           </p>
+          {question && <p className={`${QUESTION_BOX.title} mt-2`}>{waitsNow ? <AskedOfYou text={question} /> : question}</p>}
           {shownPrompt !== null && (
             <div className="request-prose mt-1.5">
-              <Markdown chat text={shownPrompt} tldr deferBlocks />
+              <Markdown chat text={shownPrompt} tldr={!actionable} requestLead={actionable && asked !== 1} youDot={waitsNow && asked !== 1} deferBlocks />
             </div>
           )}
           {(answerable || mayDecide || activePrompt.hasMore || shownPrompt !== null) && (
-            <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            <div className="mt-3 flex flex-wrap items-center gap-2">
               {options.length > 0 && (
                 <WaitingOptionButtons task={liveTask} options={options} onOther={() => openReply(answerable ? "answer" : "approve")} />
               )}
@@ -588,7 +589,7 @@ function ProjectionRow({
                   </button>
                   <button
                     type="button"
-                    className={`${OUTLINE_BUTTON} px-2.5 py-1 text-xs`}
+                    className={DECLINE_BUTTON}
                     onClick={() => openReply("decline")}
                   >
                     Decline…
@@ -728,7 +729,21 @@ function ActivityGroupRows({
   readonly onTouchSelect: ((seq: number) => void) | undefined;
 }) {
   const reveal = locate && entries.some((entry) => entry.message.conv_seq === locate.seq) ? locate.nonce : undefined;
-  const { expanded, anchor, toggle } = useActivityFold(onUserBodyResize, false, reveal);
+  const releases = entries.every(isServerRelease);
+  const fold = useActivityFold(onUserBodyResize, { reveal, scrollOnOpen: releases });
+  if (releases) {
+    return (
+      <ReleaseGroup
+        entries={entries}
+        summary={summary}
+        fold={fold}
+        coarsePointer={coarsePointer}
+        onUserBodyResize={onUserBodyResize}
+        menu={(message) => <MessageMoreMenu message={message} variant={coarsePointer ? "touchBar" : "compact"} />}
+      />
+    );
+  }
+  const { expanded, anchor, toggle } = fold;
   return (
     <>
       <li ref={anchor} data-conv-seq={expanded ? undefined : entries[0]?.message.conv_seq} className="flex gap-2.5 px-3 py-0.5 sm:gap-3 sm:px-4">
@@ -842,9 +857,9 @@ function ChatRow({
   const showHint = message.id === unwokenMessageId;
   const rowOnReceipts = ownReceipts !== undefined ? onReceipts : undefined;
   const highlight = located
-    ? "bg-signal-100/80 ring-1 ring-signal-400/50 ring-inset dark:bg-signal-900/45 dark:ring-signal-500/45"
+    ? "bg-ink-200/70 ring-1 ring-line ring-inset dark:bg-ink-700/70"
     : threadOpen
-      ? "bg-signal-50/90 dark:bg-signal-950/35"
+      ? "bg-ink-100 dark:bg-ink-800"
       : touchSelected
         ? "bg-ink-100/70 dark:bg-ink-800/45"
         : "hover:bg-ink-100/60 dark:hover:bg-ink-800/35";
@@ -897,9 +912,10 @@ function ChatRow({
           else onTouchSelect?.(message.conv_seq);
         }
       : undefined;
-  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || ((!phoneChannel || continued) && inlineReceipts !== undefined);
+  const hasOtherChips = (threads !== undefined && threadWorking !== undefined) || hasOriginTasks || (!channel && inlineReceipts !== undefined);
   const receipts = inlineReceipts !== undefined && (
-    <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} thinkingOnly={unwokenMessageId !== undefined} />
+    <ReceiptAvatars message={message} receipts={inlineReceipts} threadRunIds={threadWorkingAll?.runIds} thinkingOnly={unwokenMessageId !== undefined}
+      onDetails={channel && rowOnReceipts ? (opener) => rowOnReceipts(message, opener) : undefined} />
   );
 
   /** The timestamp remains a link even when the byline is shared with the preceding message. */
@@ -926,7 +942,7 @@ function ChatRow({
         "aria-label": fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
         title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
         "data-finger-avatar-trigger": message.sender_handle,
-        className: `shrink-0 cursor-pointer self-start ${agent ? "rounded-lg" : "rounded-full"} outline-signal-500 transition-opacity hover:opacity-85 focus-visible:outline-offset-2`,
+        className: `shrink-0 cursor-pointer self-start ${agent ? "rounded-lg" : "rounded-full"} outline-focus transition-opacity hover:opacity-85 focus-visible:outline-offset-2`,
       }}
     >
       <Avatar handle={message.sender_handle} agent={agent} size="message" seed={sender?.avatar_seed} runtime={sender?.runtime} />
@@ -935,11 +951,11 @@ function ChatRow({
 
   const branched = channel && hasOriginTasks;
   /** The row under the text and the reply bar. `reports` are the Task reports that bar shows. */
-  const otherChips = (reports?: readonly TaskReportDto[]) => {
+  const otherChips = (reports?: readonly TaskReportDto[], shared = false) => {
     if (!hasOtherChips) return null;
     const working = threads && threadWorking && <ThreadWorkingIndicator working={threadWorking} threads={threads} />;
-    const seen = (!phoneChannel || continued) && receipts;
-    const lines = hasOriginTasks
+    const seen = !channel && receipts;
+    const lines = hasOriginTasks && !shared
       ? <ShortTaskLines tasks={originTasks} tasksFresh={tasksFresh} reports={reports} branched={branched} after={seen} />
       : seen;
     return branched ? <>{working}{lines}</> : (
@@ -980,7 +996,7 @@ function ChatRow({
             data-pane-link="thread"
             className={`inline-flex size-6 items-center justify-center rounded no-underline transition-colors ${
               threadOpen
-                ? "bg-signal-50 text-signal-700 dark:bg-signal-950/60 dark:text-signal-300"
+                ? "bg-ink-200 text-ink-950 dark:bg-ink-700 dark:text-ink-50"
                 : "text-ink-500 hover:bg-ink-100 hover:text-ink-900 dark:text-ink-400 dark:hover:bg-ink-700/70 dark:hover:text-ink-100"
             }`}
           >
@@ -1008,6 +1024,7 @@ function ChatRow({
       data-message-located={located ? "true" : undefined}
       onClick={onRowClick}
       data-chat-row={continued ? "more" : "first"}
+      data-in-channel={channel || undefined}
       className={`group ${MESSAGE_ROW.row} px-3 transition-colors sm:px-4 @3xl/messages:px-6 ${continued ? "py-0.5" : "pt-3 pb-1"} ${highlight}`}
     >
       {continued ? (
@@ -1037,7 +1054,7 @@ function ChatRow({
               triggerProps={{
                 "data-finger-trigger": message.sender_handle,
                 title: fingerTriggerTitle({ handle: message.sender_handle, display_name: sender?.display_name }),
-                className: `${MESSAGE_ROW.name} cursor-pointer rounded text-left underline-offset-2 outline-signal-500 transition-colors hover:underline focus-visible:outline-offset-2 ${
+                className: `${MESSAGE_ROW.name} cursor-pointer rounded text-left underline-offset-2 outline-focus transition-colors hover:underline focus-visible:outline-offset-2 ${
                   mentionsMe ? "text-you" : "text-ink-950 decoration-ink-300 dark:text-ink-50 dark:decoration-ink-600"
                 }`,
               }}
@@ -1047,16 +1064,17 @@ function ChatRow({
             {agent && <span className="sr-only">Agent</span>}
             {when(<MessageTime at={message.created_at} linked={threadHref !== undefined} mentionsMe={mentionsMe} />)}
             {unread}
+            {channel && receipts}
             {toolbar}
-            {phoneChannel && receipts && <span className="ml-auto flex min-w-0 max-w-[42%] pr-2 empty:pr-0">{receipts}</span>}
             {coarsePointer && (
-              <span className={`${phoneChannel && receipts ? "" : "ml-auto"} -my-0.5 flex items-center ${MESSAGE_ROW.menu}`}>
+              <span className={`ml-auto -my-0.5 flex items-center ${MESSAGE_ROW.menu}`}>
                 {touchMenu}
               </span>
             )}
           </div>
         )}
         <div onClick={coarsePointer ? takeTap : undefined}>
+          {channel && continued && receipts && <span className="float-right ml-2 max-w-[45%]">{receipts}</span>}
           <CollapsibleMessageBody
             text={text}
             mentions={markdownMentions}
@@ -1086,6 +1104,7 @@ function ChatRow({
               href={threadHref}
               presentation={threadPresentation}
               summary={threadSummary}
+              singleTask={branched && tasksFresh && originTasks.length === 1 && threads.counts(message).chatReplies === 1 ? originTasks[0] : undefined}
               tasks={tasksByRef}
               inbox={threads.inbox?.(message.conv_seq)}
               actors={actors}
@@ -1183,7 +1202,7 @@ export function MessageReceiptsDialog({
       {details.length === 0 ? (
         <p className="px-4 py-5 text-sm text-ink-500 dark:text-ink-400">No recipients recorded for this message.</p>
       ) : (
-        <ul aria-label="Message recipients" className="divide-y divide-ink-200/80 dark:divide-ink-700/70">
+        <ul aria-label="Message recipients" className="divide-y divide-hairline">
           {details.map((entry) => {
             const actor = actors.get(entry.actorId);
             return (
@@ -1280,11 +1299,14 @@ export interface MessageListProps {
   readonly head?: ReactNode;
   /** Shown at the top of the scrollable stream (even when earlier messages remain), such as a Task's overview in a sidebar. */
   readonly top?: ReactNode;
+  /** Under a Task's request, which grows with what it says: the list keeps a share of a tall window, and nothing of one a keyboard has cut short. */
+  readonly keepsRoom?: boolean;
 }
 
 export function MessageList({
   taskHome,
   fullWidth = false,
+  keepsRoom = false,
   timeline,
   title,
   myId,
@@ -1405,17 +1427,18 @@ export function MessageList({
   const visible = usePageVisible() && !covered;
 
   const { effective: displayTimeZone } = useDisplayTimeZone();
-  const { tasksByOrigin, tasksByRef, tasksFresh } = useTimelineTasks(timeline.messages);
+  const { tasksByOrigin, tasksByRef, tasksFresh } = useTimelineTasks(timeline.messages, threads?.reportRefs);
   const items = useMemo(
     () =>
       buildTimelineItems(timeline.messages, {
         newFrom,
+        channel,
         readSeqAtOpen: readThrough,
         myHandle: me.handle,
         tasksByRef,
         timeZone: displayTimeZone,
       }),
-    [timeline.messages, readThrough, newFrom, me.handle, tasksByRef, displayTimeZone],
+    [timeline.messages, readThrough, newFrom, channel, me.handle, tasksByRef, displayTimeZone],
   );
   const firstItemStartsNew = items[0]?.startsNew === true;
 
@@ -1724,7 +1747,7 @@ export function MessageList({
   return (
     <MessageRefsProvider target={timeline.conversation?.target} taskHome={taskHome}>
     <RevealSeqContext.Provider value={revealSeq}>
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div className={`flex flex-1 flex-col overflow-hidden ${keepsRoom ? "min-h-[calc(var(--app-height,100dvh)*0.2-4rem)]" : "min-h-0"}`}>
       {earlierUnread && (
         <div
           role="status"
@@ -1875,7 +1898,7 @@ export function MessageList({
                   <li
                     key={`day:${itemSeq}`}
                     data-day-divider={item.dayDivider}
-                    className="flex items-center gap-3 px-3 pt-3 pb-1 text-xs font-semibold text-ink-500 select-none sm:px-4 @3xl/messages:px-6 dark:text-ink-400"
+                    className="flex items-center gap-3 px-3 pt-3 pb-1 title-type text-[15px] leading-tight text-ink-700 select-none sm:px-4 @3xl/messages:px-6 dark:text-ink-200"
                   >
                     <span>{item.dayDivider}</span>
                   </li>,
@@ -1894,11 +1917,7 @@ export function MessageList({
           <button
             type="button"
             onClick={jumpToEnd}
-            className={`absolute bottom-3 left-1/2 inline-flex h-6 max-w-[calc(100%-1rem)] -translate-x-1/2 items-center truncate rounded-md px-2.5 text-xs font-medium whitespace-nowrap shadow-md ring-1 ${
-              last > seenSeq
-                ? "bg-signal-600 text-white ring-signal-700"
-                : "bg-white text-ink-700 ring-ink-300 dark:bg-ink-800 dark:text-ink-200 dark:ring-ink-600"
-            }`}
+            className={`absolute bottom-3 left-1/2 max-w-[calc(100%-1rem)] -translate-x-1/2 whitespace-nowrap ${last > seenSeq ? PRIMARY_BUTTON : OUTLINE_BUTTON}`}
           >
             {last > seenSeq ? "New messages" : "Jump to the newest"}
             <span className="ml-1"><JumpDown /></span>

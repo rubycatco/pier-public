@@ -10,6 +10,8 @@ import {
   type Ref,
 } from "react";
 
+import { DOC_REF_PATTERN, TASK_REF_PATTERN } from "@pier/shared/protocol";
+
 import {
   clampSidePaneWidth,
   maxDockedSidePaneWidth,
@@ -21,7 +23,7 @@ import {
   sidePaneSectionClass,
   sidePaneWidthStore,
 } from "../sidePane.ts";
-import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_TITLE } from "./bits.tsx";
+import { BackLink, HEADER, Icon, ICON_BUTTON, ICON_TOGGLE_BUTTON, PAGE_REF, PAGE_TITLE } from "./bits.tsx";
 import { MoreMenu, Tip, type MenuAction } from "./kit.tsx";
 import { isPlainLeftClick } from "../routes.ts";
 import { InsidePane, usePane } from "./PaneContext.ts";
@@ -163,7 +165,7 @@ export function SidePane({
             <Icon name="back" />
           </button>
         )}
-        <h2 className={`min-w-0 truncate ${PAGE_TITLE} ${titleQuiet ? "lg:sr-only" : ""}`}>{title}</h2>
+        <h2 className={`min-w-0 truncate ${TASK_REF_PATTERN.test(title) || DOC_REF_PATTERN.test(title) ? PAGE_REF : PAGE_TITLE} ${titleQuiet ? "lg:sr-only" : ""}`}>{title}</h2>
         {subtitle}
         <div className="ml-auto flex shrink-0 items-center gap-1 max-sm:gap-4">
           {headerExtra}

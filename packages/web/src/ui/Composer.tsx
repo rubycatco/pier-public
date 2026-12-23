@@ -22,7 +22,7 @@ import type { HeldPreview } from "../messages/sendPreviewQuery.ts";
 import { computeComposerMaxHeightPx } from "../pwa/viewport.ts";
 import { hashForTarget } from "../routeHash.ts";
 import { AttachButton } from "./Attachments.tsx";
-import { ALERT, formatTime, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, formatTime, INSET, NOTICE, OUTLINE_BUTTON, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { DraftFiles } from "./DraftFiles.tsx";
 import { reportFailure, toasts } from "./kit.tsx";
 import { useMentions } from "./Mentions.tsx";
@@ -276,7 +276,7 @@ export function Composer({
           data-send-preview={recipients.tone}
           className={
             recipients.tone === "amber"
-              ? "mb-1.5 rounded-lg bg-amber-50 px-2.5 py-1.5 text-xs font-medium break-words text-amber-950 ring-1 ring-amber-600/25 ring-inset dark:bg-amber-950/50 dark:text-amber-100 dark:ring-amber-400/25"
+              ? `${NOTICE} mb-1.5 px-2.5 py-1.5 text-xs font-medium break-words`
               : "mb-1 truncate px-1 text-xs text-ink-500 dark:text-ink-400"
           }
         >
@@ -291,7 +291,7 @@ export function Composer({
           onDragOver={(event) => {
             if (event.dataTransfer.types.includes("Files")) event.preventDefault();
           }}
-          className="flex flex-wrap items-end gap-1 rounded-2xl border border-ink-200 bg-ink-50 p-1 transition-[border-color,box-shadow] sm:px-2 sm:py-1.5 dark:border-ink-700 dark:bg-ink-800"
+          className="border border-line bg-paper flex flex-wrap items-end gap-1 p-1 transition-[border-color,box-shadow] sm:px-2 sm:py-1.5"
         >
           {files.length > 0 && (
             <DraftFiles
@@ -325,7 +325,7 @@ export function Composer({
           />
           <button
             type="button"
-            className={`${PRIMARY_BUTTON} h-7 disabled:bg-ink-100 disabled:text-ink-500 disabled:opacity-100 disabled:shadow-none dark:disabled:bg-ink-800 dark:disabled:text-ink-400`}
+            className={`${PRIMARY_BUTTON} h-7`}
             disabled={!canSubmit}
             onMouseDown={(event) => event.preventDefault()}
             onClick={() => void send()}
@@ -356,7 +356,7 @@ export function LookOnNotice({ between }: { readonly between: readonly [string, 
   return (
     <p
       data-look-on-notice
-      className="shrink-0 border-t border-ink-200/80 bg-ink-50/75 px-3 py-2.5 text-xs text-ink-600 sm:px-4 dark:border-ink-800 dark:bg-ink-900/60 dark:text-ink-400"
+      className="shrink-0 border-t border-hairline bg-ink-50/75 px-3 py-2.5 text-xs text-ink-600 sm:px-4 dark:bg-ink-900/60 dark:text-ink-400"
     >
       Read-only: a direct conversation between @{between[0]} and @{between[1]}. You are not part of it, so you cannot
       write here, and reading it marks nothing read and notifies nobody.
@@ -382,7 +382,7 @@ export function ArchivedComposerNotice({
   return (
     <div
       data-archived-notice
-      className="shrink-0 space-y-2 border-t border-ink-200/80 bg-ink-50/75 px-3 py-2.5 text-xs text-ink-600 sm:px-4 dark:border-ink-800 dark:bg-ink-900/60 dark:text-ink-400"
+      className="shrink-0 space-y-2 border-t border-hairline bg-ink-50/75 px-3 py-2.5 text-xs text-ink-600 sm:px-4 dark:bg-ink-900/60 dark:text-ink-400"
     >
       <UnsentDraft draftKey={draftKey} label={directParent === undefined ? "Unsent draft kept from before archiving" : "Unsent draft"} />
       {legacyDraftKey && legacyDraftKey !== draftKey && <UnsentDraft draftKey={legacyDraftKey} legacy />}
@@ -421,8 +421,8 @@ export function UnsentDraft({ draftKey, label, legacy, deleted, restore }: {
     <div
       data-legacy-draft-recovery={legacy ? draftKey : undefined}
       className={restore
-        ? "mb-2 space-y-1.5 rounded-lg bg-ink-50 p-2.5 text-xs ring-1 ring-ink-200 ring-inset dark:bg-ink-900/80 dark:ring-ink-700"
-        : "my-1 space-y-1.5 rounded-lg bg-white p-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"}
+        ? `${INSET} mb-2 space-y-1.5 p-2.5 text-xs`
+        : `${INSET} my-1 space-y-1.5 p-2.5`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="min-w-0 font-medium break-words text-ink-700 dark:text-ink-300">

@@ -2,6 +2,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 
 import { FIELD_HELP, LIST_PANEL, PAGE_TITLE, QUIET_BUTTON } from "../ui/bits.tsx";
 import { CONTROL_SECTIONS } from "./controlSamples.tsx";
+import { SHEET_SECTION } from "./sheetSamples.tsx";
 import { STATUS_SECTIONS } from "./statusSamples.tsx";
 
 /** One shared control, by the name it is exported under, working as a page uses it. */
@@ -23,7 +24,7 @@ export interface KitSection {
   readonly samples: readonly KitSample[];
 }
 
-const SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, ...STATUS_SECTIONS];
+const SECTIONS: readonly KitSection[] = [...CONTROL_SECTIONS, SHEET_SECTION, ...STATUS_SECTIONS];
 
 /** Every sample, grouped by need: what it is for, how to write it, and the real thing to hover, Tab to and click. */
 export function KitSamples() {

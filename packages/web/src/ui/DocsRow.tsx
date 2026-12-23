@@ -12,13 +12,13 @@ import { ChannelIcon, CHIP, Icon, TONE, UnreadBadge } from "./bits.tsx";
 
 function rowSurfaceClass(row: DocIndexRowView): string {
   if (row.hasUnread) {
-    return "bg-white hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
+    return "bg-paper hover:bg-ink-50/90 dark:bg-ink-900/60 dark:hover:bg-ink-800/75";
   }
-  return "bg-white hover:bg-ink-50/85 dark:bg-transparent dark:hover:bg-ink-800/45";
+  return "bg-paper hover:bg-ink-50/85 dark:bg-transparent dark:hover:bg-ink-800/45";
 }
 
 const STATUS_MARK_TONE: Record<DocStatus, string> = {
-  working: "text-sky-600 dark:text-sky-400",
+  working: "text-ink-800 dark:text-ink-100",
   settled: "text-emerald-600 dark:text-emerald-500",
   archived: "text-ink-400 dark:text-ink-500",
 };

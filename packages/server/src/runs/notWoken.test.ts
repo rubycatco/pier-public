@@ -1,10 +1,10 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { RUN_ID_HEADER, type RunDeliverFrame, type RunStartFrame, type ServerFrame, type TaskResponse } from "@pier/shared/protocol";
+import { RUN_ID_HEADER, type MessageDto, type ObligationSettlement, type RunDeliverFrame, type RunStartFrame, type ServerFrame, type TaskResponse } from "@pier/shared/protocol";
 
 import type { Database } from "../db/client.ts";
-import { messages, runs, wakeTraces } from "../db/schema.ts";
+import { actors, messages, obligations, runs, wakeTraces } from "../db/schema.ts";
 import {
   createActor,
   createPgliteDatabase,
@@ -17,9 +17,12 @@ import {
 } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
+import { appendMessage } from "../messages/appendMessage.ts";
 import { DEFAULT_WAKE_LIMITS } from "../wakes/wakes.ts";
+import { agentsWokenBy } from "./notWoken.ts";
 import { createOrchestrator, type Orchestrator } from "./orchestrator.ts";
 import { acknowledgeDeliveries } from "./runLifecycle.ts";
+import { SELF_WAKE } from "./wake.ts";
 
 let database: Database;
 let workspace: Workspace;
@@ -183,6 +186,46 @@ describe("a message at the limit on agents waking agents", () => {
   });
 });
 
+const calledOn = async (messageId: string) => (await agentsWokenBy(database.db, messageId)).map((agent) => [agent.handle, agent.reason]);
+
+describe("whom a message calls on, as receipts and notices say it", () => {
+  it("is who is on record as owing it a response, or gave one: not whom it calls on no more, nor an archived agent", async () => {
+    const { message } = (await api.send(workspace.owner, channel, { content: `@${other.handle} your turn` })).body as { message: MessageDto };
+    const row = and(eq(obligations.causeId, message.id), eq(obligations.debtorId, other.id));
+    const settle = (settledHow: ObligationSettlement) => database.db.update(obligations).set({ settledAt: new Date(), settledHow }).where(row);
+    expect(await calledOn(message.id)).toEqual([[other.handle, "mention"]]);
+    for (const how of ["given", "read", "answered"] as const) {
+      await settle(how);
+      expect(await calledOn(message.id), how).toEqual([[other.handle, "mention"]]);
+    }
+    for (const how of ["passed", "withdrawn", "handed_on"] as const) {
+      await settle(how);
+      expect(await calledOn(message.id), how).toEqual([]);
+    }
+    await settle("read");
+    await database.db.update(actors).set({ archivedAt: new Date() }).where(eq(actors.id, other.id));
+    expect(await calledOn(message.id)).toEqual([]);
+  });
+
+  it("is not an agent's own wake, which no limit holds back", async () => {
+    const event = await database.db.transaction((tx) =>
+      appendMessage(tx, {
+        conversationId: workspace.channelId,
+        senderId: other.id,
+        kind: "event",
+        content: "is back",
+        metadata: SELF_WAKE,
+        mentions: [],
+        wakeDepth: 20,
+        countsUnread: false,
+        breaksFreshness: false,
+      }),
+    );
+    expect(await database.db.select({ reason: obligations.reason }).from(obligations).where(eq(obligations.causeId, event.id))).toEqual([{ reason: "own_wake" }]);
+    expect(await calledOn(event.id)).toEqual([]);
+  });
+});
+
 describe("what happens to a Task, which goes further than chat", () => {
   it("giving one to an agent wakes it past the limit for chat, and from hop 16 on the answer and the workroom say that it was not", async () => {
     const woken = await api.createTask(atTheLimit, { title: "Review the fix", assignee: other.handle });
@@ -309,7 +352,7 @@ describe("what happens to a Task, which goes further than chat", () => {
     // After how the Task stands.
     expect(deliveryTo(other)).toContain(
       "Woken by: a Task that waits for your answer. Hops since a person's message: 15 of 4, and of 16 for changes to Tasks. " +
-        "What you send or do now wakes no agent, and pier wake is refused.\n",
+        "What you send or do now wakes no agent, and pier wake and pier bg --wake are refused.\n",
     );
 
     const question = (await messagesOf(database.db, task.workroom_conversation_id)).at(-1);

@@ -21,6 +21,7 @@ const card = (wakes: WakeDto[], changes: Partial<Parameters<typeof comesBackLate
   queued: undefined,
   heldUpBy: [],
   scheduledWakes: wakes,
+  awaitedCommands: [],
   ...changes,
 });
 
@@ -37,6 +38,7 @@ describe("comesBackLater", () => {
     expect(comesBackLater(card(daily, { working: true }), now)).toBe(false);
     expect(comesBackLater(card(daily, { queued: { reason: "busy" } }), now)).toBe(false);
     expect(comesBackLater(card(daily, { heldUpBy: ["T-2"] }), now)).toBe(false);
+    expect(comesBackLater(card(daily, { awaitedCommands: [{ name: "check" }] }), now)).toBe(false);
     expect(comesBackLater(card(daily, { task: { status: "in_progress", waiting_on: null, watched_prs: [{}] } }), now)).toBe(false);
     expect(comesBackLater(card(daily, { task: { status: "waiting", waiting_on: "answer" } }), now)).toBe(false);
     expect(comesBackLater(card(daily, { task: { status: "waiting", waiting_on: "approval" } }), now)).toBe(false);

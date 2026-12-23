@@ -8,12 +8,11 @@
  * down, the daemon is offline or every slot is taken is found by the next pass like any other. What became of it is
  * recorded for people to look at (wakeTraces.ts), and read by nothing here.
  *
- * What wakes an agent (`wouldWake` has the exact rules, obligations/owedBy.ts the same as they are applied when a
- * message is stored): a direct message, an `@` mention, a Task it is given and what is said in that Task's workroom, a
- * person's reply in a thread it follows or where its Task reports (messages/passToTask.ts), and a person's new
- * top-level message in a channel it watches (conversations/attention.ts). Any other channel message wakes nobody and
- * only adds to its unread; the first turn of its next wake states that as one line of fact, "`#x` has N unread
- * messages" (composeDelivery.ts).
+ * What wakes an agent (obligations/owedBy.ts has the exact rules, applied when a message is stored): a direct message,
+ * an `@` mention, a Task it is given and what is said in that Task's workroom, a person's reply in a thread it follows
+ * or where its Task reports (messages/passToTask.ts), and a person's new top-level message in a channel it watches
+ * (conversations/attention.ts). Any other channel message wakes nobody and only adds to its unread; the first turn of
+ * its next wake states that as one line of fact, "`#x` has N unread messages" (composeDelivery.ts).
  */
 
 import { and, desc, eq, gt, isNotNull, sql, type SQL } from "drizzle-orm";
@@ -43,6 +42,8 @@ export const WAKES_ASSIGNEE = { wakes_assignee: true } as const;
  * The agent itself is its sender.
  */
 export const SELF_WAKE = { self_wake: true } as const;
+/** On the event that says how a process started with `pier bg --wake` ended (background/backgroundWakes.ts): the process's id. */
+export const BACKGROUND_END_KEY = "background_end";
 
 /** On a person's reply in a thread that was passed to the Task reporting there (messages/passToTask.ts): the Task's id. */
 export const PASSED_TO_TASK_KEY = "passed_to_task";
@@ -172,63 +173,11 @@ function taskChangeWake(scope: WakeScope): SQL {
       AND ${scope.isWaitingEvent}))`;
 }
 
-/**
- * True for the question a Task asks the agent, for as long as the Task waits for its answer to it.
- * For a query with `messages` and its conversation as `conversations` in scope.
- */
-export function isQuestionFor(agentId: string | AnyPgColumn): SQL {
-  return subqueryWakeScope(agentId).isWaitingEvent;
-}
-
 function needsAgentInScope(scope: WakeScope, wakeDepthLimit: number): SQL {
   const taskDepthLimit = Math.max(wakeDepthLimit, taskWakeDepthLimit(wakeDepthLimit));
   return sql`((${messages.wakeDepth} < ${wakeDepthLimit} AND ${chatOrWatchedWake(scope)})
     OR (${messages.wakeDepth} < ${taskDepthLimit} AND ${taskChangeWake(scope)})
     OR ${isOwnWake(scope.agentId)})`;
-}
-
-/**
- * True for a message that wakes the agent unless it lies too deep in a chain of agents waking agents,
- * whatever the agent has seen so far. For a query with `messages`, its conversation as `conversations`
- * and the agent's `read_states` row (left-joined) in scope.
- *
- * - Chat written by someone else: a direct message, a mention, a person's reply
- *   in a thread the agent follows, or anything said in the workroom of a Task
- *   the agent has or that waits for the agent's answer. Anything else in a
- *   channel only adds to its unread, and so does another agent's reply in a
- *   followed thread that does not name it (T-952): many agents following one
- *   thread would otherwise each be woken by every reply of every other.
- * - A person's reply in a thread passed to the Task that reports there (messages/passToTask.ts, T-1097): the event
- *   that carries it into the workroom wakes whoever has the Task as chat there does, and the reply itself wakes no
- *   follower of the thread.
- * - A person's new message in a channel the agent watches, whoever it names.
- * - The owner's decision of a request the agent asked in a message (T-1027), wherever it asked.
- * - What happened to a Task the agent has, unless the Task's own Run did it,
- *   while the Task is the agent's to work on: in progress, or to do with
- *   nothing holding it up. Before that it waits, and wakes the agent when the
- *   Task gets there. Being given a Task is such an event, and muting does not hide it.
- *   The brief a Task is made with, and what is asked when it is reopened, are chat
- *   that goes by this rule for whoever has the Task, and not by the one above: they
- *   wait with the Task, and reach its session also when the agent wrote them itself.
- * - The question a Task asks the agent, for as long as it is the one the Task
- *   waits for: asked again, of someone else, or no longer waited for, the event
- *   wakes nobody, so an agent that had no free slot is not woken for nothing later.
- *   Reading it elsewhere does not settle it (obligations/owed.ts).
- */
-export function wouldWake(agentId: string | AnyPgColumn): SQL {
-  const scope = subqueryWakeScope(agentId);
-  return sql`(${chatOrWatchedWake(scope)} OR ${taskChangeWake(scope)})`;
-}
-
-/**
- * True for what happened to a Task that wakes the agent, the last two rules of `wouldWake`: what whoever has the
- * Task has to hear of (`wakes_assignee`: being given it, an answer, nothing holding it up any more, its brief,
- * what is asked when it is reopened, a change by someone else), and the question it asks the agent. These may wake
- * an agent further along a chain of agents than anything else (`taskWakeDepthLimit`). Only the Task's assignee and
- * the agent it asks: whoever else a brief names is woken by the mention, and goes by the limit for chat.
- */
-export function isTaskChangeFor(agentId: string | AnyPgColumn): SQL {
-  return taskChangeWake(subqueryWakeScope(agentId));
 }
 
 /** True for the event that brings the agent back at a time it set itself: wherever it is, and however the Task there stands. */
@@ -245,13 +194,11 @@ export const isOwnEveryWake = (agentId: string | AnyPgColumn | SQL): SQL =>
     AND ${wakes.wakeNumber}::text = ${messages.metadata} ->> 'wake' AND ${wakes.every} IS NOT NULL))`;
 
 /**
- * True for a message that should wake the agent, whatever the agent has seen so far. Scope as for `wouldWake`.
- *
- * - What `wouldWake` says, but not at the end of a chain of agents waking agents: a message whose
- *   `wake_depth` has reached the limit wakes nobody. A person's message is depth 0.
- * - What happened to a Task (`isTaskChangeFor`) goes on waking further, up to `taskWakeDepthLimit`.
- * - The agent's own wake, at any depth: whether it may have one more was decided when it set it,
- *   and what was announced in the conversation then happens.
+ * True for a message that calls on the agent as things stand now, whatever it has seen so far, and not too deep in a
+ * chain of agents waking agents: the rules of obligations/owedBy.ts over again in SQL, with `withinHops`. What wakes
+ * an agent is the row stored with the message; this is only for whether a failed turn is still its agent's to do
+ * (`turnStillTheirs`) and for what a delivery shows (composeDelivery.ts). For a query with `messages`, its
+ * conversation as `conversations` and the agent's `read_states` row (left-joined) in scope.
  */
 export function needsAgent(agentId: string | AnyPgColumn, wakeDepthLimit: number): SQL {
   return needsAgentInScope(subqueryWakeScope(agentId), wakeDepthLimit);

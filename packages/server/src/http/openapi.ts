@@ -6,7 +6,7 @@ import {
   MAX_AVATAR_SEED_LENGTH,
   MAX_SEEN_MESSAGE_IDS, READ_AT_HEADER, RECEIPT_STATES, SEEN_MESSAGE_IDS_HEADER, SEEN_PARENT_FROM_SEQ_HEADER, SEEN_UP_TO_SEQ_HEADER, SESSION_COOKIE, SESSION_KEY_HEADER,
   type DiscoveryResponse, type ChangelogResponse, type ConversationDto, type InboxDocSummary, type InboxGroupSummary, type InboxLastMessage, type InboxNeedsMeMessage, type InboxResponse, type InboxTaskSummary, type InboxThreadsSummary, type MarkReadResponse, type MeResponse, type MessageDto,
-  type ImageSizeDto, type ReceiptDto, type TaskReportDto, type ThreadAnswerDto, type ThreadConclusionDto, type ThreadReplyPreview, type ThreadSummaryDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
+  type ImageSizeDto, type ReceiptDto, type TaskReportDto, type ThreadReplyPreview, type ThreadSummaryDto, type ReadMessagesResponse, type SendMessageResponse, type UnseenMessagesResponse,
 } from "@pier/shared/protocol";
 
 import { buildSchema, entrySchema } from "../release.ts";
@@ -92,6 +92,7 @@ const threadSummary = z.object({
   repliers: z.array(z.string()).optional(),
   latest_replies: z.array(z.object({ sender_handle: z.string(), text: z.string() }) satisfies z.ZodType<ThreadReplyPreview>).optional(),
   latest_report: taskReport.optional(),
+  // Sent for a few hours only (T-1666). API v1 drops no field, so the contract keeps it; no type offers it.
   conclusion: z.object({
     answers: z.array(z.object({
       seq: sequence,
@@ -100,10 +101,10 @@ const threadSummary = z.object({
       line: z.string(),
       whole: z.boolean(),
       report: taskReport.pick({ task_ref: true, status: true, waiting_on: true }).optional(),
-    }) satisfies z.ZodType<ThreadAnswerDto>),
+    })),
     asked: z.object({ seq: sequence, line: z.string() }).optional(),
     pending: z.boolean(),
-  }).optional() satisfies z.ZodType<ThreadConclusionDto | undefined>,
+  }).optional().meta({ deprecated: true, description: "No longer sent." }),
 }) satisfies z.ZodType<ThreadSummaryDto>;
 
 const inboxTaskSummary = z.object({
@@ -174,7 +175,7 @@ const models = {
   MessagePage: z.object({
     conversation, messages: z.array(message), last_seq: sequence, last_read_seq: sequence,
     thread_summaries: z.array(threadSummary).optional()
-      .describe("With include_previews=true: the threads under the page's messages, newest message first, with their last three replies and what each came to."),
+      .describe("With include_previews=true: the threads under the page's messages, newest message first, with their last three replies."),
     image_sizes: z.record(z.uuid(), z.object({ width: z.int().positive(), height: z.int().positive() }) satisfies z.ZodType<ImageSizeDto>).optional()
       .describe("With include_previews=true: by attachment id, the size in pixels of each picture the page links to that the caller may see, when known."),
   }) satisfies z.ZodType<ReadMessagesResponse>,

@@ -234,7 +234,7 @@ function ReviewForm({
           approval.
         </p>
       </form>
-      <div className="border-t border-ink-200 pt-2 dark:border-ink-700">
+      <div className="border-t border-hairline pt-2">
         <label className="flex cursor-pointer items-start gap-2">
           <input
             type="checkbox"

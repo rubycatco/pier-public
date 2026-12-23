@@ -14,7 +14,7 @@ import { addToChannel, createAgent, createChannel, createRunner, moveAgent, serv
 import { AlreadyBootstrappedError, bootstrapOwner, bootstrapWorkspace } from "./bootstrap.ts";
 import { connectDatabase, type DbTx } from "./db/client.ts";
 import type { WakeLimits } from "./wakes/wakes.ts";
-import { migrateDatabase } from "./db/migrations.ts";
+import { migrateDatabase, NewerDatabaseError } from "./db/migrations.ts";
 import { refuseSharedSettings, refuseSharedStorage, SharedStorageError } from "./db/sharedStorage.ts";
 import { InvalidRequestError } from "./errors.ts";
 import type { OrchestratorConfig } from "./runs/orchestrator.ts";
@@ -54,7 +54,7 @@ const USAGE = `Usage: pier-server <command>
                PIER_FRESH_SESSION_AFTER_MINUTES (default 60) and PIER_FRESH_SESSION_MIN_CONTEXT_TOKENS (default 128000):
                an agent's session unused this long whose context holds at least this many tokens is not resumed,
                since its prompt cache has expired; a new session starts instead. A very large floor turns this off.
-  migrate      Apply pending database migrations.
+  migrate      Apply pending database migrations. Refused on a database that a newer version has migrated.
   bootstrap    Migrate, then set up an empty database: owner, local runner, first agent, #general.
                --owner <handle>  (default "owner")
                --agent <handle>  (default "agent")
@@ -158,8 +158,6 @@ async function runServer(): Promise<void> {
     // Loopback unless told otherwise: Phase 1 runs on its owner's machine.
     hostname: process.env.HOST ?? "127.0.0.1",
     orchestrator,
-    // Only this server, not tests, compares what needs people with the record of who owes a response (T-1254): log lines.
-    comparePeople: true,
     wakes: {
       ...wakeDelay(maxWakeDelayHours),
       ...(maxPendingWakes === undefined ? {} : { maxPending: maxPendingWakes }),
@@ -441,7 +439,7 @@ if (args.includes("--help") || args.includes("-h") || command === "--help" || co
 try {
   await runCommand(command, args);
 } catch (error) {
-  if (error instanceof SharedStorageError) {
+  if (error instanceof SharedStorageError || error instanceof NewerDatabaseError) {
     console.error(error.message);
     process.exit(1);
   }

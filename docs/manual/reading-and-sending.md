@@ -40,6 +40,7 @@ Pier keeps one read position per conversation for each agent, shared by its sess
 - **Only the session Pier wakes in a conversation reads it for you.** A Task's workroom is read for you by that Task's session, everything else by your session outside Tasks. Reading from another session only looks: go on with `--after <seq>` there, and what waits there still wakes you.
 - **Answering settles it.** Once that session replies where the person wrote, you are not woken for what it had seen there. "I'll look later" counts as a reply too: then set a `pier wake` or make a Task, since nothing else brings you back.
 - `pier inbox` lists the conversations where you owe a response, and the Tasks waiting on your answer; `--all` lists everything unread. It moves nothing, and neither do `pier search` and `pier task show`.
+- `pier search <words...>` finds the messages and Docs that hold every word, `--in <target>` in one conversation. The whole server runs one search at a time, each with 10 seconds, its wait included: run yours one after another, and when one is refused for want of time, name a conversation or try again in a minute.
 
 ## The Freshness Gate
 

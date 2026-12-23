@@ -10,6 +10,7 @@ import {
   type ActorDto,
   type ActorKind,
   type ChannelsResponse,
+  type ConversationBackgroundDto,
   type CreateTaskBody,
   type InboxEntry,
   type QueuedWakeDto,
@@ -63,6 +64,8 @@ export interface TaskCard {
   readonly queued: ShownTaskQueuedWake | undefined;
   /** Pending wakes with the assignee's next return first; empty for closed Tasks or while working/queued. */
   readonly scheduledWakes: readonly WakeDto[];
+  /** The commands whose end brings its agent back (`pier bg --wake`), the longest running first; empty as the wakes are. */
+  readonly awaitedCommands: readonly ConversationBackgroundDto[];
   /**
    * Whose move it is (`ballPlace`, T-1028), read the same way everywhere it shows: `nobody` only when the signed-in
    * person sees fresh live data with nothing coming back to it, Pier's check-in included (`checkInAt` while that is
@@ -80,6 +83,8 @@ export interface TaskCard {
 export interface CardLiveOptions {
   /** Pending `pier wake` entries (all visible or pre-grouped for this workroom); undefined while loading or after an error. */
   readonly wakes?: readonly WakeDto[] | undefined;
+  /** What agents started with `pier bg`, from `/api/runs`; undefined while loading, after an error, or on older servers. */
+  readonly background?: readonly ConversationBackgroundDto[] | undefined;
   /** Confirmed agent handles; undefined while `/api/actors` is loading or after an error. */
   readonly agents?: ReadonlySet<string> | undefined;
   /** Kind of the signed-in viewer: only humans see every agent's wakes from `/api/wakes`. */
@@ -117,6 +122,8 @@ export interface BoardSources {
   readonly queued?: readonly QueuedWakeDto[] | undefined;
   /** Pending `pier wake` entries from `/api/wakes`; left out while loading or after an error. */
   readonly wakes?: readonly WakeDto[] | undefined;
+  /** What agents started with `pier bg`, from `/api/runs`; left out while loading, after an error, or on older servers. */
+  readonly background?: readonly ConversationBackgroundDto[] | undefined;
   /** Confirmed agent handles from `/api/actors`; left out while loading or after an error. */
   readonly agents?: ReadonlySet<string> | undefined;
   /** Kind of the signed-in viewer: only humans see every agent's wakes from `/api/wakes`. */
@@ -160,6 +167,12 @@ export const waitsOnMe = (
   task.waiting_for_kind !== "agent" &&
   task.waiting_for === me;
 
+/** Whether the Task waits for `me` now, not put off with Later: the red dot (`YouDot`) marks only that. */
+export const waitsOnMeNow = (
+  task: Parameters<typeof waitsOnMe>[0] & Pick<TaskDto, "waiting_later_until">,
+  me: string | undefined,
+): boolean => waitsOnMe(task, me) && task.waiting_later_until == null;
+
 /** Whether the Task is waiting for approval. */
 export const mayDecideApproval = (
   task: Pick<TaskDto, "status" | "waiting_on">,
@@ -175,7 +188,7 @@ export function columnOf(card: TaskCard): BoardColumnId {
   if (ball.state === "you") return "requests";
   if (task.status === "waiting") return card.handedOffAtWork ? "running" : "waiting";
   if (ball.state === "working") return "running";
-  if (ball.on === "queue" || ball.on === "time") return "waiting";
+  if (ball.on === "queue" || ball.on === "command" || ball.on === "time") return "waiting";
   if (task.status === "backlog") return "backlog";
   if (ball.on === "pr" || ball.on === "task") return "waiting";
   if (ball.state === "nobody") return "nobody";
@@ -317,6 +330,12 @@ export function cardFor(
     !working && !closed && queuedWake === undefined && live?.wakes !== undefined
       ? taskWakes(live.wakes.filter((wake) => wake.conversation.id === task.workroom_conversation_id), task.assignee)
       : [];
+  const awaitedCommands =
+    !working && !closed && queuedWake === undefined
+      ? (live?.background ?? [])
+          .filter((process) => process.awaited === true && process.conversation_id === task.workroom_conversation_id)
+          .toSorted((one, other) => Date.parse(one.started_at) - Date.parse(other.started_at))
+      : [];
   const heldUpBy = heldUpByOf(task).map((needed) => needed.ref);
   const asked = asksAnAgent(task) ? task.waiting_for : null;
   const handedOffAtWork =
@@ -336,6 +355,7 @@ export function cardFor(
     queued: queuedWake !== undefined,
     openPrs: task.watched_prs?.length ?? 0,
     heldUp: heldUpBy.length,
+    awaitedCommands: awaitedCommands.length,
     wakes: scheduledWakes.length,
     quietSince: task.quiet_since,
     // Only a person sees every agent's wakes; without any of these, nothing coming back cannot be told from not knowing.
@@ -358,6 +378,7 @@ export function cardFor(
     activeRun,
     queued: queuedWake,
     scheduledWakes,
+    awaitedCommands,
     ball,
     heldUpBy,
     waitsOnMe: waitsOnMe(task, me),
@@ -373,6 +394,7 @@ export function arrangeBoard({
   runs,
   queued,
   wakes,
+  background,
   agents,
   viewerKind,
   tasksFresh,
@@ -392,6 +414,7 @@ export function arrangeBoard({
   const toCard = (task: TaskDto): TaskCard =>
     cardFor(task, inbox, runs, queued, me, {
       wakes: wakesByConversation === undefined ? undefined : (wakesByConversation.get(task.workroom_conversation_id) ?? []),
+      background,
       agents,
       viewerKind,
       tasksFresh,

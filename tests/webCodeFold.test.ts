@@ -59,8 +59,13 @@ describeWeb("long blocks of code in messages in WebKit (T-321)", () => {
       expect(await block.getAttribute("data-code-fold")).toBe("folded");
       expect(await codeShownWhole(block)).toBe(false);
       const foldedHeight = await block.locator("pre").evaluate((pre) => pre.clientHeight);
-      const lineHeight = await block.locator("pre").evaluate((pre) => Number.parseFloat(pre.ownerDocument.defaultView?.getComputedStyle(pre).lineHeight ?? ""));
-      expect(foldedHeight).toBeLessThan(13 * lineHeight + 48);
+      const previewRows = await block.locator("pre").evaluate((pre) => {
+        const view = pre.ownerDocument.defaultView!;
+        const style = view.getComputedStyle(pre);
+        const height = pre.clientHeight - Number.parseFloat(style.paddingTop) - Number.parseFloat(style.paddingBottom);
+        return height / Number.parseFloat(view.getComputedStyle(pre.querySelector("code")!).lineHeight);
+      });
+      expect(previewRows).toBeCloseTo(12, 1);
       expect(await message.locator('[data-message-body-clamp="collapsed"], [data-long-message-toggle]').count()).toBe(0);
       const toggle = message.locator('[data-code-fold-toggle="expand"]');
       expect(await toggle.innerText()).toContain("Show all 200 lines");
@@ -102,6 +107,64 @@ describeWeb("long blocks of code in messages in WebKit (T-321)", () => {
       expect(await page.locator("[data-code-fold-toggle]").count()).toBe(0);
       expect(await codeShownWhole(inDoc)).toBe(true);
       expect(await inDoc.locator("pre").innerText()).toContain("const row21 = 21;");
+    } finally {
+      await context.close();
+    }
+  });
+
+  it("folds by wrapped height as the pane changes width, with the same source available for a Doc comment", { timeout: 90_000 }, async ({ web }) => {
+    const { api, workspace, browser, signIn, server } = web;
+    const source = [
+      "https://example.com/" + "long-path".repeat(15),
+      "sha256:" + "abcd".repeat(16),
+      ...Array.from({ length: 7 }, (_, i) => `- Row ${i}. Please bring everything you need for your first day in the garden.`),
+    ].join("\n");
+    const content = ["```", source, "```"].join("\n");
+    const { message } = await api<{ message: { conv_seq: number } }>("POST", `/api/conversations/%23${workspace.channelName}/messages`, { content });
+    const { doc } = await api<{ doc: { ref: string } }>("POST", "/api/docs", { title: "Garden", content });
+    const context = await browser.newContext({ viewport: { width: 1280, height: 800 }, serviceWorkers: "block" });
+    const page = await context.newPage();
+    try {
+      await signIn(page);
+      await page.goto(`${server.url}/#/c/${workspace.channelName}`);
+      const block = row(page, message.conv_seq).locator(".code-block");
+      await block.waitFor();
+      expect(await block.getAttribute("data-code-fold")).toBeNull();
+      await page.setViewportSize({ width: 375, height: 812 });
+      await expect.poll(() => block.getAttribute("data-code-fold")).toBe("folded");
+      await page.evaluate("document.fonts.ready.then(() => undefined)");
+      const rows = await block.locator("code").evaluate((code) => {
+        const range = code.ownerDocument.createRange();
+        range.selectNodeContents(code);
+        const rects = [...range.getClientRects()].filter((rect) => rect.width > 0);
+        return new Set(rects.map((rect) => rect.top)).size;
+      });
+      expect(rows).toBeGreaterThan(20);
+      await expect.poll(() => block.locator("[data-code-fold-toggle]").innerText()).toContain(`Show all ${rows} lines`);
+      expect(await block.locator("pre").evaluate((pre) => pre.scrollWidth <= pre.clientWidth)).toBe(true);
+      await page.setViewportSize({ width: 1280, height: 800 });
+      await expect.poll(() => block.getAttribute("data-code-fold")).toBeNull();
+
+      await page.goto(`${server.url}/#/d/${doc.ref}`);
+      const inDoc = page.locator(".doc-prose .code-block");
+      await inDoc.waitFor();
+      expect(await inDoc.locator("pre").evaluate((pre) => {
+        const style = pre.ownerDocument.defaultView!.getComputedStyle(pre);
+        return style.paddingTop === style.paddingBottom && pre.scrollWidth <= pre.clientWidth;
+      })).toBe(true);
+      const selected = await inDoc.locator("code").evaluate((code) => {
+        const range = code.ownerDocument.createRange();
+        range.setStart(code.firstChild!, 0);
+        range.setEnd(code.firstChild!, code.textContent!.indexOf("\n"));
+        const selection = code.ownerDocument.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        return selection.toString();
+      });
+      expect(selected).toBe(source.split("\n")[0]);
+      await page.getByRole("region", { name: "Selection actions" }).getByRole("button", { name: "Comment", exact: true }).click();
+      const popup = page.getByRole("dialog", { name: "Comment on the passage" });
+      expect(await popup.locator("[data-doc-attached-quote] p").textContent()).toBe(selected);
     } finally {
       await context.close();
     }

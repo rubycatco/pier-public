@@ -144,7 +144,7 @@ export function ActivityLaterRow({ row, now, onOpenTask }: {
           event.preventDefault();
           onOpenTask(row.href, event.currentTarget);
         }}
-        className="flex min-w-0 flex-1 items-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-signal-500"
+        className="flex min-w-0 flex-1 items-center gap-2 outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <Icon name={row.kind === "doc" ? "docs" : row.kind === "thread" ? "thread" : row.kind === "chat" ? "at" : "task"} className="size-3.5 shrink-0 text-ink-400" />
         <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{row.target}</span>

@@ -110,7 +110,7 @@ import { recordFailure, waitsAfterFailures, type FailurePolicy } from "./failure
 import { workspaceSettled, workspacesToSettle } from "../tasks/workspaces.ts";
 import { CURRENT_PRICE_VERSION } from "../usage/prices.ts";
 import { fireDueWakes } from "../wakes/wakes.ts";
-import { quietTaskCheck } from "../tasks/checkIn.ts";
+import { quietTaskCheck, type BringsBack } from "../tasks/checkIn.ts";
 import { wasPassedToTask } from "../messages/passToTask.ts";
 import {
   DEFAULT_WAKE_DEPTH_LIMIT,
@@ -118,7 +118,6 @@ import {
   isPassedToTask,
   isWorkroomOfTaskOf,
   readStateOf,
-  wouldWake,
   type Need,
 } from "./wake.ts";
 import { agentsWokenBy } from "./notWoken.ts";
@@ -165,6 +164,8 @@ export interface OrchestratorOptions {
   readonly onRunsChanged?: () => void;
   /** The orchestrator itself posted into a conversation: the notice of a failed Run, an agent's wake that came due. */
   readonly onConversationUpdated?: (conversationId: string) => void;
+  /** Whether a background process brings an agent back to its Task (background/backgroundWakes.ts): then Pier does not check in. */
+  readonly bringsBack?: BringsBack;
   /** The orchestrator itself changed a Task: a daemon said what became of one of its worktrees. */
   readonly onTasksChanged?: () => void;
   /** Ephemeral per-Run activity summaries reported by connected daemons. */
@@ -326,6 +327,7 @@ export function createOrchestrator({
   config: overrides,
   onRunsChanged,
   onConversationUpdated,
+  bringsBack,
   onTasksChanged,
   runActivity = createRunActivityRegistry(),
   waitingWakes = createWaitingWakesRegistry(),
@@ -432,7 +434,7 @@ export function createOrchestrator({
    * prevents sending `run:start` after `runEnded` already sent `run:stop`.
    */
   const recentlyEnded = new Set<string>();
-  const checkInOnQuietTasks = quietTaskCheck(db, config.wakeDepthLimit);
+  const checkInOnQuietTasks = quietTaskCheck(db, config.wakeDepthLimit, bringsBack);
   // Nobody is handed anything until the switch this server's release makes is made (obligations/switch.ts).
   const switchMade = switchFinisher(db, config.now());
 
@@ -1372,21 +1374,21 @@ export function createOrchestrator({
       .innerJoin(actors, eq(actors.id, runs.agentId))
       // A Run for a Task attends to its Task; what is new elsewhere is for the agent's other Run.
       .where(and(inArray(runs.status, AT_WORK_RUN_STATUSES), isNull(runs.taskId), sql`${runs.agentId} <> ${sent.sender_id}`));
-    const limited = atWork.length === 0 ? new Set<string>() : await limitedCredentials(db, config.now());
+    if (atWork.length === 0) return;
+    const limited = await limitedCredentials(db, config.now());
+    const calledOn = new Set((await agentsWokenBy(db, sent.id)).map((agent) => agent.id));
     const notices: TraceEntry[] = [];
 
     for (const run of atWork) {
       if (!acceptsRuns(run.runnerId) || (run.runtime !== null && !runtimeEnabled(run.runnerId, run.runtime))) continue;
       // A notice can begin a turn when the daemon finds the runtime at rest; an account waiting for a limit begins none.
       if (run.runtime !== null && limited.has(credentialKeyOf(run.runnerId, run.runtime))) continue;
-      // The same rule as for waking the agent, so a notice says "asks for you" exactly when the message would wake it.
       const [place] = await db
         .select({
           kind: conversations.kind,
           target: targetFor(run.agentId),
           following: sql<boolean>`coalesce(${readStates.following}, false)`,
           ownTask: sql<boolean>`${isWorkroomOfTaskOf(run.agentId)}`,
-          wakes: sql<boolean>`${wouldWake(run.agentId)}`,
         })
         .from(messages)
         .innerJoin(conversations, eq(conversations.id, messages.conversationId))
@@ -1401,10 +1403,12 @@ export function createOrchestrator({
       // person's reply: an agent's wakes only whom it names, T-952, and a notice can begin a turn; nor one passed to the Task
       // reporting there, which that Task hears, T-1097); a channel's chatter waits.
       const followed = isFollowedByChoice(place.kind) && place.following && (place.kind !== "thread" || message.senderKind === "human") && !message.passed;
-      const needsAgent = message.wakeDepth < config.wakeDepthLimit && place.wakes;
+      // Whom the message is on record as calling on, so a notice says "asks for you" exactly when it would wake the agent.
+      const wakes = calledOn.has(run.agentId);
+      const needsAgent = message.wakeDepth < config.wakeDepthLimit && wakes;
       // What needs the agent in the conversation it is working in arrives in full.
       if (needsAgent && run.targetConversationId === sent.conversation_id) continue;
-      if (!needsAgent && !place.wakes && !followed) continue;
+      if (!wakes && !followed) continue;
 
       // A person asking for this agent is worth interrupting for; anything else can wait for the agent to look.
       const urgent = needsAgent && message.senderKind === "human";
@@ -1435,7 +1439,7 @@ export function createOrchestrator({
 
   /**
    * Records a message said where nobody is woken by it, so that what it led to can be looked up too: it only adds
-   * to unread. The same rule as for waking, without the limit on hops, which says so itself (notWoken.ts). A reply
+   * to unread. Without the limit on hops, which says so itself (notWoken.ts). A reply
    * passed to the Task reporting in its thread is heard there: its record names that Task's Run (messages/passToTask.ts).
    */
   async function recordIfNobodyIsWoken(sent: MessageDto): Promise<void> {

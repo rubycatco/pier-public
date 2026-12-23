@@ -1,7 +1,7 @@
 import { createServer, request as httpRequest, type IncomingHttpHeaders } from "node:http";
 import { connect, type AddressInfo } from "node:net";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   READ_AT_HEADER,
@@ -313,6 +313,38 @@ describe("the Run proxy", () => {
       expect(await response.json()).toMatchObject({ error: { code: "SERVER_UNREACHABLE", message: expect.stringContaining("broke off its answer") } });
     }
     expect(refused).toEqual([`${RUN_ID} SERVER_UNREACHABLE`]);
+  });
+
+  it("ends a read at the server when the Run's command has gone, but not a write or a read of messages (T-1718)", async () => {
+    const ended: string[] = [];
+    const asked: string[] = [];
+    const server = createServer((request, response) => {
+      const name = `${request.method} ${request.url}`;
+      request.resume();
+      asked.push(name);
+      response.once("close", () => {
+        if (!response.writableFinished) ended.push(name);
+      });
+      // Answers late, once the caller has long gone.
+      setTimeout(() => response.end("{}"), 300);
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    cleanups.push(() => new Promise((resolve) => server.close(() => resolve())));
+    const { proxy, refused } = await proxyTo(`http://127.0.0.1:${(server.address() as AddressInfo).port}`);
+    const headers = { authorization: `Bearer ${proxy.registerRun(RUN_ID)}` };
+
+    const requests = [["GET", "/api/search?q=deploy"], ["POST", "/api/wakes"], ["GET", `/api/conversations/${CONVERSATION}/messages`]] as const;
+    for (const [method, path] of requests) {
+      const caller = new AbortController();
+      const response = fetch(proxy.url + path, { method, headers, signal: caller.signal });
+      await vi.waitFor(() => expect(asked).toContain(`${method} ${path}`));
+      caller.abort();
+      await expect(response).rejects.toThrow();
+    }
+    await vi.waitFor(() => expect(ended).toEqual(["GET /api/search?q=deploy"]));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    expect(ended).toEqual(["GET /api/search?q=deploy"]);
+    expect(refused).toEqual([]);
   });
 
   it("survives a download the server drops halfway, and ends that download", async () => {

@@ -38,6 +38,7 @@ import type { DbPool, DbTx } from "../db/client.ts";
 import { ApiError, PairingNotFoundError } from "../errors.ts";
 import { servePushSettings } from "../push/routes.ts";
 import { search } from "../search/search.ts";
+import { searchTurns } from "../search/searchTurn.ts";
 import { serveMemoryRepositories } from "../memory/memoryRepositories.ts";
 import { sayWhoIsArchived, sayWhoWasNotWoken } from "../runs/notWoken.ts";
 import type { EndedRun } from "../runs/runLifecycle.ts";
@@ -70,6 +71,7 @@ import { serveInstallScript } from "../install/installScript.ts";
 import { serveRunnerPackage, type RunnerPackage } from "./runnerPackage.ts";
 import { serveRunnerControl, type RunnerPauses } from "./runnerControl.ts";
 import { errorBody, jsonBody, valid, type Env } from "./requestHelpers.ts";
+import { peopleRowsReady } from "../obligations/peopleAtStart.ts";
 import { serveRobotsTxt, serveWebPage } from "./webPage.ts";
 import { serveGithubSetup, serveGithubWebhook, type GithubWebhookDependencies } from "./githubRoutes.ts";
 
@@ -79,6 +81,8 @@ export interface AppDependencies {
   /** What is live, the server's own build and other repositories' deployments (release.ts); by default `release` alone. */
   readonly liveReleases?: (() => LiveReleases) | undefined;
   readonly runnerPackage?: RunnerPackage | undefined;
+  /** Whether the inbox may be read yet (obligations/peopleAtStart.ts); by default this app checks for itself. */
+  readonly peopleReady?: (() => Promise<boolean>) | undefined;
   /** True once the process has been asked to stop; readiness then fails. */
   readonly isDraining: () => boolean;
   /** Called after a new message has been committed. */
@@ -164,6 +168,7 @@ export function createApp({
   db,
   release,
   liveReleases = () => liveReleasesOf(release),
+  peopleReady = peopleRowsReady(db),
   isDraining,
   onMessageSent,
   onTaskChanged,
@@ -299,6 +304,11 @@ export function createApp({
 
   serveManual(app, { release });
   serveActors(app, { db, smallBody, onActorsChanged, memoryRoot, now });
+  // What waits on a person, listed, read or put off, once the record it is read from is checked.
+  app.use("/api/inbox/*", async (c, next) => {
+    if (!(await peopleReady())) return c.json(errorBody("NOT_READY", "The server is still starting. Try again."), 503);
+    return next();
+  });
   serveInbox(app, { db, wakeDepthLimit: wakeLimits.depthLimit });
   serveRunners(app, { db, liveness, runtimeUsage, runnerPauses, onRunnerChanged });
   serveAgents(app, { db, now, onActorsChanged, onRunEnded });
@@ -309,19 +319,23 @@ export function createApp({
   serveRuns(app, { db, now, runActivity, waitingWakes, isRunnerOnline, runnerPauses, background, runLogs, sideQuestions, panels, onRunEnded, onRunsChanged });
   servePanels(app, { db, panels });
   serveWakes(app, { db, wakeLimits, now, onMessageSent });
-  app.get("/api/search", async (c) => c.json(await search(db, c.var.actor, valid(parseWith(searchQuerySchema, c.req.query())))));
+  const searchTurn = searchTurns(db);
+  app.get("/api/search", async (c) => {
+    const query = valid(parseWith(searchQuerySchema, c.req.query()));
+    return c.json(await searchTurn(c.req.raw.signal, (own) => search(own, c.var.actor, query)));
+  });
   serveRefs(app, { db, liveReleases });
 
-  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
+  serveMessages(app, { db, onMessageSent, onReceiptsChanged, onInboxChanged, onDocChanged, onActorsChanged, onChannelsChanged, onReachChanged, onRunsChanged, notWokenBy, wakeDepthLimit: wakeLimits.depthLimit });
   serveTasks(app, { db, now, liveReleases, runActivity, waitingWakes, taskPrs, runnerPauses, onTaskChanged, onMessageSent, onDocChanged, onRunEnded, onActorsChanged, notWokenBy });
-  serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded });
+  serveRequests(app, { db, now, onMessageSent, onActorsChanged, onRunEnded, onRunsChanged });
   serveRuntimeAccounts(app, runtimeAccounts);
   serveSaved(app, { db });
   serveLater(app, { db, onLaterChanged });
   serveConversationUsage(app, { db, runLogs });
   serveAgentMcp(app, { db, runLogs });
   serveSidebar(app, { db, onChannelsChanged, onActorsChanged, onDocChanged });
-  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, notWokenBy });
+  serveDocs(app, { db, onMessageSent, onDocChanged, onInboxChanged, onRunsChanged, notWokenBy });
 
   if (files !== undefined) serveAttachments(app, { db, files });
   if (memoryRoot !== undefined) serveMemoryRepositories(app, { db, root: memoryRoot });

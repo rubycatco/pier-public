@@ -3,8 +3,8 @@
  * transaction that stores the message, and settled only by a response, a handover, or the end of what it was for.
  * Reading a message settles nothing for an agent: an agent that looked at it from elsewhere still owes it.
  *
- * Agents are woken by them (T-1136 ②a). What needs a person beyond a Task's question is recorded beside the inbox's
- * rules and compared with them only, until the inbox and Web Push read it (T-1254, `packages/server/src/obligations/`).
+ * Agents are woken by them (T-1136), and what waits on a person in the inbox, its counts and Web Push is read from them
+ * (T-1254). Code: `packages/server/src/obligations/`.
  */
 
 /**

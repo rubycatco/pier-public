@@ -6,13 +6,12 @@ import { groupedRemovals, groupedTaskUpdates, type ActivityEntry, type Projectio
 import { releaseLabel } from "../tasks/mergedPrs.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import type { PrState } from "../messages/prEvents.ts";
-import { releaseCount, type ReleaseAnnouncement } from "../messages/releaseAnnouncement.ts";
 import { projectionLabel, showsLiveStatus } from "../messages/taskCard.ts";
 import { repeatsPinnedRequest, requestSettled, roughSpan, type Handoff, type HandoffEnd } from "../messages/handoff.ts";
 import type { QuestionAnswer, TaskWait } from "../messages/taskWait.ts";
 import { statusLabel } from "../tasks/board.ts";
 import { formatFullDateTime } from "../time.ts";
-import { ALERT_TEXT, Icon, MESSAGE_ROW, PierMark } from "./bits.tsx";
+import { ALERT_TEXT, Icon, MESSAGE_ROW, TEXT_BUTTON } from "./bits.tsx";
 import { TaskStatusText } from "./TaskStatusText.tsx";
 import { keepReadingPlace, type PendingFold } from "./FoldToggle.tsx";
 import { CollapsibleMessageBody, MessageTime, RowTime } from "./MessageBody.tsx";
@@ -20,7 +19,11 @@ import { TaskLink } from "./TaskLink.tsx";
 import { Who, WhoText } from "./Who.tsx";
 
 /** A reader opening a report at the bottom wants to read from its start, even if it is taller than the screen. */
-export function useActivityFold(onResize: () => void, initiallyExpanded = false, reveal?: number) {
+export function useActivityFold(onResize: () => void, { initiallyExpanded = false, reveal, scrollOnOpen }: {
+  readonly initiallyExpanded?: boolean;
+  readonly reveal?: number | undefined;
+  readonly scrollOnOpen?: boolean;
+} = {}) {
   const [open, setOpen] = useState(initiallyExpanded);
   // Each link opens its target once. A reader can fold it again until another link asks for it.
   const [foldedAfter, setFoldedAfter] = useState<number>();
@@ -30,9 +33,11 @@ export function useActivityFold(onResize: () => void, initiallyExpanded = false,
   useLayoutEffect(() => {
     if (pending.current === undefined) return;
     keepReadingPlace(anchor.current, pending.current);
+    // After restoring the heading, reveal what opened near the composer. Links handle their own scroll.
+    if (expanded && scrollOnOpen) anchor.current?.scrollIntoView({ block: "nearest" });
     pending.current = undefined;
     onResize();
-  }, [expanded, onResize]);
+  }, [expanded, onResize, scrollOnOpen]);
   const toggle = () => {
     pending.current = expanded ? { kind: "collapse" } : { kind: "expand", topBefore: anchor.current?.getBoundingClientRect().top };
     if (expanded) setFoldedAfter(reveal);
@@ -44,120 +49,6 @@ export function useActivityFold(onResize: () => void, initiallyExpanded = false,
 const REF_TEXT = "font-mono text-xs font-medium text-ink-700 tabular-nums dark:text-ink-200";
 const DONE_TEXT = "text-emerald-800 dark:text-emerald-300";
 const QUIET_TEXT = "text-ink-600 dark:text-ink-300";
-
-/** The timeline looks up the titles; the event always supplies the original PR numbers. */
-function ReleaseTasks({ tasks }: Pick<ReleaseAnnouncement, "tasks">) {
-  return (
-    <div className="grid grid-cols-[fit-content(26%)_minmax(0,1fr)] gap-x-3 @md:grid-cols-[fit-content(20%)_fit-content(25%)_minmax(0,1fr)]">
-      {tasks.map((task) => {
-        const title = task.title;
-        return (
-          <TaskLink
-            key={task.ref}
-            taskRef={task.ref}
-            title={title}
-            className="col-span-full grid min-h-12 grid-cols-subgrid items-center rounded py-1 leading-4 wrap-anywhere hover:bg-ink-100 @md:min-h-6 @md:py-0.5 @md:pointer-coarse:min-h-11 dark:hover:bg-ink-800"
-          >
-            <span className={`${REF_TEXT} underline decoration-ink-300 underline-offset-2 dark:decoration-ink-500`}>{task.ref}</span>
-            <span className="tabular-nums @max-md:col-start-1 @max-md:row-start-2">{task.prs}</span>
-            <span className="line-clamp-2 text-[13px] leading-5 text-ink-800 @max-md:row-span-2 @max-md:row-start-1 @md:line-clamp-1 dark:text-ink-100">{title}</span>
-          </TaskLink>
-        );
-      })}
-    </div>
-  );
-}
-
-/**
- * The first Task's title on one line, how many more Tasks the release brought here, and the fold's chevron.
- * It takes the room the build and time leave, and moves under them rather than overflowing a narrow row.
- */
-function ReleaseTitles({ titles, expanded }: { readonly titles: readonly string[]; readonly expanded: boolean }) {
-  return (
-    <span className="flex min-w-0 flex-[1_1_5rem] items-center gap-1.5">
-      {titles.length > 0 && !expanded && (
-        <>
-          <span className="min-w-0 truncate text-ink-600 dark:text-ink-300">{titles[0]}</span>
-          {titles.length > 1 && <span className="shrink-0 tabular-nums">+{titles.length - 1}</span>}
-        </>
-      )}
-      <Icon name="chevronDown" className={`size-3 shrink-0 ${expanded ? "rotate-180" : ""}`} />
-    </span>
-  );
-}
-
-/** Each build keeps its own time, unread boundary and message actions. Only its list of Tasks folds. */
-export function ReleaseRow({
-  release,
-  message,
-  coarsePointer,
-  onUserBodyResize,
-  menu,
-}: {
-  readonly release: ReleaseAnnouncement;
-  readonly message: MessageDto;
-  readonly coarsePointer: boolean;
-  readonly onUserBodyResize: () => void;
-  readonly menu: ReactNode;
-}) {
-  const { anchor, expanded, toggle } = useActivityFold(onUserBodyResize);
-  // Leave room for the jump button when revealing an older build near the composer.
-  useLayoutEffect(() => {
-    if (expanded) anchor.current?.scrollIntoView({ block: "nearest" });
-  }, [anchor, expanded]);
-
-  const count = releaseCount(release);
-  const said = release.repo === undefined ? `Pier server released ${release.version}` : `Pier server saw ${release.repo} live at ${release.version}`;
-  const titles = release.tasks.map((task) => task.title).filter((title) => title !== undefined);
-  return (
-    <li
-      ref={anchor}
-      data-conv-seq={message.conv_seq}
-      data-release
-      className="group scroll-mb-11 px-3 text-[11px] text-ink-500 sm:px-4 dark:text-ink-400"
-    >
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-label={`${said} with ${count} at ${formatFullDateTime(message.created_at)}. ${expanded ? "Hide" : "Show"} Tasks.`}
-          onClick={toggle}
-          className="@container flex min-h-6 min-w-0 max-w-[55rem] flex-1 items-center gap-2.5 rounded text-left hover:bg-ink-100 hover:text-ink-800 sm:gap-3 pointer-fine:min-h-5 dark:hover:bg-ink-800 dark:hover:text-ink-100"
-        >
-          <span data-release-sender className={MESSAGE_ROW.mark}>
-            <PierMark className="size-3.5 opacity-70" />
-          </span>
-          {/* A phone keeps the mark, the build, the first title and the time: the count and the full list are a tap away. */}
-          <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
-            <span data-release-sender className="hidden font-medium @md:inline">{release.repo === undefined ? "Pier server release" : "Live"}</span>
-            {/* Another repository's name goes with its commit, so that it is seen under a run of rows and on a phone;
-                its environment, always the same one, only where there is room. */}
-            {release.repo === undefined ? (
-              <span className="min-w-0 font-mono wrap-anywhere">{release.version}</span>
-            ) : (
-              <span className="min-w-0 font-mono wrap-anywhere">
-                {release.repo} {release.version.split(" ")[0]}
-                <span className="hidden @md:inline"> {release.version.split(" ").slice(1).join(" ")}</span>
-              </span>
-            )}
-            <span className="hidden whitespace-nowrap tabular-nums @md:inline">{count}</span>
-            <ReleaseTitles titles={titles} expanded={expanded} />
-            <RowTime at={message.created_at} />
-          </span>
-        </button>
-        {!coarsePointer && <span className="flex">{menu}</span>}
-      </div>
-      {expanded && (
-        <div className={`${MESSAGE_ROW.row} py-1 text-xs`}>
-          <span className={MESSAGE_ROW.mark}>{coarsePointer && menu}</span>
-          <div className={`@container ${MESSAGE_ROW.words}`}>
-            <ReleaseTasks tasks={release.tasks} />
-          </div>
-        </div>
-      )}
-    </li>
-  );
-}
 
 function Outcome({ label, done, release }: {
   readonly label: string;
@@ -443,18 +334,18 @@ const isReplyKind = (kind: TaskWait["kind"]): kind is ReplyKind => kind === "ans
 /** The surface of a reply shown alone (its request is not on the page), matching the waiting card above the conversation. */
 const HANDOFF_SURFACE = {
   request: "bg-ink-50 ring-ink-200 dark:bg-ink-800/40 dark:ring-ink-700/60",
-  answered: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
-  discussed: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  answered: "bg-paper ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  discussed: "bg-paper ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
   approved: "bg-emerald-50/50 ring-emerald-700/20 dark:bg-emerald-950/25 dark:ring-emerald-400/25",
-  declined: "bg-white ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
+  declined: "bg-paper ring-ink-200 shadow-xs dark:bg-ink-900 dark:ring-ink-700",
 } as const;
 
 /** Inside a request's card, the band that says how it ended: the reply's own fill, or the request's while nothing answered it. */
 const OUTCOME_FILL = {
-  answered: "bg-white dark:bg-ink-900",
-  discussed: "bg-white dark:bg-ink-900",
+  answered: "bg-paper dark:bg-ink-900",
+  discussed: "bg-paper dark:bg-ink-900",
   approved: "bg-emerald-50/60 dark:bg-emerald-950/25",
-  declined: "bg-white dark:bg-ink-900",
+  declined: "bg-paper dark:bg-ink-900",
   pending: "",
 } as const;
 
@@ -509,7 +400,7 @@ export function HandoffJump({ to, label, children, className = "" }: {
       type="button"
       onClick={(event) => revealMessage(event.currentTarget, to.seq, reveal)}
       title={`Go to [${to.seq}] · ${formatFullDateTime(to.at)}${label ? `\n${label}` : ""}`}
-      className={`cursor-pointer rounded text-left outline-signal-500 hover:text-ink-900 focus-visible:outline-2 focus-visible:outline-solid dark:hover:text-white ${className}`}
+      className={`${TEXT_BUTTON} ${className}`}
     >
       {children}
     </button>
@@ -554,7 +445,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
       </>
     );
     return (
-      <div data-outcome={kind} className={`border-ink-200 px-3 py-2 not-first:border-t dark:border-ink-700/60 ${OUTCOME_FILL[kind]}`}>
+      <div data-outcome={kind} className={`border-hairline px-3 py-2 not-first:border-t ${OUTCOME_FILL[kind]}`}>
         {/* Who answered and when, then when it was asked, how long after, and what the answer set the Task to. */}
         {handoff?.absorbed === true ? <p className={line}>{who}</p> : (
           <HandoffJump to={reply} className={line}>{who}</HandoffJump>
@@ -575,7 +466,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
   const ended = handoff?.ended;
   if (ended !== undefined) {
     return (
-      <div data-outcome="ended" className="border-ink-200 px-3 py-2 not-first:border-t dark:border-ink-700/60">
+      <div data-outcome="ended" className="border-hairline px-3 py-2 not-first:border-t">
         <HandoffJump to={ended} className={line}>
           <span>Not answered: {ended.why === "replaced" ? "replaced by a later request" : "the Task stopped waiting"}</span>
           <span className="whitespace-nowrap"><MessageTime at={ended.at} /></span>
@@ -587,7 +478,7 @@ function ExchangeOutcome({ askedAt, whom, handoff, rowRef, onResize }: {
   }
   if (handoff?.open === true) {
     return (
-      <div data-outcome="open" className="border-ink-200 px-3 py-2 not-first:border-t dark:border-ink-700/60">
+      <div data-outcome="open" className="border-hairline px-3 py-2 not-first:border-t">
         <p className={line}>
           <Icon name="clock" className="size-3.5 shrink-0" />
           <span>

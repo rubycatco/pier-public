@@ -35,15 +35,18 @@ import { ACTIVITY_HASH, INBOX_HASH, isPlainLeftClick } from "../routes.ts";
 
 import {
   BackLink,
+  CheckSquare,
   HEADER,
   Icon,
   OUTLINE_BUTTON,
   PRIMARY_BUTTON,
   PAGE_TITLE,
+  QUIET_BUTTON,
   SEGMENT_GROUP,
   segmentClass,
   LIST_PANEL,
   EMPTY_LIST,
+  SECTION_TITLE,
 } from "./bits.tsx";
 import "./activity.css";
 import { ActivityMentionRow } from "./ActivityMentionRow.tsx";
@@ -341,7 +344,7 @@ export function Activity({ taskRef }: ActivityProps) {
 
         <div ref={listRef} onClickCapture={openOutside} className="activity-list min-h-0 flex-1 scroll-pt-20 overflow-y-auto px-3 pb-4 sm:px-4">
           <div className="@container">
-            <div className="activity-filters sticky top-0 z-10 mb-1 bg-ink-50 py-3 dark:bg-ink-900">
+            <div className="activity-filters sticky top-0 z-10 mb-1 bg-paper py-3 dark:bg-ink-900">
               {incomplete && <p role="status" className="mb-2 text-xs text-amber-700 dark:text-amber-300">Some live information is unavailable.</p>}
               <div className="flex flex-wrap items-center justify-between gap-1.5">
                 <div
@@ -370,15 +373,9 @@ export function Activity({ taskRef }: ActivityProps) {
                   aria-pressed={filter.onlyAttention}
                   title={filter.onlyAttention ? "Also show what you have read" : "Show only unread items and items waiting on your answer, approval, or review"}
                   onClick={() => setFilter((current) => ({ ...current, onlyRequests: false, onlyAttention: !current.onlyAttention }))}
-                  className={`inline-flex h-6 items-center justify-center gap-1.5 rounded-lg px-2 sm:px-2.5 text-xs font-medium transition-colors ${
-                    filter.onlyAttention
-                      ? "bg-ink-900 text-white shadow-xs hover:bg-ink-800 dark:bg-ink-100 dark:text-ink-900 dark:hover:bg-white"
-                      : "bg-white text-ink-700 shadow-2xs ring-1 ring-ink-200/90 hover:bg-ink-50 hover:text-ink-900 dark:bg-ink-800/70 dark:text-ink-200 dark:ring-ink-700 dark:hover:bg-ink-800 dark:hover:text-white"
-                  }`}
+                  className={`${QUIET_BUTTON} h-6`}
                 >
-                  <span aria-hidden className="activity-check md:hidden">
-                    {filter.onlyAttention && <Icon name="check" className="size-3" />}
-                  </span>
+                  <CheckSquare on={filter.onlyAttention} />
                   <span>Unread &amp; waiting</span>
                 </button>
               </div>
@@ -398,10 +395,10 @@ export function Activity({ taskRef }: ActivityProps) {
             )}
             {!unreadThreads && <section aria-label="Waiting on you" data-activity-day="Waiting on you" className={foldEmpty ? "max-md:hidden" : ""}>
               <div className="mb-2 flex flex-wrap items-center gap-2 px-0.5">
-                <h2 className="flex items-center gap-2 text-[15px] font-semibold text-ink-900 @[34rem]:text-base dark:text-ink-100">
+                <h2 className={`flex items-center gap-2 ${SECTION_TITLE}`}>
                   Waiting on you
-                  <span className={`rounded-md px-1.5 text-sm leading-[22px] tabular-nums ${requestCount
-                    ? "bg-signal-700 text-white dark:bg-signal-300 dark:text-ink-950"
+                  <span className={`rounded-md px-1.5 font-sans text-sm leading-[22px] font-semibold tracking-normal tabular-nums ${requestCount
+                    ? "bg-you text-on-you"
                     : "bg-ink-100 text-ink-600 dark:bg-ink-800 dark:text-ink-300"}`}>
                     {requests.length !== requestCount && requestsReady ? `${requests.length} of ` : ""}{countText}
                   </span>
@@ -460,10 +457,12 @@ export function Activity({ taskRef }: ActivityProps) {
             <div className="activity-timeline space-y-4 md:mt-5 empty:hidden">
               {timeline.map((group) => (
                 <section key={group.key} aria-label={group.label} data-activity-day={group.label}>
-                  <h2 className="px-1 text-sm font-semibold text-ink-800 select-none dark:text-ink-200">{group.label}</h2>
+                  <h2 className={`px-1 select-none ${SECTION_TITLE}`}>{group.label}</h2>
                   <ul className={`mt-2 ${LIST_PANEL}`}>
                     {group.rows.map((row) => (
-                      <ActivityRow key={row.id} row={row} onRegisterRow={(_, element) => registerRow(row.id, element)} onOpenTask={openTaskFromList} onReportSeen={onReportSeen} />
+                      <ActivityRow key={row.id} row={row} onRegisterRow={(_, element) => registerRow(row.id, element)}
+                        taskFor={(ref) => sources.open.find((task) => task.ref === ref)}
+                        onOpenTask={openTaskFromList} onReportSeen={onReportSeen} />
                     ))}
                   </ul>
                 </section>

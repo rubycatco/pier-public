@@ -98,6 +98,6 @@ describe("texts", () => {
     expect([waitText(null), waitText(0), waitText(400), waitText(45_000), waitText(12 * 60_000), waitText(3 * 3_600_000)]).toEqual(["—", "0s", "<1s", "45s", "12m", "3h"]);
     expect([waitText(185 * 60_000), waitText(26 * 3_600_000), waitText(48 * 3_600_000)]).toEqual(["3h 5m", "1d 2h", "2d"]);
     expect([countText(null), countText(0), countText(2.46), countText(7), countText(12.6)]).toEqual(["—", "0", "2.5", "7", "13"]);
-    expect([usdText(null), usdText(41.2), usdText(31.48, true), usdText(4.25, true)]).toEqual(["—", "$41.20", "$31", "$4.25"]);
+    expect([null, 0, 0.004, 4.25, 10, 999.8, 1292, 1457.29].map(usdText)).toEqual(["—", "$0.00", "$0.004", "$4.25", "$10", "$1,000", "$1,292", "$1,457"]);
   });
 });

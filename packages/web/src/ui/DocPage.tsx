@@ -64,12 +64,19 @@ import {
   ALERT,
   BackLink,
   CHIP,
+  CHIP_BUTTON,
+  CONTENT_TITLE,
   FIELD,
   formatTime,
   HEADER,
   Icon,
   ICON_BUTTON,
+  ICON_LABEL_BUTTON,
+  INLINE_QUIET_BUTTON,
+  NOTICE,
+  NOTICE_BAR,
   OUTLINE_BUTTON,
+  PAGE_NOTICE,
   PinIcon,
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
@@ -77,7 +84,6 @@ import {
   REF,
   TONE,
   UnreadBadge,
-  PAGE_NOTICE,
 } from "./bits.tsx";
 import { docBlocks, firstVisibleBlock, type EditPoint, type Span } from "../docs/docBlocks.ts";
 import { Editing, prepareDocEditor } from "./DocEditing.tsx";
@@ -118,8 +124,8 @@ const DOC_COMMENTS_ID = "doc-comments";
 const NO_COMMENTS: readonly DocCommentDto[] = [];
 
 const COMMENTS_BADGE_CLASS: Readonly<Record<DocCommentsBadgeTone, string>> = {
-  signal: "bg-signal-600 text-white dark:bg-signal-500",
-  amber: "bg-amber-500 text-white",
+  signal: "bg-signal-600 text-white dark:bg-signal-500 dark:text-ink-950",
+  amber: "bg-amber-500 text-amber-950",
   neutral: "bg-ink-200/90 text-ink-700 dark:bg-ink-700 dark:text-ink-100",
 };
 
@@ -828,8 +834,8 @@ export function DocPage({
       title={commentsToggle.title}
       onClick={toggleCommentsPane}
       className={inToc
-        ? "mr-3 inline-flex h-6 shrink-0 items-center gap-1.5 border-l border-ink-200 pr-1 pl-3 text-xs font-medium dark:border-ink-700"
-        : phone ? `${ICON_BUTTON} w-auto min-w-7 gap-1 px-1` : commentsVisible ? PRESSED_BUTTON : OUTLINE_BUTTON}
+        ? INLINE_QUIET_BUTTON
+        : phone ? `${ICON_LABEL_BUTTON} min-w-7` : commentsVisible ? PRESSED_BUTTON : OUTLINE_BUTTON}
     >
       <Icon name="thread" className="size-3.5" />
       <span className={phone && !inToc ? "sr-only" : undefined}>Comments</span>
@@ -872,7 +878,7 @@ export function DocPage({
               onClick={handleTogglePin}
               className={ICON_BUTTON}
             >
-              <PinIcon pinned={pinned} className={`size-4 ${pinned ? "text-signal-600 dark:text-signal-400" : ""}`} />
+              <PinIcon pinned={pinned} className={`size-4 ${pinned ? "text-ink-950 dark:text-ink-50" : ""}`} />
             </button>
           )}
         </div>
@@ -921,7 +927,7 @@ export function DocPage({
       )}
       {landingNote !== undefined && landingNoteHidden !== landingNote && editing === undefined && (
         // Outside the scrolling text, so it stays in view where the link landed (T-556).
-        <p role="status" data-doc-section-note="" className="flex items-start gap-2 border-b border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-100">
+        <p role="status" data-doc-section-note="" className={`${NOTICE_BAR} flex items-start gap-2 px-4 py-2 text-sm`}>
           <span className="min-w-0 flex-1">{landingNote}</span>
           <button type="button" className="shrink-0 text-xs underline" onClick={() => setLandingNoteHidden(landingNote)}>
             Dismiss
@@ -931,7 +937,7 @@ export function DocPage({
       <div
         ref={readerRef}
         data-doc-scroll-wrap
-        className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-white min-[72rem]:flex-row min-[72rem]:justify-center dark:bg-ink-900"
+        className="relative flex min-h-0 flex-1 flex-col overflow-hidden bg-paper min-[72rem]:flex-row min-[72rem]:justify-center dark:bg-ink-900"
       >
         <div
           ref={scrollWrapRef}
@@ -942,7 +948,7 @@ export function DocPage({
             <DocTopToc
               toc={outline.toc}
               activeItem={activeTocItem}
-              comments={inToc ? commentsButton : null}
+              comments={inToc ? <span className="mr-2 flex shrink-0 items-center border-l border-hairline pl-1.5">{commentsButton}</span> : null}
               open={topTocOpen}
               onToggle={() => {
                 if (phone && commentsVisible) setCommentsCollapsed(true);
@@ -1004,7 +1010,7 @@ export function DocPage({
               <footer data-doc-colophon className="doc-print-colophon">
                 {formatDocPrintColophon(info)}
               </footer>
-              <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-ink-200/80 pt-3 print:hidden dark:border-ink-800" />
+              <ReferencedIn refText={info.ref} className="mx-auto mt-12 max-w-[43rem] border-t border-hairline pt-3 print:hidden" />
             </article>
           </div>
           <DocSelectionComments
@@ -1105,7 +1111,7 @@ function DocMasthead({
       {unsavedDraft !== undefined && (
         <div
           data-doc-draft-banner
-          className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-300/85 bg-amber-50/85 px-3 py-2 text-xs text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/40 dark:text-amber-100"
+          className={`${NOTICE} mb-4 flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs`}
         >
           <span className="min-w-0 flex-1">
             {unsavedDraft.baseVersion < info.version
@@ -1127,7 +1133,7 @@ function DocMasthead({
       {showTitle && (
         <p
           data-doc-masthead-title
-          className="mt-3 font-reading text-xl leading-snug text-balance font-bold tracking-[-0.01em] break-words text-ink-950 dark:text-ink-50"
+          className={`${CONTENT_TITLE} mt-3 text-balance break-words text-ink-950 dark:text-ink-50`}
         >
           {info.title}
         </p>
@@ -1240,7 +1246,7 @@ function Comments({
       id={DOC_COMMENTS_ID}
       aria-label="Comments"
       hidden={!visible}
-      className={`${visible ? "flex" : "hidden"} min-h-0 shrink-0 flex-col border-t border-ink-200 bg-white max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] max-md:rounded-t-xl max-md:shadow-[0_-4px_18px_#24102214] md:max-[72rem]:h-[42%] md:overflow-y-auto md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:border-ink-800 dark:bg-ink-900 dark:md:bg-ink-950/40`}
+      className={`${visible ? "flex" : "hidden"} min-h-0 shrink-0 flex-col border-t border-hairline bg-paper max-md:absolute max-md:inset-x-0 max-md:bottom-0 max-md:z-30 max-md:h-[67%] max-md:rounded-t-xl max-md:shadow-[0_-4px_18px_#24102214] md:max-[72rem]:h-[42%] md:overflow-y-auto md:bg-ink-100/60 min-[72rem]:w-80 min-[72rem]:border-t-0 min-[72rem]:border-l dark:bg-ink-900 dark:md:bg-ink-950/40`}
     >
       <div className="flex items-center justify-between gap-2 px-3 pt-2.5 pb-2">
         <h2 className="text-sm font-semibold">
@@ -1258,7 +1264,7 @@ function Comments({
       </div>
       <div className="min-h-8 flex-1 space-y-2.5 overflow-y-auto overscroll-contain px-3 pb-3 max-md:min-h-24">
         {drafts > 0 && (
-          <div className="flex items-center gap-2 rounded-lg border border-amber-300/80 bg-amber-50/90 px-2.5 py-1.5 text-xs text-amber-950 dark:border-amber-500/35 dark:bg-amber-950/50 dark:text-amber-100">
+          <div className={`${NOTICE} flex items-center gap-2 px-2.5 py-1.5 text-xs`}>
             <span className="flex-1">
               {drafts} draft {drafts === 1 ? "comment" : "comments"}, seen only by you.{editing ? " Saving the text publishes them." : ""}
             </span>
@@ -1311,7 +1317,7 @@ function Comments({
                 window.getSelection()?.removeAllRanges();
                 commentBoxRef.current?.focus({ preventScroll: true });
               }}
-              className="inline-flex h-5 items-center gap-1 rounded-md border border-signal-300 bg-signal-50 px-2 text-[11px] font-medium text-signal-800 transition-colors hover:border-signal-500 hover:bg-signal-100 dark:border-signal-700 dark:bg-signal-950/70 dark:text-signal-200"
+              className={CHIP_BUTTON}
             >
               {offer.kind === "move" ? "Move comment here" : "Quote selection"}
             </button>
@@ -1366,19 +1372,19 @@ function ThreadView({
   );
 
   const cardSurface = isDraftThread
-    ? "border-dashed border-amber-400/90 bg-amber-50/40 dark:border-amber-500/55 dark:bg-amber-950/20"
+    ? "border-dashed border-amber-800 bg-amber-50/40 dark:border-amber-300 dark:bg-amber-950/20"
     : isResolved
-      ? "border-ink-200/70 bg-ink-50/65 opacity-80 dark:border-ink-800/75 dark:bg-ink-900/55"
+      ? "border-hairline bg-ink-50/65 opacity-80 dark:bg-ink-900/55"
       : active
-        ? "border-signal-400/90 bg-white shadow-sm ring-1 ring-signal-400/40 dark:border-signal-500/70 dark:bg-ink-900 dark:ring-signal-500/30"
-        : "border-ink-200/90 bg-white shadow-xs dark:border-ink-800 dark:bg-ink-900";
+        ? "border-line bg-ink-100 dark:bg-ink-800"
+        : "border-line bg-paper";
 
   return (
     <article
       id={`doc-comment-${root.number}`}
       aria-label={`Comment ${root.number}`}
       data-doc-highlighted={highlighted ? "true" : undefined}
-      className={`scroll-mt-4 rounded-xl border p-3 ${cardSurface}`}
+      className={`scroll-mt-4 border p-3 ${cardSurface}`}
     >
       {anchor !== null && resolvedAnchor !== null && (
         <div className="mb-2 border-l-2 border-ink-300 px-2 py-0.5 text-xs break-words text-ink-600 dark:border-ink-600 dark:text-ink-300">
@@ -1387,7 +1393,7 @@ function ThreadView({
               type="button"
               onClick={() => onJumpToQuote(resolvedAnchor.start, resolvedAnchor.end)}
               title="Jump to quoted passage in Doc"
-              className="group block w-full rounded-r px-1 py-0.5 -ml-1 text-left transition-colors hover:bg-signal-50/80 dark:hover:bg-ink-700/70"
+              className="group block w-full text-left"
             >
               {resolvedAnchor.sectionLabel !== null && (
                 <span className="mb-0.5 block truncate font-medium text-ink-700 group-hover:text-ink-950 dark:text-ink-200 dark:group-hover:text-white">
@@ -1432,12 +1438,12 @@ function ThreadView({
             key={comment.number}
             // The thread's card carries its first comment's number; a reply carries its own, so a link to it lands there.
             id={comment.reply_to === null ? undefined : `doc-comment-${comment.number}`}
-            className={comment.reply_to === null ? "" : "mt-2.5 border-t border-ink-100 pt-2 dark:border-ink-800"}
+            className={comment.reply_to === null ? "" : "mt-2.5 border-t border-hairline pt-2"}
           >
             <div className="flex flex-wrap items-center gap-1.5 text-xs text-ink-500 dark:text-ink-400">
               <Who handle={comment.author} className="min-w-0 font-medium break-words text-ink-900 dark:text-ink-100" />
               {actor?.kind === "agent" && <AgentTag />}
-              <span>{formatTime(comment.created_at)}</span>
+              <time dateTime={comment.created_at}>{formatTime(comment.created_at)}</time>
               {comment.state === "draft" && <span className={`${CHIP} ${TONE.amber}`}>draft</span>}
               <span className="ml-auto font-mono text-[11px] text-ink-400 tabular-nums">[{comment.number}]</span>
             </div>

@@ -140,7 +140,10 @@ Another paragraph.`);
       await expect.poll(() => ready.count()).toBe(2);
       expect(await send.isDisabled()).toBe(true);
       expect(await area.inputValue()).toBe("Review these two images.");
-      await box.getByRole("button", { name: "Retry tall.png" }).click();
+      // Its corner nearest to the cross that removes the file: the cross takes touches from around it too (T-1693:47).
+      const retry = box.getByRole("button", { name: "Retry tall.png" });
+      const { width } = (await retry.boundingBox())!;
+      await retry.click({ position: { x: width - 3, y: 3 }, timeout: 5_000 });
       await expect.poll(() => ready.count()).toBe(3);
       expect(tries.toSorted()).toEqual(["summary.txt", "tall.png", "tall.png", "wide (1).png"]);
       await expect.poll(() => ready.locator("img").count()).toBe(2);

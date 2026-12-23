@@ -55,6 +55,7 @@ export interface DocsRoutesOptions {
   readonly db: DbPool;
   readonly onMessageSent: AppDependencies["onMessageSent"];
   readonly onDocChanged: AppDependencies["onDocChanged"];
+  readonly onRunsChanged: AppDependencies["onRunsChanged"];
   readonly onInboxChanged: AppDependencies["onInboxChanged"];
   /** `not_woken` for an answer: see `createApp`. */
   readonly notWokenBy: (
@@ -68,7 +69,7 @@ const ofDto = (doc: DocDto): ChangedDoc => ({ ref: doc.ref, conversationId: doc.
 
 export function serveDocs(
   app: Hono<Env>,
-  { db, onMessageSent, onDocChanged, onInboxChanged, notWokenBy }: DocsRoutesOptions,
+  { db, onMessageSent, onDocChanged, onInboxChanged, onRunsChanged, notWokenBy }: DocsRoutesOptions,
 ): void {
   app.get("/api/docs", async (c) => {
     const query = valid(parseWith(listDocsQuerySchema, c.req.query()));
@@ -82,6 +83,7 @@ export function serveDocs(
     const change = await db.transaction((tx) => createDoc(tx, c.var.actor, body));
     onMessageSent?.(change.event);
     onDocChanged?.(undefined, ofDto(change.doc));
+    if (change.startsEditing === true) onRunsChanged?.();
     const response: DocResponse = { doc: change.doc };
     return c.json(response, 201);
   });
@@ -98,6 +100,7 @@ export function serveDocs(
     const edit = await db.transaction((tx) => editDoc(tx, c.var.actor, c.req.param("ref"), body));
     onMessageSent?.(edit.event);
     onDocChanged?.(undefined, ofDto(edit.doc));
+    if (edit.startsEditing === true) onRunsChanged?.();
     const response: EditDocResponse = { doc: edit.doc, applied: edit.applied, refused: edit.refused };
     return c.json(response);
   });
@@ -111,6 +114,7 @@ export function serveDocs(
     if (submission.event !== undefined) onMessageSent?.(submission.event);
     if (submission.review !== undefined) onMessageSent?.(submission.review);
     if (submission.changed || submission.published.length > 0) onDocChanged?.(undefined, ofDto(submission.doc));
+    if (submission.startsEditing === true) onRunsChanged?.();
     const response: SubmitDocResponse = {
       doc: submission.doc,
       changed: submission.changed,

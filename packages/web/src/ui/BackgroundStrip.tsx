@@ -5,7 +5,7 @@ import { BACKGROUND_OUTPUT_LIMITS, type BackgroundOutputResponse, type Conversat
 
 import { ApiError } from "../api/client.ts";
 import { backgroundStrip, isRunning, standingOf, type BackgroundTone } from "../runs/backgroundStrip.ts";
-import { ALERT_TEXT, Icon, formatTime, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT_TEXT, Icon, formatTime, QUIET_BUTTON, INSET } from "./bits.tsx";
 import { usePaneCovered } from "./PaneContext.ts";
 import { messageOf, useDisplayTimeZone, useNow, usePageVisible, useRuns, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
@@ -78,7 +78,7 @@ export function BackgroundStrip({ conversationId }: { readonly conversationId: s
 
   const more = strip.ordered.length - strip.folded.length;
   return (
-    <section ref={setBox} aria-label="Background processes" data-background-strip className="border-t border-ink-200 dark:border-ink-800">
+    <section ref={setBox} aria-label="Background processes" data-background-strip className="border-t border-hairline">
       <button
         type="button"
         data-background-toggle
@@ -100,7 +100,7 @@ export function BackgroundStrip({ conversationId }: { readonly conversationId: s
         <span className="shrink-0 font-medium text-ink-500 dark:text-ink-400">{expanded ? "Hide" : more > 0 ? `+${more} more` : "Log"}</span>
       </button>
       {expanded && (
-        <ul id={listId} className="max-h-[45dvh] divide-y divide-ink-100 overflow-y-auto border-t border-ink-100 dark:divide-ink-800 dark:border-ink-800/80">
+        <ul id={listId} className="max-h-[45dvh] divide-y divide-hairline overflow-y-auto border-t border-hairline">
           {strip.ordered.map((process, index) => (
             <ProcessRow key={process.id} process={process} onScreen={onScreen} openFirst={index === 0} />
           ))}
@@ -218,7 +218,7 @@ function Log({ id, process, onScreen }: { readonly id: string; readonly process:
         tabIndex={0}
         aria-label={`The end of the log of ${process.name}`}
         onScroll={({ currentTarget }) => setAtEnd(currentTarget.scrollHeight - currentTarget.scrollTop - currentTarget.clientHeight < 8)}
-        className="mt-1.5 max-h-56 overflow-auto rounded-md bg-ink-50 px-2.5 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-700 ring-1 ring-ink-200 ring-inset dark:bg-ink-950 dark:text-ink-200 dark:ring-ink-800"
+        className={`${INSET} mt-1.5 max-h-56 overflow-auto px-2.5 py-2 font-mono text-[11px] leading-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-ink-700 dark:text-ink-200`}
       >
         {data.lines.join("\n")}
       </pre>

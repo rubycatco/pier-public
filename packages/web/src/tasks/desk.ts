@@ -130,6 +130,7 @@ export function phoneStep({ card, ball }: DeskRow): {
       // The busy line includes a link to the place where the agent is working.
       return card.queued?.reason === "busy" ? { showNext: true } : { caption: waitingOn };
     case "check_in":
+    case "command":
     case "pr":
     case "time":
       return { showNext: true, caption: waitingOn };

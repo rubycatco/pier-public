@@ -105,7 +105,7 @@ export function BoardHeaderActions({
             </>
           )}
           {undeployedCount !== "" && (
-            <span className="font-semibold text-sky-800 tabular-nums dark:text-sky-300">{undeployedCount}</span>
+            <span className="font-semibold tabular-nums">{undeployedCount}</span>
           )}
         </button>
       )}

@@ -4,6 +4,10 @@
  *
  * A process's output stays on its machine. The owner's page asks for the end of it while it shows it
  * (`bg:output_request`); the server passes it on and keeps nothing.
+ *
+ * One started with `--wake` wakes its agent once its command ended by itself (T-1712). Its daemon first asks the
+ * server whether the Run may be woken where it works (`bg:wake_request`), and afterwards says how the command ended
+ * (`bg:wakes`), again and again until the server has taken it (`bg:wakes_taken`).
  */
 
 /**
@@ -23,6 +27,16 @@ export interface BackgroundProcessDto {
   readonly started_at: string;
   /** Where its output goes, on the daemon's machine. */
   readonly log_path: string;
+  /** While its command runs and its end is to wake its agent; not once only what the command left behind runs. */
+  readonly wake?: BackgroundWakeGrant | undefined;
+}
+
+/** What the server grants a Run that is to be woken by a process's end: where things stood when it was started. */
+export interface BackgroundWakeGrant {
+  /** The hop the wake will be: one more than the Run was at. */
+  readonly wake_depth: number;
+  /** The conversation's `last_seq`: a person who speaks there afterwards starts the hops over, a Task closed there calls the wake off. */
+  readonly set_seq: number;
 }
 
 /**
@@ -62,7 +76,7 @@ export const BACKGROUND_NAME_PATTERN = /^[a-z0-9][a-z0-9_.-]{0,39}$/i;
 export const BACKGROUND_LIMITS = { arguments: 200, argumentLength: 10_000, pathLength: 4_096, descriptionBytes: 16_000, ended: 50 } as const;
 
 /**
- * A Run's requests to its daemon's proxy for `pier bg`: start `{ name, command, cwd }`,
+ * A Run's requests to its daemon's proxy for `pier bg`: start `{ name, command, cwd, wake }`,
  * stop `{ name }`, list `{}`. Each answers `BackgroundAnswer`.
  */
 export const LOCAL_BACKGROUND_PATHS = { start: "/local/bg/start", stop: "/local/bg/stop", list: "/local/bg/list" } as const;
@@ -70,7 +84,7 @@ export const LOCAL_BACKGROUND_PATHS = { start: "/local/bg/start", stop: "/local/
 export interface BackgroundAnswer {
   /** The agent's own background processes, after the request. */
   readonly processes: readonly BackgroundProcessDto[];
-  /** What was started, or stopped. */
+  /** What was started, or stopped. Started with `wake`, it says so itself: a daemon or a Run older than that leaves it out. */
   readonly process?: BackgroundProcessDto | undefined;
 }
 
@@ -81,6 +95,45 @@ export interface BackgroundSnapshotFrame {
   /** Those that ended lately. Absent from older daemons; an older server leaves it out. */
   readonly ended?: readonly BackgroundEndedDto[] | undefined;
 }
+
+/** May this Run be woken where it works, by the end of a process it is about to start? Answered by `bg:wake_answer`. */
+export interface BackgroundWakeRequestFrame {
+  readonly type: "bg:wake_request";
+  readonly request_id: string;
+  readonly run_id: string;
+}
+
+export interface BackgroundWakeAnswerFrame {
+  readonly type: "bg:wake_answer";
+  readonly request_id: string;
+  /** Null when it may not. */
+  readonly grant: BackgroundWakeGrant | null;
+  /** Why it may not, in words for the agent. */
+  readonly refused: string | null;
+}
+
+/** How a command started with `--wake` ended, which is to wake its agent. */
+export interface BackgroundWakeDto extends BackgroundEndedDto, BackgroundWakeGrant {
+  /** What the agent said it would come back for. */
+  readonly reason: string;
+  /** Its own log, which no later process of its name writes to. */
+  readonly log_path: string;
+}
+
+/** Those the server has not said it took, oldest first; the rest follow once it took these. The server takes one twice as it takes it once. */
+export interface BackgroundWakesFrame {
+  readonly type: "bg:wakes";
+  readonly wakes: readonly BackgroundWakeDto[];
+}
+
+/** The server is done with these: said in their conversations, or nobody left to tell. */
+export interface BackgroundWakesTakenFrame {
+  readonly type: "bg:wakes_taken";
+  readonly ids: readonly string[];
+}
+
+/** What one `bg:wakes` holds at most: well within one daemon frame (1 MB). */
+export const BACKGROUND_WAKES_LIMITS = { wakes: 100, bytes: 256_000 } as const;
 
 /** Kill a background process and its process group. */
 export interface BackgroundStopFrame {
@@ -152,4 +205,9 @@ export interface ConversationBackgroundDto {
   readonly end: BackgroundEnd | null;
   /** Whether its machine is connected, and so its output can be read. */
   readonly online: boolean;
+  /**
+   * Its end will bring back the agent whose turn it is here: it wakes the agent that started it, and in a Task's
+   * workroom that agent has the Task. Pier checks in on no Task that awaits one. Absent from servers before T-1712.
+   */
+  readonly awaited?: boolean | undefined;
 }

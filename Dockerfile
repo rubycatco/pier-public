@@ -28,7 +28,7 @@ RUN cd packages/web && node --run build
 
 FROM base AS server
 # The server keeps each agent's memory as a git repository and serves it with git http-backend.
-RUN apt-get update && apt-get install -y --no-install-recommends git && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git wget && rm -rf /var/lib/apt/lists/*
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY packages/shared/package.json packages/shared/
 COPY packages/server/package.json packages/server/
@@ -48,8 +48,9 @@ USER node
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 PIER_DATA_DIR=/data
 EXPOSE 3000
 VOLUME /data
+# Compose waits for the database and the server before starting Caddy. Fly checks /healthz separately.
 HEALTHCHECK --interval=15s --timeout=5s --start-period=20s \
-  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))"]
+  CMD ["wget", "--no-proxy", "--timeout=4", "--tries=1", "--max-redirect=0", "-nv", "-O", "-", "http://127.0.0.1:3000/readyz"]
 # The commands of pier-server: serve (the default), migrate, bootstrap, password <handle>.
 ENTRYPOINT ["node", "packages/server/src/main.ts"]
 CMD ["serve"]

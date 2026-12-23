@@ -36,14 +36,14 @@ export function ReceiptRunCard({ handle, runId }: { readonly handle: string; rea
   }, []);
   return (
     <>
-      <div className="flex min-w-0 items-center gap-2 border-b border-ink-100 px-3 py-2 dark:border-ink-700">
+      <div className="flex min-w-0 items-center gap-2 border-b border-hairline px-3 py-2">
         <Working label={`@${handle} is thinking`} />
         <p className="min-w-0 flex-1 truncate text-sm font-medium text-ink-900 dark:text-ink-50">@{handle} is thinking</p>
         <a href={RUNS_HASH} className={`shrink-0 text-xs ${LINK}`}>
           Runs
         </a>
       </div>
-      <div className="space-y-1 border-b border-ink-100 px-3 py-2 dark:border-ink-700">
+      <div className="space-y-1 border-b border-hairline px-3 py-2">
         {activity !== null && (activity.summary !== null || activity.age !== null) && (
           <p className={`truncate text-xs ${activity.stale ? "text-amber-700 dark:text-amber-400" : "text-ink-500 dark:text-ink-400"}`}>
             {[activity.summary, activity.age].filter((part) => part !== null).join(" · ")}

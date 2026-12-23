@@ -14,7 +14,18 @@ import { formatTokenValue, tokensInFull } from "../agents/agentUsage.ts";
 import { calendarDayKey, formatDayDivider, formatHourMinute, formatTime } from "../time.ts";
 import { contextRows, missingLabel, rowText, runContextOf, startLabel, type ContextRow } from "../usage/conversationUsage.ts";
 import { SOURCE_LABEL, spanLabel, workedOf, type ChainRow, type SourceKind } from "../usage/runTimeline.ts";
-import { CHIP, Fact, Facts, Icon, ICON_BUTTON_SM, RuntimeIcon, TONE } from "./bits.tsx";
+import {
+  CHIP,
+  Fact,
+  Facts,
+  Icon,
+  ICON_BUTTON_SM,
+  LIST_CHOICE,
+  LIST_PANEL,
+  METER_FILL,
+  RuntimeIcon,
+  TONE,
+} from "./bits.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 import { CostText, NOTE } from "./UsageSummary.tsx";
 
@@ -35,8 +46,8 @@ export function Rows({ rows, max = 8 }: { readonly rows: readonly ContextRow[]; 
               {rowText(row)}
             </span>
           </div>
-          <div aria-hidden="true" className="mt-0.5 h-1 overflow-hidden rounded-full bg-ink-100 dark:bg-ink-800">
-            <div className="h-full rounded-full bg-signal-400" style={{ width: `${Math.max(1, Math.round(row.share * 100))}%` }} />
+          <div aria-hidden="true" className="mt-0.5 h-1 overflow-hidden bg-ink-200 dark:bg-ink-800">
+            <div className={`h-full ${METER_FILL.normal}`} style={{ width: `${Math.max(1, Math.round(row.share * 100))}%` }} />
           </div>
         </li>
       ))}
@@ -65,7 +76,7 @@ export function sourceText(message: ConversationWakeMessageDto): string {
 
 const turnName = (seq: number | null): string => (seq === null ? "its turn" : `turn ${seq}`);
 
-const SECTION = "border-t border-ink-200 pt-3 dark:border-ink-800";
+const SECTION = "border-t border-hairline pt-3";
 
 export function RunPanel({
   run,
@@ -216,7 +227,7 @@ export function Chain({
   if (rows.length === 0) return <p className={NOTE}>No delivery is recorded here any more (records are kept a week).</p>;
   let day = "";
   return (
-    <ol className="divide-y divide-ink-100 overflow-hidden rounded-lg border border-ink-200 bg-white text-xs dark:divide-ink-800 dark:border-ink-800 dark:bg-ink-950" aria-label="What woke whom">
+    <ol className={`${LIST_PANEL} text-xs`} aria-label="What woke whom">
       {rows.map((row) => {
         const thisDay = calendarDayKey(row.at, timeZone) ?? "";
         const showDay = thisDay !== day;
@@ -229,7 +240,7 @@ export function Chain({
               type="button"
               onClick={() => onSelect(row.run.id)}
               aria-pressed={on}
-              className={`flex w-full flex-wrap items-center gap-x-2 gap-y-1 px-3 py-2 text-left pointer-coarse:min-h-11 ${on ? "bg-sky-50 dark:bg-sky-950/50" : "hover:bg-ink-50 dark:hover:bg-ink-900"}`}
+              className={`${LIST_CHOICE} flex-wrap`}
             >
               <span className="w-11 shrink-0 text-ink-500 tabular-nums dark:text-ink-400">{formatHourMinute(row.at, timeZone)}</span>
               <span className="inline-flex min-w-0 flex-wrap items-center gap-x-1.5">

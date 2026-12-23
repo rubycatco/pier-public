@@ -19,13 +19,17 @@ import {
   GROUP_HEADING,
   GROUP_ROWS,
   Icon,
+  INSET,
   LINK,
   LIST_CHOICE,
   LIST_PANEL,
   MESSAGE_ROW,
   METER_FILL,
+  NOTICE,
+  NOTICE_BAR,
   OUTLINE_BUTTON,
   PAGE_NOTICE,
+  PANEL,
   PierMark,
   PinIcon,
   PRIMARY_BUTTON,
@@ -37,6 +41,7 @@ import {
   UnreadBadge,
   Wordmark,
   Working,
+  YouDot,
 } from "../ui/bits.tsx";
 import { RowTime } from "../ui/MessageBody.tsx";
 import { MENU_ITEM, ModalDialog, MoreMenu, POP, reportFailure, SURFACE } from "../ui/kit.tsx";
@@ -55,12 +60,17 @@ function MoreChipsSample() {
   );
 }
 
+function FilterChipSample() {
+  const [on, setOn] = useState(false);
+  return <button type="button" aria-pressed={on} onClick={() => setOn((now) => !now)} className={CHIP_BUTTON}>4 working</button>;
+}
+
 function StatusRowsSample() {
   return (
     <div className={`${GROUP_ROWS} w-full`}>
       <div className={STATUS_ROW}>
         <span className="font-mono text-[11px] font-semibold tabular-nums">T-42</span>
-        <span className="inline-flex font-semibold text-you"><Icon name="alert" monochrome className="size-3.5" /></span>
+        <YouDot />
         <span className="min-w-0 truncate font-semibold">bob</span>
         <span className="min-w-0 truncate font-semibold text-you">asks you: Which release?</span>
         <span className="text-[11px] font-semibold tabular-nums text-you">2h</span>
@@ -83,7 +93,24 @@ function StatusRowsSample() {
   );
 }
 
+function BuildSample({ label }: { readonly label: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-branch="last">
+      <button type="button" className={MESSAGE_ROW.branchFold} aria-expanded={open} onClick={() => setOpen(!open)}>
+        <Icon name={open ? "chevronDown" : "next"} className="size-3" /> {label}
+      </button>
+      {open && (
+        <a href="#MESSAGE_ROW" className={MESSAGE_ROW.detail}>
+          <Icon name="task" className="size-3.5" /><span>T-42</span><span>Phone screenshots</span><span>PR #28</span>
+        </a>
+      )}
+    </div>
+  );
+}
+
 function MessageRowsSample() {
+  const [open, setOpen] = useState(false);
   return (
     <div className="@container/messages w-full space-y-2 text-xs">
       <div className={MESSAGE_ROW.row}>
@@ -96,22 +123,44 @@ function MessageRowsSample() {
           </div>
           <p className="text-sm">The phone screenshots are ready.</p>
           <div className={MESSAGE_ROW.branches}>
-            <div className="flex pb-1">
-              <a href="#MESSAGE_ROW" className={`${MESSAGE_ROW.reply} ${MESSAGE_ROW.read} flex-1`}>
-                1 reply
-                <Icon name="next" monochrome className="absolute top-3.5 right-2 size-3 -translate-y-1/2 text-ink-500 dark:text-ink-400" />
-              </a>
+            <div data-reply-bar-row className="@container/replies flex pb-1">
+              <div className={MESSAGE_ROW.replyArea}><div className={`${MESSAGE_ROW.reply} ${MESSAGE_ROW.newReplies} ${MESSAGE_ROW.joined}`}>
+                <a href="#MESSAGE_ROW" className={`${MESSAGE_ROW.preview} col-span-full -mt-1 pt-1`}>
+                  <Avatar handle="ada" agent size="icon" />
+                  <span data-reply-preview className="min-w-0 truncate"><strong>ada</strong> I’ll check the narrowest screen in T-42.</span>
+                  <span data-thread-caption className="flex min-w-0 items-center gap-1.5 text-signal-700 dark:text-signal-300">
+                    1 reply · 1 new
+                    <Icon name="next" monochrome className="size-3" />
+                  </span>
+                </a>
+                <a href="#STATUS_ROW" className={`${MESSAGE_ROW.sharedProgress} reply-progress`}>
+                  <span className={MESSAGE_ROW.stub}>
+                    <span className="inline-flex text-working"><Icon name="working" monochrome className="size-3.5" /></span>
+                    <span className="font-mono text-[11px] font-semibold">T-42</span>
+                  </span>
+                  <span className="min-w-0 truncate">“The whole message fits.”</span>
+                  <span className="font-mono text-[11px]">2m ago</span>
+                </a>
+              </div></div>
             </div>
-            <a href="#STATUS_ROW" className={MESSAGE_ROW.progress}>
-              <span className="inline-flex text-working"><Icon name="working" monochrome className="size-3.5" /></span>
-              <span className="font-mono text-[11px] font-semibold tabular-nums">T-42</span>
-              <span className="min-w-0 truncate font-semibold">bob</span>
-              <span className="min-w-0 truncate">checking the narrowest size</span>
-              <span className="text-[11px] tabular-nums">12m</span>
-            </a>
           </div>
         </div>
       </div>
+      <div className={open ? MESSAGE_ROW.row : MESSAGE_ROW.line}>
+        {open && <span className={MESSAGE_ROW.mark} />}
+        <button type="button" className={MESSAGE_ROW.fold} aria-expanded={open} onClick={() => setOpen(!open)}>
+          <Icon name={open ? "chevronDown" : "next"} className="size-3" /> Pier server · 2 releases
+        </button>
+      </div>
+      {open && (
+        <div className={MESSAGE_ROW.row}>
+          <span className={MESSAGE_ROW.mark} />
+          <div className={`${MESSAGE_ROW.words} message-branches`}>
+            <BuildSample label="09:45 · 7df103a · 1 PR" />
+            <BuildSample label="10:20 · 503ab9c · 1 PR" />
+          </div>
+        </div>
+      )}
       <div className={`${MESSAGE_ROW.row} py-1`}>
         <span className={MESSAGE_ROW.mark}><Icon name="check" className="size-4" /></span>
         <div className={`${MESSAGE_ROW.words} flex items-baseline gap-2`}>
@@ -188,7 +237,7 @@ function MenuItemSample() {
           <Menu.Popup className={`${SURFACE} ${POP} min-w-44 p-1`}>
             {ZONES.map((choice) => (
               <Menu.Item key={choice} onClick={() => setZone(choice)} className={MENU_ITEM}>
-                <span className="w-3.5 shrink-0 text-signal-600 dark:text-signal-400">{choice === zone && <Icon name="check" className="size-3.5" />}</span>
+                <span className="w-3.5 shrink-0 text-ink-900 dark:text-ink-50">{choice === zone && <Icon name="check" className="size-3.5" />}</span>
                 {choice}
               </Menu.Item>
             ))}
@@ -216,6 +265,34 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
             ))}
           </ul>
         ),
+      },
+      {
+        name: "PANEL",
+        from: "ui/bits.tsx",
+        use: "A card or a form that stands by itself. Add its padding.",
+        code: `<div className={\`\${PANEL} p-3\`}>…</div>`,
+        sample: <div className={`${PANEL} w-full p-3 text-sm`}>Wakes this week: 214</div>,
+      },
+      {
+        name: "INSET",
+        from: "ui/bits.tsx",
+        use: "What is set inside a card or a message: a quote, code or a preview. Add its padding.",
+        code: `<pre className={\`\${INSET} p-2.5\`}>…</pre>`,
+        sample: <pre className={`${INSET} w-full p-2.5 font-mono text-xs`}>pier read T-42 --unread</pre>,
+      },
+      {
+        name: "NOTICE",
+        from: "ui/bits.tsx",
+        use: "A box that says something went wrong or needs care. Add its padding and text size.",
+        code: `<div role="alert" className={\`\${NOTICE} px-3 py-2 text-xs\`}>…</div>`,
+        sample: <div className={`${NOTICE} w-full px-3 py-2 text-xs`}>This Run stopped before it answered.</div>,
+      },
+      {
+        name: "NOTICE_BAR",
+        from: "ui/bits.tsx",
+        use: "The same across the whole width of a page or a pane, such as under its header.",
+        code: `<p role="status" className={\`\${NOTICE_BAR} px-4 py-2 text-xs\`}>…</p>`,
+        sample: <p className={`${NOTICE_BAR} w-full px-4 py-2 text-xs`}>Offline. What you send waits here.</p>,
       },
       {
         name: "EMPTY_LIST",
@@ -284,7 +361,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
                 Release checklist
               </a>
             </Fact>
-            <Fact name={<span className="font-medium text-sky-700 dark:text-sky-400">Sent · 12</span>}>8 messages, 4 Tasks</Fact>
+            <Fact name={<span className="font-medium text-ink-900 dark:text-ink-50">Sent · 12</span>}>8 messages, 4 Tasks</Fact>
           </Facts>
         ),
       },
@@ -319,6 +396,13 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
             <ActionBadge indicator={{ kind: "count", count: 9, capped: true }} compact label="Decisions" />
           </>
         ),
+      },
+      {
+        name: "YouDot",
+        from: "ui/bits.tsx",
+        use: "One thing that waits on the reader, where its row has no red count or other red mark. Leave out the label where the words beside it say who is asked.",
+        code: `<YouDot label="Waits on you" />`,
+        sample: <YouDot label="Waits on you" />,
       },
       {
         name: "Working",
@@ -362,7 +446,7 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       {
         name: "MESSAGE_ROW",
         from: "ui/bits.tsx",
-        use: "Keep the name and time above the text. A new portrait starts a paragraph. Use `branches` to connect a framed reply and progress links to their source in an `@container/messages`.",
+        use: "Keep the name and time above the text. A new portrait starts a paragraph. Use `branches` to connect a reply’s bubble and progress links, each with its `stub`, to their source in an `@container/messages`. A release is a `line` across the list, whose `fold` button opens the group. Each `branchFold` opens its `detail` links.",
         code: '<li className={MESSAGE_ROW.row}><span className={MESSAGE_ROW.mark}><Avatar handle="bob" agent size="message" /></span><div className={MESSAGE_ROW.words}><div className={MESSAGE_ROW.byline}><span className={MESSAGE_ROW.name}>bob</span><RowTime at={at} /></div>…</div></li>',
         sample: <MessageRowsSample />,
       },
@@ -401,9 +485,9 @@ export const STATUS_SECTIONS: readonly KitSection[] = [
       {
         name: "CHIP_BUTTON",
         from: "ui/bits.tsx",
-        use: "Opens what a row of chips leaves out. Say how many, and Show less once open.",
-        code: `<button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)} className={CHIP_BUTTON}>{showAll ? "Show less" : "+2"}</button>`,
-        sample: <MoreChipsSample />,
+        use: "Opens what a row of chips leaves out: say how many, and Show less once open. Or filters a list, with aria-pressed.",
+        code: `<button type="button" aria-expanded={showAll} onClick={() => setShowAll(!showAll)} className={CHIP_BUTTON}>{showAll ? "Show less" : "+2"}</button>\n<button type="button" aria-pressed={on} onClick={() => setOn(!on)} className={CHIP_BUTTON}>4 working</button>`,
+        sample: <><MoreChipsSample /><FilterChipSample /></>,
       },
       {
         name: "TONE",

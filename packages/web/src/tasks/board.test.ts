@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   TASK_STATUSES,
   TASK_TRANSITIONS,
+  type ConversationBackgroundDto,
   type InboxEntry,
   type QueuedWakeDto,
   type RunDto,
@@ -791,6 +792,43 @@ describe("work grouped by the next step", () => {
     });
     expect(hasBoardCard(visibleBoardColumns(columns, "all"), "T-30")).toBe(false);
     expect(refsOf([...visibleBoardColumns(columns, "all", true)]).backlog).toHaveLength(24);
+  });
+});
+
+describe("a Task whose agent comes back when its command ends (T-1719)", () => {
+  const now = Date.parse("2026-12-12T12:00:00Z");
+  const human = { closed: [], inbox: [], agents: new Set(["sam"]), viewerKind: "human" as const, me: "tao", queued: [], runs: [], wakes: [], now };
+  const quiet = { quiet_since: "2026-12-12T11:00:00Z", queued_wake: null };
+  const check: ConversationBackgroundDto = {
+    id: "check.1", name: "check", agent_handle: "sam", runner_name: "mini", conversation_id: "room-500", started_at: "2026-12-12T10:59:00Z", end: null, online: true, awaited: true,
+  };
+  const placed = (background: readonly ConversationBackgroundDto[] | undefined, changes: Partial<Parameters<typeof arrangeBoard>[0]> = {}) => {
+    const held = arrangeBoard({ ...human, open: [agentTask(500, quiet)], background, ...changes }).filter(holdsTasks);
+    return held.map(({ id, cards, backLater }) => [id, cards[0]?.ball.on ?? `back later ${backLater?.length}`]);
+  };
+
+  it("is in Waiting while the command runs, however long, and by the usual rules once it ended", () => {
+    expect(placed([check])).toEqual([["waiting", "command"]]);
+    const end = { outcome: "exited", exit_code: 0, signal: null, ended_at: "2026-12-12T11:59:00Z" } as const;
+    expect(placed([{ ...check, end, awaited: false }])).toEqual([["nobody", "nobody"]]);
+  });
+
+  it("is on nobody beside a process that wakes nobody, one of another Task, or a server that does not say", () => {
+    const { awaited: _, ...unsaid } = check;
+    for (const background of [[{ ...check, awaited: false }], [{ ...check, conversation_id: "room-501" }], [unsaid], [], undefined]) {
+      expect(placed(background)).toEqual([["nobody", "nobody"]]);
+    }
+  });
+
+  it("does not fold under Back later for a daily return, waits in Waiting from the Backlog too, and gives way to a Run", () => {
+    expect(placed([check], { wakes: [{ ...later(500, "2026-12-13T01:00:00Z"), every: "day@01:00" }] })).toEqual([["waiting", "command"]]);
+    expect(placed([check], { open: [task(500, "backlog", { assignee: "sam", ...quiet })] })).toEqual([["waiting", "command"]]);
+    expect(placed([check], { runs: [runIn("room-500", "running")] })).toEqual([["running", "working"]]);
+  });
+
+  it("puts the one that has run longest first", () => {
+    const newer = { ...check, id: "docs.1", name: "docs", started_at: "2026-12-12T11:30:00Z" };
+    expect(cardFor(agentTask(500, quiet), [], [], [], "tao", { background: [newer, check] }).awaitedCommands.map(({ name }) => name)).toEqual(["check", "docs"]);
   });
 });
 

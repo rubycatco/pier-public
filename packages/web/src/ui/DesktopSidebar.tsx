@@ -99,9 +99,9 @@ export function DesktopSidebar({ navRef, children }: {
       >
         <span
           aria-hidden="true"
-          className={`pointer-events-none absolute inset-y-0 right-px flex w-0.5 items-center justify-center bg-signal-500 text-signal-700 transition-opacity group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100 dark:text-signal-300 ${preview === undefined ? "opacity-0" : "opacity-100"}`}
+          className={`pointer-events-none absolute inset-y-0 right-px flex w-0.5 items-center justify-center bg-ink-900 text-ink-900 transition-opacity group-hover/resize:opacity-100 group-focus-visible/resize:opacity-100 dark:bg-ink-100 dark:text-ink-50 ${preview === undefined ? "opacity-0" : "opacity-100"}`}
         >
-          <Icon name="resize" className="h-5.5 w-6 rounded-md border border-signal-500 bg-white p-0.5 dark:bg-ink-900" />
+          <Icon name="resize" className="h-5.5 w-6 border border-line bg-paper p-0.5" />
         </span>
       </div>
     </nav>

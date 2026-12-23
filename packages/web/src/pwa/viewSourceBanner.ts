@@ -53,28 +53,35 @@ export function injectViewSourceBanner(html: string, commit: string | undefined)
   return `${banner}\n${html}`;
 }
 
-/** Names the `<meta>` that carries the commit this page was built from (T-579). */
-export const BUILD_COMMIT_META = "pier-build-commit";
-const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i;
+/** Names the `<meta>` that says which build of Pier this page is of (T-579). */
+export const BUILD_META = "pier-build";
+export const COMMIT_PATTERN = /^[0-9a-f]{7,40}$/i;
+/** A published version. The source of one names it and no commit, which it could not know (T-1733). */
+export const VERSION_PATTERN = /^v\d+\.\d+\.\d+$/;
+
+const buildOf = (raw: string | null | undefined): string | undefined => {
+  const build = raw?.trim().toLowerCase();
+  return build !== undefined && (COMMIT_PATTERN.test(build) || VERSION_PATTERN.test(build)) ? build : undefined;
+};
 
 /**
- * Adds `<meta name="pier-build-commit">` with the build's commit, so a page served from the service worker's
- * cache can tell it is older than the running server. Labels that are not a commit (local stamps) add nothing.
+ * Adds `<meta name="pier-build">` with the build's commit, or its version when its manifest has no commit, so a page
+ * served from the service worker's cache can tell it is older than the running server. Other labels, such as local
+ * stamps, add nothing.
  */
-export function injectBuildCommitMeta(html: string, commit: string | undefined): string {
-  const trimmed = commit?.trim().toLowerCase();
-  if (trimmed === undefined || !COMMIT_PATTERN.test(trimmed) || html.includes(`name="${BUILD_COMMIT_META}"`)) return html;
-  const meta = `<meta name="${BUILD_COMMIT_META}" content="${trimmed}" />`;
+export function injectBuildMeta(html: string, commitOrVersion: string | undefined): string {
+  const build = buildOf(commitOrVersion);
+  if (build === undefined || html.includes(`name="${BUILD_META}"`)) return html;
+  const meta = `<meta name="${BUILD_META}" content="${build}" />`;
   return html.includes("</head>") ? html.replace("</head>", `  ${meta}\n  </head>`) : html;
 }
 
-/** The part of `Document` the page's build commit is read from; the build config type-checks without the DOM. */
+/** The part of `Document` the page's build is read from; the build config type-checks without the DOM. */
 interface MetaSource {
   querySelector(selectors: string): { getAttribute(name: string): string | null } | null;
 }
 
-/** The commit this page was built from, or undefined for a page built without one. */
-export function readPageBuildCommit(doc: MetaSource | undefined): string | undefined {
-  const content = doc?.querySelector(`meta[name="${BUILD_COMMIT_META}"]`)?.getAttribute("content")?.trim().toLowerCase();
-  return content !== undefined && COMMIT_PATTERN.test(content) ? content : undefined;
+/** The commit or version this page was built from, or undefined for a page built without a release manifest. */
+export function readPageBuild(doc: MetaSource | undefined): string | undefined {
+  return buildOf(doc?.querySelector(`meta[name="${BUILD_META}"]`)?.getAttribute("content"));
 }

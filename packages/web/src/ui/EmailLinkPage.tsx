@@ -3,10 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { resetPassword, verifyEmail } from "../api/email.ts";
 import type { EmailLink } from "../emailLink.ts";
 import { AuthCard } from "./AuthCard.tsx";
-import { ALERT, FIELD, FIELD_HELP, FIELD_LABEL, PRIMARY_BUTTON } from "./bits.tsx";
+import { ALERT, FIELD_HELP, FIELD_LABEL, SHEET_BUTTON, SHEET_FIELD } from "./bits.tsx";
 import { messageOf } from "./session.ts";
 
-const INPUT = `${FIELD} mt-1.5 w-full py-2`;
+const INPUT = `${SHEET_FIELD} mt-1.5 w-full`;
 const MIN_PASSWORD_LENGTH = 8;
 
 /** Leaves the link's page for the app, without the token in the address or the history. */
@@ -33,7 +33,7 @@ function ResetPassword({ token }: { readonly token: string }) {
         <p className={`${FIELD_HELP} mt-4`}>
           Sign in with your new password. Every browser you were signed in on is signed out. With two-factor sign-in, signing in still takes your code.
         </p>
-        <button type="submit" autoFocus className={`${PRIMARY_BUTTON} mt-5 w-full py-2 text-sm`}>Go to sign in</button>
+        <button type="submit" autoFocus className={`${SHEET_BUTTON} mt-5 w-full`}>Go to sign in</button>
       </AuthCard>
     );
   }
@@ -63,7 +63,7 @@ function ResetPassword({ token }: { readonly token: string }) {
             : "Setting it signs you out of every browser."}
       </p>
       {problem !== undefined && <p role="alert" className={`${ALERT} mt-3`}>{problem}</p>}
-      <button type="submit" disabled={!ready || busy} className={`${PRIMARY_BUTTON} mt-5 w-full py-2 text-sm`}>
+      <button type="submit" disabled={!ready || busy} className={`${SHEET_BUTTON} mt-5 w-full`}>
         {busy ? "Setting…" : "Set password"}
       </button>
     </AuthCard>
@@ -93,7 +93,7 @@ function VerifyEmail({ token }: { readonly token: string }) {
           ) : (
             <p role="alert" className={`${ALERT} mt-4`}>{outcome.problem}</p>
           )}
-          <button type="submit" autoFocus className={`${PRIMARY_BUTTON} mt-5 w-full py-2 text-sm`}>Continue to Pier</button>
+          <button type="submit" autoFocus className={`${SHEET_BUTTON} mt-5 w-full`}>Continue to Pier</button>
         </>
       )}
     </AuthCard>

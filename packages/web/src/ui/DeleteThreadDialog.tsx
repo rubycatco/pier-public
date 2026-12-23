@@ -55,7 +55,7 @@ export function DeleteThreadDialog({
       finalFocus={opener}
       onClose={() => { if (!busy) onClose(); }}
       footer={
-        <div className="flex shrink-0 justify-end gap-2 border-t border-ink-200 px-4 py-3 dark:border-ink-700">
+        <div className="flex shrink-0 justify-end gap-2 border-t border-hairline px-4 py-3">
           <button type="button" ref={cancel} className={QUIET_BUTTON} disabled={busy} onClick={onClose}>Cancel</button>
           <button type="button" className={DANGER_BUTTON} disabled={busy} onClick={() => void remove()}>
             {busy ? "Deleting…" : "Delete thread"}

@@ -16,7 +16,7 @@ import {
 import { hashForConversation, hashForTarget, COMPUTERS_HASH, RUNS_HASH } from "../routes.ts";
 import { askEntry } from "../runs/sideQuestion.ts";
 import { buildAgentWorkSnapshot, type AgentWorkSnapshot, type SlotRunEntry } from "../runs/slots.ts";
-import { AgentConfiguration, SECTION_HEADING, useCanEditAgent } from "./AgentConfiguration.tsx";
+import { AgentConfiguration, useCanEditAgent } from "./AgentConfiguration.tsx";
 import { AgentMcp } from "./AgentMcp.tsx";
 import { AgentMemory } from "./AgentMemory.tsx";
 import { AgentAvatarButton } from "./AgentSettingsForm.tsx";
@@ -36,6 +36,10 @@ import {
   RuntimeIcon,
   TONE,
   Working,
+  tabClass,
+  NOTICE,
+  PANEL,
+  SECTION_TITLE,
 } from "./bits.tsx";
 import { BusyWaitNote } from "./BusyWaitNote.tsx";
 import { AGENT_DETAILS_ID } from "./LazySlot.tsx";
@@ -209,7 +213,7 @@ function DetailsBody({
       <div
         role="tablist"
         aria-label="Agent details sections"
-        className="flex shrink-0 items-center gap-0.5 overflow-x-auto border-b border-ink-200 bg-white px-3 dark:border-ink-800 dark:bg-ink-950/60"
+        className="flex shrink-0 items-center gap-5 overflow-x-auto border-b border-hairline bg-paper px-4 text-xs"
       >
         {AGENT_DETAIL_TABS.map((item) => {
           const selected = item === tab;
@@ -230,18 +234,14 @@ function DetailsBody({
               tabIndex={selected ? 0 : -1}
               onClick={() => switchTab(item)}
               onKeyDown={onTabKeyDown}
-              className={`relative inline-flex h-8 shrink-0 items-center gap-1.5 px-2.5 text-xs font-medium transition-colors outline-none focus-visible:ring-2 focus-visible:ring-signal-500/50 focus-visible:ring-inset ${
-                selected
-                  ? "font-semibold text-ink-950 after:absolute after:inset-x-1.5 after:bottom-0 after:h-0.5 after:rounded-full after:bg-signal-500 dark:text-white"
-                  : "text-ink-500 hover:text-ink-800 dark:text-ink-400 dark:hover:text-ink-200"
-              }`}
+              className={tabClass(selected)}
             >
               <span>{AGENT_DETAIL_TAB_LABEL[item]}</span>
               {(showRunsPulse || showFilterDot) && (
                 <span
                   aria-hidden="true"
                   title={showRunsPulse ? "Has active Runs" : "Filtered to a selected group"}
-                  className={`size-1.5 rounded-full ${showRunsPulse ? "bg-working" : "bg-signal-500"}`}
+                  className={`size-1.5 rounded-full ${showRunsPulse ? "bg-working" : "bg-ink-900 dark:bg-ink-50"}`}
                 />
               )}
             </button>
@@ -252,7 +252,7 @@ function DetailsBody({
       <div id={AGENT_DETAILS_ID} ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         <div role="tabpanel" id={`agent-panel-${tab}`} aria-labelledby={`agent-tab-${tab}`}>
           {tab === "overview" ? (
-            <div className="divide-y divide-ink-200 dark:divide-ink-800">
+            <div className="divide-y divide-hairline">
               {/* 1. Identity & Status Alerts */}
               <section className="px-4 py-4">
                 <div className="flex items-start gap-3">
@@ -284,7 +284,7 @@ function DetailsBody({
                 {health.setupNotice !== null && (
                   <p
                     role="status"
-                    className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/40 dark:text-amber-100 dark:ring-amber-400/20"
+                    className={`${NOTICE} mt-3 px-3 py-2 text-sm break-words`}
                   >
                     {health.setupNotice}
                     {canEdit && (
@@ -302,7 +302,7 @@ function DetailsBody({
                 {health.runnerNotice !== null && (
                   <p
                     role="status"
-                    className="mt-3 rounded-lg bg-amber-50/75 px-3 py-2 text-sm break-words text-amber-950 ring-1 ring-amber-600/20 ring-inset dark:bg-amber-950/35 dark:text-amber-100 dark:ring-amber-400/20"
+                    className={`${NOTICE} mt-3 px-3 py-2 text-sm break-words`}
                   >
                     {health.runnerNotice}
                     {health.runnerNotice.endsWith(".") ? " " : " · "}
@@ -381,7 +381,7 @@ function AgentCurrentWork({
   return (
     <section aria-label="Current work" className="px-4 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className={SECTION_HEADING}>Now</h2>
+        <h2 className={SECTION_TITLE}>Now</h2>
         {snapshot !== undefined && (
           <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">{snapshot.headline}</span>
         )}
@@ -465,7 +465,7 @@ function AgentCurrentWork({
           {snapshot.queued.map((entry) => (
             <li
               key={`queued-${entry.wake.conversation?.id ?? entry.wake.since}`}
-              className="rounded-xl border border-amber-300/50 bg-amber-50/25 px-3 py-3 dark:border-amber-500/30 dark:bg-amber-950/15"
+              className={`${NOTICE} px-3 py-3`}
             >
               <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm break-words">
                 <span className={`${CHIP} ${TONE.amber}`}>{entry.label}</span>
@@ -515,7 +515,7 @@ function LiveWorkRunCard({
   const ask = askEntry(entry.run.side_question);
 
   return (
-    <li className="rounded-xl border border-ink-200 bg-white px-3 py-3 dark:border-ink-800 dark:bg-ink-950/60">
+    <li className={`${PANEL} px-3 py-3`}>
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-sm break-words">
         {entry.status === "running" && <Working label={`@${handle} is working`} />}
         <span className={`${CHIP} ${TONE.sea}`}>
@@ -617,7 +617,7 @@ function LiveIdleRunCard({
   const ask = askEntry(entry.run.side_question);
 
   return (
-    <li className="rounded-lg border border-ink-200/80 bg-ink-50/50 px-3 py-2 dark:border-ink-800 dark:bg-ink-900/40">
+    <li className={`${PANEL} px-3 py-2`}>
       <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm break-words">
         <span className={`${CHIP} ${TONE.neutral}`}>idle</span>
         <span className={`${CHIP} ${TONE.neutral}`}>{entry.forTask ? "Task" : "Conversation"}</span>
@@ -688,13 +688,13 @@ function AgentActivityGlance({
   return (
     <section aria-label="Recent activity" className="px-4 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className={SECTION_HEADING}>Last 7 days</h2>
+        <h2 className={SECTION_TITLE}>Last 7 days</h2>
         <span className="text-xs text-ink-500 tabular-nums dark:text-ink-400">
           {exactCount(allTime.runs)} {allTime.runs === 1 ? "Run" : "Runs"} all time
         </span>
       </div>
 
-      <div className="mt-2.5 rounded-xl border border-ink-200 bg-white px-3 py-3 text-xs tabular-nums dark:border-ink-800 dark:bg-ink-950/60">
+      <div className={`${PANEL} mt-2.5 px-3 py-3 text-xs tabular-nums`}>
         {allTime.runs === 0 ? (
           <p className="text-sm text-ink-500 dark:text-ink-400">This agent has not run yet.</p>
         ) : (

@@ -22,7 +22,7 @@ import {
   type SourceKind,
   type TimelineLayout,
 } from "../usage/runTimeline.ts";
-import { Icon, RuntimeIcon, SEGMENT_GROUP, segmentClass } from "./bits.tsx";
+import { Icon, RuntimeIcon, SEGMENT_GROUP, segmentClass, PANEL } from "./bits.tsx";
 import { useDisplayTimeZone } from "./session.ts";
 
 const AXIS_H = 40;
@@ -152,7 +152,7 @@ function Canvas({
               d={link(source.x, yOf(source.lane), delivery.x, yOf(delivery.lane))}
               fill="none"
               strokeWidth={on ? 2 : 1}
-              className={on ? "stroke-sky-600 dark:stroke-sky-400" : selected === null ? "stroke-ink-400/45 dark:stroke-ink-500/50" : "stroke-ink-300/30 dark:stroke-ink-600/30"}
+              className={on ? "stroke-ink-950 dark:stroke-ink-50" : selected === null ? "stroke-ink-400/45 dark:stroke-ink-500/50" : "stroke-ink-300/30 dark:stroke-ink-600/30"}
             />
           );
         }),
@@ -167,9 +167,9 @@ function Canvas({
             <title>{`${placed.run.agent_handle}: a run from ${formatTime(placed.run.started_at, nowDate, timeZone)}${placed.live ? ", still alive" : ""}. Show its details.`}</title>
             {/* A wider target than the bar. */}
             <rect x={placed.x0} y={y - LANE_H / 2 + 4} width={Math.max(placed.x1 - placed.x0, 8)} height={LANE_H - 8} className="fill-transparent" />
-            {on && <rect x={placed.x0 - 3} y={y - TURN_H / 2 - 4} width={Math.max(placed.x1 - placed.x0, 2) + 6} height={TURN_H + 8} rx={5} className="fill-sky-100 dark:fill-sky-900/50" />}
-            <rect x={placed.x0} y={y - BAR_H / 2} width={Math.max(placed.x1 - placed.x0, 2)} height={BAR_H} rx={2} className={on ? "fill-sky-300 dark:fill-sky-700" : "fill-ink-300 dark:fill-ink-600"} />
-            {placed.live && <rect x={placed.x1 - 1} y={y - BAR_H / 2 - 2} width={2} height={BAR_H + 4} className="fill-sky-600 dark:fill-sky-400" />}
+            {on && <rect x={placed.x0 - 3} y={y - TURN_H / 2 - 4} width={Math.max(placed.x1 - placed.x0, 2) + 6} height={TURN_H + 8} className="fill-ink-200 dark:fill-ink-700" />}
+            <rect x={placed.x0} y={y - BAR_H / 2} width={Math.max(placed.x1 - placed.x0, 2)} height={BAR_H} rx={2} className={on ? "fill-ink-400 dark:fill-ink-500" : "fill-ink-300 dark:fill-ink-600"} />
+            {placed.live && <rect x={placed.x1 - 1} y={y - BAR_H / 2 - 2} width={2} height={BAR_H + 4} className="fill-ink-950 dark:fill-white" />}
             <rect x={placed.x0 - 1} y={y - TURN_H / 2 - 3} width={2.5} height={TURN_H + 6} rx={1} className={fresh ? "fill-amber-500" : "fill-ink-500 dark:fill-ink-400"}>
               <title>{fresh ? "A new session began here: the whole context was loaded." : "Resumed the earlier session here."}</title>
             </rect>
@@ -190,12 +190,12 @@ function Canvas({
           strokeDasharray={placed.stub ? "2 2" : undefined}
           className={`cursor-pointer ${
             placed.stub
-              ? "fill-transparent stroke-sky-600 dark:stroke-sky-400"
+              ? "fill-transparent stroke-ink-700 dark:stroke-ink-300"
               : placed.failed
                 ? "fill-amber-600 dark:fill-amber-400"
                 : placed.runId === selected
-                  ? "fill-sky-700 dark:fill-sky-300"
-                  : "fill-sky-600 dark:fill-sky-500"
+                  ? "fill-ink-950 dark:fill-white"
+                  : "fill-ink-700 dark:fill-ink-300"
           }`}
         >
           <title>
@@ -250,7 +250,7 @@ function Legend() {
       ))}
       <li className={swatch}>
         <svg width={18} height={12} aria-hidden="true">
-          <rect x={1} y={2} width={16} height={8} rx={2} className="fill-sky-600 dark:fill-sky-500" />
+          <rect x={1} y={2} width={16} height={8} rx={2} className="fill-ink-700 dark:fill-ink-300" />
         </svg>
         Turn at work
       </li>
@@ -337,9 +337,9 @@ export function ConversationTimeline({
           </button>
         </div>
       </div>
-      <div ref={measure} className="mt-2 overflow-x-auto overscroll-x-contain rounded-lg border border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-950">
+      <div ref={measure} className={`${PANEL} mt-2 overflow-x-auto overscroll-x-contain`}>
         <div className="flex w-max min-w-full">
-          <ul className="sticky left-0 z-10 shrink-0 border-r border-ink-200 bg-white/95 backdrop-blur-sm dark:border-ink-800 dark:bg-ink-950/95" style={{ width: labelWidth, height }} aria-label="Lanes">
+          <ul className="sticky left-0 z-10 shrink-0 border-r border-hairline bg-white/95 backdrop-blur-sm dark:bg-ink-950/95" style={{ width: labelWidth, height }} aria-label="Lanes">
             <li style={{ height: AXIS_H }} />
             {layout.lanes.map((lane) => (
               <li key={lane.key} style={{ height: LANE_H }} className="flex items-center gap-1.5 px-2.5 text-xs font-medium" title={lane.kind === "server" ? "What Pier wrote on its own, such as a pull request's result" : lane.label}>

@@ -11,7 +11,7 @@ const LazyCommandPalette = createLazyComponent(async () => (await import("./Comm
 const LazyNewTaskDialog = createLazyComponent(async () => (await import("./NewTaskDialog.tsx")).NewTaskDialog);
 
 /** Where a lazily loaded dialog's "Loading…" or "Try again" shows: top centre, over the page, gone while empty. */
-const SLOT_FRAME = "fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-white shadow-sm empty:hidden dark:bg-ink-900";
+const SLOT_FRAME = "fixed top-3 left-1/2 z-50 -translate-x-1/2 rounded-lg bg-paper shadow-sm empty:hidden dark:bg-ink-900";
 
 export interface CommandSurfaces {
   readonly paletteOpen: boolean;

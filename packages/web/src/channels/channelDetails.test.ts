@@ -47,7 +47,7 @@ function makeRun(partial: Partial<RunDto> & Pick<RunDto, "id" | "agent_handle" |
 }
 
 const live = (runs: readonly RunDto[]) => ({
-  me: "marlow", viewerKind: "human" as const, agents: new Set(["max", "tibo"]), runs, queued: [], wakes: [], tasksFresh: true, now: NOW_MS, zone: "UTC",
+  me: "marlow", viewerKind: "human" as const, agents: new Set(["max", "tibo"]), runs, queued: [], wakes: [], background: [], tasksFresh: true, now: NOW_MS, zone: "UTC",
 });
 
 function makeTask(partial: Partial<TaskDto> & Pick<TaskDto, "id" | "ref" | "title" | "status">): TaskDto {

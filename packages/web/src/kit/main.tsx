@@ -7,9 +7,6 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
-import "@fontsource/dm-mono/400.css";
-import "@fontsource/dm-mono/500.css";
-
 import { installAppearance } from "../appearance.ts";
 import "../index.css";
 import "../pixel/theme.css";

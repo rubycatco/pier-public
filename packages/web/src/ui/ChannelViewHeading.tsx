@@ -1,5 +1,5 @@
 import type { ChannelView } from "../routes.ts";
-import { Icon, QUIET_BUTTON } from "./bits.tsx";
+import { Icon, PAGE_TITLE, QUIET_BUTTON } from "./bits.tsx";
 import { ChannelViewPhoneRow, ChannelViewSwitch } from "./ChannelViewSwitch.tsx";
 
 /* Only the lazily loaded Board and Docs use these, so they stay out of the channel page's first load. */
@@ -23,7 +23,7 @@ function AllChannelsLink({ href }: { readonly href: string }) {
 export function ChannelViewHeading({ channel, current, allHref }: { readonly channel: `#${string}`; readonly current: ChannelPage; readonly allHref: string }) {
   return (
     <>
-      <h1 className="page-title flex min-w-0 items-center gap-1 font-sans text-[17px] leading-tight font-semibold tracking-[-0.01em] max-[360px]:text-[15px] sm:text-lg">
+      <h1 className={`${PAGE_TITLE} flex min-w-0 items-center gap-1`}>
         <Icon name="hash" className="size-4 shrink-0 text-ink-600 sm:size-5 dark:text-ink-300" />
         <span className="min-w-0 truncate">{channel.slice(1)}</span>
       </h1>

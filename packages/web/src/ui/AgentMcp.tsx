@@ -5,12 +5,11 @@ import type { AgentMcpServerDto } from "@pier/shared/protocol";
 import { exactCount } from "../agents/agentDetails.ts";
 import { agentMcpView, serverCounts } from "../agents/agentMcp.ts";
 import { hashForConversation } from "../routes.ts";
-import { ALERT, formatTime, LINK } from "./bits.tsx";
+import { ALERT, formatTime, LINK, PANEL, SECTION_TITLE } from "./bits.tsx";
 import { messageOf, useAgentMcp, useSession } from "./session.ts";
 
-const SECTION_HEADING = "text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400";
 const NOTE = "text-xs leading-relaxed text-ink-500 dark:text-ink-400";
-const CARD = "mt-2.5 rounded-xl border border-ink-200 bg-white text-sm dark:border-ink-800 dark:bg-ink-950/60";
+const CARD = `${PANEL} mt-2.5 text-sm`;
 
 /**
  * The `MCP tools` section of Agent Details (T-603): the MCP servers the agent's Runs of the last 30 days called tools
@@ -29,7 +28,7 @@ export function AgentMcp({ handle }: { readonly handle: string }) {
   return (
     <section aria-label="MCP tools" className="px-4 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className={SECTION_HEADING}>MCP tools</h2>
+        <h2 className={SECTION_TITLE}>MCP tools</h2>
         {data !== undefined && <span className="text-xs text-ink-500 dark:text-ink-400">Last {data.days} days</span>}
       </div>
 
@@ -51,7 +50,7 @@ export function AgentMcp({ handle }: { readonly handle: string }) {
           {data.servers.length === 0 ? (
             <p className={`${CARD} px-3 py-3 text-ink-500 dark:text-ink-400`}>No MCP calls found in the Runs that could be read.</p>
           ) : (
-            <ul className={`${CARD} divide-y divide-ink-100 overflow-hidden dark:divide-ink-800/80`}>
+            <ul className={`${CARD} divide-y divide-hairline overflow-hidden`}>
               {data.servers.map((server) => (
                 <ServerRow key={server.server} server={server} />
               ))}
@@ -107,7 +106,7 @@ function ServerRow({ server }: { readonly server: AgentMcpServerDto }) {
         )}
       </p>
       {open && (
-        <ul className="mt-1.5 space-y-1 border-t border-ink-100 pt-1.5 dark:border-ink-800/80">
+        <ul className="mt-1.5 space-y-1 border-t border-hairline pt-1.5">
           {server.tools.map((tool) => (
             <li key={tool.tool} className="flex flex-wrap items-baseline justify-between gap-x-3 text-xs">
               <span className="font-mono break-all text-ink-800 dark:text-ink-200">{tool.tool}</span>

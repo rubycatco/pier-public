@@ -93,9 +93,10 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                  one go in one card (--question)
       --reason <text>              its first line is what the one answering reads first: the one thing you ask,
                                    who then acts, and how to answer, such as
-                                   "Please merge PR #81 (<link>); Answer 'merged' once it is in" or
-                                   "Shall I merge PR #81 (<link>)? Answer 'merge it' and I will", and with
-                                   --on approval "May I delete the old backups (<link>)? Approve and I delete them".
+                                   "Which layout for the list (T-9:5)? Pick one and I build it", and with
+                                   --on approval "May I merge PR #81 (<link>)? Approve and I merge it".
+                                   A question that offers "merged" as an answer is refused: ask for that approval,
+                                   and Pier wakes you too if they merge it themselves.
                                    Send the background to the Task first, as a message of its own, and cite it
                                    by the number its receipt gives (Sent as T-n:5.). Without a receipt do not
                                    guess one: a claim and other events take numbers too.
@@ -107,7 +108,7 @@ export const TASK_HELP = `Usage: pier task <command> [options]
                                    what you then get; writing another stays open. Such as
                                    --option "A first" --option "B first" --option "Both at once".
                                    A person picking among answers gets them as buttons: a reason that lists
-                                   them ("回 A、B 或 C", "Reply 'merged' or 'merge it'") with no --option or
+                                   them ("回 A、B 或 C", "Reply 'now' or 'later'") with no --option or
                                    --question is refused
       --detail <text>              After --question, show Markdown to review before choosing, such as a draft,
                                    screenshot, diagram or table. After --option, explain the choice in one line.

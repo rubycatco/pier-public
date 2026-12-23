@@ -1,5 +1,16 @@
 # Used by compose.https.yaml, which sets PIER_DOMAIN from the checkout's .env.
 {$PIER_DOMAIN} {
+	# Compress API JSON only. Leave downloads and streamed responses alone.
+	@api {
+		path /api/*
+		not path /api/attachments/*
+	}
+	encode @api zstd gzip {
+		match {
+			header Content-Type application/json*
+		}
+	}
+
 	# The whole site: the web page, the API, the WebSockets of the page and the daemons, and git's
 	# requests for the agents' memory. Caddy keeps the Host header and sets X-Forwarded-Proto.
 	reverse_proxy pier:3000

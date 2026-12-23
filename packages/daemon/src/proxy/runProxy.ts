@@ -131,6 +131,7 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     path: string,
     body: Buffer,
     headers: Record<string, string>,
+    left?: AbortSignal,
   ): Promise<ProxyAnswer & { readonly answer?: unknown }> => {
     let upstream: Response;
     try {
@@ -138,6 +139,7 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
         method,
         headers: { authorization: `Bearer ${options.runnerToken}`, [RUN_ID_HEADER]: run.id, ...headers },
         body: body.length === 0 ? null : body,
+        ...(left === undefined ? {} : { signal: left }),
       });
     } catch {
       return json(502, errorBody("SERVER_UNREACHABLE", `The Pier server at ${options.serverUrl} cannot be reached.`));
@@ -169,7 +171,8 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     return run.fenced ? json(409, FENCED) : run;
   };
 
-  const handle = async (request: IncomingMessage): Promise<ProxyAnswer> => {
+  /** `left` aborts when the Run's command goes away before it has its answer. */
+  const handle = async (request: IncomingMessage, left: AbortSignal): Promise<ProxyAnswer> => {
     const run = runOf(request);
     if ("status" in run) return run;
 
@@ -207,6 +210,9 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
     const cursor = request.method === "POST" && target !== undefined ? run.seen.cursorFor(target) : undefined;
     const parentSeenFrom = request.method === "POST" && encodedTarget !== undefined && target !== undefined ? run.seen.parentSeenFrom(target) : undefined;
 
+    // A read nobody waits for any more ends at the server too, which stops a search (T-1718). Not a write, which may be
+    // done already, nor a read of messages, which moves the Run's cursor.
+    const mayEnd = request.method === "GET" && target === undefined ? left : undefined;
     const { status, body: text, answer } = await forward(run, request.method ?? "GET", url.pathname + url.search, body, {
       ...(request.headers["content-type"] === undefined ? {} : { "content-type": request.headers["content-type"] }),
       // Which version of a Doc `pier doc show` showed, as its page says it too (T-1259).
@@ -220,8 +226,8 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
       ...(parentSeenFrom === undefined ? {} : { [SEEN_PARENT_FROM_SEQ_HEADER]: String(parentSeenFrom) }),
       // Dated by the clock the end of the Run's turn is dated by: the server compares the two.
       ...(request.method === "GET" && encodedTarget !== undefined ? { [READ_AT_HEADER]: new Date().toISOString() } : {}),
-    });
-    if (status >= 400) {
+    }, mayEnd);
+    if (status >= 400 && mayEnd?.aborted !== true) {
       // A refusal the proxy made itself, such as for want of the server, carries no parsed answer.
       const code = ((answer ?? parsedJson(text)) as Partial<ApiErrorResponse> | undefined)?.error?.code;
       options.onRefused?.(run.id, typeof code === "string" ? code : `http_${status}`);
@@ -296,11 +302,15 @@ export async function startRunProxy(options: RunProxyOptions): Promise<RunProxy>
   };
 
   const server = createServer((request, response: ServerResponse) => {
+    const caller = new AbortController();
+    response.once("close", () => {
+      if (!response.writableFinished) caller.abort();
+    });
     // Inside the promise, so a target that is no URL at all is answered as a failure rather than ending the daemon.
     (async () => {
       const path = new URL(request.url ?? "/", "http://proxy.invalid").pathname;
       const attachment = path === ATTACHMENTS_PATH || path.startsWith(`${ATTACHMENTS_PATH}/`);
-      return attachment ? passThrough(request, response) : handle(request);
+      return attachment ? passThrough(request, response) : handle(request, caller.signal);
     })()
       .catch((error: unknown): ProxyAnswer => {
         console.error("Run proxy failed to handle a request:", error);

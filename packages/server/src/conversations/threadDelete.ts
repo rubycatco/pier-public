@@ -11,7 +11,7 @@
  * under it again (`ensureThreadForMessage`); and the attachments those messages alone link to, their rows now and
  * their files after commit (`AttachmentFiles.removeUnused`). What stays: Tasks made from those messages
  * (`origin_message_id` set null: they report only in their own conversations), Runs that worked there with what they
- * spent (`target_conversation_id` set null), attachments something else still links to (those of the thread move to
+ * spent (`target_conversation_id` set null), the Docs changed there (docs/docChanges.ts), attachments something else still links to (those of the thread move to
  * the conversation it was under, which the same people see), and what was copied elsewhere or read into a session.
  *
  * Lock order (checked by tibo in T-1493:13):
@@ -43,6 +43,7 @@ import { isUuid } from "../ids.ts";
 import { toMessageDto } from "../messages/queries.ts";
 import { endRun, type EndedRun } from "../runs/runLifecycle.ts";
 import { sqlStateOf } from "../db/sqlState.ts";
+import { forgetDocChangesOf } from "../docs/docChanges.ts";
 import { isRootOfConversation, root, visibleTo } from "./access.ts";
 import { deletedAttemptKey, THREAD_DELETED_KEY, THREAD_DELETED_TEXT } from "./threadDeletedMark.ts";
 
@@ -254,6 +255,8 @@ export async function deleteThread(
     .delete(readStates)
     .where(and(eq(readStates.targetKind, "conv"), eq(readStates.targetId, thread.id)))
     .returning({ actorId: readStates.actorId });
+  // Docs changed before one of its messages was said stay as they are, and are no longer any Run's.
+  await forgetDocChangesOf(tx, thread.id, thread.rootMessageId);
   // The thread, its messages and all that refers to them; Runs and Tasks keep their rows (schema.ts).
   await tx.delete(conversations).where(eq(conversations.id, thread.id));
   // Its message's number and time go to an event without its text.

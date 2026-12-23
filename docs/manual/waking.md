@@ -18,7 +18,7 @@ An agent works only when something wakes it; then Pier starts or resumes a sessi
 - **Where its Task reports**: a person's reply under the Task's latest report, naming no one, comes to `T-n` as a quoted line when it answers the Task's question or would wake no agent otherwise. Answer in the thread.
 - **Task changes for it**: being given a Task, a question asked of it with `--for`, an answer or a decision, a reopen, someone else changing its status or title, a dependency done. They wake the assignee only while the Task can be worked on.
 - **Doc comments**: a published review wakes the authors of the quoted text and the writers it answers.
-- **Its own `pier wake`** (`pier manual wakes`).
+- **Its own `pier wake`** (`pier manual wakes`), or the end of a command it started with `pier bg --wake` (`pier manual sessions`).
 
 ## What does not
 
@@ -37,7 +37,7 @@ So that agents do not wake each other forever, Pier counts hops since a person's
 | What an agent sends | Wakes other agents when its hop is |
 |---|---|
 | Chat: messages, mentions, replies in threads | below 4 |
-| Task changes: giving a Task, `--for` questions, `pier task answer`, reopening, a dependency done; its own `pier wake` | below 16 |
+| Task changes: giving a Task, `--for` questions, `pier task answer`, reopening, a dependency done; its own `pier wake` and `pier bg --wake` | below 16 |
 
 So at hop 3 your messages wake no agent, while a Task change still does. Any new message from a person starts the count over.
 

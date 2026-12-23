@@ -16,7 +16,7 @@ import {
   shouldPrecompressPath,
   vendorChunkName,
 } from "./src/pwa/webBundle.ts";
-import { injectBuildCommitMeta, injectViewSourceBanner } from "./src/pwa/viewSourceBanner.ts";
+import { injectBuildMeta, injectViewSourceBanner } from "./src/pwa/viewSourceBanner.ts";
 
 const brotliCompressAsync = promisify(brotliCompress);
 const gzipAsync = promisify(gzip);
@@ -148,19 +148,19 @@ function pierServiceWorkerPlugin(stamp: string | undefined): Plugin {
   };
 }
 
-/** The commit of the packaged release this page is built into, from the release manifest the deploy writes. */
-function resolveReleaseCommit(rootDir: string): string | undefined {
+const textOf = (value: unknown): string | undefined => (typeof value === "string" && value.trim() !== "" ? value.trim() : undefined);
+
+/** What the release manifest says of the build this page is part of: the deploy writes one, and each published source has one. */
+function readReleaseBuild(rootDir: string): { readonly commit?: string | undefined; readonly version?: string | undefined } {
   try {
     const manifest = JSON.parse(readFileSync(resolve(rootDir, "../../release/manifest.json"), "utf8")) as {
-      readonly build?: { readonly commit?: unknown };
+      readonly build?: { readonly commit?: unknown; readonly version?: unknown };
     };
-    if (typeof manifest.build?.commit === "string" && manifest.build.commit.trim() !== "") {
-      return manifest.build.commit.trim();
-    }
+    return { commit: textOf(manifest.build?.commit), version: textOf(manifest.build?.version) };
   } catch {
-    // Release manifests exist only in packaged release builds.
+    // A checkout of the development repository has no release manifest.
+    return {};
   }
-  return undefined;
 }
 
 function resolveBuildCommit(rootDir: string): string | undefined {
@@ -168,7 +168,7 @@ function resolveBuildCommit(rootDir: string): string | undefined {
     const value = process.env[key]?.trim();
     if (value !== undefined && value !== "") return value;
   }
-  const released = resolveReleaseCommit(rootDir);
+  const released = readReleaseBuild(rootDir).commit;
   if (released !== undefined) return released;
   try {
     const sha = execFileSync("git", ["rev-parse", "--short=7", "HEAD"], {
@@ -186,23 +186,23 @@ function resolveBuildCommit(rootDir: string): string | undefined {
 
 /**
  * Injects the compact View-Source ASCII lighthouse banner and commit label at the top of `index.html`, and the
- * release commit as `<meta name="pier-build-commit">`.
+ * release's commit, or its version when it names no commit, as `<meta name="pier-build">`.
  */
 function pierViewSourceBannerPlugin(): Plugin {
   let commit: string | undefined;
-  let releaseCommit: string | undefined;
+  let release: ReturnType<typeof readReleaseBuild> = {};
   return {
     name: "pier-view-source-banner",
     configResolved(config) {
       commit = resolveBuildCommit(config.root);
-      releaseCommit = resolveReleaseCommit(config.root);
+      release = readReleaseBuild(config.root);
     },
     transformIndexHtml: {
       order: "post",
       handler(html) {
-        // Only a packaged release names its commit to the page: the server's `/api/version` reports the same
+        // Only a release manifest names the build to the page: the server's `/api/version` reports the same
         // manifest, while a commit from git or the environment may differ from what the server says (T-579).
-        return injectBuildCommitMeta(injectViewSourceBanner(html, commit), releaseCommit);
+        return injectBuildMeta(injectViewSourceBanner(html, commit), release.commit ?? release.version);
       },
     },
   };

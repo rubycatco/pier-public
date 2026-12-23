@@ -42,6 +42,7 @@ import { actors, messages } from "../db/schema.ts";
 import { ConversationArchivedError, ConversationNotFoundError, InvalidRequestError, UnseenMessagesError } from "../errors.ts";
 import { humanOwnerRows } from "../auth/permissions.ts";
 import { deletedAttemptKey, deletedAttemptText } from "../conversations/threadDeletedMark.ts";
+import { putDocChangesUnder } from "../docs/docChanges.ts";
 import { settleByReply } from "../obligations/settle.ts";
 import { enqueueMessagePush } from "../push/queue.ts";
 import { holdRunLive, wakeDepthOf } from "../runs/liveRun.ts";
@@ -108,7 +109,8 @@ function threadOfReply(text: string, senderHandle: string): { readonly thread: s
  * Task's workroom, for the caller to announce too.
  *
  * What an agent's Run answers while it is at work elsewhere, it is done with (`settleAnswered`): `parentSeenFrom` says
- * what it has seen before a thread, and `changes` takes the conversations whose receipts that changed.
+ * what it has seen before a thread, and `changes` takes the conversations whose receipts that changed. The Docs the Run
+ * changed go under what it says (docs/docChanges.ts): `editingChanged` when `GET /api/runs` no longer has it `editing` them.
  */
 export async function sendMessage(
   tx: DbTx,
@@ -121,7 +123,7 @@ export async function sendMessage(
     changes = new Set(),
     wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT,
   }: { readonly parentSeenFrom?: number | undefined; readonly changes?: ReceiptChanges; readonly wakeDepthLimit?: number } = {},
-): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto; readonly passedEvent?: MessageDto }> {
+): Promise<SendMessageResponse & { readonly joinEvent?: MessageDto; readonly passedEvent?: MessageDto; readonly editingChanged?: true }> {
   // A Run that is ended while this transaction is open waits for it; one that has
   // already ended writes nothing.
   const run = sender.run === undefined ? undefined : await holdRunLive(tx, sender.run.id);
@@ -244,12 +246,17 @@ export async function sendMessage(
   // After the follows above, which decide what needs whom (docs/DESIGN.md §4.7).
   await enqueueMessagePush(tx, saved);
 
+  const said = sender.run !== undefined && run !== undefined && (await putDocChangesUnder(tx, { ...run, id: sender.run.id }, saved));
+
   const [sent] = await withReceipts(tx, [toMessageDto({ ...saved, senderHandle: sender.handle })]);
   if (sent === undefined) throw new Error("A sent message went missing");
-  const passedEvent = passed === undefined ? {} : { passedEvent: toMessageDto({ ...passed.event, senderHandle: sender.handle }) };
-  if (joinsInto === undefined || joined.length === 0) return { message: sent, replayed: false, ...passedEvent };
+  const also = {
+    ...(passed === undefined ? {} : { passedEvent: toMessageDto({ ...passed.event, senderHandle: sender.handle }) }),
+    ...(said ? { editingChanged: true as const } : {}),
+  };
+  if (joinsInto === undefined || joined.length === 0) return { message: sent, replayed: false, ...also };
   const joinEvent = toMessageDto({ ...(await recordJoin(tx, sender, joinsInto, joined, wakeDepth)), senderHandle: sender.handle });
-  return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joined }, joinEvent, ...passedEvent };
+  return { message: sent, replayed: false, joined: { channel: joinsInto.name, handles: joined }, joinEvent, ...also };
 }
 
 /** The Freshness Gate. Call it holding the conversation lock. */

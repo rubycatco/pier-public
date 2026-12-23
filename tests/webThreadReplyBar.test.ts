@@ -15,8 +15,6 @@ import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
 
 const THREADS_HASH = "#/threads";
 
-const bytesOf = (part: unknown) => Buffer.byteLength(JSON.stringify(part));
-
 /** A long Chinese reply, as agents write them: a TL;DR line, then far more than one line of text. */
 const longReply = (n: number) => `TL;DR: 第 ${n} 条回复的结论。\n\n${"这是一段很长的中文回复，用来测预览只取一行。".repeat(40)}`;
 
@@ -103,7 +101,9 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       // Unread in all three places: the bar, a mark per conversation, and two threads (not two messages) in Threads.
       await expect.poll(() => channelBar.getAttribute("data-thread-tone")).toBe("unread");
       expect((await channelBar.locator("[data-reply-count]").textContent())?.trim()).toBe("1 reply · 1 new");
-      await expect.poll(() => channelBar.textContent()).toContain("Last reply");
+      const age = channelBar.locator("[data-reply-age]");
+      await expect.poll(() => age.innerText()).toMatch(/\S/);
+      expect(await channelBar.getAttribute("aria-label")).toContain(`last reply ${await age.innerText()}`);
       await expect.poll(() => channelMark.getAttribute("data-thread-mark")).toBe("unread");
       expect(await dmMark.getAttribute("data-thread-mark")).toBe("mentioned");
       await expect.poll(async () => (await threadsEntry.textContent())?.replace(/\s+/g, "")).toBe("Threads@2");
@@ -252,9 +252,7 @@ describeWeb("thread reply bars and unread threads in WebKit (T-655)", () => {
       const askedSeqs = summaries.map((summary) => summary.seq);
       expect(new Set(askedSeqs).size).toBe(askedSeqs.length);
       expect(askedSeqs).toHaveLength(31);
-      // Until the page reads `conclusion` alone (T-1667), it comes beside the lines it replaces: each has its own limit.
-      expect(bytesOf(summaries.map((summary) => ({ ...summary, conclusion: undefined })))).toBeLessThan(40_000);
-      expect(bytesOf(summaries.map(({ conclusion }) => conclusion))).toBeLessThan(6_000);
+      expect(Buffer.byteLength(JSON.stringify(summaries))).toBeLessThan(40_000);
       expect(await page.locator("[data-reply-preview]").count()).toBe(30);
       expect(previewCalls()).toEqual([]);
       expect(listCalls()).toEqual([]);

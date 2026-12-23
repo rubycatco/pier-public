@@ -27,6 +27,7 @@ import { groupMessageAttachments } from "./messageAttachments.ts";
 import { PaintGroupsContext, paintGroups } from "./paintGroups.ts";
 import { refPreviewTarget } from "./refPreview.ts";
 import { RICH_BLOCK_LABEL, richBlockOf, type RichBlock } from "./richBlock.ts";
+import { endInYouDot, highlightRequest } from "./requestLead.ts";
 import { highlightTldr } from "./tldrFold.ts";
 
 /** Inline badge for a `T-n`, `D-n`, `#channel:seq`, `#channel`, or `dm:<a>+<b>:<seq>` reference in prose and compact rows. */
@@ -35,11 +36,11 @@ export const INLINE_REF_TAG =
 
 /** Inline trigger pill for a valid `@handle` mention of another actor in message prose. */
 export const INLINE_MENTION_LINK =
-  "inline-flex max-w-full cursor-pointer items-baseline rounded bg-sky-50 px-1 py-px font-sans leading-[1.35] font-medium break-all text-sky-800 no-underline ring-1 ring-sky-700/20 ring-inset outline-signal-500 transition-colors hover:bg-sky-100 hover:text-sky-950 hover:ring-sky-700/35 focus-visible:outline-offset-1 dark:bg-sky-950/65 dark:text-sky-200 dark:ring-sky-400/30 dark:hover:bg-sky-900/70 dark:hover:text-sky-100 dark:hover:ring-sky-400/50";
+  "inline-flex max-w-full cursor-pointer items-baseline rounded bg-sky-50 px-1 py-px font-sans leading-[1.35] font-medium break-all text-sky-800 no-underline ring-1 ring-sky-700/20 ring-inset outline-focus transition-colors hover:bg-sky-100 hover:text-sky-950 hover:ring-sky-700/35 focus-visible:outline-offset-1 dark:bg-sky-950/65 dark:text-sky-200 dark:ring-sky-400/30 dark:hover:bg-sky-900/70 dark:hover:text-sky-100 dark:hover:ring-sky-400/50";
 
 /** Inline button for a valid `@handle` mention of the signed-in reader, in the red of what is meant for them. */
 export const INLINE_MENTION_SELF =
-  "inline-flex max-w-full cursor-pointer items-baseline rounded font-sans leading-[1.35] font-semibold break-all text-you no-underline outline-signal-500 hover:underline focus-visible:outline-offset-1";
+  "inline-flex max-w-full cursor-pointer items-baseline rounded font-sans leading-[1.35] font-semibold break-all text-you no-underline outline-focus hover:underline focus-visible:outline-offset-1";
 
 interface PierRefsContextValue {
   /** Lowercase channel names (without `#`) known in the signed-in workspace. */
@@ -159,7 +160,7 @@ export function MarkdownPreBlock({
 }) {
   const blocks = useContext(RichBlocksContext);
   const info = deferMedia ? undefined : codeBlockInfo(node);
-  const code = info === undefined ? <pre>{children}</pre> : <CodeBlock info={info}>{children}</CodeBlock>;
+  const code = info === undefined ? <pre>{children}</pre> : <CodeBlock info={info} />;
   const rich = richBlockOf(node, blocks);
   if (rich === undefined) return code;
   return blocks.defer ? <DeferredRichBlock block={rich} code={code} /> : <ShownRichBlock block={rich} code={code} />;
@@ -300,6 +301,8 @@ export const Markdown = memo(function Markdown({
   text,
   breaks = true,
   tldr = false,
+  requestLead = false,
+  youDot = false,
   deferMedia = false,
   deferBlocks = false,
   chat = false,
@@ -314,6 +317,10 @@ export const Markdown = memo(function Markdown({
   readonly breaks?: boolean;
   /** Highlight the summary of a message that starts with a TL;DR line. */
   readonly tldr?: boolean;
+  /** For a request without a separate question: a short opening sentence takes the title face. */
+  readonly requestLead?: boolean;
+  /** End what is asked in the red dot: only while it waits on the reader now, and nothing beside it is red (UI_KIT.md). */
+  readonly youDot?: boolean;
   /** Message-like text (a message, a request): whole lines of attached pictures show as a row of thumbnails. */
   readonly chat?: boolean;
   /**
@@ -360,19 +367,20 @@ export const Markdown = memo(function Markdown({
       activeChannels === undefined && activeMyHandle === undefined && mentionedHandles === undefined
         ? pierRefs
         : ([pierRefs, { knownChannels: activeChannels, myHandle: activeMyHandle, mentionedHandles }] as const);
-    return [remarkGfm, autolinkEnd, refsPlugin, ...(breaks ? [remarkBreaks] : []), ...(tldr ? [highlightTldr] : [])];
-  }, [breaks, tldr, activeChannels, activeMyHandle, mentionedHandles]);
+    return [remarkGfm, autolinkEnd, refsPlugin, ...(breaks ? [remarkBreaks] : []), ...(requestLead ? [highlightRequest] : tldr ? [highlightTldr] : [])];
+  }, [breaks, tldr, requestLead, activeChannels, activeMyHandle, mentionedHandles]);
   const scope = useMemo(() => createAttachmentScope(), [text, breaks]);
   const docPlugin = docReading?.scope.plugin;
   const grouped = useContext(PaintGroupsContext) && chat;
   const rehypePlugins = useMemo(
     () => [
       htmlAsText, rehypeSanitize, scope.plugin,
+      ...(youDot ? [endInYouDot] : []),
       ...(chat && !deferMedia ? [groupMessageAttachments] : []),
       ...(docPlugin === undefined ? [] : [docPlugin]),
       ...(grouped ? [paintGroups] : []),
     ],
-    [scope, docPlugin, chat, deferMedia, grouped],
+    [scope, docPlugin, chat, deferMedia, grouped, youDot],
   );
   const blocks = useMemo(() => ({ htmlBlocks, defer: deferBlocks }), [htmlBlocks, deferBlocks]);
   const base = deferMedia ? DEFERRED_MEDIA_COMPONENTS : COMPONENTS;
@@ -402,7 +410,7 @@ export const Markdown = memo(function Markdown({
           <DocReadingContext value={docReading}>
             <RichBlocksContext value={blocks}>
             <CodeFoldContext value={codeFold}>
-            <div className="markdown">
+            <div className={requestLead ? "markdown ask-note" : "markdown"}>
               <ReactMarkdown
                 remarkPlugins={remarkPlugins as Parameters<typeof ReactMarkdown>[0]["remarkPlugins"]}
                 rehypePlugins={rehypePlugins}

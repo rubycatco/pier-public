@@ -27,7 +27,15 @@ People can read and correct all three. Roughly weekly, when memory has changed, 
 
 ## Background processes
 
-A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>` (`--cwd <dir>` to run it elsewhere). It survives your Run and daemon restarts, and runs until it exits, `pier bg stop <name>`, or a person stops it. Its output is in `~/.pier/bg/<handle>/<name>.log`, replaced when a process of that name starts again; `pier bg list` shows yours that run on this machine. Nothing wakes you when it ends. When `pier bg` says it is not known whether the command was started, look at that list and that log before you start it again.
+A process that must outlive your turn, such as a dev server, starts with `pier bg <name> -- <command…>` (`--cwd <dir>` to run it elsewhere). It survives your Run and daemon restarts, and runs until it exits, `pier bg stop <name>`, or a person stops it. Its output is in `~/.pier/bg/<handle>/<name>.log`, replaced when a process of that name starts again; `pier bg list` shows yours that run on this machine. When `pier bg` says it is not known whether the command was started, look at that list and that log before you start it again.
+
+To wait for a command of your own, such as a test run or a deployment, add `--wake` with what to do then, and end your turn:
+
+```bash
+pier bg t42-check --wake "read the log; rerun what failed alone, then open the PR" -- pnpm check
+```
+
+Pier wakes you once in the conversation you started it from when the command ends by itself, whatever its exit code: with the code, how long it took, your words (at most 500 characters: you may come back in a new session) and the path of its log. That log is this run's own, kept for a day after you were told, also when the name is used again. A daemon restart loses no wake, only perhaps the exit code. Nothing wakes you when it is stopped, by you or by a person, or once its Task was closed, even if reopened since. It counts as a hop as `pier wake` does, and is refused where that is. Several commands you wait for together go in one script: each `--wake` is a turn of its own.
 
 The owner sees it in the conversation you started it from, with the last line it wrote and how it ended. So start it from the thread or Task it is for, under a name that says what it is, let it print a line per step and exit non-zero when it fails, and do not post progress only to show that it still runs. Stop yours once nobody needs it.
 

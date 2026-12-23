@@ -5,7 +5,7 @@ import { SIDE_QUESTION_LIMITS } from "@pier/shared/protocol";
 import type { Api } from "../api/client.ts";
 import { Markdown } from "../messages/Markdown.tsx";
 import { ASK_COST_NOTE, askedView, SideQuestionStore, type AskEntry, type Asked } from "../runs/sideQuestion.ts";
-import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Working } from "./bits.tsx";
+import { ALERT, FIELD, PRIMARY_BUTTON, QUIET_BUTTON, Working, INSET } from "./bits.tsx";
 import { useCompositionTracker, useEscapeLayer } from "./KeyboardShortcuts.tsx";
 import { messageOf, useSession } from "./session.ts";
 
@@ -97,7 +97,7 @@ export function AskPanel({
   );
   if (!shown) return null;
   return (
-    <div id={id} className="min-w-0 basis-full rounded-lg bg-ink-50 px-3 py-2.5 ring-1 ring-ink-200 ring-inset dark:bg-ink-900/60 dark:ring-ink-800">
+    <div id={id} className={`${INSET} min-w-0 basis-full px-3 py-2.5`}>
       {asked !== undefined && <AskedBlock asked={asked} handle={handle} />}
       {entry.kind === "ready" ? (
         <AskForm runId={runId} handle={handle} />
@@ -111,7 +111,7 @@ export function AskPanel({
 function AskedBlock({ asked, handle }: { readonly asked: Asked; readonly handle: string }) {
   const view = askedView(asked, handle);
   return (
-    <div className="mb-2.5 border-b border-ink-200 pb-2.5 dark:border-ink-800">
+    <div className="mb-2.5 border-b border-hairline pb-2.5">
       <p className="text-xs text-ink-500">You asked</p>
       <p className="text-sm break-words whitespace-pre-wrap">{asked.question}</p>
       <div aria-live="polite" className="mt-2">

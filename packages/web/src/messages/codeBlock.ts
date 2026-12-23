@@ -98,16 +98,27 @@ export function codeBlockInfo(pre: MarkdownNode | undefined): CodeBlockInfo | un
 /** The grammar names `highlight.ts` must register. */
 export const GRAMMAR_NAMES: readonly string[] = [...new Set(Object.values(GRAMMARS))].toSorted();
 
-/** A block of code in a message longer than this many lines is folded until the reader opens it (T-321). */
-export const CODE_FOLD_MIN_LINES = 20;
-/** How many of its lines a folded block shows: a block alone stays under a long message's own preview. */
-export const CODE_FOLD_SHOWN_LINES = 12;
+/** Column alignment matters for drawings and plain text tables. Leave code and prose free to wrap. */
+export function alignedColumns(source: string, language: string | undefined): "drawing" | "table" | undefined {
+  if (language && !/^(?:text|txt|plaintext|ascii|table)$/i.test(language)) return undefined;
+  if (!source.includes("\n")) return undefined;
+  if (/[─━═]{2}|\+[-=]{2,}\+/.test(source)) return "drawing";
 
-/**
- * How many lines a block of code is, when it is long enough to be folded, or undefined to show it whole. Lines are
- * counted as written: code is not wrapped but scrolls sideways, so its lines are its height.
- */
-export function foldedCodeLines(source: string): number | undefined {
-  const lines = source.split("\n").length;
-  return lines > CODE_FOLD_MIN_LINES ? lines : undefined;
+  // Look for the same separator or start of a second column on adjacent rows.
+  // Ignore list markers and leading indentation, which are common in ordinary text.
+  let previous = -1;
+  for (const line of source.split("\n")) {
+    const divider = line.startsWith("|") || line.endsWith("|") ? line.indexOf("|", 1) : -1;
+    const gap = /^\s*(?:[-+*]|\d+[.)])\s/.test(line) ? null : /\S(?: {2,}|\t+)\S/.exec(line);
+    const column = divider > 0 ? divider : gap === null ? -1 : gap.index + gap[0].length - 1;
+    if (column !== -1 && column === previous) return "table";
+    previous = column;
+  }
+  return undefined;
+}
+
+/** Count the rows the reader sees, including soft wraps. The inner code stays full height even when its pre is clipped. */
+export function foldedCodeLines(height: number, lineHeight: number): number | undefined {
+  const lines = Math.round(height / lineHeight);
+  return lines > 20 ? lines : undefined;
 }

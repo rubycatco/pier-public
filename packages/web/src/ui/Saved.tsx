@@ -11,7 +11,7 @@ import { messageOf, useDisplayTimeZone, useSession } from "./session.ts";
 import { Who } from "./Who.tsx";
 
 const ROW_LINK =
-  "block min-w-0 flex-1 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
+  "block min-w-0 flex-1 px-3 py-3 transition-colors hover:bg-ink-50 sm:px-4 focus-visible:bg-ink-50 focus-visible:-outline-offset-2 dark:hover:bg-ink-900/60 dark:focus-visible:bg-ink-900/60";
 
 function SavedRow({ item, onRemove }: { readonly item: SavedItem; readonly onRemove: (savedId: string) => void }) {
   const { effective: displayTimeZone } = useDisplayTimeZone();

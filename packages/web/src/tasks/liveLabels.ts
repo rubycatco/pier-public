@@ -1,4 +1,4 @@
-import type { InboxTaskSummary, TaskDto, WakeDto } from "@pier/shared/protocol";
+import type { ConversationBackgroundDto, InboxTaskSummary, TaskDto, WakeDto } from "@pier/shared/protocol";
 
 import { formatDayDivider, formatHourMinute, sameCalendarDay } from "../time.ts";
 
@@ -44,6 +44,12 @@ export function backAt(dueAt: string, now: number, zone?: string): string {
   const today = new Date(now);
   const day = sameCalendarDay(at, today, zone) ? "" : `${formatDayDivider(dueAt, today, zone)} `;
   return `Back ${day}${formatHourMinute(dueAt, zone)}`;
+}
+
+/** The commands whose end brings a Task's agent back, by the one that has run longest: `command check`, `command check +1`. */
+export function commandLabel([first, ...more]: readonly Pick<ConversationBackgroundDto, "name">[]): string {
+  if (first === undefined) return "a command";
+  return `command ${first.name}${more.length > 0 ? ` +${more.length}` : ""}`;
 }
 
 /** The last recorded state is evidence of an open PR, not of a daemon being online. */

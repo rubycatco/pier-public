@@ -1,13 +1,14 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { SEEN_UP_TO_SEQ_HEADER, type TaskDto } from "@pier/shared/protocol";
 
 import type { Database, DbTx } from "../db/client.ts";
-import { messages, obligations, runs, tasks } from "../db/schema.ts";
+import { messages, obligations, readStates, runs, tasks } from "../db/schema.ts";
 import { createActor, createPgliteDatabase, emptyDatabase, joinConversation, seedWorkspace, startRun, type TestActor, type Workspace } from "../db/testing.ts";
 import { createApp } from "../http/app.ts";
 import { apiClient, type ApiClient } from "../http/testing.ts";
+import { composeDelivery } from "../runs/composeDelivery.ts";
 import { recordFailure, waitsAfterFailures } from "../runs/failures.ts";
 import { acknowledgeDeliveries, endRun, keepForRetry } from "../runs/runLifecycle.ts";
 import { DEFAULT_WAKE_DEPTH_LIMIT, findNeeds } from "../runs/wake.ts";
@@ -141,6 +142,17 @@ describe("a question left unanswered (T-1136:39, T-1136:63)", () => {
     expect(answered.status).toBe(200);
     expect((await rowOf(world.agentId, questionId))?.settledHow).toBe("answered");
     expect((await rowOf(world.agentId, reminder?.id ?? ""))?.settledHow).toBe("answered");
+  });
+
+  it("comes without what the agent read there since it was given the question", async () => {
+    const { task, workroomId } = await reminded();
+    expect((await api.updateTask(world.owner, task.ref, { title: "Ship the second importer" })).status).toBe(200);
+    const [renamed] = await database.db.select().from(messages).where(eq(messages.conversationId, workroomId)).orderBy(desc(messages.convSeq)).limit(1);
+    const reminder = await remindNow(workroomId);
+    const shown = async () => (await composeDelivery(database.db, world.agent, workroomId, { wakeDepthLimit: DEFAULT_WAKE_DEPTH_LIMIT, firstOfRun: false }))?.seen[0]?.messages.map(({ id }) => id);
+    expect(await shown()).toEqual([renamed?.id, reminder.id]);
+    await database.db.update(readStates).set({ lastReadSeq: renamed?.convSeq ?? 0 }).where(and(eq(readStates.actorId, world.agentId), eq(readStates.targetId, workroomId)));
+    expect(await shown()).toEqual([reminder.id]);
   });
 
   it.each([

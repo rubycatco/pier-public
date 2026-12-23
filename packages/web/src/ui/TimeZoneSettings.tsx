@@ -101,7 +101,7 @@ export function DisplayTimeZoneSection() {
             aria-haspopup="listbox"
             aria-expanded={open}
             aria-controls={open ? listboxId : undefined}
-            className="inline-flex w-full min-w-0 items-center justify-between gap-2 rounded-lg border border-ink-300/75 bg-white px-2.5 py-1.5 pointer-coarse:min-h-11 text-left text-sm text-ink-900 shadow-2xs transition-colors select-none hover:border-ink-300 data-popup-open:border-ink-400 sm:w-auto sm:min-w-72 sm:max-w-full dark:border-ink-700 dark:bg-ink-950 dark:text-ink-100 dark:hover:border-ink-600"
+            className="border border-line bg-paper inline-flex w-full min-w-0 items-center justify-between gap-2 px-2.5 py-1.5 pointer-coarse:min-h-11 text-left text-sm text-ink-900 select-none data-popup-open:border-ink-400 sm:w-auto sm:min-w-72 sm:max-w-full dark:text-ink-100"
           >
             <span className="truncate">{selectedLabel}</span>
             <Icon name="updown" className="size-3.5 shrink-0 text-ink-400" />
@@ -174,7 +174,7 @@ export function DisplayTimeZoneSection() {
                             highlighted ? "bg-ink-100 dark:bg-ink-700" : ""
                           }`}
                         >
-                          <span className="flex w-3.5 shrink-0 items-center justify-center text-signal-600 dark:text-signal-400">
+                          <span className="flex w-3.5 shrink-0 items-center justify-center text-ink-950 dark:text-ink-50">
                             {selected && <Icon name="check" className="size-3.5" />}
                           </span>
                           <span className="min-w-0 truncate">{option.label}</span>

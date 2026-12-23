@@ -144,7 +144,7 @@ function OldestWait({ figure }: { readonly figure: WaitingFigure }) {
   return (
     <a href={oldestHref} title="Open what has waited on you longest" data-board-oldest
       className="ml-auto text-[13px] leading-5 font-normal text-ink-600 tabular-nums hover:underline dark:text-ink-300">
-      Oldest {waitText(oldestMs)} · {oldestTarget}
+      Oldest <span className="font-mono">{waitText(oldestMs)} · {oldestTarget}</span>
     </a>
   );
 }
@@ -183,8 +183,7 @@ function Section({ section, empty, oldest, settings }: {
 
 /**
  * The overview, one group under the other: what waits on the reader, the work under way, then what comes back when
- * (T-1272). Where the desk is wide a Task is one line, whose cells line up down the whole page, and today's figures are a
- * strip above them; where it is narrow, a Task takes a few lines and the figures come before Upcoming (T-1536).
+ * (T-1272). Today's figures precede the groups even on a phone. The lines of a wide desk share their columns (T-1536).
  */
 export function BoardOverview({ groups, metrics, oldest, empty, settings, children }: {
   readonly children?: ReactNode;

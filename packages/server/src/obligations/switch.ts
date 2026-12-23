@@ -129,8 +129,7 @@ async function recordWhatWasMissed(tx: DbTx, from: Date, until: Date): Promise<v
     .orderBy(asc(messages.createdAt), asc(messages.convSeq));
   for (const message of unrecorded) {
     const verified = [];
-    // What needs a person beyond a Task's question is only compared (T-1254): this switch is the agents'.
-    for (const { row, shadow } of await owedRowsFor(tx, message)) if (!shadow && (await stillOwed(tx, row))) verified.push(row);
+    for (const row of await owedRowsFor(tx, message)) if (await stillOwed(tx, row)) verified.push(row);
     if (verified.length > 0) await tx.insert(obligations).values(verified).onConflictDoNothing({ target: [obligations.debtorId, obligations.causeId] });
   }
 }

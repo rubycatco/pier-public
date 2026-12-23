@@ -118,7 +118,7 @@
     }
   },
   "webkit": {
-    "cap": 1320,
+    "cap": 1335,
     "files": {
       "tests/webActivityRequests.test.ts": [8, 20.0],
       "tests/webAgentArchive.test.ts": [1, 3.9],

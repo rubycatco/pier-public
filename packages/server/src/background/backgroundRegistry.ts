@@ -12,6 +12,10 @@
  * of it while it shows it; the answer passes through and is neither kept nor
  * logged. Only the owner may: not an admin agent, which may read a Run's
  * transcript (runs/runLogs.ts).
+ *
+ * A process started with `--wake` wakes its agent when its command ends (backgroundWakes.ts): asked before it is
+ * started, and said by its daemon again and again until this server answers that it took it. An end that cannot be
+ * recorded now is not answered, and comes again.
  */
 
 import { randomUUID } from "node:crypto";
@@ -29,6 +33,8 @@ import {
   type BackgroundOutputResponse,
   type BackgroundProcessDto,
   type BackgroundProcessesResponse,
+  type BackgroundWakeDto,
+  type BackgroundWakeRequestFrame,
   type ConversationBackgroundDto,
   type ServerFrame,
 } from "@pier/shared/protocol";
@@ -38,7 +44,9 @@ import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, targetFor, visibleTo } from "../conversations/access.ts";
 import type { DbPool } from "../db/client.ts";
 import { actors, conversations, messages, runners, runs, tasks } from "../db/schema.ts";
-import { BackgroundNotFoundError, ForbiddenError, RunnerUnavailableError } from "../errors.ts";
+import { ApiError, BackgroundNotFoundError, ForbiddenError, RunnerUnavailableError } from "../errors.ts";
+import { DEFAULT_WAKE_DEPTH_LIMIT } from "../runs/wake.ts";
+import { awaitedEnds, grantWake, settleEnd, type SettledEnd, type WakingProcess } from "./backgroundWakes.ts";
 
 export interface BackgroundRegistry {
   /** The daemon's whole list, from `runner:ready` or `bg:snapshot`. */
@@ -54,6 +62,12 @@ export interface BackgroundRegistry {
   output(actor: Actor, id: string, lines: number): Promise<BackgroundOutputResponse>;
   /** A daemon's `bg:output`. */
   answered(runnerId: string, frame: BackgroundOutputFrame): void;
+  /** A daemon's `bg:wake_request`: answers it. */
+  wakeRequested(runnerId: string, frame: BackgroundWakeRequestFrame): Promise<void>;
+  /** A daemon's `bg:wakes`: says each end once, and answers with those it is done with. */
+  endedToWake(runnerId: string, ends: readonly BackgroundWakeDto[]): Promise<void>;
+  /** Whether a process the agent started in the conversation will bring it back, as far as the machines last said. */
+  bringsBack(): Promise<(agentId: string, conversationId: string) => boolean>;
 }
 
 /** What one machine last reported. */
@@ -74,12 +88,17 @@ export function createBackgroundRegistry({
   db,
   send,
   onChange,
+  onEndSaid,
+  wakeDepthLimit = DEFAULT_WAKE_DEPTH_LIMIT,
   timeoutMs = 10_000,
   now = Date.now,
 }: {
   readonly db: DbPool;
   readonly send: (runnerId: string, frame: ServerFrame) => boolean;
   readonly onChange?: () => void;
+  /** An end was written down in a conversation. */
+  readonly onEndSaid?: (said: SettledEnd) => void;
+  readonly wakeDepthLimit?: number;
   readonly timeoutMs?: number;
   readonly now?: () => number;
 }): BackgroundRegistry {
@@ -92,6 +111,11 @@ export function createBackgroundRegistry({
     return [...byRunner];
   };
   const connected = (): [string, Reported][] => recent().filter(([, { goneAt }]) => goneAt === undefined);
+
+  const waking = (): WakingProcess[] =>
+    recent().flatMap(([runnerId, { processes }]) =>
+      processes.flatMap(({ id, run_id: runId, wake }) => (runId === undefined || wake === undefined ? [] : [{ id, runId, runnerId, setSeq: wake.set_seq }])),
+    );
 
   const manageable = async (actor: Actor): Promise<Map<string, string>> => {
     if (!isOwner(actor)) throw new ForbiddenError("Agents manage their own background processes with pier bg. To have another agent's stopped, ask that agent or the owner.");
@@ -152,6 +176,7 @@ export function createBackgroundRegistry({
         .leftJoin(tasks, eq(tasks.workroomConversationId, conversations.id))
         .where(and(inArray(runs.id, [...new Set(started.map((entry) => entry.run_id))]), visibleTo(actor.id)));
       const byRun = new Map(rows.map((row) => [row.runId, row]));
+      const awaited = await awaitedEnds(db, waking());
       const fromThreads = await tasksFromThreads(db, actor.id, new Map(rows.flatMap((row) =>
         row.kind === "thread" && row.parentMessageId !== null ? [[row.parentMessageId, row.conversationId]] : [],
       )));
@@ -164,7 +189,7 @@ export function createBackgroundRegistry({
           home_id: run.homeKind === "task" || run.homeKind === "doc" ? null : run.homeId,
           tasks: run.taskTitle === null ? fromThreads.get(run.conversationId) ?? [] : [{ ref: run.target, title: run.taskTitle }],
         };
-        return [{ id, name, agent_handle: run.handle, runner_name: run.runnerName, conversation_id: run.conversationId, origin, started_at, end, online }];
+        return [{ id, name, agent_handle: run.handle, runner_name: run.runnerName, conversation_id: run.conversationId, origin, started_at, end, online, awaited: awaited.has(id) }];
       });
     },
     async output(actor, id, lines) {
@@ -197,6 +222,34 @@ export function createBackgroundRegistry({
       const asked = waiting.get(frame.request_id);
       // Only the machine that was asked answers for it.
       if (asked?.runnerId === runnerId) asked.resolve(frame.output);
+    },
+    async wakeRequested(runnerId, { request_id: requestId, run_id: runId }) {
+      const answer = await db.transaction((tx) => grantWake(tx, runnerId, runId, wakeDepthLimit)).then(
+        (grant) => ({ grant, refused: null }),
+        (error: unknown) => {
+          if (error instanceof ApiError) return { grant: null, refused: error.message };
+          console.error(`Granting Run ${runId} a wake by a background process failed:`, error);
+          return { grant: null, refused: "No wake was set: the server could not look at where this Run works. Try again." };
+        },
+      );
+      send(runnerId, { type: "bg:wake_answer", request_id: requestId, ...answer });
+    },
+    async endedToWake(runnerId, ends) {
+      const taken: string[] = [];
+      for (const end of ends) {
+        try {
+          const said = await db.transaction((tx) => settleEnd(tx, runnerId, end, wakeDepthLimit));
+          taken.push(end.id);
+          if (said !== undefined) onEndSaid?.(said);
+        } catch (error) {
+          console.error(`Saying how background process ${end.id} ended failed; its daemon sends it again:`, error);
+        }
+      }
+      if (taken.length > 0) send(runnerId, { type: "bg:wakes_taken", ids: taken });
+    },
+    async bringsBack() {
+      const awaited = [...(await awaitedEnds(db, waking())).values()];
+      return (agentId, conversationId) => awaited.some((each) => each.agentId === agentId && each.conversationId === conversationId);
     },
   };
 }

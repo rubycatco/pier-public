@@ -50,7 +50,7 @@ describe("an agent that sets a wake for itself every time it is woken", () => {
       `Woken by: your own pier wake. Hops since a person's message: 5 of 4. What you say now wakes no agent; ${tasksAndWakeStill}: yours now are hop 6.`,
       `Woken by: your own pier wake. Hops since a person's message: 14 of 4. What you say now wakes no agent; ${tasksAndWakeStill}: yours now are hop 15.`,
       "Woken by: your own pier wake. Hops since a person's message: 15 of 4, and of 16 for changes to Tasks. " +
-        "What you send or do now wakes no agent, and pier wake is refused.",
+        "What you send or do now wakes no agent, and pier wake and pier bg --wake are refused.",
     ]);
     // Each time it is given its reason back, in the line its wake left.
     for (const [index, turn] of turns.slice(1).entries()) {

@@ -321,7 +321,7 @@ describe("Board and Docs inbox summaries and batch mark-all-read", () => {
       })
     ).body.task;
     expect((await api.updateTask(colleague, secretTask.ref, { status: "in_progress" })).status).toBe(200);
-    // Put `secretTask` waiting on `owner` even after clearing `read_states` to verify `isTaskWaitingOnMe` retention.
+    // Put `secretTask` waiting on `owner` even after clearing `read_states` to verify that a Task asking them is kept.
     expect(
       (
         await api.updateTask(colleague, secretTask.ref, {

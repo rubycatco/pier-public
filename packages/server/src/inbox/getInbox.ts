@@ -34,6 +34,7 @@ import {
   laterInEffectSql,
   needingMessageSql,
   needsMeMessageSql,
+  taskAsksSql,
   unreadTaskReportsSql,
   type NeedingMessageRow,
 } from "./needsMe.ts";
@@ -308,12 +309,6 @@ async function getActivityPage(
   const pageLimit = Math.min(MAX_ENTRIES, Math.max(1, options.limit ?? MAX_ENTRIES));
   const lastRead = convLastReadSql;
   const isUnread = isInboxMessageUnreadSql(actor);
-  const isTaskWaitingOnMe = and(
-    eq(conversations.kind, "task"),
-    eq(tasks.status, "waiting"),
-    inArray(tasks.waitingOn, ["answer", "approval"]),
-    eq(tasks.waitingForId, actor.id),
-  );
   const needsMe = needsMeMessageSql(actor);
 
   const activityAt = sql<Date>`GREATEST(
@@ -430,7 +425,7 @@ async function getActivityPage(
         or(sql`${conversations.kind} <> 'thread'`, isNull(root.archivedAt)),
         or(
           eq(readStates.following, true),
-          isTaskWaitingOnMe,
+          taskAsksSql(actor.id),
           // A thread it does not follow, while a mention of it there is unread (isNewsWhereFollowedSql).
           and(eq(conversations.kind, "thread"), isNotNull(readStates.actorId), sql`EXISTS (SELECT 1 FROM ${messages} WHERE ${isUnread})`),
         ),
@@ -522,11 +517,6 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
      WHERE ${conversationMembers.conversationId} = ${conversations.id} AND ${conversationMembers.actorId} = ${actor.id}
   )`;
 
-  const isTaskWaitingOnMe = and(
-    eq(tasks.status, "waiting"),
-    inArray(tasks.waitingOn, ["answer", "approval"]),
-    eq(tasks.waitingForId, actor.id),
-  );
   // What needs the actor in a Task, a Doc or anywhere else (needsMe.ts, docs/DESIGN.md §4.7): the same as Web Push sends.
   const needsMe = needsMeMessageSql(actor);
   const hasNeedingMessage = and(
@@ -551,7 +541,7 @@ export async function getInbox(db: DbPool, actor: Actor, options: GetInboxOption
     .leftJoin(docs, sql`false`)
     .leftJoin(docRead, sql`false`)
     // What the reader put off waits under "Later" and is not counted (inbox/later.ts).
-    .where(and(isNull(conversations.archivedAt), visibleTo(actor.id), or(isTaskWaitingOnMe, hasNeedingMessage), sql`NOT ${laterInEffectSql}`))
+    .where(and(isNull(conversations.archivedAt), visibleTo(actor.id), or(taskAsksSql(actor.id), hasNeedingMessage), sql`NOT ${laterInEffectSql}`))
     .limit(UNREAD_DISPLAY_CAP + 1);
 
   const docsNeedsPromise = db

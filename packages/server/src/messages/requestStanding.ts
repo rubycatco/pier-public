@@ -1,11 +1,11 @@
 /**
- * How a request to the owner in a message stands (ownerRequests.ts), read when it is read: nothing about it is stored
- * but the request and the decision. Kept apart from ownerRequests.ts so that reading messages (queries.ts) needs
+ * How a request to the owner in a message stands (ownerRequests.ts), as whoever reads the message is shown it: worked out
+ * from the request and what was said after it. That it still waits for the owner is the row of who owes it an answer
+ * (obligations/, inbox/needsMe.ts `requestAsksSql`). Kept apart from ownerRequests.ts so that reading messages (queries.ts) needs
  * nothing of what asking and deciding do.
  */
 
 import { sql, type SQL } from "drizzle-orm";
-import type { AnyPgColumn } from "drizzle-orm/pg-core";
 
 import { TASK_WAITING_ACTION_KINDS, type MessageDto, type MessageRequestDto, type TaskWaitingActionKind, type TaskWaitingOption } from "@pier/shared/protocol";
 
@@ -31,27 +31,6 @@ export const isRequestMessage = (message: { readonly kind: string; readonly meta
 
 /** True for a request in scope as `messages` (the partial index `idx_messages_requests` has this predicate). */
 export const isRequest: SQL = sql`(${messages.kind} = 'chat' AND ${messages.metadata} ? ${sql.raw(`'${WAITING_ACTION_KEY}'`)})`;
-
-interface RequestColumns {
-  readonly id: AnyPgColumn | SQL;
-  readonly conversationId: AnyPgColumn | SQL;
-  readonly convSeq: AnyPgColumn | SQL;
-  readonly senderId: AnyPgColumn | SQL;
-}
-
-const ofMessages: RequestColumns = { id: messages.id, conversationId: messages.conversationId, convSeq: messages.convSeq, senderId: messages.senderId };
-
-/** True for the request these columns name while nobody decided it and its asker did not ask again there. */
-export function stillWaits(request: RequestColumns = ofMessages): SQL {
-  return sql`(NOT EXISTS (SELECT 1 FROM "messages" AS "request_answer"
-      WHERE "request_answer"."conversation_id" = ${request.conversationId} AND "request_answer"."conv_seq" > ${request.convSeq}
-        AND "request_answer"."kind" = 'event'
-        AND "request_answer"."metadata" -> ${sql.raw(`'${REQUEST_DECISION_KEY}'`)} ->> 'request_id' = ${request.id}::text)
-    AND NOT EXISTS (SELECT 1 FROM "messages" AS "request_again"
-      WHERE "request_again"."conversation_id" = ${request.conversationId} AND "request_again"."conv_seq" > ${request.convSeq}
-        AND "request_again"."kind" = 'chat' AND "request_again"."sender_id" = ${request.senderId}
-        AND "request_again"."metadata" ? ${sql.raw(`'${WAITING_ACTION_KEY}'`)}))`;
-}
 
 /** How a request stands, as `selectMessages` reads it: null on any other message. */
 export interface RequestStanding {

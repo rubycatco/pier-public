@@ -55,6 +55,7 @@ import {
 } from "../sidebar.ts";
 import { withPinnedAt } from "../sidebarOrder.ts";
 import { useLiveSync } from "../sync/useLiveSync.ts";
+import { createOwnReplies } from "../tasks/ownReplies.ts";
 import {
   createBoardViewStore,
   INITIAL_BOARD_VIEW,
@@ -66,7 +67,7 @@ import {
 import { WorkspacePanes } from "./WorkspacePanes.tsx";
 import { Activity } from "./Activity.tsx";
 import { useCommandSurfaces } from "./CommandHost.tsx";
-import { ALERT, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
+import { ALERT, NOTICE_BAR, PRIMARY_BUTTON, QUIET_BUTTON } from "./bits.tsx";
 import { Conversation } from "./Conversation.tsx";
 import { ImagePreviewProvider } from "./ImagePreview.tsx";
 import { KeyboardShortcutsProvider, ShortcutsDialog } from "./KeyboardShortcuts.tsx";
@@ -416,19 +417,22 @@ function SignedIn({
   const getConnectivity = useCallback(() => connectivity.getSnapshot(), [connectivity]);
   const { canSend, offline } = useSyncExternalStore(subscribeConnectivity, getConnectivity);
   const reportNetworkFailure = useCallback(() => connectivity.markServerUnreachable(), [connectivity]);
+  const [ownReplies] = useState(createOwnReplies);
+  const noted = useMemo(() => ownReplies.note(api), [ownReplies, api]);
 
   const session = useMemo<Session | undefined>(
     () =>
       actor === undefined || actor.id !== initialActor.id
         ? undefined
         : {
-            api,
+            api: noted,
             me: actor,
             drafts,
             taskDrafts,
             docDrafts,
             docCommentDrafts,
             boardView,
+            ownReplies,
             sidebarCollapsed,
             channelPins,
             canSend,
@@ -437,7 +441,7 @@ function SignedIn({
             signOut: onSignOut,
             signedInAgain: onSignedInAgain,
           },
-    [actor, api, boardView, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, offline, onSignOut, onSignedInAgain, reportNetworkFailure, sidebarCollapsed, taskDrafts],
+    [actor, noted, boardView, ownReplies, canSend, channelPins, docCommentDrafts, docDrafts, drafts, initialActor.id, offline, onSignOut, onSignedInAgain, reportNetworkFailure, sidebarCollapsed, taskDrafts],
   );
 
   if (session === undefined) {
@@ -690,7 +694,7 @@ function Shell({
             }`}
           >
             {offline || liveness === "offline" ? (
-              <p role="status" className="border-b border-amber-200 bg-amber-50 px-4 py-2 text-center text-[13px] font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200">
+              <p role="status" className={`${NOTICE_BAR} px-4 py-2 text-center text-[13px] font-medium`}>
                 The connection to the server is lost. Your draft stays saved here; sending resumes once the connection is back.
               </p>
             ) : (

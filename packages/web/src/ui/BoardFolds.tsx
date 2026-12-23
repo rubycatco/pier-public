@@ -2,7 +2,7 @@ import { describeScheduledTaskWake, type TaskCard } from "../tasks/board.ts";
 import { backLaterWhen } from "../tasks/backLaterWhen.ts";
 import type { BoardBackground, RowBackground } from "../tasks/boardBackground.ts";
 import { ProcessHint } from "./BoardBackground.tsx";
-import { formatTime } from "./bits.tsx";
+import { formatTime, PANEL } from "./bits.tsx";
 import { LaterBackSlot, LaterFoldSlot } from "./LazyLater.tsx";
 import { hashForTarget, isPlainLeftClick } from "../routes.ts";
 
@@ -28,7 +28,7 @@ function BackLaterRow({ card, now, background, displayTimeZone, onSelectCard }: 
           event.preventDefault();
           onSelectCard(task.ref);
         }}
-        className="flex min-w-[10rem] flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500"
+        className="flex min-w-[10rem] flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-focus"
       >
         <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{task.ref}</span>
         <span className="min-w-0 truncate text-[13px] text-ink-700 dark:text-ink-200">{task.title}</span>
@@ -49,7 +49,7 @@ export function LaterFold({ cards, now, onSelectCard }: { readonly cards: readon
   if (cards.length === 0) return null;
   return (
     <LaterFoldSlot count={cards.length} className="mt-2 shrink-0">
-      <ul aria-label="Later" className="mt-1 max-h-60 divide-y divide-ink-200/75 overflow-y-auto rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900">
+      <ul aria-label="Later" className={`${PANEL} mt-1 max-h-60 divide-y divide-hairline overflow-y-auto`}>
         {cards.map(({ task, later }) => (
           <li key={task.id} data-later-target={task.ref} className="flex items-center gap-2 px-2.5 py-1.5">
             <a
@@ -60,7 +60,7 @@ export function LaterFold({ cards, now, onSelectCard }: { readonly cards: readon
                 event.preventDefault();
                 onSelectCard(task.ref);
               }}
-              className="flex min-w-0 flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-signal-500"
+              className="flex min-w-0 flex-1 items-baseline gap-1.5 outline-none focus-visible:ring-2 focus-visible:ring-focus"
             >
               <span className="shrink-0 font-mono text-[11px] text-ink-500 dark:text-ink-400">{task.ref}</span>
               <span className="min-w-0 truncate text-[13px] text-ink-700 dark:text-ink-200">{task.title}</span>
@@ -84,7 +84,7 @@ export function BackLaterFold({ cards, now, background, displayTimeZone, onSelec
   if (cards.length === 0) return null;
   return (
     <LaterFoldSlot count={cards.length} title="Back later" className="mt-2 shrink-0">
-      <ul aria-label="Back later" className="mt-1 max-h-60 divide-y divide-ink-200/75 overflow-y-auto rounded-lg border border-ink-200 bg-white dark:divide-ink-700/70 dark:border-ink-700 dark:bg-ink-900">
+      <ul aria-label="Back later" className={`${PANEL} mt-1 max-h-60 divide-y divide-hairline overflow-y-auto`}>
         {cards.map((card) => (
           <BackLaterRow key={card.task.id} card={card} background={background?.byTask.get(card.task.ref)} now={now} displayTimeZone={displayTimeZone} onSelectCard={onSelectCard} />
         ))}

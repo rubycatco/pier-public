@@ -312,13 +312,13 @@ export function AgentAvatarButton({
       <button
         type="button"
         ref={button}
-        className="relative shrink-0 rounded-lg hover:ring-2 hover:ring-signal-500 pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
+        className="group/avatar relative shrink-0 pointer-coarse:after:absolute pointer-coarse:after:-inset-2"
         aria-label={`Change avatar for @${handle}`}
         title="Change avatar"
         onClick={() => setChoosing(true)}
       >
         <Avatar handle={handle} agent size={size} seed={seed} runtime={runtime} />
-        <span className={`absolute -right-1 ${runtime ? "-top-1" : "-bottom-1"} rounded-full bg-white p-0.5 text-ink-700 shadow-xs ring-1 ring-ink-200`}>
+        <span className={`absolute -right-1 ${runtime ? "-top-1" : "-bottom-1"} rounded-full bg-paper p-0.5 text-ink-950 ring-1 ring-line group-hover/avatar:bg-ink-950 group-hover/avatar:text-paper dark:text-ink-50 dark:group-hover/avatar:bg-ink-50`}>
           <Icon name="pencil" className="size-2.5" />
         </span>
       </button>

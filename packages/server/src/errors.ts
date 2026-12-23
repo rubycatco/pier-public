@@ -333,7 +333,7 @@ export class RunNotFoundError extends ApiError {
   }
 }
 
-/** Other work in the same place kept a change from being made, even when tried again: nothing was changed (T-1493). */
+/** Other work kept this from being done, even when tried again or waited for: nothing was changed (T-1493), or found (T-1718). */
 export class TryAgainError extends ApiError {
   override readonly name = "TryAgainError";
   readonly code = "INVALID_REQUEST";

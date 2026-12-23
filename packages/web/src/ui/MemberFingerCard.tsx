@@ -10,6 +10,7 @@ import {
   CHIP,
   Icon,
   ICON_BUTTON_SM,
+  LINK,
   OUTLINE_BUTTON,
   QUIET_BUTTON,
   RuntimeIcon,
@@ -69,7 +70,7 @@ function DutyValue({ duty, onNavigate }: { readonly duty: FingerDuty; onNavigate
           >
             <PlaceLink
               href={duty.targetHref}
-              className="font-medium text-ink-900 underline decoration-signal-400 underline-offset-2 hover:decoration-2 dark:text-ink-50 dark:decoration-signal-500"
+              className={LINK}
             >
               {duty.target}
             </PlaceLink>
@@ -172,7 +173,7 @@ function MemberFingerCardBody({
 
   return (
     <div data-finger-card={vm.handle} className="flex flex-col">
-      <header className="flex items-center justify-between gap-2 border-b border-ink-200/80 bg-ink-50/90 px-3 py-1.5 dark:border-ink-700/80 dark:bg-ink-900/70">
+      <header className="flex items-center justify-between gap-2 border-b border-hairline bg-ink-50/90 px-3 py-1.5 dark:bg-ink-900/70">
         <span className="min-w-0 truncate font-mono text-[11px] text-ink-500 dark:text-ink-400">
           <span aria-hidden="true" className="text-ink-400 dark:text-ink-500">
             ${" "}
@@ -192,12 +193,12 @@ function MemberFingerCardBody({
           </Popover.Title>
           <p className="mt-0.5 flex flex-wrap items-center gap-1.5">
             <span className="truncate font-mono text-xs text-ink-500 dark:text-ink-400">@{vm.handle}</span>
-            <span className={`${CHIP} ${vm.roleLabel === "owner" ? TONE.sea : TONE.neutral}`}>{vm.roleLabel}</span>
+            <span className={`${CHIP} ${TONE.neutral}`}>{vm.roleLabel}</span>
           </p>
         </div>
       </div>
 
-      <dl className="space-y-2 border-t border-ink-200/70 px-3 py-3 text-[13px] dark:border-ink-700/70">
+      <dl className="space-y-2 border-t border-hairline px-3 py-3 text-[13px]">
         <div className="grid grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-x-2">
           <dt className="text-xs font-medium text-ink-500 select-none dark:text-ink-400">login</dt>
           <dd className="min-w-0 break-all text-ink-800 dark:text-ink-200">{vm.handle}</dd>
@@ -256,7 +257,7 @@ function MemberFingerCardBody({
       </dl>
 
       {vm.isAgent && (
-        <div className="border-t border-ink-200/70 px-3 py-2 dark:border-ink-700/70">
+        <div className="border-t border-hairline px-3 py-2">
           <p className="font-mono text-xs font-medium text-ink-500 select-none dark:text-ink-400">.plan</p>
           {vm.plan != null ? (
             <p
@@ -273,7 +274,7 @@ function MemberFingerCardBody({
         </div>
       )}
 
-      <footer className="flex flex-wrap items-center gap-1.5 border-t border-ink-200/80 bg-ink-50/55 px-3 py-2 dark:border-ink-700/80 dark:bg-ink-900/45">
+      <footer className="flex flex-wrap items-center gap-1.5 border-t border-hairline bg-ink-50/55 px-3 py-2 dark:bg-ink-900/45">
         {vm.dmHref !== null && (
           <a
             href={vm.dmHref}

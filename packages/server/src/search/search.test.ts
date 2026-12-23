@@ -87,6 +87,22 @@ describe("expandHanWord", () => {
   });
 });
 
+describe("matching a word", () => {
+  it("ignores case in any script, in messages and in a Doc's title and text", async () => {
+    const { owner, channelName } = await seed();
+    const channel = `#${channelName}`;
+    await say(owner, channel, "Rollback at the ÉCOLE", "ОТКАТ сделан");
+    const doc = await api.createDoc(owner, { title: "École notes", content: "ОТКАТ and ROLLBACK steps.\n", home: channel });
+    expect(doc.status).toBe(201);
+    for (const sort of ["relevance", "newest"]) {
+      const latin = await searchApi(owner, { q: "école rollBACK", in: channel, sort });
+      expect([latin.texts, latin.docRefs]).toEqual([["Rollback at the ÉCOLE"], [doc.body.doc.ref]]);
+      const cyrillic = await searchApi(owner, { q: "Откат", in: channel, sort });
+      expect([cyrillic.texts, cyrillic.docRefs]).toEqual([["ОТКАТ сделан"], [doc.body.doc.ref]]);
+    }
+  });
+});
+
 describe("2-gram fallback for low-recall >=4-character Han queries", () => {
   it("recalls split Chinese titles and messages while filtering out single-end or prefix-only noise", async () => {
     const { owner, agent, channelName } = await seed();

@@ -82,12 +82,14 @@ ${MANAGE_HELP}
                                  conversation answers, without tools, and is thrown away: the Run is not interrupted
                                  and never sees it. Each question is paid from the machine's account, as a turn is.
                                  The owner; Claude Runs only
-  bg <name> [--cwd <dir>] -- <command...>
+  bg <name> [--cwd <dir>] [--wake <text>] -- <command...>
                                  In a Run: start a long-lived process, such as a dev server, that outlives the Run
+      --wake <text>                be woken in this conversation once the command ends by itself, with how it ended,
+                                   its log, and this text back: what to do then. Not when it is stopped
   bg list                        In a Run: your background processes on this machine
   bg stop <name>                 In a Run: stop one of them, and everything it started
   wake --in <time> <reason...>   In a Run: be woken in this conversation after that long, once, and given the reason back.
-                                 A time such as 90s, 10m or 2h. Instead of waiting in a turn for a build or a review
+                                 A time such as 90s, 10m or 2h. For a command of your own, use bg --wake instead
   wake --at <time> <reason...>   In a Run: the same, at a time with its offset from UTC, such as 2027-01-12T06:30Z or
                                  2027-01-12T14:30+08:00. More than a day ahead (up to 90 d) only in an open Task
   wake --every <rule> <reason...>

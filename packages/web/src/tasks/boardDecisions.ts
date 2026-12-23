@@ -40,6 +40,12 @@ export function decisionCursor(items: readonly Decision[], before: DecisionCurso
   return { id, request, index, askedAgain: same && (before.askedAgain || before.request !== request) };
 }
 
+/** The requests before and after the reader's place. Once theirs has left the list, the next one stands in its place. */
+export function besideCursor(items: readonly Decision[], cursor: DecisionCursor | undefined, left: boolean) {
+  const index = Math.min(cursor?.index ?? 0, items.length);
+  return { previous: items[index - 1], next: items[left ? index : index + 1] };
+}
+
 /** Only the request itself can choose the first source. Keep references in answers and supporting material
  * available on demand, without fetching their messages or letting them crowd out a later question. */
 export function requestSources(task: TaskDto, viewer: string) {

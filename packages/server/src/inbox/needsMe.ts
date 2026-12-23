@@ -1,15 +1,14 @@
 import { and, eq, inArray, isNotNull, isNull, ne, or, sql, type SQL } from "drizzle-orm";
 import { alias, type AnyPgColumn } from "drizzle-orm/pg-core";
 
-import { MAX_INBOX_TASK_REPORTS } from "@pier/shared/protocol";
+import { MAX_INBOX_TASK_REPORTS, type ObligationKind } from "@pier/shared/protocol";
 
 import type { Actor } from "../auth/tokens.ts";
 import { isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, conversationMembers, conversations, docs, messages, readStates, tasks } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, docs, messages, obligations, readStates, tasks } from "../db/schema.ts";
 import { DOC_REVIEW_DIRECT_FOR_KEY, isDocVersionOrStatusEventSql } from "../docs/comments.ts";
 import { BY_SERVER, notWrittenBy } from "../messages/byServer.ts";
-import { REQUEST_FOR_KEY } from "../messages/requestStanding.ts";
 import { REPORT_SOURCE_CHARS, type ReportRow } from "../tasks/taskReports.ts";
 
 /**
@@ -40,6 +39,8 @@ export const isNewsWhereFollowedSql = (actorId: string): SQL =>
 
 const reportedTask = alias(tasks, "reported_task");
 const reportedTaskFrom = sql`${tasks} AS ${sql.identifier("reported_task")}`;
+const askingTask = alias(tasks, "asking_task");
+const askingTaskFrom = sql`${tasks} AS ${sql.identifier("asking_task")}`;
 
 /**
  * True for a message that is news to the actor as far as Task reports go (T-1051). To a person, a report in the thread
@@ -89,7 +90,7 @@ export function isInboxMessageUnreadSql(actor: Pick<Actor, "id" | "kind">): SQL 
 /**
  * True for a message past the actor's cursor for it: for a Doc's versions and status, and a person's Doc reviews, the
  * Doc page's or Discussion's, whichever is further; for anything else, the conversation's (`isInboxMessageUnreadSql`).
- * Same scope. A person's row for a message no longer past it is settled as read (obligations/peopleShadow.ts, T-1254).
+ * Same scope. A person's open row for a message no longer past it is done with (obligations/readByPeople.ts).
  */
 export function pastCursorSql(actor: Pick<Actor, "kind">): SQL {
   const docPage =
@@ -160,50 +161,73 @@ const isClosedTaskWorkroomSql = sql`EXISTS (
    WHERE ${closedTask.workroomConversationId} = ${conversations.id} AND ${closedTask.status} IN ('done', 'canceled')
 )`;
 
-/** True for a request in a message to the actor (messages/ownerRequests.ts), with `messages` in scope. */
-const isRequestFor = (actorId: string): SQL => sql`coalesce(${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${actorId}, false)`;
-
 /**
- * True for an unread message that needs the actor, which the inbox shows under "Waiting on you" and Web Push sends:
- * - in a direct conversation, any chat message, or an event mentioning it, such as Pier's notice that it stopped
- *   retrying a turn there (runs/failures.ts), and in a thread under one, a message mentioning it, or a chat message
- *   where it follows;
- * - in a Doc's conversation it follows, a published review for it (`direct_for`: a direct reply to its comment, or
- *   its `@handle` in a comment; a comment on text it wrote is not), or a Discussion message mentioning it;
- * - in a Task's workroom it follows, a message mentioning it, while the Task is open: once it is done or canceled
- *   the work is over, and such a mention stays only unread (T-585);
- * - in a channel or a thread under one, a message mentioning it.
- * Task projections and other events in a direct conversation are unread but need nobody. A Task waiting on the actor's
- * answer or approval needs it too; that is the Task's state, not a message (`getInbox`'s `isTaskWaitingOnMe`). So is a
- * request in a message to the actor: it is counted as a request while it waits (requests.ts), and its own mention of
- * them needs them neither then nor once decided, so the badge counts it once and a decision clears it (T-1186).
+ * True for an unread message that needs the actor, which the inbox shows under "Waiting on you" and Web Push sends: one
+ * a person owes a look, by the row stored with the message (obligations/owedBy.ts says which messages those are,
+ * T-1254); for an agent, one said to it or naming it (`saidToAgentSql`). What changes afterwards is looked at here, as
+ * it is read: that the message is unread; in a Doc's conversation, that the actor follows it; in a Task's workroom,
+ * that it follows it and the Task is open, since once it is done or canceled the work is over and a mention there stays
+ * only unread (T-585), until it is reopened.
+ *
+ * What asks the actor a question needs it too, read or not, and is counted as itself, never as a message here, so that
+ * the badge counts it once and an answer clears it (T-1186): a Task's (`taskAsksSql`), a request's (`requestAsksSql`).
  * Use it in a conversation `inboxConversationSql` admits, with `messages` in scope as for `isInboxMessageUnreadSql`.
  */
 export function needsMeMessageSql(actor: Pick<Actor, "id" | "kind">): SQL {
-  const mentioned = sql`${actor.id} = ANY(${messages.mentions})`;
-  const following = sql`coalesce(${readStates.following}, false)`;
-  const directForMe = JSON.stringify({ [DOC_REVIEW_DIRECT_FOR_KEY]: [actor.id] });
-  return sql`(${isInboxMessageUnreadSql(actor)} AND CASE
-      WHEN ${conversations.kind} = 'dm' THEN ${messages.kind} = 'chat' OR (${messages.kind} = 'event' AND ${mentioned})
-      WHEN ${conversations.kind} = 'thread' AND ${root.kind} = 'dm' THEN ${mentioned} OR (${messages.kind} = 'chat' AND ${following})
-      WHEN ${conversations.kind} = 'doc' THEN ${following} AND CASE
-        WHEN ${messages.metadata} ? 'doc_review' THEN ${messages.metadata} @> ${directForMe}::jsonb
-        ELSE ${mentioned} END
-      WHEN ${conversations.kind} = 'task' THEN ${following} AND ${mentioned} AND NOT ${isClosedTaskWorkroomSql}
-      ELSE ${mentioned}
-    END AND NOT ${isRequestFor(actor.id)})`;
+  return sql`(${isInboxMessageUnreadSql(actor)}
+    AND ${
+      actor.kind === "human"
+        ? sql`EXISTS (SELECT 1 FROM ${obligations} WHERE ${obligations.causeId} = ${messages.id} AND ${owes(actor.id, "turn")})`
+        : saidToAgentSql(actor.id)
+    }
+    AND CASE ${conversations.kind}
+      WHEN 'doc' THEN coalesce(${readStates.following}, false)
+      WHEN 'task' THEN coalesce(${readStates.following}, false) AND NOT ${isClosedTaskWorkroomSql}
+      ELSE true
+    END)`;
 }
 
 /**
- * What of `needsMeMessageSql` is decided where and when it is read, not by who the message calls on (T-1254): in a Doc's
- * conversation, that they follow it; in a Task's workroom, that they follow it and the Task is open. A person's open row
- * of a message that needs them (obligations/owedBy.ts) needs them while this holds and the message is unread. Same scope.
+ * True for a message said to the agent, or naming it: what `needs_me` marks in an agent's inbox. Not its rows, by which
+ * it is woken: they tell of more, such as what a person says in a channel it watches, and are settled once a turn was
+ * given the message, read or not. Same scope as `needsMeMessageSql`.
  */
-export const needsMeWhereSql: SQL = sql`(CASE ${conversations.kind}
-    WHEN 'doc' THEN coalesce(${readStates.following}, false)
-    WHEN 'task' THEN coalesce(${readStates.following}, false) AND NOT ${isClosedTaskWorkroomSql}
-    ELSE true
-  END)`;
+function saidToAgentSql(agentId: string): SQL {
+  const mentioned = sql`${agentId} = ANY(${messages.mentions})`;
+  return sql`(CASE
+      WHEN ${conversations.kind} = 'dm' THEN ${messages.kind} = 'chat' OR (${messages.kind} = 'event' AND ${mentioned})
+      WHEN ${conversations.kind} = 'thread' AND ${root.kind} = 'dm' THEN ${mentioned} OR (${messages.kind} = 'chat' AND coalesce(${readStates.following}, false))
+      WHEN ${conversations.kind} = 'doc' AND ${messages.metadata} ? 'doc_review' THEN ${messages.metadata} @> ${JSON.stringify({ [DOC_REVIEW_DIRECT_FOR_KEY]: [agentId] })}::jsonb
+      ELSE ${mentioned}
+    END)`;
+}
+
+/** True for a row in scope as `obligations` by which the actor still owes a turn, or an answer. */
+const owes = (actorId: string, kind: ObligationKind): SQL =>
+  sql`${obligations.debtorId} = ${actorId} AND ${obligations.kind} = ${kind} AND ${obligations.settledAt} IS NULL`;
+
+/**
+ * True while the Task whose workroom is `conversationId` waits on the actor's answer or approval, as the Task itself
+ * says. For whoever cannot count on the rows yet: a message stored before this server made people's rows agree with the
+ * Tasks (obligations/peopleAtStart.ts) must not wait for that (push/queue.ts).
+ */
+export const taskWaitsOnSql = (actorId: string, conversationId: string | AnyPgColumn = conversations.id, also: SQL = sql`true`): SQL<boolean> => sql<boolean>`EXISTS (
+  SELECT 1 FROM ${askingTaskFrom} WHERE ${askingTask.workroomConversationId} = ${conversationId} AND ${askingTask.status} = 'waiting'
+     AND ${askingTask.waitingOn} IN ('answer', 'approval') AND ${askingTask.waitingForId} = ${actorId} AND ${also}
+)`;
+
+/**
+ * The same, by what is on record: the actor still owes the Task an answer. A Task that names no event that asked, as one
+ * that has waited since before those were kept, can have no such row, and is asked itself.
+ */
+export const taskAsksSql = (actorId: string, conversationId: string | AnyPgColumn = conversations.id): SQL<boolean> => sql<boolean>`(EXISTS (
+  SELECT 1 FROM ${obligations} WHERE ${obligations.conversationId} = ${conversationId} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NOT NULL
+) OR ${taskWaitsOnSql(actorId, conversationId, isNull(askingTask.waitingEventId))})`;
+
+/** True for a request in a message, in scope as `messages` (messages/ownerRequests.ts), that waits for the actor's decision. */
+export const requestAsksSql = (actorId: string): SQL<boolean> => sql<boolean>`EXISTS (
+  SELECT 1 FROM ${obligations} WHERE ${obligations.causeId} = ${messages.id} AND ${owes(actorId, "answer")} AND ${obligations.taskId} IS NULL
+)`;
 
 /** How many characters of the needing message `needingMessageSql` returns, before the inbox shortens it to a line. */
 const NEEDING_MESSAGE_CHARS = 400;

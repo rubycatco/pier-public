@@ -9,7 +9,7 @@ import {
   type BuiltDailyChart,
   type ChartMetric,
 } from "../usage/workspaceUsage.ts";
-import { Icon, ICON_BUTTON_SM, RuntimeIcon } from "./bits.tsx";
+import { Icon, ICON_BUTTON_SM, INLINE_QUIET_BUTTON, PRESSED_BUTTON, RuntimeIcon } from "./bits.tsx";
 import { CostText, NOTE, SWATCH_BG } from "./UsageSummary.tsx";
 
 export function DailyUsageChart({
@@ -54,7 +54,7 @@ export function DailyUsageChart({
               )}
               <button
                 type="button"
-                className={`inline-flex items-center gap-1.5 font-medium ${pinned ? "text-signal-700 dark:text-signal-300" : ""}`}
+                className={pinned ? PRESSED_BUTTON : INLINE_QUIET_BUTTON}
                 aria-pressed={pinned}
                 title={inspected.fullDate}
                 onClick={() => onSelectDate(pinned ? null : inspected.date)}
@@ -92,13 +92,13 @@ export function DailyUsageChart({
           ))}
         </div>
         <div className="min-w-0 flex-1">
-          <div className="relative h-36 border-b border-ink-200 sm:h-48 dark:border-ink-700">
+          <div className="relative h-36 border-b border-hairline sm:h-48">
             {scale.ticks.filter((tick) => tick > 0).map((tick) => (
               <div
                 key={tick}
                 aria-hidden="true"
                 style={{ bottom: `${tick / scale.max * 100}%` }}
-                className="absolute inset-x-0 border-t border-dashed border-ink-200 dark:border-ink-800"
+                className="absolute inset-x-0 border-t border-dashed border-hairline"
               />
             ))}
             <div role="group" aria-label="Daily token bars" className="relative flex h-full" onPointerLeave={() => setHovered(null)}>
@@ -121,13 +121,12 @@ export function DailyUsageChart({
                     onFocus={(event) => { if (event.target.matches(":focus-visible")) setHovered(bar.date); }}
                     onBlur={() => setHovered(null)}
                     onKeyDown={(event) => handleKey(event, index)}
-                    className={`relative flex min-w-0 flex-1 flex-col justify-end p-0 focus-visible:z-10 ${
-                      chosen ? "bg-signal-100 dark:bg-signal-950/70" : preview ? "bg-ink-100 dark:bg-ink-800" : ""
-                    }`}
+                    className="relative flex min-w-0 flex-1 flex-col justify-end focus-visible:z-10"
                   >
+                    {(chosen || preview) && <span className={`absolute inset-0 ${chosen ? "bg-ink-200 dark:bg-ink-700" : "bg-ink-100 dark:bg-ink-800"}`} />}
                     <span
                       style={{ height: `${bar.totalTokens / scale.max * 100}%` }}
-                      className={`flex flex-col-reverse overflow-hidden ${margin} ${bar.totalTokens > 0 ? "min-h-[2px]" : ""} ${
+                      className={`relative flex flex-col-reverse overflow-hidden ${margin} ${bar.totalTokens > 0 ? "min-h-[2px]" : ""} ${
                         selectedDate !== null && !chosen && !preview ? "opacity-45" : ""
                       }`}
                     >
@@ -139,12 +138,12 @@ export function DailyUsageChart({
                         />
                       ))}
                     </span>
-                    {chosen && <span className="absolute inset-x-0 -bottom-px h-[3px] bg-signal-500" />}
+                    {chosen && <span className="absolute inset-x-0 -bottom-px h-[3px] bg-ink-950 dark:bg-ink-50" />}
                     {bar === inspected && (
                       <span
                         aria-hidden="true"
                         style={{ bottom: `calc(${bar.totalTokens / scale.max * 100}% + 4px)` }}
-                        className={`absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full ${chosen ? "bg-signal-500" : "bg-ink-700 dark:bg-ink-200"}`}
+                        className={`absolute left-1/2 size-1.5 -translate-x-1/2 rounded-full bg-ink-700 dark:bg-ink-200`}
                       />
                     )}
                   </button>
@@ -165,7 +164,7 @@ export function DailyUsageChart({
                 <span
                   key={bar.date}
                   style={index > 0 && index < count - 1 ? { left: `${(index + 0.5) / count * 100}%` } : undefined}
-                  className={`absolute whitespace-nowrap ${position} ${selected === index ? "font-semibold text-signal-700 dark:text-signal-400" : ""}`}
+                  className={`absolute whitespace-nowrap ${position} ${selected === index ? "font-semibold text-ink-950 dark:text-ink-50" : ""}`}
                 >
                   {bar.shortDate}
                 </span>

@@ -102,7 +102,8 @@ export function ThreadRow({
           </span>
           {(row.reports !== undefined || row.latest !== undefined) && <span className="min-w-0 text-[13px] leading-5 text-ink-600 dark:text-ink-300">
             {row.reports !== undefined ? (
-              <TaskReportLines reports={row.reports} onSeen={quiet ? undefined : (seq) => onReportSeen(row.entry, seq)} />
+              <TaskReportLines reports={row.reports} taskFor={(taskRef) => tasks.find((task) => task.ref === taskRef)}
+                onSeen={quiet ? undefined : (seq) => onReportSeen(row.entry, seq)} />
             ) : row.latest !== undefined ? (
               <span className="line-clamp-2 break-words">
                 <strong className="font-medium text-ink-800 dark:text-ink-100">

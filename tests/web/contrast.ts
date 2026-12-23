@@ -46,3 +46,52 @@ export async function expectReadable(page: Page, selector: string, atLeast: numb
     }, { message: `${selector}, ${colorScheme}` }).toEqual([]);
   }
 }
+
+// The words and icons below 4.5:1 inside `root`, measured on a picture of the page taken without them.
+const TOO_FAINT_ON_PICTURE = `(async (root, png) => {
+  const picture = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (each) => each.charCodeAt(0))], { type: "image/png" }));
+  const context = Object.assign(document.createElement("canvas"), { width: picture.width, height: picture.height }).getContext("2d", { willReadFrequently: true });
+  const light = ([r, g, b]) => [r, g, b].reduce((sum, part, i) => {
+    const value = part / 255;
+    return sum + [0.2126, 0.7152, 0.0722][i] * (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4);
+  }, 0.05);
+  const faint = [];
+  const marks = [...root.querySelectorAll("svg, .truncate")];
+  for (const mark of marks) {
+    context.fillStyle = getComputedStyle(mark).color;
+    context.fillRect(0, 0, 1, 1);
+    const ink = light(context.getImageData(0, 0, 1, 1).data);
+    context.drawImage(picture, 0, 0);
+    const { left, top, width, height } = mark.getBoundingClientRect();
+    const { data } = context.getImageData(Math.ceil(left), Math.ceil(top), Math.floor(width) - 1, Math.floor(height) - 1);
+    const ratios = [];
+    for (let i = 0; i < data.length; i += 4) {
+      const behind = light(data.subarray(i, i + 3));
+      ratios.push(Math.max(ink, behind) / Math.min(ink, behind));
+    }
+    // A few bright pixels at the edge of the box do not make a word hard to read.
+    const least = ratios.sort((a, b) => a - b)[Math.floor(ratios.length * 0.02)];
+    if (least < 4.5) faint.push((mark.textContent.trim() || "icon") + " " + least.toFixed(2));
+  }
+  return { marks: marks.length, faint };
+})`;
+
+const PICTURES_LOADED = `((root) => Promise.all([root, ...root.querySelectorAll("*")].flatMap((each) =>
+  [...getComputedStyle(each).backgroundImage.matchAll(/url\\("([^"]+)"\\)/g)].map(([, src]) => Object.assign(new Image(), { src }).decode()),
+)).then((all) => all.length))`;
+
+/** As `expectReadable`, for words and icons that stand on a picture, at the page's present size and in both schemes. */
+export async function expectReadableOnPicture(page: Page, selector: string, atLeast: number): Promise<void> {
+  const hide = (value: string) => page.evaluate(`document.querySelectorAll('${selector} :is(svg, .truncate, .tabular-nums)').forEach((each) => { each.style.visibility = "${value}"; })`);
+  for (const colorScheme of ["light", "dark"] as const) {
+    await page.emulateMedia({ colorScheme, reducedMotion: "reduce" });
+    await expect.poll(() => page.locator("html").getAttribute("data-scheme")).toBe(colorScheme);
+    await page.evaluate(`${PICTURES_LOADED}(document.querySelector('${selector}'))`);
+    await hide("hidden");
+    const png = (await page.screenshot({ scale: "css" })).toString("base64");
+    await hide("");
+    const { marks, faint } = (await page.evaluate(`${TOO_FAINT_ON_PICTURE}(document.querySelector('${selector}'), "${png}")`)) as { marks: number; faint: string[] };
+    expect(marks, `${selector}, ${colorScheme}`).toBeGreaterThanOrEqual(atLeast);
+    expect(faint, `${selector}, ${colorScheme}`).toEqual([]);
+  }
+}

@@ -1,9 +1,9 @@
 /**
  * The requests in messages that wait for a person's decision (messages/ownerRequests.ts, T-1027): `GET /api/inbox`'s
- * `requests`, which the Board's Decisions, Activity's "Waiting on you" and the badge read. Worked out when read, as
- * "waiting on my decision" is for a Task (docs/DESIGN.md §2, anti-bloat item 4): read or not, followed or not, a request
- * stays here until it is decided or asked again, so none is lost in a thread. It is counted here only, never as a
- * message that needs the reader (needsMe.ts), so the badge counts it once (T-1186).
+ * `requests`, which the Board's Decisions, Activity's "Waiting on you" and the badge read: those the person still owes
+ * an answer (`requestAsksSql`). Read or not, followed or not, a request stays here until it is decided or asked again,
+ * so none is lost in a thread. It is counted here only, never as a message that needs the reader (needsMe.ts), so the
+ * badge counts it once (T-1186).
  */
 
 import { and, asc, eq, sql } from "drizzle-orm";
@@ -15,8 +15,7 @@ import { isNotArchived, isRootOfConversation, root, targetFor, visibleTo } from 
 import type { DbPool } from "../db/client.ts";
 import { conversations, messages, readStates } from "../db/schema.ts";
 import { selectMessages, toMessageDto } from "../messages/queries.ts";
-import { isRequest, REQUEST_FOR_KEY, stillWaits } from "../messages/requestStanding.ts";
-import { laterInEffectSql } from "./needsMe.ts";
+import { laterInEffectSql, requestAsksSql } from "./needsMe.ts";
 
 /** How many a list holds: more than anyone leaves undecided. */
 const MAX_REQUESTS = INBOX_REQUESTS_LIMIT;
@@ -30,7 +29,7 @@ export async function waitingRequests(db: DbPool, actor: Pick<Actor, "id">): Pro
     .innerJoin(conversations, eq(conversations.id, messages.conversationId))
     .innerJoin(root, isRootOfConversation)
     .leftJoin(readStates, and(eq(readStates.actorId, actor.id), eq(readStates.targetKind, "conv"), eq(readStates.targetId, conversations.id)))
-    .where(and(isRequest, sql`${messages.metadata} ->> ${REQUEST_FOR_KEY} = ${actor.id}`, stillWaits(), isNotArchived, visibleTo(actor.id)))
+    .where(and(requestAsksSql(actor.id), isNotArchived, visibleTo(actor.id)))
     .orderBy(laterInEffectSql, asc(messages.createdAt), asc(messages.id))
     .limit(MAX_REQUESTS))
     .toSorted((one, other) => one.createdAt.getTime() - other.createdAt.getTime() || (one.id < other.id ? -1 : 1));

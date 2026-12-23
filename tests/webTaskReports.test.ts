@@ -8,27 +8,9 @@ import { expect } from "vitest";
 
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor } from "../packages/server/src/db/testing.ts";
-import type { InboxResponse, MessageDto, TaskDto } from "../packages/shared/src/protocol/index.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
-import { describeWeb, webTest as it, type WebApi } from "./web/harness.ts";
-
-const THREADS_HASH = "#/threads";
-
-const helpers = (api: WebApi, agent: { readonly handle: string; readonly token: string }, channel: string) => {
-  const post = async (target: string, content: string, token?: string) =>
-    (await api<{ message: MessageDto }>("POST", `/api/conversations/${encodeURIComponent(target)}/messages`, { content, force: true }, token)).message;
-  const update = (ref: string, body: object) => api("PATCH", `/api/tasks/${ref}`, body, agent.token);
-  const makeTask = async (seq: number, title: string) => {
-    const { task } = await api<{ task: TaskDto }>("POST", "/api/tasks", { title, assignee: agent.handle, from_message: { target: channel, seq } }, agent.token);
-    await update(task.ref, { status: "in_progress" });
-    return task.ref;
-  };
-  const unreadOf = async (seq: number) => {
-    const inbox = await api<InboxResponse>("GET", "/api/inbox?kind=thread");
-    return inbox.entries.find((entry) => entry.conversation.target === `${channel}:${seq}`)?.unread ?? 0;
-  };
-  return { post, update, makeTask, unreadOf };
-};
+import { describeWeb, webTest as it } from "./web/harness.ts";
+import { taskReportHelpers, THREADS_HASH } from "./web/taskReports.ts";
 
 describeWeb("Task reports read in place in WebKit (T-1051)", () => {
   it("clears endings seen under their message, keeps them readable, and leaves a question and a reply unread", async ({
@@ -36,7 +18,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
   }) => {
     const { agent, owner } = workspace;
     const channel = `#${workspace.channelName}`;
-    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
+    const { post, update, makeTask, unreadOf } = taskReportHelpers(api, agent, channel);
 
     // Only made; four endings; a question; and a reply before an ending.
     const made = await post(channel, "Only made.");
@@ -76,6 +58,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
 
       // As long in view, the question and the thread with a reply are as unread as before.
       expect(await reports(asked.conv_seq)).toEqual([`${askedRef} waits for your approval: May I deploy build 41?`]);
+      expect(await bar(asked.conv_seq).locator("[data-task-report] .text-you").allTextContents()).toEqual(["waits for your approval: May I deploy build 41?"]);
       expect(await bar(asked.conv_seq).getAttribute("data-thread-tone")).toBe("unread");
       expect(await unreadOf(asked.conv_seq)).toBe(1);
       expect(await bar(mixed.conv_seq).textContent()).toContain("1 reply · 2 new");
@@ -112,7 +95,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
   }) => {
     const { agent } = workspace;
     const channel = `#${workspace.channelName}`;
-    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
+    const { post, update, makeTask, unreadOf } = taskReportHelpers(api, agent, channel);
     const repliers = await database.db.transaction(async (tx) => {
       const made = [await createActor(tx, "agent"), await createActor(tx, "agent"), await createActor(tx, "agent")];
       await tx.insert(schema.conversationMembers).values(made.map(({ id }) => ({ conversationId: workspace.channelId, actorId: id })));
@@ -168,47 +151,12 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
     }
   }, 120_000);
 
-  it("reads nothing out of view or scrolled past, nor what a reply joins before its time is up", async ({
-    web: { api, browser, server, signIn, workspace },
-  }) => {
-    const { agent } = workspace;
-    const channel = `#${workspace.channelName}`;
-    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
-    const above = await post(channel, "Far above.");
-    const aboveRef = await makeTask(above.conv_seq, "Far above");
-    for (let n = 0; n < 30; n += 1) await post(channel, `Filler ${n}\n\nwith a second paragraph.`);
-    const last = await post(channel, "At the end.");
-    const lastRef = await makeTask(last.conv_seq, "At the end");
-
-    const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 1280, height: 700 } });
-    const page = await context.newPage();
-    try {
-      await signIn(page);
-      await page.goto(`${server.url}/${hashForTarget(channel)}`, { waitUntil: "networkidle" });
-      const line = (seq: number) => page.locator(`a[data-reply-bar="${seq}"] [data-task-report]`);
-      await update(aboveRef, { status: "done", result: "Above is in." });
-      await update(lastRef, { status: "done", result: "The end is in." });
-      await line(last.conv_seq).waitFor();
-      // A reply comes within the second: the thread is then read by opening it.
-      await post(`${channel}:${last.conv_seq}`, "One more thing.", agent.token);
-      await expect.poll(() => page.locator(`a[data-reply-bar="${last.conv_seq}"]`).textContent()).toContain("One more thing.");
-      await page.waitForTimeout(2_000);
-      expect(await unreadOf(last.conv_seq)).toBeGreaterThanOrEqual(1);
-      expect(await unreadOf(above.conv_seq)).toBe(1);
-
-      await line(above.conv_seq).scrollIntoViewIfNeeded();
-      await expect.poll(() => unreadOf(above.conv_seq), { timeout: 10_000 }).toBe(0);
-    } finally {
-      await context.close();
-    }
-  }, 120_000);
-
   it("stops asking on a Threads row once the request is approved elsewhere, and keeps the row (T-1213:17)", async ({
     web: { api, browser, server, signIn, workspace },
   }) => {
     const { agent, owner } = workspace;
     const channel = `#${workspace.channelName}`;
-    const { post, update, makeTask } = helpers(api, agent, channel);
+    const { post, update, makeTask } = taskReportHelpers(api, agent, channel);
     const root = await post(channel, "Can we deploy build 41 today?");
     const ref = await makeTask(root.conv_seq, "Deploy build 41");
     await update(ref, { status: "waiting", waiting_on: "approval", waiting_for: owner.handle, waiting_note: "May I deploy build 41?" });
@@ -241,7 +189,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
   }) => {
     const { agent } = workspace;
     const channel = `#${workspace.channelName}`;
-    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
+    const { post, update, makeTask, unreadOf } = taskReportHelpers(api, agent, channel);
     const root = await post(channel, "Two parts to the header fix.");
     const [one, two] = [await makeTask(root.conv_seq, "Header height"), await makeTask(root.conv_seq, "Composer growth")];
     const context = await browser.newContext({ serviceWorkers: "block", viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
@@ -271,7 +219,7 @@ describeWeb("Task reports read in place in WebKit (T-1051)", () => {
   }) => {
     const { agent } = workspace;
     const channel = `#${workspace.channelName}`;
-    const { post, update, makeTask, unreadOf } = helpers(api, agent, channel);
+    const { post, update, makeTask, unreadOf } = taskReportHelpers(api, agent, channel);
     const root = await post(channel, "Which header height should phones get?");
     const ref = await makeTask(root.conv_seq, "Header height");
     const target = `${channel}:${root.conv_seq}`;

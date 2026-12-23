@@ -28,7 +28,7 @@ import { expect, inject } from "vitest";
 import * as schema from "../packages/server/src/db/schema.ts";
 import { createActor, startRun, type TestActor } from "../packages/server/src/db/testing.ts";
 import type { RuntimeRelease } from "../packages/server/src/release.ts";
-import { injectBuildCommitMeta } from "../packages/web/src/pwa/viewSourceBanner.ts";
+import { injectBuildMeta } from "../packages/web/src/pwa/viewSourceBanner.ts";
 import { hashForTarget } from "../packages/web/src/routeHash.ts";
 
 import { describeWeb, webTests } from "./web/harness.ts";
@@ -46,7 +46,7 @@ async function replaceDirectoryContents(targetDir: string, sourceDir: string): P
 /** Makes a test build look like a packaged release of `commit`, as the deploy's release manifest does. */
 async function stampReleaseCommit(webRoot: string, commit: string): Promise<void> {
   const index = join(webRoot, "index.html");
-  await writeFile(index, injectBuildCommitMeta(await readFile(index, "utf8"), commit));
+  await writeFile(index, injectBuildMeta(await readFile(index, "utf8"), commit));
   await Promise.all([rm(`${index}.br`, { force: true }), rm(`${index}.gz`, { force: true })]);
 }
 
@@ -59,7 +59,7 @@ async function keepWorkerOf(webRoot: string, earlierBuild: string): Promise<void
 
 /** The commit the open page says it was built from. */
 const builtFrom = (page: Page) =>
-  page.evaluate(`document.querySelector('meta[name="pier-build-commit"]')?.getAttribute("content") ?? null`);
+  page.evaluate(`document.querySelector('meta[name="pier-build"]')?.getAttribute("content") ?? null`);
 
 const COMMIT_A = "a".repeat(40);
 const COMMIT_B = "b".repeat(40);

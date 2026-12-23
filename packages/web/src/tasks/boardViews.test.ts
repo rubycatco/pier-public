@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { QueuedWakeDto, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
 import { ballOf } from "./ball.ts";
 import { arrangeBoard, cardFor, type TaskCard } from "./board.ts";
-import { boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, sourcesInOrder } from "./boardDecisions.ts";
+import { besideCursor, boardDecisions, decisionCursor, decisionPrs, nestedSources, requestSources, sourcesInOrder } from "./boardDecisions.ts";
 import { describeTaskActivity, doingNow } from "../runs/activity.ts";
 import { boardNavigation } from "./boardNavigation.ts";
 import { createBoardViewStore, INITIAL_BOARD_VIEW } from "./taskFormDrafts.ts";
@@ -64,6 +64,17 @@ describe("Board decisions", () => {
     expect(decisionCursor(items.filter((item) => item.id !== "T-2"), selected)?.id).toBe("T-3");
     expect(decisionCursor(items.slice(0, 1), selected)?.id).toBe("T-1");
     expect(decisionCursor([], selected)).toBeUndefined();
+  });
+
+  it("goes on from a request that left to the one now in its place", () => {
+    const ids = (left: boolean, list = items) => {
+      const { previous, next } = besideCursor(list, selected, left);
+      return [previous?.id, next?.id];
+    };
+    expect(ids(false)).toEqual(["T-1", "T-3"]);
+    expect(ids(true, items.filter(({ id }) => id !== "T-2"))).toEqual(["T-1", "T-3"]);
+    expect(ids(true, items.slice(0, 1))).toEqual(["T-1", undefined]);
+    expect(ids(true, [])).toEqual([undefined, undefined]);
   });
 
   it("keeps a replacement question selected and labels it until the reader moves", () => {

@@ -5,7 +5,7 @@
 
 import { describe, expect, it } from "vitest";
 
-import type { RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
+import type { ConversationBackgroundDto, RunDto, TaskDto, WakeDto } from "@pier/shared/protocol";
 
 // For tests only, so not through the protocol's entry; the server's side is in tasks/checkIn.realPg.test.ts.
 import { BALL_CASES, type BallCase } from "../../../shared/src/protocol/ballCases.ts";
@@ -56,6 +56,18 @@ const wake = (agent: string, dueAt: number): WakeDto => ({
   every: null,
 });
 
+const running = (awaited: boolean): ConversationBackgroundDto => ({
+  id: "check.1",
+  name: "check",
+  agent_handle: "ada",
+  runner_name: "mini",
+  conversation_id: "room-1",
+  started_at: iso(TURN_ENDED - 60_000),
+  end: null,
+  online: true,
+  awaited,
+});
+
 const atWork: RunDto = {
   id: "run-1",
   agent_handle: "ada",
@@ -81,6 +93,7 @@ describe("every place reads a Task's ball the same way as the cases Pier's check
         runs: one.atWork ? [atWork] : [],
         queued: [],
         wakes,
+        background: one.background === undefined ? [] : [running(one.background === "wakes")],
         agents: new Set(["ada", "bob"]),
         viewerKind: "human",
         tasksFresh: true,

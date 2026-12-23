@@ -9,7 +9,7 @@
 import { outcomeOf } from "@pier/shared/protocol";
 
 import type { TaskCard } from "./board.ts";
-import { prLabel, returnLabel, waitAge } from "./liveLabels.ts";
+import { commandLabel, prLabel, returnLabel, waitAge } from "./liveLabels.ts";
 
 /**
  * `unknown` while the page cannot tell whether anything comes back to its Tasks: Runs or wakes did not load, or the
@@ -76,6 +76,8 @@ function moveOf(card: TaskCard, inWork: ReadonlySet<string>, now: number, zone: 
       if (outside.length === 0) return { ball: "held", text: "" };
       return { ball: "waiting", text: `${ref} needs ${outside.join(", ")} first`, since: task.updated_at };
     }
+    case "command":
+      return { ball: "waiting", text: `${ref} waits for ${commandLabel(card.awaitedCommands)}`, since: card.awaitedCommands[0]?.started_at ?? task.updated_at };
     case "time": {
       const wake = card.scheduledWakes[0];
       if (wake === undefined) return { ball: "waiting", text: `${ref} comes back later`, since: task.updated_at };

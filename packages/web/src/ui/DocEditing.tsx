@@ -147,7 +147,7 @@ export function Editing({ live, dirty, onDirty, doc, base, initial, baseline, re
   };
 
   return (
-    <div data-save-bar className="sticky bottom-0 z-20 mt-auto flex max-h-[50%] shrink-0 flex-col overflow-auto border-t border-ink-200 bg-white dark:border-ink-700 dark:bg-ink-900">
+    <div data-save-bar className="sticky bottom-0 z-20 mt-auto flex max-h-[50%] shrink-0 flex-col overflow-auto border-t border-hairline bg-paper dark:bg-ink-900">
       {doc.doc.version > base && (
         <p role="status" className="bg-amber-100 px-4 py-1.5 text-sm text-amber-900 dark:bg-amber-950 dark:text-amber-200">
           {doc.doc.ref} changed while you were editing (it is at version {doc.doc.version}). Saving merges your changes with those.
@@ -258,7 +258,7 @@ interface ConflictsProps {
 /** Each place both sides changed, theirs beside the user's, to keep one of. */
 function Conflicts({ details, choices, onChoose }: ConflictsProps) {
   return (
-    <section aria-label="Conflicts" className="max-h-[50%] overflow-y-auto border-b border-ink-200 px-4 py-3 dark:border-ink-800">
+    <section aria-label="Conflicts" className="max-h-[50%] overflow-y-auto border-b border-hairline px-4 py-3">
       <p role="alert" className="text-sm font-medium">
         Nothing was saved. Since you started, others changed {details.conflicts.length === 1 ? "a place" : `${details.conflicts.length} places`} you changed too.
         Choose which to keep in each; the rest of both is kept.
@@ -276,8 +276,8 @@ function Conflicts({ details, choices, onChoose }: ConflictsProps) {
               ).map(([side, label, text]) => (
                 <label
                   key={side}
-                  className={`flex cursor-pointer flex-col gap-1 rounded-md border p-2 text-sm ${
-                    choices[index] === side ? "border-signal-600 ring-1 ring-signal-600" : "border-ink-300 dark:border-ink-700"
+                  className={`flex cursor-pointer flex-col gap-1 border p-2 text-sm ${
+                    choices[index] === side ? "border-line bg-ink-100 dark:bg-ink-800" : "border-line hover:bg-ink-50 dark:hover:bg-ink-900"
                   }`}
                 >
                   <span className="flex items-center gap-1.5 text-xs font-medium text-ink-600 dark:text-ink-300">

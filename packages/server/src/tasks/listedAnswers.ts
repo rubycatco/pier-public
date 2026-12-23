@@ -86,3 +86,53 @@ export function listedAnswersRefusal(ref: string, found: string): string {
     `If the reply is open, such as a number, a link or what to change, ask without listing answers to pick from.`,
   ].join("\n");
 }
+
+/**
+ * The words of an answer that says a merge has happened: "已合并", "我已合并", "现在合并了", "合了", "已手动合并", "merged".
+ * Not "合并", "merge it" or "已合并的 PR", which ask for something or name something.
+ */
+const MERGED =
+  String.raw`(?:(?:我|都|现在|全部|两个)*` +
+  String.raw`(?:已经?(?:都|全部|手动|自己)*合(?:并|入|好|完)?了?|合(?:并|入)?(?:了|好了|完了))(?![\p{L}\p{N}])` +
+  String.raw`|(?:(?:i(?:'ve|\s+have)?|it(?:'s|\s+is)|both|all)\s+)?merged(?![\p{L}\p{N}]|\s+(?!(?:and|but|it)\b)\p{L}))`;
+const MERGED_OPTION = new RegExp(String.raw`^\s*${MERGED}`, "iu");
+/**
+ * Right before a reply word: no such answer is wanted. A few words may come between, as in "不用再回「已合并」", and the
+ * start of the reply word itself, so that "不用回答" is not read from its "答" on.
+ */
+const NOT_WANTED = String.raw`(?:不用|无需|不必|不要|无须)[^\s\p{P}就后]{0,6}|(?:no need to|do not|don't|never) `;
+/** "合并后回「merged」", "回一句「已合并」", "answer 'merged' once it is in"; not "不用回复「已合并」". */
+const MERGED_REPLY = new RegExp(
+  String.raw`(?<!${NOT_WANTED})(?:${REPLY}|点)(?:一[句声下])?\s*[:：]?\s*[「『“‘"']?\s*${MERGED}`,
+  "iu",
+);
+
+/**
+ * Where a question to a person offers "it is merged" as an answer, the words that show it; else undefined (T-1710).
+ * Pier sees the merge itself and wakes whoever has the Task, and the answer can be wrong: of the 68 questions that
+ * offered it in the week to 2026-12-23, 5 were answered so with the pull request still open. A merge is asked for as
+ * an approval, and the agent merges. Checked with buttons too, unlike the answers listed above. Replayed on the 783
+ * questions of 2026-12-06 to 12-23: 132 found, none of them about anything but a merge.
+ */
+export function mergedAnswer(text: string, options: readonly string[]): string | undefined {
+  const option = options.find((each) => MERGED_OPTION.test(each));
+  if (option !== undefined) return option;
+  for (const each of [text, ...options]) {
+    const found = MERGED_REPLY.exec(each);
+    if (found !== null) return found[0].trim();
+  }
+  return undefined;
+}
+
+/** `pier task block` that asks the owner to let the agent merge: in the refusal below and in that of `done`. */
+export const askToMerge = (ref: string, prs: string, them = "it"): string =>
+  `  pier task block ${ref} --on approval --reason "May I merge ${prs}? Approve and I merge ${them}." --approve-option "Merge now" --decline-option "Not yet"`;
+
+/** Why the server refuses such a question, and how to ask instead: written for the agent that asked. */
+export function mergedAnswerRefusal(ref: string, found: string): string {
+  return [
+    `This asks a person to merge and then say so (${JSON.stringify(found)}). Nobody needs to: Pier wakes you here when the Task's pull request is merged. Ask for a yes, and merge it yourself once approved:`,
+    askToMerge(ref, "PR #81 (<link>)"),
+    `A real choice, such as merging now or adding screenshots first, can stay a question: leave out the answer that says it is merged.`,
+  ].join("\n");
+}

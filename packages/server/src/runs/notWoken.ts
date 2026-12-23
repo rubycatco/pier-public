@@ -6,17 +6,15 @@
  * and wakes nobody. Without a word about it, its sender believes the other agent
  * was called and the two wait for each other. So the sender is told in the answer
  * to its request, and a line in the conversation tells the people there. Only
- * when an agent would in fact have been woken: the same test as for waking,
- * without the limit. Which limit held is worked out for each agent: what happened
- * to a Task wakes its agent further along than chat (`taskWakeDepthLimit`), so
- * one brief can wake whoever has the Task and not the third agent it names.
+ * when an agent would in fact have been woken: when the message is on record as
+ * calling on it (obligations/, T-1136). Which limit held goes by why it does:
+ * what happened to a Task wakes its agent further along than chat (`hopLimitFor`),
+ * so one brief can wake whoever has the Task and not the third agent it names.
  *
  * It covers a message, a Task change (assignment, handover, approval, an
  * upstream Task completing) and a Doc comment that would have woken an agent
- * and did not, only because `wake_depth` reached the limit. It shares the rule
- * `wouldWake` with `needsAgent` (runs/wake.ts), and `isTaskChangeFor` decides
- * per (message, agent) pair which limit applies. Nothing is said for a message
- * that would wake nobody, for an `@` mention of a person, or below the limit;
+ * and did not, only because `wake_depth` reached the limit. Nothing is said for a
+ * message that would wake nobody, for an `@` mention of a person, or below the limit;
  * a resend with the same idempotency key leaves no second line.
  *
  * ① The sender's receipt carries `not_woken: {handles, hop, limit, task_limit}`,
@@ -31,36 +29,47 @@
  * `detail`, and the page says from it which limit held.
  */
 
-import { and, asc, eq, inArray, isNotNull, isNull, ne, or, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, ne, notExists, or, sql } from "drizzle-orm";
 
-import { hopLimitReason, type NotWoken } from "@pier/shared/protocol";
+import { hopLimitReason, type NotWoken, type ObligationReason } from "@pier/shared/protocol";
 
 import { isNotArchived, isRootOfConversation, root, visibleTo } from "../conversations/access.ts";
 import type { DbPool, DbTx } from "../db/client.ts";
-import { actors, conversationMembers, conversations, messages, readStates } from "../db/schema.ts";
+import { actors, conversationMembers, conversations, messages, obligations, readStates } from "../db/schema.ts";
 import { appendMessage } from "../messages/appendMessage.ts";
 import { channelJoinedByMention } from "../messages/mentionJoins.ts";
 import { mentionedHandles } from "../messages/mentions.ts";
-import { isTaskChangeFor, readStateOf, taskWakeDepthLimit, wouldWake } from "./wake.ts";
+import { notHeldByItsTask } from "../obligations/owed.ts";
+import { hopLimitFor } from "../obligations/owedBy.ts";
+import { readStateOf, taskWakeDepthLimit } from "./wake.ts";
 import { writeTraces } from "./wakeTraces.ts";
 import { actorsNamed } from "../actors/handles.ts";
 
 /**
- * The agents the message would wake, however many hops it is from a person's: by handle. `taskChange` when it
- * would wake the agent as what happened to a Task (`isTaskChangeFor`), which goes by its own limit.
+ * The agents the message calls on, however many hops it is from a person's, by handle, and why: those on record as
+ * owing it a response (obligations/record.ts), whether they still do or have responded since. Not one it no longer
+ * calls on, as when the reply was passed to a Task, nor the sender of its own wake, which no limit holds.
  */
 export function agentsWokenBy(
   executor: DbPool | DbTx,
   messageId: string,
-): Promise<{ readonly id: string; readonly handle: string; readonly taskChange: boolean }[]> {
+): Promise<{ readonly id: string; readonly handle: string; readonly reason: ObligationReason }[]> {
   return executor
-    .select({ id: actors.id, handle: actors.handle, taskChange: sql<boolean>`coalesce(${isTaskChangeFor(actors.id)}, false)` })
-    .from(messages)
-    .innerJoin(conversations, eq(conversations.id, messages.conversationId))
+    .select({ id: actors.id, handle: actors.handle, reason: obligations.reason })
+    .from(obligations)
+    .innerJoin(actors, and(eq(actors.id, obligations.debtorId), eq(actors.kind, "agent"), isNull(actors.archivedAt)))
+    .innerJoin(conversations, eq(conversations.id, obligations.conversationId))
     .innerJoin(root, isRootOfConversation)
-    .innerJoin(actors, eq(actors.kind, "agent"))
-    .leftJoin(readStates, readStateOf(actors.id))
-    .where(and(eq(messages.id, messageId), isNotArchived, visibleTo(actors.id), isNull(actors.archivedAt), wouldWake(actors.id)))
+    .where(
+      and(
+        eq(obligations.causeId, messageId),
+        ne(obligations.reason, "own_wake"),
+        or(isNull(obligations.settledAt), inArray(obligations.settledHow, ["given", "read", "answered"])),
+        notHeldByItsTask(),
+        isNotArchived,
+        visibleTo(actors.id),
+      ),
+    )
     .orderBy(asc(actors.handle));
 }
 
@@ -87,8 +96,7 @@ export async function sayWhoWasNotWoken(
     if (message === undefined || message.wakeDepth < wakeDepthLimit) continue;
 
     // Below the limit for Tasks, only what wakes by the rules for chat was held back.
-    const limitFor = (agent: { readonly taskChange: boolean }): number => (agent.taskChange ? taskLimit : wakeDepthLimit);
-    const notWoken = (await agentsWokenBy(tx, id)).filter((agent) => message.wakeDepth >= limitFor(agent));
+    const notWoken = (await agentsWokenBy(tx, id)).filter((agent) => message.wakeDepth >= hopLimitFor(agent.reason, wakeDepthLimit));
     if (notWoken.length === 0) continue;
     // Every message a request stores is the same hop: under the limit for Tasks, only that for chat can have held.
     const limit = message.wakeDepth >= taskLimit ? taskLimit : wakeDepthLimit;
@@ -101,7 +109,7 @@ export async function sayWhoWasNotWoken(
         agentId: agent.id,
         conversationId: message.conversationId,
         sources: [id],
-        detail: { hop: message.wakeDepth, limit: limitFor(agent), task_limit: taskLimit },
+        detail: { hop: message.wakeDepth, limit: hopLimitFor(agent.reason, wakeDepthLimit), task_limit: taskLimit },
         dedupeKey: `not_woken ${id} ${agent.id}`,
       })),
       now,
@@ -194,7 +202,7 @@ export async function sayWhoIsArchived(tx: DbTx, messageIds: readonly string[]):
 
 /**
  * For a reply an agent just sent in a thread: the agents that follow the thread and that it does not wake, by handle,
- * since a reply there wakes followers only when a person wrote it (wake.ts, T-952). Its sender is told, so an agent
+ * since a reply there wakes followers only when a person wrote it (obligations/owedBy.ts, T-952). Its sender is told, so an agent
  * that meant another to go on names it. Nothing is recorded in the conversation: such a reply is ordinary, and a line
  * after each would be noise. Undefined when there are none, and for a person's message or one outside a thread.
  */
@@ -213,7 +221,7 @@ export async function followersNotWoken(tx: DbTx, messageId: string): Promise<st
         sql`EXISTS (SELECT 1 FROM "actors" "reply_sender" WHERE "reply_sender"."id" = ${messages.senderId} AND "reply_sender"."kind" = 'agent')`,
         isNotArchived,
         visibleTo(actors.id),
-        sql`NOT coalesce(${wouldWake(actors.id)}, false)`,
+        notExists(tx.select({ one: sql`1` }).from(obligations).where(and(eq(obligations.causeId, messages.id), eq(obligations.debtorId, actors.id)))),
       ),
     )
     .orderBy(asc(actors.handle));

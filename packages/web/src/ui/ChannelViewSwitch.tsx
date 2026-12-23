@@ -57,7 +57,7 @@ export function ChannelViewPhoneRow({
   readonly children?: ReactNode;
   readonly inHeader?: boolean;
 }) {
-  const edge = inHeader ? "pb-2" : "border-b border-ink-200 bg-white dark:border-ink-800 dark:bg-ink-950/60";
+  const edge = inHeader ? "pb-2" : "border-b border-hairline bg-paper dark:bg-ink-950/60";
   return (
     // It gives its room back to the messages while the phone's keyboard is open, as the bottom navigation does.
     <div data-channel-views={current} className={`flex shrink-0 items-center justify-between gap-2 px-3 sm:hidden max-[360px]:px-2 [html[data-keyboard-open=true]_&]:hidden ${edge}`}>

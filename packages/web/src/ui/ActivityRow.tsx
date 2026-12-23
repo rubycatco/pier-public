@@ -1,6 +1,6 @@
 import type { MouseEvent } from "react";
 
-import type { InboxEntry } from "@pier/shared/protocol";
+import type { InboxEntry, TaskDto } from "@pier/shared/protocol";
 
 import { activityByline, type ActivityKind, type ActivityRowView } from "../activityFeed.ts";
 import { isPlainLeftClick } from "../routes.ts";
@@ -49,12 +49,19 @@ function ActivityProgress({ row }: { readonly row: ActivityRowView }) {
 
 type ReportSeen = (entry: InboxEntry, seq: number) => void;
 
-function ActivityPreview({ row, onReportSeen }: { readonly row: ActivityRowView; readonly onReportSeen: ReportSeen }) {
+interface PreviewProps {
+  readonly row: ActivityRowView;
+  /** A Task's report on the row was seen: the thread is read through it (T-1051). */
+  readonly onReportSeen: ReportSeen;
+  taskFor(ref: string): TaskDto | undefined;
+}
+
+function ActivityPreview({ row, onReportSeen, taskFor }: PreviewProps) {
   const { reports, reportsIn } = row;
   if (reports !== undefined) {
     return (
       <span className="activity-preview activity-reports">
-        <TaskReportLines reports={reports} onSeen={reportsIn && row.unread ? (seq) => onReportSeen(reportsIn, seq) : undefined} />
+        <TaskReportLines reports={reports} taskFor={taskFor} onSeen={reportsIn && row.unread ? (seq) => onReportSeen(reportsIn, seq) : undefined} />
       </span>
     );
   }
@@ -73,12 +80,10 @@ export function ActivityRow({
   onRegisterRow,
   onOpenTask,
   onReportSeen,
-}: {
-  readonly row: ActivityRowView;
+  taskFor,
+}: PreviewProps & {
   onRegisterRow(target: string, element: HTMLAnchorElement | null): void;
   onOpenTask(href: string, opener: HTMLElement | null): void;
-  /** A Task's report on the row was seen: the thread is read through it (T-1051). */
-  readonly onReportSeen: ReportSeen;
 }) {
   const handleClick =
     row.kind === "task"
@@ -101,7 +106,7 @@ export function ActivityRow({
         data-highlighted={row.highlighted || undefined}
         aria-current={row.selected ? "true" : undefined}
         onClick={handleClick}
-        className="activity-row min-h-11 transition-colors focus-visible:ring-2 focus-visible:ring-signal-500/70 focus-visible:ring-inset focus-visible:outline-none"
+        className="activity-row min-h-11 transition-colors focus-visible:ring-2 focus-visible:ring-focus focus-visible:ring-inset focus-visible:outline-none"
       >
         <span className="activity-kind"><Icon name={KIND_ICON[row.kind]} /></span>
         <span className="activity-title">{row.title}</span>
@@ -114,7 +119,7 @@ export function ActivityRow({
             <ActivitySource row={row} />
             <ActivityProgress row={row} />
           </span>
-          <ActivityPreview row={row} onReportSeen={onReportSeen} />
+          <ActivityPreview row={row} onReportSeen={onReportSeen} taskFor={taskFor} />
         </span>
       </a>
     </li>

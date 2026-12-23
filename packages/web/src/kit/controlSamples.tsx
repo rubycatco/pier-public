@@ -2,9 +2,10 @@
 import { useId, useRef, useState, type MouseEvent } from "react";
 
 import {
-  ANSWER_BUTTON,
   BackLink,
+  CheckSquare,
   CHIP,
+  CONTENT_TITLE,
   COUNT_BUTTON,
   DANGER_BUTTON,
   Disclosure,
@@ -21,26 +22,29 @@ import {
   ICON_TOGGLE_BUTTON,
   INLINE_QUIET_BUTTON,
   LINK,
+  LINK_BUTTON,
   navRowClass,
-  OptionLabel,
-  OptionRow,
   OUTLINE_BUTTON,
+  PAGE_REF,
   PAGE_TITLE,
   PinIcon,
   PRESSED_BUTTON,
   PRIMARY_BUTTON,
-  QUESTION_BOX,
   QUIET_BUTTON,
+  QUIET_SELECT,
   ReturningBackLink,
   SEARCH_FIELD,
+  SECTION_TITLE,
   SEGMENT_GROUP,
   segmentClass,
-  SendsAtOnce,
+  tabClass,
+  TEXT_BUTTON,
   TONE,
 } from "../ui/bits.tsx";
 import { ICONS, type IconName } from "../ui/icons.ts";
-import { ModalDialog, PlaceLinks, Select, SuggestInput, Tip } from "../ui/kit.tsx";
+import { ModalDialog, NativeSelect, PlaceLinks, Select, SuggestInput, Tip } from "../ui/kit.tsx";
 import { Segmented } from "../ui/Segmented.tsx";
+import { ANSWER_SECTION } from "./answerSamples.tsx";
 import type { KitSection } from "./KitSamples.tsx";
 
 function IconToggleSample() {
@@ -61,51 +65,6 @@ function PressedSample() {
       <Icon name="sidebar" className="size-3.5" />
       Details
     </button>
-  );
-}
-
-const ANSWERS: readonly { readonly text: string; readonly detail?: string }[] = [
-  { text: "Deploy now" },
-  { text: "After the freeze", detail: "Ships with the first release in January." },
-  { text: "Hold the migration", detail: "The release goes out without the new table, which waits for the next one." },
-];
-
-/** Ready answers that answer at once, as a Task's request offers them: a tap sends the option's words. */
-function SendingOptionsSample() {
-  const [sent, setSent] = useState<string | undefined>(undefined);
-  return (
-    <div role="group" aria-label="When does it deploy?" className="w-full max-w-xl">
-      <SendsAtOnce />
-      {ANSWERS.map((answer) => (
-        <OptionRow key={answer.text} tap="send" text={answer.text} detail={answer.detail} disabled={sent !== undefined} onClick={() => setSent(answer.text)} />
-      ))}
-      <OptionRow tap="open" text="Other…" onClick={() => setSent(undefined)} />
-      <span role="status" className="text-xs text-ink-500 dark:text-ink-400">
-        {sent === undefined ? "Nothing sent yet." : `Answered “${sent}”. Other… starts over.`}
-      </span>
-    </div>
-  );
-}
-
-/** A question of a card, as QuestionCardForm asks it: one option chosen (or several), sent with the others' answers. */
-function OptionsSample({ multi }: { readonly multi: boolean }) {
-  const [chosen, setChosen] = useState<readonly string[]>(["After the freeze"]);
-  const tap = (text: string) =>
-    setChosen(multi ? (chosen.includes(text) ? chosen.filter((each) => each !== text) : [...chosen, text]) : [text]);
-  return (
-    <div role={multi ? "group" : "radiogroup"} aria-label={multi ? "Which docs change?" : "When does it deploy?"} className="w-full max-w-xl">
-      {ANSWERS.map((answer) => (
-        <OptionRow
-          key={answer.text}
-          tap={multi ? "any" : "one"}
-          chosen={chosen.includes(answer.text)}
-          text={answer.text}
-          detail={answer.detail}
-          onClick={() => tap(answer.text)}
-        />
-      ))}
-      <OptionRow tap={multi ? "any" : "one"} text="Disabled" disabled />
-    </div>
   );
 }
 
@@ -226,6 +185,30 @@ function SelectSample({ filter }: { readonly filter: boolean }) {
   );
 }
 
+function NativeSelectSample() {
+  return (
+    <>
+      <NativeSelect aria-label="Notification preview" defaultValue="hide">
+        <option value="hide">Hide content</option>
+        <option value="show">Show source and summary</option>
+      </NativeSelect>
+      <NativeSelect aria-label="Disabled native choice" disabled>
+        <option>Hide content</option>
+      </NativeSelect>
+    </>
+  );
+}
+
+function QuietSelectSample() {
+  const [value, setValue] = useState("all");
+  const options = [
+    { value: "all", label: "All assignees", triggerLabel: "Assignee", icon: <Icon name="person" className="size-3.5" /> },
+    { value: "ari", label: "Ari" },
+    { value: "lee", label: "Lee" },
+  ];
+  return <Select label="Filter by assignee" value={value} options={options} onChange={setValue} indicator="chevronDown" className={QUIET_SELECT} />;
+}
+
 function SuggestSample() {
   const [folder, setFolder] = useState("");
   return (
@@ -279,6 +262,37 @@ function SegmentLinksSample() {
         </a>
       ))}
     </nav>
+  );
+}
+
+function TabsSample() {
+  const [current, setCurrent] = useState<"agents" | "channels" | "github">("agents");
+  return (
+    <nav aria-label="Manage sections" className="flex items-center gap-5 border-b border-hairline text-xs">
+      {(["agents", "channels", "github"] as const).map((section) => (
+        <a
+          key={section}
+          href="#tabClass"
+          aria-current={current === section ? "page" : undefined}
+          onClick={(event) => {
+            event.preventDefault();
+            setCurrent(section);
+          }}
+          className={tabClass(current === section)}
+        >
+          {section === "agents" ? "Agents" : section === "channels" ? "Channels" : "GitHub"}
+        </a>
+      ))}
+    </nav>
+  );
+}
+
+function CheckSquareSample() {
+  const [on, setOn] = useState(true);
+  return (
+    <button type="button" className={QUIET_BUTTON} aria-pressed={on} onClick={() => setOn(!on)}>
+      <CheckSquare on={on} />Unread & waiting
+    </button>
   );
 }
 
@@ -365,9 +379,23 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       {
         name: "PAGE_TITLE",
         from: "ui/bits.tsx",
-        use: "The page's name in its header; smaller on the narrowest phones.",
+        use: "The name of the page or channel in its header. Use PAGE_REF when only a number names the page.",
         code: `<h1 className={PAGE_TITLE}>Board</h1>`,
         sample: <h1 className={PAGE_TITLE}>Board</h1>,
+      },
+      {
+        name: "PAGE_REF",
+        from: "ui/bits.tsx",
+        use: "A Task or Doc number standing alone in a header. Use REF for a small label beside a title.",
+        code: `<h1 className={PAGE_REF}>T-42</h1>`,
+        sample: <h1 className={PAGE_REF}>T-42</h1>,
+      },
+      {
+        name: "CONTENT_TITLE",
+        from: "ui/bits.tsx",
+        use: "The full title of a Task, Doc or form below the page header. It can wrap across lines.",
+        code: `<h2 className={CONTENT_TITLE}>Release notes for Pier 2</h2>`,
+        sample: <h2 className={CONTENT_TITLE}>Release notes for Pier 2</h2>,
       },
       {
         name: "BackLink",
@@ -460,9 +488,23 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         ),
       },
       {
+        name: "LINK_BUTTON",
+        from: "ui/bits.tsx",
+        use: "Shows the rest of a text in its place. For a long message in a list of messages use FoldToggle.",
+        code: `<button type="button" aria-expanded={open} className={LINK_BUTTON}>Show details</button>`,
+        sample: <button type="button" className={LINK_BUTTON}>Show details</button>,
+      },
+      {
+        name: "TEXT_BUTTON",
+        from: "ui/bits.tsx",
+        use: "Words that lead to another place on the page and keep their own size and color.",
+        code: `<button type="button" className={TEXT_BUTTON}>Answered [12]</button>`,
+        sample: <button type="button" className={TEXT_BUTTON}>Answered [12]</button>,
+      },
+      {
         name: "LINK",
         from: "ui/bits.tsx",
-        use: "A link in running text: the coral underline tells it from the words around it.",
+        use: "A link in running text: the blue underline tells it from the words around it.",
         code: `<a className={LINK} href={href}>D-239</a>`,
         sample: (
           <p className="text-sm">
@@ -476,74 +518,7 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
       },
     ],
   },
-  {
-    id: "answers",
-    title: "Answers",
-    samples: [
-      {
-        name: "ANSWER_BUTTON",
-        from: "ui/bits.tsx",
-        use: "Sends the answer to what waits on the reader, such as Approve or Send answers: the only red button. What else can be done beside it takes OUTLINE_BUTTON or QUIET_BUTTON.",
-        code: `<button type="button" className={ANSWER_BUTTON} onClick={approve}>Approve</button>`,
-        sample: (
-          <>
-            <button type="button" className={ANSWER_BUTTON}>Approve</button>
-            <button type="button" className={ANSWER_BUTTON} disabled>Approve</button>
-            <button type="button" className={OUTLINE_BUTTON}>Decline…</button>
-          </>
-        ),
-      },
-      {
-        name: "QUESTION_BOX",
-        from: "ui/bits.tsx",
-        use: "Around a question or an approval and its reply: `yours` when it waits on the reader, `others` when it waits on someone else.",
-        code: `<div className={mine ? QUESTION_BOX.yours : QUESTION_BOX.others}>…</div>`,
-        sample: (
-          <span className="flex w-full flex-col gap-3">
-            <span className={QUESTION_BOX.yours}><span className="text-[13px] font-semibold text-you">bob asks you</span></span>
-            <span className={QUESTION_BOX.others}><span className="text-[13px] font-semibold">bob asks alice</span></span>
-          </span>
-        ),
-      },
-      {
-        name: "OptionRow",
-        from: "ui/bits.tsx",
-        use: "A ready answer to a question, on a line of its own that is tapped anywhere. `one` has a circle and `any` a square with a check; wrap them in a radiogroup or group named by the question.",
-        code: `<OptionRow tap={multi ? "any" : "one"} chosen={on} text={option.text} detail={option.detail} onClick={choose} />`,
-        sample: (
-          <span className="flex w-full flex-col gap-4">
-            <OptionsSample multi={false} />
-            <OptionsSample multi />
-          </span>
-        ),
-      },
-      {
-        name: "SendsAtOnce",
-        from: "ui/bits.tsx",
-        use: "Above rows with tap=\"send\", which answer with no Send after them. `open` is for Other… among them, which only opens a field.",
-        code: `<SendsAtOnce />\n<OptionRow tap="send" text={option.text} onClick={answer} />\n<OptionRow tap="open" chosen={writing} text="Other…" onClick={write} />`,
-        sample: <SendingOptionsSample />,
-      },
-      {
-        name: "OptionLabel",
-        from: "ui/bits.tsx",
-        use: "A ready answer that approves or declines: its words and, in smaller type below them, what it means, inside ANSWER_BUTTON or OUTLINE_BUTTON.",
-        code: `<button type="button" className={ANSWER_BUTTON}>\n  <Icon name="check" className="size-3.5" />\n  <OptionLabel text="Merge now" detail="CI and both reviews are green." />\n</button>`,
-        sample: (
-          <span className="flex max-w-xs flex-wrap gap-1.5">
-            <button type="button" className={`${ANSWER_BUTTON} max-w-full`}>
-              <Icon name="check" className="size-3.5" />
-              <OptionLabel text="Merge now" detail="CI and both reviews are green on the head." />
-            </button>
-            <button type="button" className={`${OUTLINE_BUTTON} max-w-full`}>
-              <Icon name="close" className="size-3.5" />
-              <OptionLabel text="packages/web/src/ui/QuestionCardForm.tsx" detail="A long path wraps inside the button instead of widening it past the column." />
-            </button>
-          </span>
-        ),
-      },
-    ],
-  },
+  ANSWER_SECTION,
   {
     id: "icon-actions",
     title: "Icons and icon buttons",
@@ -686,6 +661,13 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         ),
       },
       {
+        name: "SECTION_TITLE",
+        from: "ui/bits.tsx",
+        use: "The title of a section of a page or a pane. Name a group inside it with GROUP_LABEL.",
+        code: `<h2 className={SECTION_TITLE}>Notifications</h2>`,
+        sample: <h2 className={SECTION_TITLE}>Notifications</h2>,
+      },
+      {
         name: "GROUP_LABEL",
         from: "ui/bits.tsx",
         use: "The heading of a small group of rows or settings.",
@@ -700,11 +682,25 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         sample: <SelectSample filter={false} />,
       },
       {
+        name: "NativeSelect",
+        from: "ui/kit.tsx",
+        use: "The browser's own select, for a choice that has to work before the page's effects have run. Everywhere else use Select.",
+        code: `<NativeSelect id="preview" value={value} onChange={choose}>\n  <option value="hide">Hide content</option>\n</NativeSelect>`,
+        sample: <NativeSelectSample />,
+      },
+      {
         name: "FILTER_SELECT",
         from: "ui/bits.tsx",
         use: "A compact Select for filters and sorting, also beside a text field. compactLabel is what a phone shows.",
         code: `<Select label="Sort Docs" compactLabel="Updated" value={sort} options={SORTS}\n  onChange={setSort} className={FILTER_SELECT} />`,
         sample: <SelectSample filter />,
+      },
+      {
+        name: "QUIET_SELECT",
+        from: "ui/bits.tsx",
+        use: "A toolbar filter. Set triggerLabel on an option to shorten it in the toolbar.",
+        code: `<Select label="Filter by assignee" value={value} options={options} onChange={setValue} indicator="chevronDown" className={QUIET_SELECT} />`,
+        sample: <QuietSelectSample />,
       },
       {
         name: "SuggestInput",
@@ -732,6 +728,20 @@ export const CONTROL_SECTIONS: readonly KitSection[] = [
         use: "The same look for links that change the address, so the view can be copied and gone back to.",
         code: `<nav aria-label="Threads" className={SEGMENT_GROUP}>\n  <a href={unreadHref} aria-current="page" className={segmentClass(true)}>Unread</a>\n</nav>`,
         sample: <SegmentLinksSample />,
+      },
+      {
+        name: "tabClass",
+        from: "ui/bits.tsx",
+        use: "The sections of a page or a pane, on the line under its title. The row sets the gaps and the size.",
+        code: `<a href={agentsHref} aria-current="page" className={tabClass(true)}>Agents</a>`,
+        sample: <TabsSample />,
+      },
+      {
+        name: "CheckSquare",
+        from: "ui/bits.tsx",
+        use: "The mark of a filter or an answer that is on or off by itself. Put it before the words in a QUIET_BUTTON.",
+        code: `<button aria-pressed={on} className={QUIET_BUTTON}><CheckSquare on={on} />Unread & waiting</button>`,
+        sample: <CheckSquareSample />,
       },
       {
         name: "segmentClass",

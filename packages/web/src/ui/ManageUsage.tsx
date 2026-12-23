@@ -47,14 +47,18 @@ import {
   HEADER,
   Icon,
   LINK,
+  OUTLINE_BUTTON,
   PRIMARY_BUTTON,
   QUIET_BUTTON,
   RuntimeIcon,
   PAGE_TITLE,
+  SECTION_TITLE,
+  LIST_PANEL,
+  PANEL,
 } from "./bits.tsx";
 import { DailyUsageChart } from "./DailyUsageChart.tsx";
 import { Segmented } from "./Segmented.tsx";
-import { NOTE, PANEL, SWATCH_BG, TokenText, UsageSummary } from "./UsageSummary.tsx";
+import { NOTE, SWATCH_BG, TokenText, UsageSummary } from "./UsageSummary.tsx";
 import { messageOf, useDisplayTimeZone, useManagedAgents, useRunners, useWorkspaceUsage } from "./session.ts";
 
 const BREAKDOWN_SHORT_LABEL: Readonly<Record<ChartBreakdown, string>> = {
@@ -227,9 +231,9 @@ export function ManageUsage({ filters }: ManageUsageProps) {
 
             <section aria-label={`Summary for ${scopeTitle}`}>
               <div className="mb-2 flex min-h-6 flex-wrap items-center gap-2 text-xs">
-                <h2 className="text-sm font-semibold">{series || hasDay ? "Selected usage" : "Usage overview"}</h2>
+                <h2 className={SECTION_TITLE}>{series || hasDay ? "Selected usage" : "Usage overview"}</h2>
                 {hasDay ? (
-                  <button type="button" className={FILTER} onClick={() => setSelectedDate(null)} aria-label="Show all days in period">
+                  <button type="button" className={OUTLINE_BUTTON} onClick={() => setSelectedDate(null)} aria-label="Show all days in period">
                     {scopeTitle} <Icon name="close" className="size-3" />
                   </button>
                 ) : (
@@ -240,7 +244,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
                     type="button"
                     onClick={() => setSelectedSeriesKey(null)}
                     aria-label={`Clear ${BREAKDOWN_LABEL[breakdown].toLowerCase()} filter`}
-                    className={FILTER}
+                    className={OUTLINE_BUTTON}
                   >
                     {series.runtime && <RuntimeIcon runtime={series.runtime} className="size-3.5" />}
                     <span className="min-w-0 wrap-anywhere">{seriesDisplayLabel(series)}</span>
@@ -257,7 +261,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
               <UsageSummary summary={scope.summary} bars={hasDay ? undefined : chart.bars} />
             </section>
 
-            <section aria-label="Daily token consumption chart" className={`${PANEL} p-3 sm:p-4`}>
+            <section aria-label="Daily token consumption chart" className={`${PANEL} min-w-0 overflow-hidden p-3 sm:p-4`}>
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <Segmented
                   label="Group daily bars by"
@@ -281,7 +285,7 @@ export function ManageUsage({ filters }: ManageUsageProps) {
 
             <section aria-label={`${breakdown === "token_kind" ? "Token kind" : BREAKDOWN_HEADING[breakdown]} breakdown`}>
               <div className="mb-2 flex flex-wrap items-center gap-2">
-                <h2 className="text-sm font-semibold">{BREAKDOWN_HEADING[breakdown]}</h2>
+                <h2 className={SECTION_TITLE}>{BREAKDOWN_HEADING[breakdown]}</h2>
                 <span className={NOTE}>{scopeTitle} · {METRIC_LABEL[metric]}</span>
                 {series && (
                   <button type="button" className={`${QUIET_BUTTON} -my-1`} onClick={() => setSelectedSeriesKey(null)}>
@@ -316,7 +320,6 @@ export function ManageUsage({ filters }: ManageUsageProps) {
   );
 }
 
-const FILTER = "inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md bg-signal-50 px-2 font-medium text-signal-800 ring-1 ring-signal-400/50 ring-inset dark:bg-signal-950/40 dark:text-signal-200";
 const ROW = "grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 text-right tabular-nums @3xl:grid-cols-[minmax(0,1.6fr)_5rem_minmax(7rem,1fr)_3rem_4rem_4rem_8rem]";
 
 function DimensionBreakdown({
@@ -332,18 +335,18 @@ function DimensionBreakdown({
 }) {
   if (rows.length === 0) return <p className={`${PANEL} p-4 ${NOTE}`}>No Runs started in this range.</p>;
   return (
-    <div className={PANEL}>
+    <div className={`${PANEL} min-w-0 overflow-hidden`}>
       <div aria-hidden="true" className={`${ROW} bg-ink-50 py-2 px-4 @max-3xl:hidden dark:bg-ink-900 ${NOTE}`}>
         <span className="text-left">{BREAKDOWN_LABEL[dimension]}</span>
         <span>Tokens</span><span>Share</span><span>Runs</span><span>Input</span><span>Output</span><span>Est. cost</span>
       </div>
-      <ul className="divide-y divide-ink-100 @3xl:border-t @3xl:border-ink-100 dark:divide-ink-800 dark:@3xl:border-ink-800">
+      <ul className="divide-y divide-hairline @3xl:border-t @3xl:border-ink-100 dark:@3xl:border-ink-800">
         {rows.map(({ series, swatch, value, sharePercent }) => {
           const { summary } = series;
           const selected = selectedSeriesKey === series.key;
           return (
             <li key={series.key} className={`flex items-center ${
-              selected ? "bg-signal-50/70 dark:bg-signal-950/25" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
+              selected ? "bg-ink-100 dark:bg-ink-700" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
             }`}>
               <button
                 type="button"
@@ -415,12 +418,12 @@ function AgentBreakdown({
       {entries.length === 0 ? (
         settingsQuery.isSuccess && <p className={`${PANEL} p-4 ${NOTE}`}>There are no agents in this workspace.</p>
       ) : (
-        <div className={PANEL}>
+        <div className={`${PANEL} min-w-0 overflow-hidden`}>
           <div aria-hidden="true" className={`${AGENT_ROW} bg-ink-50 py-2 pr-14 pl-4 @max-3xl:hidden dark:bg-ink-900 ${NOTE}`}>
             <span>Agent</span><span>Runtime / computer</span><span>Model</span>
             <span className="text-right">Cache hit</span><span className="text-right">Tokens / share</span><span className="text-right">Est. cost</span>
           </div>
-          <ul className="divide-y divide-ink-100 @3xl:border-t @3xl:border-ink-100 dark:divide-ink-800 dark:@3xl:border-ink-800">
+          <ul className="divide-y divide-hairline @3xl:border-t @3xl:border-ink-100 dark:@3xl:border-ink-800">
             {entries.map(({ handle, settings, model, usage }) => {
               const series = usage?.series;
               const selected = series?.key === selectedSeriesKey;
@@ -428,7 +431,7 @@ function AgentBreakdown({
               const name = series?.agent_display_name;
               return (
                 <li key={handle} className={`flex items-center ${
-                  selected ? "bg-signal-50/70 dark:bg-signal-950/25" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
+                  selected ? "bg-ink-100 dark:bg-ink-700" : "hover:bg-ink-50 dark:hover:bg-ink-900/60"
                 }`}>
                   <button
                     type="button"
@@ -566,7 +569,7 @@ function SeriesIdentity({
 function TokenKindBreakdown({ summary, metric }: { readonly summary: UsageSummaryDto; readonly metric: ChartMetric }) {
   const total = metricValue(summary.tokens, metric).value;
   return (
-    <ul className={`${PANEL} divide-y divide-ink-100 dark:divide-ink-800`}>
+    <ul className={LIST_PANEL}>
       {tokenPartsForMetric(summary.tokens, metric).map(({ key, item, label, detail, swatch }) => {
         const share = item.value !== null && total ? item.value / total * 100 : null;
         return (

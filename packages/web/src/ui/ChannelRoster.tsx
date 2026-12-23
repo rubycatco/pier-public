@@ -17,10 +17,13 @@ import {
   Avatar,
   CHIP,
   FIELD,
+  FIELD_LABEL,
   formatTime,
+  GROUP_LABEL,
   Icon,
   ICON_BUTTON,
   OUTLINE_BUTTON,
+  PANEL,
   RuntimeIcon,
   TONE,
   Working,
@@ -207,7 +210,7 @@ export function ChannelJoinedRoster({
   if (membersQuery.data === undefined) {
     return (
       <div>
-        <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">Joined</h3>
+        <h3 className={GROUP_LABEL}>Joined</h3>
         <p className="mt-1.5 text-sm text-ink-500">
           {membersQuery.error === null ? "Loading…" : messageOf(membersQuery.error)}
         </p>
@@ -230,7 +233,7 @@ export function ChannelJoinedRoster({
   return (
     <div className="space-y-4">
       <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400">
+        <h3 className={GROUP_LABEL}>
           Joined <span className="font-normal tabular-nums">({totalJoined})</span>
         </h3>
       </div>
@@ -366,7 +369,7 @@ function AgentMemberRow({
 }) {
   const { working, usageLimit } = agent.status;
   return (
-    <li className="group flex min-w-0 items-start gap-2.5 rounded-lg border border-ink-200/80 bg-white px-2.5 py-2 dark:border-ink-800 dark:bg-ink-950/60">
+    <li className={`${PANEL} group flex min-w-0 items-start gap-2.5 px-2.5 py-2`}>
       <Avatar handle={agent.handle} agent size="small" seed={agent.avatarSeed} />
       <div className="min-w-0 flex-1">
         <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-1 text-sm">
@@ -484,7 +487,7 @@ export function ChannelRename({ channelName, onDone }: { readonly channelName: s
       }}
       className="space-y-2"
     >
-      <label className="block text-xs font-semibold tracking-wide text-ink-500 uppercase dark:text-ink-400" htmlFor="channel-rename">
+      <label className={FIELD_LABEL} htmlFor="channel-rename">
         New name
       </label>
       <div className="flex items-center gap-2">

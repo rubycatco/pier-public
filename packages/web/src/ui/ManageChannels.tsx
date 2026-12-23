@@ -33,6 +33,10 @@ import {
   TONE,
   SEGMENT_GROUP,
   segmentClass,
+  EMPTY_LIST,
+  INSET,
+  PANEL,
+  SECTION_TITLE,
 } from "./bits.tsx";
 import {
   ChannelGuideControl,
@@ -94,7 +98,7 @@ export function Channels({
     <section
       id="manage-channels"
       aria-labelledby="manage-channels-heading"
-      className="border-t border-ink-200 pt-4 dark:border-ink-800"
+      className="border-t border-hairline pt-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
         <button
@@ -110,7 +114,7 @@ export function Channels({
               channelsOpen ? "" : "-rotate-90"
             }`}
           />
-          <h2 id="manage-channels-heading" className="text-[15px] font-semibold">
+          <h2 id="manage-channels-heading" className={SECTION_TITLE}>
             Channels
           </h2>
           {rawChannels !== undefined && (
@@ -173,7 +177,7 @@ export function Channels({
               {channelsQuery.error === null ? "Loading…" : messageOf(channelsQuery.error)}
             </p>
           ) : totalAny === 0 ? (
-            <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
+            <div className={`${EMPTY_LIST} mt-2.5`}>
               <p className="text-sm text-ink-500 dark:text-ink-400">
                 No channels yet. Click New channel above to create one.
               </p>
@@ -234,7 +238,7 @@ export function Channels({
               )}
 
               {filtered.items.length === 0 ? (
-                <div className="mt-2.5 rounded-lg border border-dashed border-ink-200 px-4 py-6 text-center dark:border-ink-800">
+                <div className={`${EMPTY_LIST} mt-2.5`}>
                   <p className="text-sm text-ink-500 dark:text-ink-400">
                     {filter.visibility === "archived" && filter.query.trim() === ""
                       ? "No archived channels."
@@ -384,7 +388,7 @@ function ExpandedOpenChannel({
   };
 
   return (
-    <div className="space-y-4 border-t border-ink-100 bg-ink-50/35 pt-3.5 pr-3.5 pb-4 pl-4 sm:pl-9 dark:border-ink-800/80 dark:bg-ink-900/25">
+    <div className="space-y-4 border-t border-hairline bg-ink-50/35 pt-3.5 pr-3.5 pb-4 pl-4 sm:pl-9 dark:bg-ink-900/25">
       {renaming ? (
         <ChannelRename channelName={name} onDone={() => setRenaming(false)} />
       ) : (
@@ -435,7 +439,7 @@ function ExpandedOpenChannel({
               setConfirmingArchive(false);
             }
           }}
-          className="space-y-2.5 rounded-lg bg-white p-3 ring-1 ring-ink-200 ring-inset dark:bg-ink-950/70 dark:ring-ink-800"
+          className={`${PANEL} space-y-2.5 p-3`}
         >
           <p className="text-xs leading-relaxed text-ink-700 dark:text-ink-300">
             Archive <span className="font-semibold">#{name}</span>? It becomes read-only and leaves the channel list,
@@ -468,7 +472,7 @@ function ExpandedOpenChannel({
         {guide !== null && (
           <a
             href={hashForDoc(guide.doc)}
-            className="flex max-w-md min-w-0 items-center gap-2 rounded-md border border-ink-200 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/70"
+            className={`${INSET} flex max-w-md min-w-0 items-center gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-ink-100 dark:hover:bg-ink-800`}
           >
             <span className={REF}>{guide.doc}</span>
             <span className="min-w-0 flex-1 truncate font-medium text-ink-900 dark:text-ink-100">{guide.title}</span>
@@ -535,7 +539,7 @@ function ExpandedArchivedChannel({
   };
 
   return (
-    <div className="space-y-3.5 border-t border-ink-100 bg-ink-50/35 pt-3.5 pr-3.5 pb-4 pl-4 sm:pl-9 dark:border-ink-800/80 dark:bg-ink-900/25">
+    <div className="space-y-3.5 border-t border-hairline bg-ink-50/35 pt-3.5 pr-3.5 pb-4 pl-4 sm:pl-9 dark:bg-ink-900/25">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-52 space-y-1">
           <p className={NOTE}>
@@ -577,7 +581,7 @@ function ExpandedArchivedChannel({
               setProblem(undefined);
             }
           }}
-          className="space-y-3 rounded-lg bg-ink-50 p-3 dark:bg-ink-900/70"
+          className={`${INSET} space-y-3 p-3`}
         >
           <p className="text-xs text-ink-700 dark:text-ink-300">
             Choose a different name to unarchive <span className="font-semibold">#{name}</span> without moving the open
@@ -632,7 +636,7 @@ function ExpandedArchivedChannel({
           <span className={LABEL}>Guide (kept for unarchive)</span>
           <a
             href={hashForDoc(guide.doc)}
-            className="flex max-w-md min-w-0 items-center gap-2 rounded-md border border-ink-200 bg-white px-2.5 py-1.5 text-xs transition-colors hover:border-ink-300 dark:border-ink-800 dark:bg-ink-950/70"
+            className={`${INSET} flex max-w-md min-w-0 items-center gap-2 px-2.5 py-1.5 text-xs transition-colors hover:bg-ink-100 dark:hover:bg-ink-800`}
           >
             <span className={REF}>{guide.doc}</span>
             <span className="min-w-0 flex-1 truncate font-medium text-ink-900 dark:text-ink-100">{guide.title}</span>
@@ -736,11 +740,7 @@ function AddChannel({
                   type="button"
                   aria-pressed={chosen}
                   onClick={() => toggleAgent(handle)}
-                  className={`inline-flex h-6 items-center gap-1 rounded-md px-2 text-xs font-medium transition-colors ${
-                    chosen
-                      ? "bg-ink-900 text-white dark:bg-ink-100 dark:text-ink-900"
-                      : "bg-white text-ink-600 ring-1 ring-ink-200 ring-inset hover:bg-ink-100 hover:text-ink-900 dark:bg-ink-950 dark:text-ink-300 dark:ring-ink-700 dark:hover:bg-ink-800"
-                  }`}
+                  className={chosen ? PRESSED_BUTTON : OUTLINE_BUTTON}
                 >
                   <span>@{handle}</span>
                 </button>

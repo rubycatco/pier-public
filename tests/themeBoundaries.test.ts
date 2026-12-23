@@ -16,7 +16,6 @@ const standaloneDocuments = new Set(["messages/diagram.ts", "pwa/beaconFavicon.t
 // Keep each exception local to its file and count repeated uses. Delete it when the use goes away.
 const existing: Record<string, string[]> = {
   // The shared controls still set the pressed button shadow.
-  "ui/bits.tsx": ["oklch(21.6%_0.017_255/0.08)"],
   // These shadows separate floating panes, popups and keycaps from the page.
   "sidePane.ts": ["rgb(51_28_48/0.11)", "rgb(51_28_48/0.06)", "rgb(0_0_0/0.42)", "rgb(0_0_0/0.3)"],
   "ui/DocPage.tsx": ["#24102214"],

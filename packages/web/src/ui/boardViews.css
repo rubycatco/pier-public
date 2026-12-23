@@ -68,12 +68,9 @@
   &:has(> [data-board-process-hint]) { padding-block: .25rem; }
   > [data-board-process-hint] { grid-column: subject-start / -1; }
   &:hover { background: light-dark(var(--color-ink-100), var(--color-ink-800)); }
-  &[data-active] {
-    background: light-dark(var(--color-signal-50), var(--color-signal-950));
-    box-shadow: inset 0 0 0 1px light-dark(var(--color-signal-500), var(--color-signal-300));
-  }
+  &[data-active] { background: light-dark(var(--color-ink-200), var(--color-ink-700)); }
   &:has(.overview-subject a:focus-visible, .overview-status a:focus-visible) {
-    outline: 2px solid light-dark(var(--color-signal-700), var(--color-signal-300));
+    outline: 2px solid var(--color-focus);
     outline-offset: -2px;
   }
   /* What stands in the wrapper of Upcoming's state is a cell too; `:where` lets the rules of each cell go before this one. */
@@ -124,6 +121,7 @@
   .overview-status[data-tone] { color: light-dark(var(--color-amber-800), var(--color-amber-300)); }
   .overview-since {
     grid-area: since;
+    font-family: var(--font-mono);
     justify-content: flex-end;
     gap: .125rem;
     font-variant-numeric: tabular-nums;
@@ -203,22 +201,19 @@
 
 /*
  * The overview (T-1272, T-1536): the groups one under the other. A narrow desk puts a line's title first, with who, status
- * and age below it, and in Upcoming leads with when it comes back; today's figures stand above Upcoming.
+ * and age below it, and in Upcoming leads with when it comes back.
  */
 [data-board-overview] {
   row-gap: 1rem;
   align-items: start;
   [data-desk-section="requests"]:has(> ul) {
-    border-radius: var(--radius-2xl);
     background: light-dark(var(--color-ink-50), var(--color-ink-800));
     padding-block: .5rem;
     h2 { color: var(--color-you); }
   }
-  .overview-line { border-radius: var(--radius-xl); }
   .overview-who { font-weight: var(--font-weight-medium); }
 
-  > [data-board-metrics] { order: 1; }
-  > [data-desk-section="upcoming"] { order: 2; }
+  > [data-board-metrics] { margin-bottom: -.25rem; }
   .overview-ref, .overview-who, .overview-status, .overview-since { line-height: 1.25rem; }
   .overview-who, .overview-status, .overview-since { font-size: .8125rem; }
   .overview-subject { font-size: .9375rem; line-height: 1.25rem; }
@@ -287,7 +282,6 @@
     &[data-noted] { grid-template-areas: "status status status since" "subject subject subject subject" "note note note note" "id who home badge"; }
     .overview-status {
       font-weight: var(--font-weight-semibold);
-      color: light-dark(var(--color-signal-700), var(--color-signal-300));
     }
     /* One line of what comes next: the title above may take two. */
     .overview-note { display: block; white-space: nowrap; line-height: 1.25rem; }
@@ -309,7 +303,6 @@
     column-gap: .5rem;
     row-gap: 1rem;
     > *, > section > * { grid-column: 1 / -1; }
-    > [data-board-metrics], > [data-desk-section="upcoming"] { order: 0; }
     /* Not the lists of a Doc's work (`data-work-group`), whose lines have columns of their own. */
     > [data-desk-section] {
       &:has(> ul), > ul, > ul > li, .overview-line { display: grid; grid-template-columns: subgrid; }
@@ -412,9 +405,6 @@
   margin-bottom: .5rem;
   h2 {
     grid-area: title;
-    font-size: 1.25rem;
-    font-weight: var(--font-weight-bold);
-    line-height: 1.3;
     overflow-wrap: anywhere;
     outline: none;
   }
@@ -433,7 +423,7 @@
     flex-wrap: wrap;
     row-gap: 0;
     a { font-family: var(--font-mono); font-size: .75rem; }
-    strong { color: light-dark(var(--color-signal-700), var(--color-signal-300)); }
+    strong { color: light-dark(var(--color-ink-900), var(--color-ink-50)); }
     [data-later-menu] { gap: .25rem; }
   }
   nav {
@@ -541,7 +531,6 @@
     .decision-info { gap: .375rem; font-size: .75rem; }
     .decision-info > span:not([data-who]) { display: none; }
     nav { gap: .375rem; font-size: .75rem; }
-    h2 { font-size: 1rem; }
   }
   .decision-sources { gap: .375rem .75rem; }
   .decision-queue h3 span { display: none; }
@@ -556,8 +545,8 @@
   color: light-dark(var(--color-ink-600), var(--color-ink-300));
   font-size: .875rem;
   line-height: 1.375;
-  strong { color: light-dark(var(--color-ink-900), var(--color-ink-50)); font-weight: 600; }
-  /* The 104 × 46 scene at whole multiples of its pixels: twice in a row, three times alone in Decisions. */
+  strong { color: light-dark(var(--color-ink-900), var(--color-ink-50)); }
+  /* The 104 × 46 scene at twice its size in a row. Decisions has the whole sky to itself. */
   .board-all-clear-art {
     flex: none;
     width: 208px;
@@ -565,12 +554,28 @@
     aspect-ratio: 104 / 46;
     background: url("../pixel/fishing.svg") center bottom / contain no-repeat;
   }
+  /* The sentence is the subject of the page. In a wide pane it stands over the sun, which the crop keeps at 62%. */
   &[data-all-clear="hero"] {
-    flex-direction: column;
-    padding-block: 2rem;
-    text-align: center;
-    .board-all-clear-art { width: 312px; }
-    p { display: grid; gap: .25rem; }
-    strong { font-size: 1.125rem; }
+    --axis: 50%;
+    display: block;
+    color: var(--harbor-foreground);
+    font-size: 1.125rem;
+    p { position: relative; left: var(--axis); display: grid; gap: .75rem; width: max-content; max-width: 100%; translate: -50%; text-align: center; }
+    strong { color: inherit; font-size: 3.5rem; line-height: 1; letter-spacing: -.035em; }
+    @container desk (width >= 46rem) {
+      --axis: 62%;
+      strong { font-size: 6rem; }
+    }
+    /* A low or very wide window has no sky over the sun: with room beside the figures, the sentence stands between them and the lighthouse. */
+    @media (orientation: landscape) and (height < 44rem), (aspect-ratio > 2.1) {
+      p { gap: .25rem; }
+      strong { font-size: 3.5rem; }
+      @container desk (width >= 40rem) { --axis: 31%; }
+    }
+    @media (orientation: landscape) and (height < 28rem) {
+      strong { font-size: 2.5rem; }
+      @container desk (width >= 30rem) { --axis: 31%; }
+    }
   }
 }
+[data-board-desk]:has([data-all-clear="hero"]) { padding: 2rem 0; }

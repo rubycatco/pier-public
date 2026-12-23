@@ -6,7 +6,7 @@ import type { LivePanelRunDto } from "@pier/shared/protocol";
 
 import { byPanel, livePanelHeading, panelRunName, panelRuntimeName, stopNote } from "../panels/livePanels.ts";
 import { hashForConversation } from "../routes.ts";
-import { CHIP, formatTime, INLINE_QUIET_BUTTON, LINK, LIST_PANEL, RuntimeIcon, TONE, Working } from "./bits.tsx";
+import { CHIP, formatTime, INLINE_QUIET_BUTTON, LINK, LIST_PANEL, RuntimeIcon, TONE, Working, SECTION_TITLE } from "./bits.tsx";
 import { Transcript } from "./RunTranscript.tsx";
 import { useSession } from "./session.ts";
 import { StopButton } from "./StopButton.tsx";
@@ -18,7 +18,7 @@ export function PanelRunsSection({ runs }: { readonly runs: readonly LivePanelRu
   return (
     <section aria-label={heading}>
       <div className="flex items-center gap-2">
-        <h2 className="text-[15px] font-semibold">{heading}</h2>
+        <h2 className={SECTION_TITLE}>{heading}</h2>
         <span className={`${CHIP} ${TONE.neutral}`}>{runs.length}</span>
       </div>
       <ul className={`mt-2 ${LIST_PANEL}`}>

@@ -37,6 +37,7 @@ import {
 } from "@pier/shared/protocol";
 
 import { startBackgroundProcesses, startMarkOf } from "./background/backgroundProcesses.ts";
+import { createWakeReports } from "./background/wakeReports.ts";
 import { connectToServer, type ServerLinkOptions } from "./link/serverLink.ts";
 import { createPanelRunner } from "./panels/panelRunner.ts";
 import { loadRuntimeDriver } from "./runtime/oarAdapter.ts";
@@ -206,13 +207,16 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const ownStartMark = startMarkOf(process.pid);
 
   let linked = false;
+  const wakeReports = createWakeReports({ connected: () => linked && link.connected, send: (frame) => link.send(frame), owed: () => background.owed(), taken: (ids) => background.taken(ids) });
   // A change is sent as it happens; a connection that missed one gets the whole list with runner:ready.
   const background = await startBackgroundProcesses({
     pierHome: options.pierHome,
     // Before the link exists there is nobody to tell; runner:ready carries the list.
     onChange: (processes, ended) => {
       if (linked) link.send({ type: "bg:snapshot", processes, ended });
+      wakeReports.send();
     },
+    grantWake: (runId) => wakeReports.grant(runId),
     ...(options.killGraceMs === undefined ? {} : { graceMs: options.killGraceMs }),
   });
 
@@ -804,6 +808,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         // A deployment always drops the connection: what the server runs is asked again on each one.
         versions.refresh();
         supervisor.welcomed();
+        wakeReports.send({ again: true });
         // Says on each connection whether the runner is paused: a pause lifted while the daemon was away is over.
         // A new connection is told how the daemon drains again.
         if (drain !== undefined) drain.reported = undefined;
@@ -904,6 +909,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       case "bg:stop":
         background.stop(frame.id).catch((error: unknown) => console.error(`Stopping background process ${frame.id} failed.`, error));
         break;
+      case "bg:wake_answer":
+      case "bg:wakes_taken":
+        wakeReports.answered(frame);
+        break;
       case "bg:output_request":
         void background.output(frame.id, frame.lines).then((output) => link.send({ type: "bg:output", request_id: frame.request_id, output }));
         break;
@@ -952,6 +961,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         clearInterval(heartbeat);
         clearInterval(machineReport);
         runtimeModels.close();
+        wakeReports.close();
         if (drain !== undefined) clearInterval(drain.timer);
         drain = undefined;
         for (const state of reportedRuns.values()) clearThrottle(state);

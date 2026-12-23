@@ -276,7 +276,7 @@ export function describeDocCommentsToggle({
       title: `${action} (${detail})`,
       badge: {
         text: String(open),
-        tone: collapsed ? "signal" : "neutral",
+        tone: unreadPart === "" ? "neutral" : "signal",
         srSuffix: ` open${draftPart}${unreadPart}`,
       },
     };

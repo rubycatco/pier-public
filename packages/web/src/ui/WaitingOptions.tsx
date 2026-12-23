@@ -5,14 +5,15 @@ import type { TaskDto, TaskResponse, TaskWaitingOption } from "@pier/shared/prot
 
 import { requestKeyForTask } from "../tasks/waitingPrompt.ts";
 import { optionLabel } from "../tasks/waitingOptions.ts";
-import { ANSWER_BUTTON, Icon, OptionLabel, OptionRow, OUTLINE_BUTTON, QUIET_BUTTON, SendsAtOnce } from "./bits.tsx";
+import { ANSWER_BUTTON, ANSWER_GRID, OptionRow, DECLINE_BUTTON, QUIET_BUTTON, SendsAtOnce } from "./bits.tsx";
 import { reportFailure } from "./kit.tsx";
 import { messageOf, useSession } from "./session.ts";
 
 /**
  * One tap answers with the option's text, or approves or declines with it as the note; "Other…" after them is for the
  * reader's own words. Each names the question it was shown for: asked again since, the server refuses it, and nothing is
- * decided on a request not seen. Answers are rows one under the other; what approves or declines is a button.
+ * decided on a request not seen. An approval uses a solid button and a refusal uses an outline. Decisions join the wrapping
+ * row they are put in, so that what else can be done shares their line.
  */
 export function WaitingOptionButtons({
   task,
@@ -74,7 +75,7 @@ export function WaitingOptionButtons({
   // A request offers answers or decisions, never both.
   if (options.every((option) => option.decision === undefined)) {
     return (
-      <div className="w-full max-w-xl">
+      <div className={ANSWER_GRID}>
         <SendsAtOnce />
         {options.map((option) => (
           <OptionRow key={JSON.stringify([task.waiting_event_id, option.text])} tap="send" text={option.text} detail={option.detail} {...tap(option)} />
@@ -85,23 +86,16 @@ export function WaitingOptionButtons({
   }
   return (
     <>
-      {options.map((option) => {
-        const approves = option.decision === "approved";
-        return (
-          <button
-            key={JSON.stringify([task.waiting_event_id, option.text])}
-            type="button"
-            className={`${approves ? ANSWER_BUTTON : OUTLINE_BUTTON} max-w-full`}
-            {...tap(option)}
-          >
-            <Icon name={approves ? "check" : "close"} className="size-3.5" />
-            <OptionLabel text={option.text} detail={option.detail} />
-            <span aria-hidden="true" className="text-[0.7rem] font-normal uppercase tracking-wide opacity-70">
-              {approves ? "Approve" : "Decline"}
-            </span>
-          </button>
-        );
-      })}
+      {options.map((option) => (
+        <button
+          key={JSON.stringify([task.waiting_event_id, option.text])}
+          type="button"
+          className={option.decision === "approved" ? ANSWER_BUTTON : DECLINE_BUTTON}
+          {...tap(option)}
+        >
+          {option.text}
+        </button>
+      ))}
       {hasNote && <span className="text-xs">Open Other… to review or clear your saved note.</span>}
       <button ref={otherRef} type="button" className={QUIET_BUTTON} disabled={locked} onClick={onOther}>
         Other…

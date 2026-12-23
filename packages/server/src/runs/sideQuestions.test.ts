@@ -364,6 +364,9 @@ describe("an answer across a restart (T-849)", () => {
   });
 });
 
+/** What the list of live Runs says of asking the Run, with its machine connected. */
+const canAsk = async () => (await listLiveRuns(database.db, owner, { localOnly: false, isRunnerOnline: () => true })).runs.find((run) => run.id === runId)?.side_question;
+
 describe("whether a live Run can be asked", () => {
   it("is listed with each Run, with the reason when it cannot", async () => {
     const online = await listLiveRuns(database.db, owner, { localOnly: false, isRunnerOnline: () => true });
@@ -375,6 +378,39 @@ describe("whether a live Run can be asked", () => {
     const agent: Actor = { id: workspace.agentId, kind: "agent", handle: workspace.agent.handle, role: "member" };
     const forAgent = await listLiveRuns(database.db, agent, { localOnly: false, isRunnerOnline: () => true });
     expect(forAgent.runs.find((run) => run.id === runId)?.side_question).toEqual({ available: false, allowed: false, reason: "Only the owner can ask a side question. An agent asks the Run's agent in a message, or, as an admin, reads its transcript with pier runs logs." });
+  });
+});
+
+describe("what the machine's catalogue says of side questions", () => {
+  it.each([
+    ["it lists no runtimes yet", null],
+    ["the agent's runtime is not in it", { codex: { status: "ok", models: [], side_question: true } }],
+    ["the runtime does not say it answers them", { claude: { status: "ok", models: [] } }],
+    ["the runtime could not be asked", { claude: { status: "unavailable", reason: "It did not answer.", side_question: true } }],
+  ])("refuses when %s, in the list and when asked", async (_when, runtimeModels) => {
+    await database.db.update(runners).set({ runtimeModels: runtimeModels as never }).where(eq(runners.id, workspace.runnerId));
+    expect(await canAsk()).toMatchObject({ available: false, allowed: true, reason: expect.stringContaining("has not said it can answer side questions") });
+    await expect(questionsWith().questions.ask(owner, runId, "Hi?")).rejects.toThrow(SideQuestionUnavailableError);
+  });
+
+  it("is not read out of the database for the list of live Runs", async () => {
+    const name = "a-model-nobody-asked-for";
+    await database.db.update(runners).set({ runtimeModels: { claude: { status: "ok", models: [{ id: name }], side_question: true } } }).where(eq(runners.id, workspace.runnerId));
+    const rows: unknown[] = [];
+    const client = (database.db as unknown as { $client: { query: (...args: unknown[]) => Promise<unknown> } }).$client;
+    const query = client.query.bind(client);
+    client.query = async (...args) => {
+      const result = await query(...args);
+      rows.push(result);
+      return result;
+    };
+    try {
+      expect(await canAsk()).toEqual({ available: true });
+    } finally {
+      client.query = query;
+    }
+    expect(rows).not.toEqual([]);
+    expect(JSON.stringify(rows)).not.toContain(name);
   });
 });
 

@@ -310,7 +310,7 @@ export function AccountMenuItems({
         >
           <Icon
             name={item.kind}
-            className={`size-4 ${item.open ? "text-signal-600 dark:text-signal-400" : "text-ink-400 dark:text-ink-500"}`}
+            className={`size-4 ${item.open ? "text-ink-950 dark:text-ink-50" : "text-ink-400 dark:text-ink-500"}`}
           />
           <span className="truncate">{item.label}</span>
           {item.working !== undefined && (
@@ -326,7 +326,7 @@ export function AccountMenuItems({
             </span>
           )}
           {item.open && item.working === undefined && (
-            <Icon name="check" className="ml-auto size-3.5 text-signal-600 dark:text-signal-400" />
+            <Icon name="check" className="ml-auto size-3.5 text-ink-950 dark:text-ink-50" />
           )}
         </Menu.Item>
       ))}
@@ -379,7 +379,7 @@ export function AccountMenuItems({
           </span>
         )}
         {undeployedSummary !== null && (
-          <span className="w-full truncate text-[11px] leading-4 text-sky-800 dark:text-sky-300">
+          <span className="w-full truncate text-[11px] leading-4 text-ink-600 dark:text-ink-300">
             {undeployedSummary.sidebarNote}
           </span>
         )}

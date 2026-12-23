@@ -90,7 +90,9 @@ export interface HastNode {
   readonly tagName?: string | undefined;
   readonly value?: string | undefined;
   readonly properties?: {
+    readonly className?: unknown;
     readonly dataFileCard?: unknown;
+    readonly dataYouDot?: unknown;
     readonly src?: unknown;
     readonly alt?: unknown;
     readonly href?: unknown;

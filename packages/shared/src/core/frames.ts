@@ -27,7 +27,10 @@ import {
   PR_FEEDBACK_SIGNERS_MAX,
 } from "../protocol/index.ts";
 
-import { backgroundEnded, backgroundOutputRequestSchema, backgroundOutputSchema, backgroundProcesses, backgroundSnapshotSchema } from "./background.ts";
+import {
+  backgroundEnded, backgroundOutputRequestSchema, backgroundOutputSchema, backgroundProcesses, backgroundSnapshotSchema,
+  backgroundWakeAnswerSchema, backgroundWakeRequestSchema, backgroundWakesSchema, backgroundWakesTakenSchema,
+} from "./background.ts";
 import { contextInputPartsSchema, runContextFrameSchema, runContextRequestSchema, runMcpFrameSchema, runMcpRequestSchema } from "./runContext.ts";
 import { runtimeAccountRequestSchema, runtimeAccountResultSchema } from "./runtimeAccounts.ts";
 import { idleStopMinutes, absolutePath } from "./fields.ts";
@@ -177,6 +180,8 @@ export const daemonFrameSchema = z.discriminatedUnion("type", [
   }),
   backgroundSnapshotSchema,
   backgroundOutputSchema,
+  backgroundWakeRequestSchema,
+  backgroundWakesSchema,
   z.object({
     type: z.literal("run:event"),
     run_id: runId,
@@ -480,6 +485,8 @@ export const serverFrameSchema = z.discriminatedUnion("type", [
   }),
   z.object({ type: z.literal("bg:stop"), id: z.string().min(1).max(100) }),
   backgroundOutputRequestSchema,
+  backgroundWakeAnswerSchema,
+  backgroundWakesTakenSchema,
   taskReviewMaterialRequestSchema,
   panelStartFrameSchema,
   panelStopFrameSchema,

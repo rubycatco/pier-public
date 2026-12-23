@@ -26,7 +26,8 @@ services:
       - "443:443"
       - "443:443/udp"
     volumes:
-      - ./deploy/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # Mount the directory so replacing the file on checkout leaves the new file visible to Caddy.
+      - ./deploy/caddy:/etc/caddy:ro
       # The certificate and Caddy's account with the certificate authority.
       - caddy_data:/data
       - caddy_config:/config

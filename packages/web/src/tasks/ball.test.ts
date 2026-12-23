@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { ballPlace, type BallPlace, type InboxRequest, type MessageDto, type TaskDto, type TaskStatus, type WakeDto } from "@pier/shared/protocol";
+import { ballPlace, type BallPlace, type ConversationBackgroundDto, type InboxRequest, type MessageDto, type TaskDto, type TaskStatus, type WakeDto } from "@pier/shared/protocol";
 
 import { BALL_ORDER, ballOf, plainHeadline } from "./ball.ts";
 import type { TaskCard } from "./board.ts";
@@ -42,7 +42,7 @@ const task = (number: number, status: TaskStatus, overrides: Partial<TaskDto> = 
 
 /** A card as `cardFor` makes it, its ball read from its fields as a person with everything loaded reads it. */
 const card = (t: TaskDto, overrides: Partial<Omit<TaskCard, "ball">> = {}, seen: Partial<{ seesAll: boolean; agents: boolean }> = {}): TaskCard => {
-  const made = { task: t, inbox: undefined, working: false, handedOffAtWork: false, activeRun: undefined, queued: undefined, scheduledWakes: [], heldUpBy: [], waitsOnMe: false, ...overrides };
+  const made = { task: t, inbox: undefined, working: false, handedOffAtWork: false, activeRun: undefined, queued: undefined, scheduledWakes: [], awaitedCommands: [], heldUpBy: [], waitsOnMe: false, ...overrides };
   const place: BallPlace = ballPlace({
     status: t.status,
     waiting_on: t.waiting_on,
@@ -55,6 +55,7 @@ const card = (t: TaskDto, overrides: Partial<Omit<TaskCard, "ball">> = {}, seen:
     queued: made.queued !== undefined,
     openPrs: t.watched_prs?.length ?? 0,
     heldUp: made.heldUpBy.length,
+    awaitedCommands: made.awaitedCommands.length,
     wakes: made.scheduledWakes.length,
     quietSince: t.quiet_since,
     seesAll: seen.seesAll ?? true,
@@ -71,6 +72,11 @@ const wake = (dueMs: number, reason: string, every: string | null = null): WakeD
   reason,
   created_at: new Date(NOW - 60_000).toISOString(),
   every,
+});
+
+const command = (name: string, minutes: number): ConversationBackgroundDto => ({
+  id: `${name}.1`, name, agent_handle: "ada", runner_name: "mini", conversation_id: "room-1",
+  started_at: new Date(NOW - minutes * 60_000).toISOString(), end: null, online: true, awaited: true,
 });
 
 const ball = (c: TaskCard, activity?: string) => ballOf(c, { now: NOW, activity, zone: "UTC" });
@@ -115,6 +121,15 @@ describe("ballOf: next step, who, and what it waits on", () => {
       who: "ada",
       waitingOn: "Back 10:00",
     });
+  });
+
+  it("names the command whose end brings its agent back, before a return set beside it, and for how long it runs (T-1719)", () => {
+    const running = [command("check", 45), command("docs", 3)];
+    expect(ball(card(task(8, "in_progress"), { awaitedCommands: running.slice(0, 1) }))).toEqual({
+      state: "waiting", kind: "command", next: "Carry on when it ends", who: "ada", waitingOn: "command check", age: "45m",
+    });
+    expect(ball(card(task(8, "in_progress"), { awaitedCommands: running, scheduledWakes: [wake(2 * 3_600_000, "Check CI")] }))).toMatchObject({ kind: "command", waitingOn: "command check +1" });
+    expect(ball(card(task(8, "in_progress"), { awaitedCommands: running, heldUpBy: ["T-2"] }))).toMatchObject({ kind: "task" });
   });
 
   it("calls a Task in progress that nothing brings anyone back to, or that nobody has, nobody's; an unclaimed To do waits for an owner", () => {
@@ -244,7 +259,7 @@ describe("arrangeDesk", () => {
   });
 
   it("ranks every kind of move", () => {
-    expect(new Set(BALL_ORDER).size).toBe(16);
+    expect(new Set(BALL_ORDER).size).toBe(17);
   });
 });
 
@@ -275,6 +290,7 @@ describe("the phone Board", () => {
     expect(step(card(task(1, "waiting", { waiting_on: "answer", waiting_for_kind: "agent", waiting_for: "bob" })))).toEqual({ showNext: true, waitingForReply: true });
     expect(step(card(task(2, "in_progress"), { heldUpBy: ["T-1", "T-3"] }))).toEqual({ caption: "Needs T-1, T-3" });
     expect(step(card(task(3, "in_progress"), { scheduledWakes: [wake(3_600_000, "Check PR")] }))).toEqual({ showNext: true, caption: "Back 09:00" });
+    expect(step(card(task(5, "in_progress"), { awaitedCommands: [command("check", 45)] }))).toEqual({ showNext: true, caption: "command check" });
     expect(step(card(task(4, "in_progress")))).toEqual({ caption: "Nothing set to bring it back" });
   });
 });

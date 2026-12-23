@@ -7,8 +7,7 @@ import { previewedMessage, previewLine } from "../messages/refPreview.ts";
 import { hashForConversation } from "../routes.ts";
 import { LONG_REASON, placeLabel, repeatingWakesFor, ruleWords, untilDue, wakePlace, type WakePlace } from "../runs/repeatingWakes.ts";
 import { formatFullDateTime } from "../time.ts";
-import { SECTION_HEADING } from "./AgentConfiguration.tsx";
-import { ALERT, Icon, INLINE_QUIET_BUTTON, LIST_PANEL, OUTLINE_BUTTON } from "./bits.tsx";
+import { ALERT, Icon, INLINE_QUIET_BUTTON, LIST_PANEL, OUTLINE_BUTTON, SECTION_TITLE } from "./bits.tsx";
 import { useDisplayTimeZone, useNow, useSession, useWakes } from "./session.ts";
 import { StopButton } from "./StopButton.tsx";
 
@@ -147,7 +146,7 @@ export function AgentWakes({ handle }: { readonly handle: string }) {
   return (
     <section aria-label="Repeating wakes" className="px-4 py-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className={SECTION_HEADING}>Repeating wakes</h2>
+        <h2 className={SECTION_TITLE}>Repeating wakes</h2>
         <span className="text-xs text-ink-500 dark:text-ink-400">{timeZone}</span>
       </div>
       {query.isError && (
